@@ -1,0 +1,48 @@
+{
+  "meta": {
+    "filename": "clearsign-wallet.kicad_pro",
+    "version": 3
+  },
+  "sheets": [
+    [
+      "3e925006-8ca0-5b1b-9662-5e921f1a2ebc",
+      "Root"
+    ],
+    [
+      "aa919e58-73fd-5452-be05-88fd96026e9b",
+      "power"
+    ],
+    [
+      "78580b92-8db4-5a82-8eed-85ba9d52cc19",
+      "mcu"
+    ],
+    [
+      "c5523c27-19dc-5e56-af99-9f2a27676dc9",
+      "security"
+    ],
+    [
+      "65234da2-be20-51bc-99f3-dff14baf5186",
+      "ui"
+    ]
+  ],
+  "erc": {
+    "erc_exclusions": [],
+    "meta": {
+      "version": 0
+    },
+    "pin_map": [],
+    "rule_severities": {
+      "single_global_label": "error",
+      "four_way_junction": "ignore"
+    }
+  },
+  "schematic": {
+    "legacy_lib_dir": "",
+    "legacy_lib_list": []
+  },
+  "boards": [],
+  "libraries": {
+    "pinned_footprint_libs": [],
+    "pinned_symbol_libs": []
+  }
+}
