@@ -49,7 +49,18 @@ USB-C ──ESD──fuse──LDO 3.3V──┬─ STM32U585 (TrustZone, AES/PK
   easy to inspect through the case.
 - **No radios**: no BLE/NFC/Wi-Fi attack surface.
 
+### Security model
+
+Trezor-style, not Ledger-style: the MCU runs the coin apps and stores the seed
+encrypted; the key needs your PIN plus a secret held in the OPTIGA, which also
+enforces the PIN retry limit. Ledger-style secure elements are closed and under NDA,
+which would break the open-firmware goal. See `review-2026-10-13.md` for the
+TROPIC01 option for Rev B.
+
 ## Firmware plan
+
+Base the port on trezor-firmware's **T3B1 (Safe 3)** model: same STM32U585, same
+OPTIGA, also buttons. The display and UI layout are the main differences (see the review).
 
 1. Run the trezor-firmware emulator; test all chains on testnet against Sparrow
    (BTC), Rabby (EVM + Hyperliquid), Solflare / Trezor Suite (SOL), Feather

@@ -19,6 +19,10 @@ hardware/          KiCad 10 project (generated; open clearsign-wallet.kicad_pro)
   bom.csv          bill of materials (generated)
 docs/
   design.md        goals, threat model, part choices, verify-before-fab checklist
+  review-2026-10-13.md   full design review (requirements, Ledger vs Trezor model, UI gap)
+  chains.md        per-chain support plan and clear-signing rules
+  parts.md         key parts, dev kit, tools, sourcing rules
+  landscape.md     why a clear case, and where wallets are heading
   pinmap.md        STM32 pin assignments (generated)
   clearsign-wallet-revA.pdf   schematic PDF
 tools/

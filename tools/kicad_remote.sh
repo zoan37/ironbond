@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Run kicad-cli (KiCad 10 docker image) on the build host against ./hardware.
-# usage: tools/kicad_remote.sh <kicad-cli args...>   (paths relative to hardware/)
+# usage: KICAD_HOST=user@host tools/kicad_remote.sh <kicad-cli args...>   (paths relative to hardware/)
 set -euo pipefail
-HOST=${KICAD_HOST:-zoan@m5.local}
+HOST=${KICAD_HOST:?set KICAD_HOST=user@build-host}
 REMOTE_DIR=clearsign-hw
 cd "$(dirname "$0")/.."
 rsync -a --delete hardware/ "$HOST:$REMOTE_DIR/"
