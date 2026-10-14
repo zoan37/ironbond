@@ -73,9 +73,10 @@ Chrome extension ──WebHID──▶ STM32U585 (MCU) ──SPI──▶ TROPIC
 - Fallbacks: the owned 2.8" ILI9341 (works now, makes a bigger case) or the 0.96" OLED (Ledger-size, more paging). The display layer stays abstract, so any of them works.
 
 ### Case (Phase 5)
-- **Clear layered acrylic:** a stack of laser-cut frames between solid top and bottom sheets. Solid walls; the only openings are USB-C, buttons and corner screws. Screw-together, so it opens easily; tampering stays visible through the case.
-- Alternative from the same model: clear resin print with polish (seamless, hazier).
-- The owner has no 3D printer, so it goes to print / laser-cut services. Parametric model, final dimensions from calipers.
+- **Decided 2026-10-14: no case during development.** Develop on an open 830-point breadboard. The dev rig only ever holds throwaway seeds, so it doesn't need to be portable or tamper-evident, and a bare breadboard is the easiest to rewire.
+- **The first case is the compact one** (pocket-sized, clear, screw-together), built once the wiring is final. Its board is a soldered perfboard or a custom carrier PCB, to be decided then. On that version the USB-C goes in the center.
+- The roomy breadboard case (`case/roomy.scad`, laser-cut acrylic) is kept in the repo as an option and won't be built for now.
+- The owner has no 3D printer, so cases go to print or laser-cut services (SendCutSend for acrylic). Dimensions come from caliper measurements (`docs/parts-dimensions.md`).
 
 ## 4. Development plan
 

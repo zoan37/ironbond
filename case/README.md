@@ -1,5 +1,9 @@
 # Case
 
+> **2026-10-14: not building a case for now.** Development happens on an open breadboard.
+> The next real case is the compact one, once the wiring is final (see `docs/plan.md`).
+> `roomy.scad` is kept as an option.
+
 Two designs:
 
 - **`roomy.scad`**: the real parametric model of the breadboard dev case (current pick).
