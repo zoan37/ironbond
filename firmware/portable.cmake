@@ -1,0 +1,11 @@
+# Adds every portable library for a non-ESP-IDF build (host simulator, tests).
+get_filename_component(FW ${CMAKE_CURRENT_LIST_DIR} ABSOLUTE)
+add_subdirectory(${FW}/third_party/secp256k1 third_party/secp256k1)
+add_subdirectory(${FW}/third_party/trezor_crypto third_party/trezor_crypto)
+add_subdirectory(${FW}/hw hw)
+add_subdirectory(${FW}/lcd lcd)
+add_subdirectory(${FW}/wallet wallet)
+add_subdirectory(${FW}/ui ui)
+foreach(t hw lcd ui wallet)
+    target_compile_options(${t} PRIVATE -Wundef)
+endforeach()

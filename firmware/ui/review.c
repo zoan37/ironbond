@@ -70,6 +70,11 @@ void review_draw(hw_display_t *d, const review_t *r)
     }
 
     uint16_t bar = d->height - 36;
+    if (r->hint) {
+        d->fill_rect(d, 0, bar, d->width, 36, C_DARK);
+        gfx_text_centered(d, bar + 10, r->hint, 1, C_GREY, C_DARK);
+        return;
+    }
     d->fill_rect(d, 0, bar, d->width / 2 - 1, 36, C_RED);
     d->fill_rect(d, d->width / 2 + 1, bar, d->width / 2 - 1, 36, C_GREEN);
     gfx_text(d, 12, bar + 10, "X Reject", 1, C_WHITE, C_RED);

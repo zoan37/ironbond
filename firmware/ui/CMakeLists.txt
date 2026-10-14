@@ -1,6 +1,7 @@
 set(srcs app.c buttons.c font_8x16.c gfx.c review.c)
 if(ESP_PLATFORM)
     idf_component_register(SRCS ${srcs} INCLUDE_DIRS include REQUIRES hw wallet)
+    target_compile_options(${COMPONENT_LIB} PRIVATE -Wundef)
     return()
 endif()
 add_library(ui STATIC ${srcs})

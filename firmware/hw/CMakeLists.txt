@@ -1,6 +1,7 @@
 # Portable: builds as an ESP-IDF component or as a plain CMake library (host).
 if(ESP_PLATFORM)
     idf_component_register(SRCS zeroize.c INCLUDE_DIRS include)
+    target_compile_options(${COMPONENT_LIB} PRIVATE -Wundef)
     return()
 endif()
 add_library(hw STATIC zeroize.c)

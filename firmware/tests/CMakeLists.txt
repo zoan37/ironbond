@@ -1,0 +1,25 @@
+# Host tests for the portable code. From the repo root:
+#   cmake -S firmware/tests -B build/tests && cmake --build build/tests && ctest --test-dir build/tests
+cmake_minimum_required(VERSION 3.22)
+project(clearsign-tests C)
+set(CMAKE_C_STANDARD 11)
+add_compile_options(-Wall -Wextra -Werror -Wno-unused-parameter)
+include(../portable.cmake)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+set(ROOT ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+set(VECTORS ${CMAKE_CURRENT_BINARY_DIR}/vectors.h)
+add_custom_command(
+    OUTPUT ${VECTORS}
+    COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/gen_vectors.py ${VECTORS}
+    DEPENDS ${ROOT}/tools/gen_vectors.py ${ROOT}/firmware/third_party/python-mnemonic/vectors.json
+            ${ROOT}/firmware/third_party/bips/bip-0032.mediawiki)
+
+add_executable(wallet_tests test_wallet.c ${VECTORS})
+target_include_directories(wallet_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
+target_link_libraries(wallet_tests wallet hw secp256k1 trezor_crypto)
+target_compile_options(wallet_tests PRIVATE -Wundef)
+
+enable_testing()
+add_test(NAME wallet COMMAND wallet_tests)
+add_test(NAME vendored_files_unchanged COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/vendor.py verify)

@@ -88,6 +88,7 @@ The ESP32 is **dev-only** (it has radios on-die and a history of secure-boot fau
 ### Phase 2 — Wallet core (portable C)
 - BIP39 (generation + entropy mixing), BIP32/SLIP-10 derivation.
 - Strongly prefer porting **trezor-crypto** (from trezor-firmware) over writing primitives: secp256k1, ed25519/SLIP-10, BIP32/39, Monero support.
+  - *Decided 2026-10-14:* never write the primitives ourselves; write the protocol layer (BIP39, BIP32, tx parsing) ourselves on top. secp256k1 comes from **libsecp256k1** v0.8.0, which Trezor also uses; trezor-crypto's ECDSA code drags in several unrelated hashes. trezor-crypto supplies only the hashes. Everything is pinned and hash-checked in `firmware/third_party/`.
 - Order: ETH signing → Hyperliquid (EIP-712) → BTC/DOGE (PSBT) → Solana → Monero.
 - Dual-SE seed storage + PIN flow.
 

@@ -61,6 +61,8 @@ void hw_rng_fill(void *buf, size_t len)
     sim_rng_state = x;
 }
 
+bool hw_rng_is_hardware(void) { return false; }
+
 void hw_delay_ms(uint32_t ms) { sim_sleep(ms); }
 uint32_t hw_millis(void) { return sim_now(); }
 int hw_transport_write(const uint8_t *buf, size_t len) { return (int)len; }

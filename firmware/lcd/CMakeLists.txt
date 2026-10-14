@@ -1,5 +1,6 @@
 if(ESP_PLATFORM)
     idf_component_register(SRCS lcd.c INCLUDE_DIRS include REQUIRES hw)
+    target_compile_options(${COMPONENT_LIB} PRIVATE -Wundef)
     return()
 endif()
 add_library(lcd STATIC lcd.c)

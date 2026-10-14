@@ -6,8 +6,9 @@ A self-built hardware wallet that never blind-signs. It has dual secure elements
 
 **Plan:** [`docs/plan.md`](docs/plan.md) has the requirements, architecture,
 parts, phases and security rules.
-**Status:** Phase 0. The ESP32-S3 stand-in runs the portable display, button and
-review-screen code while the real parts ship.
+**Status:** Phase 0–2. The ESP32-S3 stand-in and the simulator run the display, buttons and
+review screens. The wallet core already turns a BIP39 seed into ETH/Hyperliquid addresses
+(checked against the official test vectors). It has no signing yet and holds no real seeds.
 The earlier PCB-first design (Rev A) is archived in [`archive/rev-a-pcb/`](archive/rev-a-pcb/).
 
 > **The ESP32-S3 build is for development only.** The S3 has radios on-die and a
@@ -21,10 +22,15 @@ firmware/
   hw/              portable hardware interface (gpio, spi, i2c, display, transport, rng, time, zeroize)
   lcd/             ILI9341 / ST7789 SPI driver, written against hw/ only
   ui/              text, buttons, clear-signing review screen, dev app
-  wallet/          wallet core (portable C; Phase 2: trezor-crypto, BIP39/32, chains)
+  wallet/          wallet core: BIP39, BIP32, ETH addresses, seed entropy + RNG health checks
+  third_party/     pinned, hash-checked outside code (libsecp256k1, trezor-crypto hashes, BIP data)
+  tests/           host tests: official vectors, known addresses, entropy safeguards
   ports/esp32s3/   ESP-IDF project: hw/ implementation + menuconfig pin map
   ports/host/      simulator: same code in a window (SDL3) or headless screenshots
 tools/
+  vendor.py        fetch/verify third_party/ against pinned commits + MANIFEST.sha256
+  check_firmware.sh  fails if a device ELF lacks the hardware RNG or contains simulator code
+  gen_wordlist.py, gen_vectors.py   BIP39 wordlist / test-vector generators
   gen_font.py      PSF console font -> C table (Terminus, OFL)
   ppm2png.py       simulator screenshots -> PNG
 docs/plan.md       the plan
@@ -84,6 +90,30 @@ python3 tools/ppm2png.py shots/*.ppm
 
 The simulator's "TRNG" is a plain PRNG. Never use it for a real seed.
 
+## Tests
+
+```sh
+cmake -S firmware/tests -B build/tests && cmake --build build/tests && ctest --test-dir build/tests
+tools/check_firmware.sh firmware/ports/esp32s3/build/clearsign-dev.elf   # after an ESP build
+```
+
+The tests cover the official BIP39 vectors (24) and BIP32 vectors (17), known MetaMask
+addresses for the public test mnemonics, EIP-55 checksums, malformed mnemonics and paths,
+and the seed-entropy rules. They also check that the vendored files are unchanged.
+
+## Randomness rules
+
+These rules come out of the 2026 commercial hardware wallet incident, where a build quietly used a weak
+PRNG for seeds.
+
+- A seed always mixes at least 99 dice rolls with every chip RNG. The dice alone carry ~256 bits.
+- Each chip RNG sample has to pass health tests (repetition count, adaptive proportion), or
+  seed creation stops with an error. There is no fallback.
+- `hw_rng_is_hardware()` is false in the simulator, and the UI marks the RNG as SIMULATED.
+- `tools/check_firmware.sh` checks that the device ELF links the hardware RNG and no simulator
+  or trezor-crypto `rand.c` code.
+- All our code builds with `-Wundef`, so `#if SOME_TYPO` is an error instead of silently 0.
+
 ## License
 
-To be decided. trezor-crypto, the planned crypto library, is MIT. The Terminus font is under the OFL.
+To be decided. Vendored code is MIT/BSD (see `firmware/third_party/README.md`). The Terminus font is under the OFL.

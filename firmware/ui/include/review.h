@@ -17,6 +17,7 @@ typedef struct {
     const char *action;    // "Withdraw", "Approve agent", ...
     const review_field_t *fields;
     int nfields;
+    const char *hint;      // if set, shown instead of the Reject / Approve bar
 } review_t;
 
 void review_draw(hw_display_t *d, const review_t *r);

@@ -168,6 +168,11 @@ void hw_rng_fill(void *buf, size_t len)
     esp_fill_random(buf, len);
 }
 
+bool hw_rng_is_hardware(void)
+{
+    return true;
+}
+
 void hw_delay_ms(uint32_t ms)
 {
     vTaskDelay(pdMS_TO_TICKS(ms) ? pdMS_TO_TICKS(ms) : 1);
