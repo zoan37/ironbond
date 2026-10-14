@@ -16,3 +16,6 @@ archive/rev-a-pcb/hardware/*.kicad_prl
 # Host simulator
 /build/
 /shots/
+
+# Case exports (regenerate with tools/export_case.sh)
+case/out/
