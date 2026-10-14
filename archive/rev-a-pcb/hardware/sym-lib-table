@@ -1,0 +1,4 @@
+(sym_lib_table
+	(version 7)
+	(lib (name "clearsign")(type "KiCad")(uri "${KIPRJMOD}/lib/clearsign.kicad_sym")(options "")(descr "clearsign-wallet custom parts"))
+)

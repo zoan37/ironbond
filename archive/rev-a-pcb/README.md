@@ -1,3 +1,18 @@
+> **Archived 2026-10-14.** Superseded by the breadboard-first plan in `docs/plan.md`.
+> Git tag `archive/rev-a-pcb` points at the last commit before the move. Paths
+> below are relative to this folder; the generator scripts assume the old
+> top-level layout, so run them from a checkout of that tag.
+>
+> **What changed:** the old plan forked trezor-firmware (GPLv3) and went straight
+> to a custom PCB with one OPTIGA Trust M. The new plan writes portable C on
+> trezor-crypto (MIT), uses dual secure elements (TROPIC01 + ATECC608),
+> develops on dev boards first, and talks to Chrome through its own extension
+> over WebHID, because existing wallets only accept Ledger/Trezor/Keystone USB IDs.
+>
+> **Still useful later:** the STM32U585 pin map, the schematic-as-code tooling,
+> the verify-before-fab checklist, and the camera QR air-gap and case tamper
+> loop, which the new plan hasn't picked up yet.
+
 # clearsign-wallet
 
 An open hardware wallet designed to be audited by eye: a clear case, open firmware, and

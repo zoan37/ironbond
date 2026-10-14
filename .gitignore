@@ -1,6 +1,16 @@
-hardware/out/
-hardware/*-backups/
-hardware/fp-info-cache
-hardware/*.kicad_prl
-hardware/#auto_saved_files#
 __pycache__/
+
+# ESP-IDF
+firmware/ports/*/build/
+firmware/ports/esp32s3/sdkconfig
+firmware/ports/esp32s3/sdkconfig.old
+
+# Archived KiCad project
+archive/rev-a-pcb/hardware/out/
+archive/rev-a-pcb/hardware/*-backups/
+archive/rev-a-pcb/hardware/fp-info-cache
+archive/rev-a-pcb/hardware/*.kicad_prl
+
+# Host simulator
+/build/
+/shots/
