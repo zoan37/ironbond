@@ -1,5 +1,13 @@
 menu "clearsign dev board"
 
+    config CW_QEMU
+        bool "Build for the QEMU emulator (tools/qemu_test.sh)"
+        default n
+        help
+            No LCD, USB or I2C: QEMU doesn't emulate them. The display becomes a
+            RAM framebuffer, the console moves to UART0, and main.c runs a
+            scripted button sequence plus the power-on self-test, then reports.
+
     choice CW_LCD_CONTROLLER
         prompt "LCD controller"
         default CW_LCD_ILI9341

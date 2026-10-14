@@ -10,6 +10,7 @@
 #include "hw/rng.h"
 #include "sha2.h"
 #include "vectors.h"
+#include "wallet.h"
 
 static int failures, checks;
 
@@ -228,6 +229,9 @@ int main(void)
     test_bip32();
     test_eth();
     test_entropy();
+
+    char msg[48];
+    CHECK(wallet_selftest(msg, sizeof(msg)) == 0, "power-on self-test: %s", msg);
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

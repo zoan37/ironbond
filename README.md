@@ -29,7 +29,8 @@ firmware/
   ports/host/      simulator: same code in a window (SDL3) or headless screenshots
 tools/
   vendor.py        fetch/verify third_party/ against pinned commits + MANIFEST.sha256
-  check_firmware.sh  fails if a device ELF lacks the hardware RNG or contains simulator code
+  check_firmware.sh  device ELF: hardware RNG linked, no simulator code, no eFuse burning
+  qemu_test.sh     boot the real firmware in QEMU and check self-test, pages, crashes, memory
   gen_wordlist.py, gen_vectors.py   BIP39 wordlist / test-vector generators
   gen_font.py      PSF console font -> C table (Terminus, OFL)
   ppm2png.py       simulator screenshots -> PNG
@@ -95,7 +96,22 @@ The simulator's "TRNG" is a plain PRNG. Never use it for a real seed.
 ```sh
 cmake -S firmware/tests -B build/tests && cmake --build build/tests && ctest --test-dir build/tests
 tools/check_firmware.sh firmware/ports/esp32s3/build/clearsign-dev.elf   # after an ESP build
+tools/qemu_test.sh       # boots the real ESP32-S3 firmware in QEMU (no board needed)
 ```
+
+`qemu_test.sh` builds a QEMU variant of the firmware and boots it in Espressif's QEMU.
+That variant swaps the LCD for a RAM framebuffer, moves the console to UART0, and presses
+the buttons from a script. The test then checks the power-on self-test, every page and
+button path, that nothing crashes or trips the watchdog, and how much heap and stack are
+left. One-time setup: `python $IDF_PATH/tools/idf_tools.py install qemu-xtensa`.
+
+The device runs the same self-test at every boot (seed → known address) and shows the
+result on the status page.
+
+**Can this brick the S3?** Not by flashing: the first-stage bootloader is in ROM, and
+BOOT+RESET always gets you back to download mode. The only real risks are burning eFuses
+and wiring mistakes, like 5 V on a GPIO pin. `check_firmware.sh` fails if any eFuse-writing
+code, secure boot, flash encryption or download-mode lockout ends up in the build.
 
 The tests cover the official BIP39 vectors (24) and BIP32 vectors (17), known MetaMask
 addresses for the public test mnemonics, EIP-55 checksums, malformed mnemonics and paths,

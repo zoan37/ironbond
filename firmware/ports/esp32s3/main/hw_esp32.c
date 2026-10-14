@@ -1,5 +1,6 @@
 // ESP32-S3 implementation of the portable hw/ interface. Pins come from
 // menuconfig ("clearsign dev board").
+#include <stdlib.h>
 #include <string.h>
 
 #include "bootloader_random.h"
@@ -56,6 +57,42 @@ static struct {
 
 static hw_display_t *display;
 
+#if CONFIG_CW_QEMU
+// QEMU stand-ins: buttons driven by main.c's script, display drawn into RAM.
+static uint8_t qemu_buttons;
+
+void hw_qemu_set_buttons(uint8_t mask)
+{
+    qemu_buttons = mask;
+}
+
+static hw_color_t *qemu_fb;
+
+static void qemu_fill(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t h, hw_color_t c)
+{
+    for (uint16_t j = y; j < y + h && j < d->height; j++)
+        for (uint16_t i = x; i < x + w && i < d->width; i++)
+            qemu_fb[j * d->width + i] = c;
+}
+
+static void qemu_blit(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t h, const hw_color_t *px)
+{
+    for (uint16_t j = 0; j < h && y + j < d->height; j++)
+        for (uint16_t i = 0; i < w && x + i < d->width; i++)
+            qemu_fb[(y + j) * d->width + x + i] = px[j * w + i];
+}
+
+static hw_display_t qemu_display = {.width = 240, .height = 320, .fill_rect = qemu_fill, .blit = qemu_blit};
+
+uint32_t hw_qemu_fb_checksum(void)
+{
+    uint32_t h = 2166136261u;  // FNV-1a over the framebuffer
+    for (size_t i = 0; i < (size_t)qemu_display.width * qemu_display.height; i++)
+        h = (h ^ qemu_fb[i]) * 16777619u;
+    return h;
+}
+#endif
+
 // ---- GPIO ----
 
 void hw_gpio_write(hw_pin_t pin, bool level)
@@ -66,6 +103,10 @@ void hw_gpio_write(hw_pin_t pin, bool level)
 
 bool hw_gpio_read(hw_pin_t pin)
 {
+#if CONFIG_CW_QEMU
+    if (pin >= HW_PIN_BTN_LEFT && pin <= HW_PIN_BTN_APPROVE)
+        return !(qemu_buttons & (1u << (pin - HW_PIN_BTN_LEFT)));
+#endif
     if (pin >= HW_PIN__COUNT || pin_map[pin] < 0)
         return true;  // idle level of an active-low input
     return gpio_get_level(pin_map[pin]);
@@ -202,7 +243,11 @@ hw_display_t *hw_display(void)
 
 const char *hw_port_name(void)
 {
+#if CONFIG_CW_QEMU
+    return "esp32s3 (qemu)";
+#else
     return "esp32s3 (dev)";
+#endif
 }
 
 int hw_init(void)
@@ -210,6 +255,14 @@ int hw_init(void)
     // With Wi-Fi/BT off, the S3 RNG only gets true entropy while this ADC
     // source is on. Fine for a dev board that never uses the ADC.
     bootloader_random_enable();
+
+#if CONFIG_CW_QEMU
+    gpio_setup();
+    qemu_fb = calloc((size_t)qemu_display.width * qemu_display.height, sizeof(*qemu_fb));
+    display = &qemu_display;
+    ESP_LOGW(TAG, "QEMU build: no LCD, USB or I2C");
+    return qemu_fb ? 0 : -1;
+#endif
 
     usb_serial_jtag_driver_config_t usb = {.tx_buffer_size = 1024, .rx_buffer_size = 1024};
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));

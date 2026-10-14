@@ -22,6 +22,8 @@ static const char TEST_MNEMONIC[] =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 static const char ETH_PATH[] = "m/44'/60'/0'/0/0";
 static char test_address[ETH_ADDR_STR];
+static char selftest_msg[32];
+static int selftest_rc = -1;
 
 static hw_display_t *disp;
 static int page;
@@ -78,8 +80,8 @@ static void draw_status(void)
     gfx_text(disp, 8, y, line, 1, C_WHITE, C_BLACK), y += 18;
     snprintf(line, sizeof(line), "Display  %ux%u", disp->width, disp->height);
     gfx_text(disp, 8, y, line, 1, C_WHITE, C_BLACK), y += 18;
-    snprintf(line, sizeof(line), "Wallet   %s", wallet_status());
-    gfx_text(disp, 8, y, line, 1, C_WHITE, C_BLACK), y += 18;
+    gfx_text(disp, 8, y, "Selftest", 1, C_WHITE, C_BLACK);
+    gfx_text(disp, 8 + 9 * 8, y, selftest_msg, 1, selftest_rc == 0 ? C_GREEN : C_RED, C_BLACK), y += 18;
 
     bool se2 = hw_i2c_probe(HW_I2C_SE2, ATECC608_ADDR);
     gfx_text(disp, 8, y, "SE1      TROPIC01", 1, C_WHITE, C_BLACK);
@@ -163,8 +165,14 @@ static void flash_result(bool approved)
     hw_delay_ms(1200);
 }
 
+int app_selftest_result(void)
+{
+    return selftest_rc;
+}
+
 void app_init(void)
 {
+    selftest_rc = wallet_selftest(selftest_msg, sizeof(selftest_msg));
     disp = hw_display();
     page = PAGE_STATUS;
     draw_page();

@@ -2,6 +2,8 @@ __pycache__/
 
 # ESP-IDF
 firmware/ports/*/build/
+firmware/ports/*/build-qemu/
+firmware/ports/*/build-qemu.log
 firmware/ports/esp32s3/sdkconfig
 firmware/ports/esp32s3/sdkconfig.old
 

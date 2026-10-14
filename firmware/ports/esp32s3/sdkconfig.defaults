@@ -6,3 +6,6 @@ CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
 CONFIG_FREERTOS_HZ=1000
 # No radio stacks. They are not linked unless used; keep it that way.
 CONFIG_BT_ENABLED=n
+# Wallet code (PBKDF2, BIP32, signing) needs more than the 3.5 KB default.
+# QEMU measured ~2.4 KB used before signing exists (tools/qemu_test.sh).
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=16384

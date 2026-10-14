@@ -11,5 +11,13 @@
 //   sol, xmr  Solana transfers/SPL; Monero with Ledger's derivation
 #pragma once
 
+#include <stddef.h>
+
 // One-line state for the dev screen.
 const char *wallet_status(void);
+
+// Power-on known-answer tests: BIP39 round trip, PBKDF2 seed, BIP32 derivation
+// and the ETH address for a published test vector. Run at every boot; a failure
+// means the crypto is broken on this build/chip and nothing may be signed.
+// Returns 0 on pass; msg gets a short description either way.
+int wallet_selftest(char *msg, size_t cap);
