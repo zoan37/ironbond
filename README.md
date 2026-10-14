@@ -49,6 +49,7 @@ avoid the N16R8's PSRAM pins (35–37), the USB pins (19/20) and the strapping p
 | Part | Pin | ESP32-S3 GPIO |
 |---|---|---|
 | LCD (ILI9341 2.8" or ST7789) | SCK / MOSI (SDI) / CS / DC / RST | 12 / 11 / 10 / 9 / 14 |
+| | (AITRIP 2.0" labels: SCL = SCK, SDA = MOSI; its pin order is GND VCC SCL SDA RST DC CS BL) | |
 | | LED / BL | 21 (or tie to 3V3) |
 | | VCC / GND | 3V3 / GND |
 | Buttons, each to GND | Left / Right / Reject / Approve | 4 / 5 / 6 / 7 |
