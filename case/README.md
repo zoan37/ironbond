@@ -32,6 +32,9 @@ Open `roomy.scad` in the OpenSCAD app to rotate it, and set `explode`, `show_lid
     bent 90° (or a right-angle header), so the Dupont plugs lie flat toward the back wall.
   - **Button strip:** a 3 × 7 cm perfboard from the ELEGOO kit on four M3 × 8 mm standoffs,
     with four 13 mm tactile switches whose stems poke about 2 mm through the lid.
+- **USB-C is off-center** (about 17 mm left), on purpose. Centering it means straddling the U585
+  across two breadboards, which makes the case about 92 × 111 mm. The compact/PCB version will
+  center it.
 - **Wiring note:** keep tall Dupont plugs out from under the button strip (front half of the
   floor). Use flat pre-cut jumpers there.
 
