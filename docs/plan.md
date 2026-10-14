@@ -67,10 +67,15 @@ Chrome extension ──WebHID──▶ STM32U585 (MCU) ──SPI──▶ TROPIC
 - Soldering iron, jumper wires (incl. Dupont M-M/M-F/F-F), breadboards.
 - Steel seed backup plate (from Keystone; tile-style, reusable). Old Keystone seed holds no funds.
 
-### Final display decision (pending)
-- Leading option: **2.0" 240×320 ST7789 IPS** (e.g. Waveshare 2inch LCD). Same resolution as the dev ILI9341 → UI carries over.
-- Alternative: the owned 0.96" 128×64 OLED → Ledger-sized device but more paging for addresses/EIP-712 fields.
-- Build the UI against an abstract display layer so either works; decide by testing a real Hyperliquid withdrawal flow on both.
+### Final display decision
+- **Chosen 2026-10-14: 2.0" 240×320 ST7789V IPS module** (AITRIP 2-pack, ordered). It has the same resolution as the dev ILI9341, so the UI carries over. One goes on the ESP32 dev setup, one in the case.
+- Generic modules vary in board size, holes and pin order, so measure the real part before finishing the case.
+- Fallbacks: the owned 2.8" ILI9341 (works now, makes a bigger case) or the 0.96" OLED (Ledger-size, more paging). The display layer stays abstract, so any of them works.
+
+### Case (Phase 5)
+- **Clear layered acrylic:** a stack of laser-cut frames between solid top and bottom sheets. Solid walls; the only openings are USB-C, buttons and corner screws. Screw-together, so it opens easily; tampering stays visible through the case.
+- Alternative from the same model: clear resin print with polish (seamless, hazier).
+- The owner has no 3D printer, so it goes to print / laser-cut services. Parametric model, final dimensions from calipers.
 
 ## 4. Development plan
 
