@@ -23,7 +23,7 @@ firmware/
   ui/              text, buttons, clear-signing review screen, dev app
   wallet/          wallet core (portable C; Phase 2: trezor-crypto, BIP39/32, chains)
   ports/esp32s3/   ESP-IDF project: hw/ implementation + menuconfig pin map
-  ports/host/      simulator: same code on a framebuffer, writes screenshots
+  ports/host/      simulator: same code in a window (SDL3) or headless screenshots
 tools/
   gen_font.py      PSF console font -> C table (Terminus, OFL)
   ppm2png.py       simulator screenshots -> PNG
@@ -65,11 +65,24 @@ The console and JTAG share that USB port, so `idf.py openocd` and gdb work over 
 
 ## Simulator
 
+Runs the same UI and wallet code on your PC, with no board needed.
+
 ```sh
 cmake -S firmware/ports/host -B build/host && cmake --build build/host
+build/host/sim-window             # live window (needs SDL3); add "320 240" for landscape
+```
+
+Keys: ←/A and →/D for left/right, X or Backspace to reject, Enter/Space/O to approve,
+Esc/Q to quit. You can also click the buttons drawn under the screen.
+
+Headless screenshots (for docs or checks):
+
+```sh
 mkdir -p shots && build/host/sim shots rro    # keys: l r x(reject) o(approve)
 python3 tools/ppm2png.py shots/*.ppm
 ```
+
+The simulator's "TRNG" is a plain PRNG. Never use it for a real seed.
 
 ## License
 
