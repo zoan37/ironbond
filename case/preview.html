@@ -1,0 +1,550 @@
+<title>Clearsign Case Preview</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: workbench. A large 3D viewport with a slim control rail beside it, then a plain comparison below. */
+:root {
+  --bg: #eef1f2;
+  --panel: #ffffff;
+  --ink: #15201f;
+  --muted: #5d6b6a;
+  --line: #d3dbdc;
+  --accent: #0f8f86;
+  --accent-ink: #ffffff;
+  --stage: radial-gradient(120% 90% at 50% 30%, #ffffff 0%, #e3e9ea 70%, #d6dfe0 100%);
+  --display: "Bricolage Grotesque", "Avenir Next", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, -apple-system, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1514; --panel: #161e1d; --ink: #e4ecea; --muted: #93a3a0; --line: #2a3634;
+    --accent: #3cc4b8; --accent-ink: #062321;
+    --stage: radial-gradient(120% 90% at 50% 30%, #253230 0%, #141c1b 70%, #0d1312 100%);
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1514; --panel: #161e1d; --ink: #e4ecea; --muted: #93a3a0; --line: #2a3634;
+  --accent: #3cc4b8; --accent-ink: #062321;
+  --stage: radial-gradient(120% 90% at 50% 30%, #253230 0%, #141c1b 70%, #0d1312 100%);
+  color-scheme: dark;
+}
+body { background: var(--bg); color: var(--ink); font-family: var(--body); font-size: 15px; line-height: 1.55; }
+.wrap { max-width: 1180px; margin: 0 auto; padding-inline: 20px; padding-block: 28px 56px; display: grid; gap: 28px; }
+header { display: grid; gap: 6px; }
+.eyebrow { font-family: var(--mono); font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+h1 { font-family: var(--display); font-weight: 700; font-size: clamp(28px, 4.2vw, 44px); line-height: 1.05; margin: 0; text-wrap: balance; letter-spacing: -0.01em; }
+.lede { color: var(--muted); max-width: 64ch; margin: 0; }
+.bench { display: grid; grid-template-columns: minmax(0, 1fr) 300px; gap: 20px; align-items: start; }
+@media (max-width: 860px) { .bench { grid-template-columns: minmax(0, 1fr); } }
+.stage { position: relative; background: var(--stage); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; aspect-ratio: 4 / 3; max-width: 100%; min-height: 320px; }
+.stage canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.stage .hint { position: absolute; left: 14px; bottom: 12px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); pointer-events: none; }
+.stage .dims { position: absolute; right: 14px; top: 12px; font-family: var(--mono); font-size: 11.5px; color: var(--muted); text-align: right; pointer-events: none; font-variant-numeric: tabular-nums; }
+.rail { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 18px; display: grid; gap: 18px; min-width: 0; }
+.group { display: grid; gap: 8px; }
+.group > .label { font-family: var(--mono); font-size: 11.5px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.choices { display: grid; gap: 6px; }
+.choice { display: grid; grid-template-columns: 16px 1fr; gap: 10px; align-items: start; text-align: left; font: inherit; color: var(--ink); background: transparent; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; cursor: pointer; }
+.choice:hover { border-color: var(--accent); }
+.choice:focus-visible, .swatch:focus-visible, input[type=range]:focus-visible, .toggle input:focus-visible + span { outline: 2px solid var(--accent); outline-offset: 2px; }
+.choice[aria-pressed="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.choice .dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); margin-top: 3px; }
+.choice[aria-pressed="true"] .dot { border-color: var(--accent); background: radial-gradient(circle, var(--accent) 45%, transparent 50%); }
+.choice strong { display: block; font-weight: 600; font-size: 14.5px; }
+.choice small { display: block; color: var(--muted); font-size: 12.5px; line-height: 1.4; }
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatch { width: 30px; height: 30px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.swatch[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+input[type=range] { width: 100%; accent-color: var(--accent); }
+.toggle { display: flex; gap: 10px; align-items: center; font-size: 14px; cursor: pointer; }
+.toggle input { accent-color: var(--accent); width: 16px; height: 16px; }
+.legend { display: grid; gap: 4px; font-size: 13px; color: var(--muted); }
+.legend span { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; vertical-align: middle; }
+.compare { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 20px; display: grid; gap: 14px; }
+.compare h2 { font-family: var(--display); font-weight: 700; font-size: 22px; margin: 0; }
+.table-scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; min-width: 640px; font-size: 14px; }
+th, td { text-align: left; vertical-align: top; padding: 10px 12px; border-top: 1px solid var(--line); }
+thead th { border-top: none; font-family: var(--mono); font-size: 11.5px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); font-weight: 500; }
+tbody th { font-weight: 600; width: 150px; }
+td.pick { color: var(--accent); font-weight: 600; }
+.foot { color: var(--muted); font-size: 13px; margin: 0; max-width: 80ch; }
+[hidden] { display: none !important; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <div class="eyebrow">clearsign-wallet · Phase 5 enclosure</div>
+    <h1>What the case could look like</h1>
+    <p class="lede">Two layouts, three finishes. The compact layout is soldered onto a perfboard. The roomy one keeps everything on mini breadboards, so you can rewire it without soldering. Drag to rotate, scroll to zoom, and pull the case apart to see how it goes together. Dimensions are placeholders until the real parts are measured.</p>
+  </header>
+
+  <section class="bench">
+    <div class="stage" id="stage">
+      <div class="dims" id="dims">82 × 106 × 34 mm<br>placeholder</div>
+      <div class="hint">drag: rotate · scroll/pinch: zoom</div>
+    </div>
+
+    <aside class="rail" aria-label="Case options">
+      <div class="group">
+        <div class="label">Layout</div>
+        <div class="choices" id="models">
+          <button class="choice" id="m-roomy" data-model="roomy" aria-pressed="true"><span class="dot"></span><span><strong>Roomy · breadboard</strong><small>Mini breadboards and jumper wires. Rewire anytime; almost no soldering.</small></span></button>
+          <button class="choice" id="m-compact" data-model="compact" aria-pressed="false"><span class="dot"></span><span><strong>Compact · soldered</strong><small>Boards soldered to a perfboard. Pocket-sized.</small></span></button>
+        </div>
+      </div>
+
+      <div class="group">
+        <div class="label">Finish</div>
+        <div class="choices" id="finishes">
+          <button class="choice" id="f-acrylic" data-finish="acrylic" aria-pressed="true"><span class="dot"></span><span><strong>Layered clear acrylic</strong><small>Laser-cut sheets, screwed together. Glass-clear faces, faint lines between layers.</small></span></button>
+          <button class="choice" id="f-resin" data-finish="resin" aria-pressed="false"><span class="dot"></span><span><strong>Clear resin print</strong><small>One seamless 3D-printed shell. Frosted unless polished.</small></span></button>
+          <button class="choice" id="f-opaque" data-finish="opaque" aria-pressed="false"><span class="dot"></span><span><strong>Opaque print</strong><small>Solid color resin or nylon. Hides the inside.</small></span></button>
+        </div>
+      </div>
+
+      <div class="group" id="resin-opts" hidden>
+        <label class="toggle" for="polished"><input type="checkbox" id="polished" checked><span>Polished (paid finishing option)</span></label>
+      </div>
+
+      <div class="group" id="color-opts" hidden>
+        <div class="label">Color</div>
+        <div class="swatches" id="swatches">
+          <button class="swatch" id="c-graphite" data-color="#2b3133" style="background:#2b3133" aria-label="Graphite" aria-pressed="true"></button>
+          <button class="swatch" id="c-white" data-color="#e9ecea" style="background:#e9ecea" aria-label="White" aria-pressed="false"></button>
+          <button class="swatch" id="c-orange" data-color="#e2632b" style="background:#e2632b" aria-label="Orange" aria-pressed="false"></button>
+          <button class="swatch" id="c-teal" data-color="#1d7f78" style="background:#1d7f78" aria-label="Teal" aria-pressed="false"></button>
+        </div>
+      </div>
+
+      <div class="group">
+        <label class="label" for="explode">Pull layers apart</label>
+        <input type="range" id="explode" min="0" max="10" step="0.1" value="0">
+      </div>
+
+      <div class="group">
+        <div class="label">Inside (approximate)</div>
+        <div class="legend" id="legend-roomy">
+          <div><span style="background:#2f6fd0"></span>ELEGOO 170-point mini breadboards: blue = MCU, red = TROPIC01, green = ATECC608 + buttons</div>
+          <div><span style="background:#1c1f22"></span>STM32U585 board across two of them, USB-C at the bottom</div>
+          <div><span style="background:#3a3f45"></span>TROPIC01 Click + ATECC608 boards</div>
+          <div><span style="background:#2257b8"></span>2.0" screen under the lid, right-angle pins</div>
+          <div><span style="background:#2f8f4e"></span>Button strip (4×6 cm perfboard): the only soldering</div>
+          <div><span style="background:#d9a441"></span>Brass corner posts, M3 screws</div>
+        </div>
+        <div class="legend" id="legend-compact" hidden>
+          <div><span style="background:#2257b8"></span>2.0" ST7789 screen module</div>
+          <div><span style="background:#c9a46a"></span>Perfboard carrier</div>
+          <div><span style="background:#1c1f22"></span>STM32U585 board (USB-C at bottom)</div>
+          <div><span style="background:#3a3f45"></span>TROPIC01 + ATECC608 boards</div>
+          <div><span style="background:#d8d8d8"></span>4 buttons, M2 screws</div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+  <section class="compare">
+    <h2>How they compare</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th></th><th>Layered clear acrylic</th><th>Clear resin print</th><th>Opaque print</th></tr></thead>
+        <tbody>
+          <tr><th>Clarity</th><td class="pick">Glass-clear top and bottom; edges show layer lines</td><td>Frosted as printed; polished faces get fairly clear, inside walls stay hazy</td><td>None</td></tr>
+          <tr><th>Feel</th><td>Square edges with rounded corners; solid and heavy-ish</td><td class="pick">Seamless, rounded edges, nicest in the hand</td><td class="pick">Same as resin; nylon is the toughest</td></tr>
+          <tr><th>Opening it</th><td class="pick">4 screws through the stack</td><td>Screws into a printed shell</td><td>Screws into a printed shell</td></tr>
+          <tr><th>Tamper check</th><td class="pick">Look through it</td><td>Partly visible</td><td>Needs a seal or sticker</td></tr>
+          <tr><th>Wear</th><td>Scratches; can crack if dropped on a corner</td><td>Clear resin yellows over time in sunlight</td><td class="pick">Most durable</td></tr>
+          <tr><th>Where to order</th><td>SendCutSend, Ponoko (laser cutting)</td><td>JLC3DP, Craftcloud (SLA resin)</td><td>JLC3DP, Craftcloud (resin or MJF nylon)</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h2>Roomy or compact</h2>
+    <div class="table-scroll">
+      <table>
+        <thead><tr><th></th><th>Roomy · breadboard</th><th>Compact · soldered</th></tr></thead>
+        <tbody>
+          <tr><th>Size</th><td>About 82 × 106 × 34 mm, a thick deck of cards</td><td class="pick">About 54 × 104 × 18 mm, pocketable</td></tr>
+          <tr><th>Soldering</th><td class="pick">Header pins plus a 4-button strip</td><td>Every board onto the perfboard, wires underneath</td></tr>
+          <tr><th>Changing the wiring</th><td class="pick">Unscrew the lid, move a jumper</td><td>Desolder and resolder</td></tr>
+          <tr><th>If dropped</th><td>Jumpers can work loose. A dab of hot glue or tape holds them.</td><td class="pick">Nothing to come loose</td></tr>
+          <tr><th>Good for</th><td class="pick">Now, while the firmware and wiring are still changing</td><td>Later, once the wiring is final</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="foot">Cost depends on size and finish, so get quotes from the services when the design is final. All three come from the same parametric model: flat cut files for the acrylic, an STL for the prints. The parts inside are drawn approximately; exact sizes come after measuring them with calipers.</p>
+  </section>
+</div>
+
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById('stage');
+  const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  // ================= scene =================
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  stage.appendChild(renderer.domElement);
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(32, 4 / 3, 1, 3000);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.minDistance = 90; controls.maxDistance = 700;
+  controls.autoRotate = !reduceMotion; controls.autoRotateSpeed = 0.8;
+  controls.addEventListener('start', () => { controls.autoRotate = false; });
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8899a0, 0.85));
+  const key = new THREE.DirectionalLight(0xffffff, 0.8); key.position.set(80, 160, 90); scene.add(key);
+  const rim = new THREE.DirectionalLight(0xcfe9ff, 0.45); rim.position.set(-120, 60, -110); scene.add(rim);
+
+  // Device is built with z up (mm), then laid flat with the screen facing the sky.
+  const device = new THREE.Group();
+  device.rotation.x = -Math.PI / 2;
+  scene.add(device);
+
+  // ================= helpers =================
+  const V2 = (x, y) => new THREE.Vector2(x, y);
+  function rrPoints(w, h, r, seg) {
+    // Rounded rectangle, CCW, starting at bottom centre.
+    const pts = [], x0 = -w / 2, x1 = w / 2, y0 = -h / 2, y1 = h / 2;
+    const arc = (cx, cy, a0) => { for (let i = 0; i <= seg; i++) { const a = a0 + (Math.PI / 2) * (i / seg); pts.push(V2(cx + r * Math.cos(a), cy + r * Math.sin(a))); } };
+    pts.push(V2(0, y0));
+    arc(x1 - r, y0 + r, -Math.PI / 2); arc(x1 - r, y1 - r, 0); arc(x0 + r, y1 - r, Math.PI / 2); arc(x0 + r, y0 + r, Math.PI);
+    return pts;
+  }
+  const rrShape = (w, h, r) => new THREE.Shape(rrPoints(w, h, r, 8));
+  const rrPath = (w, h, r, cx, cy) => new THREE.Path(rrPoints(w, h, r, 6).map(p => V2(p.x + (cx || 0), p.y + (cy || 0))).reverse());
+  function circlePath(x, y, r) { const p = new THREE.Path(); p.absarc(x, y, r, 0, Math.PI * 2, true); return p; }
+  function rectPath(cx, cy, w, h) { return new THREE.Path([V2(cx - w / 2, cy - h / 2), V2(cx - w / 2, cy + h / 2), V2(cx + w / 2, cy + h / 2), V2(cx + w / 2, cy - h / 2)]); }
+  // Frame (outline minus cavity), optionally with a slot through the bottom wall at o.slotX.
+  // The slot version is one simple polygon (outer CCW, then inner CW), so nothing crosses.
+  function frameShape(o, slotHW, holes) {
+    let s;
+    if (!slotHW) { s = rrShape(o.W, o.L, o.R); s.holes.push(rrPath(o.IW, o.IL, o.IR)); }
+    else {
+      const a = o.slotX + slotHW, b = o.slotX - slotHW, y0 = -o.L / 2, iy0 = -o.IL / 2;
+      const onSlot = (p, y) => Math.abs(p.y - y) < 1e-6 && p.x >= b && p.x <= a;
+      const outer = rrPoints(o.W, o.L, o.R, 8).filter(p => !onSlot(p, y0));
+      const inner = rrPoints(o.IW, o.IL, o.IR, 8).filter(p => !onSlot(p, iy0)).reverse();
+      s = new THREE.Shape([V2(a, y0), ...outer, V2(b, y0), V2(b, iy0), ...inner, V2(a, iy0)]);
+    }
+    (holes || []).forEach(h => s.holes.push(h));
+    return s;
+  }
+  function extrude(shape, depth, bevel) {
+    const opts = { depth, curveSegments: 10, bevelEnabled: !!bevel };
+    if (bevel) Object.assign(opts, { bevelThickness: bevel, bevelSize: bevel, bevelSegments: 4, depth: depth - 2 * bevel });
+    const g = new THREE.ExtrudeGeometry(shape, opts);
+    if (bevel) g.translate(0, 0, bevel);
+    return g;
+  }
+
+  // ================= materials =================
+  const mats = {
+    acrylic: new THREE.MeshPhysicalMaterial({ color: 0xe6f6ff, transparent: true, opacity: 0.17, roughness: 0.04, clearcoat: 1, clearcoatRoughness: 0.03, side: THREE.DoubleSide, depthWrite: false }),
+    acrylicEdge: new THREE.LineBasicMaterial({ color: 0x7fc7e8, transparent: true, opacity: 0.75 }),
+    resinPolished: new THREE.MeshPhysicalMaterial({ color: 0xf3f7f6, transparent: true, opacity: 0.3, roughness: 0.18, clearcoat: 0.6, side: THREE.DoubleSide, depthWrite: false }),
+    resinFrosted: new THREE.MeshPhysicalMaterial({ color: 0xf1f3f2, transparent: true, opacity: 0.62, roughness: 0.85, side: THREE.DoubleSide, depthWrite: false }),
+    resinEdge: new THREE.LineBasicMaterial({ color: 0xbfcfcc, transparent: true, opacity: 0.35 }),
+    opaque: new THREE.MeshStandardMaterial({ color: 0x2b3133, roughness: 0.55, metalness: 0.05 }),
+    steel: new THREE.MeshStandardMaterial({ color: 0xd9dde0, roughness: 0.3, metalness: 0.9 }),
+    brass: new THREE.MeshStandardMaterial({ color: 0xd9a441, roughness: 0.35, metalness: 0.85 }),
+    hexSocket: new THREE.MeshStandardMaterial({ color: 0x555b60 }),
+  };
+
+  // ================= textures =================
+  function canvasTex(w, h, draw) {
+    const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h);
+    const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4; return t;
+  }
+  const perfTex = (base, hole) => canvasTex(256, 512, (g) => {
+    g.fillStyle = base; g.fillRect(0, 0, 256, 512); g.fillStyle = hole;
+    for (let y = 6; y < 512; y += 12.2) for (let x = 6; x < 256; x += 12.2) { g.beginPath(); g.arc(x, y, 2.4, 0, Math.PI * 2); g.fill(); }
+  });
+  // ELEGOO 170-point mini breadboard (45 x 34.5 mm): 17 rows of 5 + channel + 5, 10 px/mm, long axis vertical.
+  // White base so the board's plastic color tints it; holes stay dark.
+  const breadboardTex = canvasTex(345, 450, (g) => {
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 345, 450);
+    g.fillStyle = '#cfcfcf'; g.fillRect(160, 8, 25, 434);
+    g.fillStyle = '#1e1e1e';
+    const xs = [], step = 25.4;
+    for (let i = 0; i < 5; i++) xs.push(172.5 - 38.1 - i * step);
+    for (let i = 0; i < 5; i++) xs.push(172.5 + 38.1 + i * step);
+    for (let r = 0; r < 17; r++) for (const x of xs) g.fillRect(x - 5, 225 - 8 * step + r * step - 5, 10, 10);
+  });
+  const screenCanvas = document.createElement('canvas'); screenCanvas.width = 240; screenCanvas.height = 320;
+  function drawScreen() {
+    const g = screenCanvas.getContext('2d');
+    g.fillStyle = '#000'; g.fillRect(0, 0, 240, 320);
+    g.fillStyle = '#50e6c8'; g.fillRect(0, 0, 240, 40);
+    g.fillStyle = '#000'; g.font = 'bold 22px "IBM Plex Mono", monospace'; g.textAlign = 'center'; g.fillText('HYPERLIQUID', 120, 28);
+    g.textAlign = 'left'; g.fillStyle = '#fff'; g.font = '26px "IBM Plex Mono", monospace'; g.fillText('Withdraw', 8, 80);
+    const row = (label, value, y) => { g.font = '13px "IBM Plex Mono", monospace'; g.fillStyle = '#8c8c8c'; g.fillText(label, 8, y); g.fillStyle = '#fff'; g.font = '14px "IBM Plex Mono", monospace'; g.fillText(value, 8, y + 17); };
+    row('Amount', '250.00 USDC', 108);
+    g.font = '13px "IBM Plex Mono", monospace'; g.fillStyle = '#8c8c8c'; g.fillText('Destination', 8, 148);
+    g.fillStyle = '#f0aa00'; g.font = '14px "IBM Plex Mono", monospace';
+    g.fillText('0x7a16 fF82 7013 3F06 3aAb', 8, 165); g.fillText('6C99 7718 3D9e 7283 5428', 8, 183);
+    row('Fee', '1.00 USDC', 205); row('Signer', "m/44'/60'/0'/0/0", 245);
+    g.fillStyle = '#dc2828'; g.fillRect(0, 284, 119, 36); g.fillStyle = '#28b45a'; g.fillRect(121, 284, 119, 36);
+    g.fillStyle = '#fff'; g.font = '14px "IBM Plex Mono", monospace'; g.fillText('X Reject', 14, 307); g.fillStyle = '#000'; g.fillText('Approve OK', 136, 307);
+  }
+  drawScreen();
+  const screenTex = new THREE.CanvasTexture(screenCanvas); screenTex.encoding = THREE.sRGBEncoding;
+  if (document.fonts && document.fonts.ready) document.fonts.ready.then(() => { drawScreen(); screenTex.needsUpdate = true; });
+
+  // ================= explode bookkeeping =================
+  // Each mover slides from its rest position along dir * explode.
+  let shellMovers = [], explode = 0;
+  const partMovers = { compact: [], roomy: [] };
+  function mover(list, obj, dir) { obj.userData.rest = obj.position.clone(); list.push({ obj, dir }); return obj; }
+  function applyExplode() {
+    for (const m of shellMovers.concat(partMovers[model])) m.obj.position.copy(m.obj.userData.rest).addScaledVector(m.dir, explode);
+    if (model === 'roomy') rebuildWires();
+  }
+
+  function box(parent, w, h, d, color, x, y, z, opts) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial(Object.assign({ color, roughness: 0.6 }, opts || {})));
+    m.position.set(x, y, z + d / 2); m.renderOrder = 1; parent.add(m); return m;
+  }
+  function screwHeads(parent, pts, z, up) {
+    for (const [x, y] of pts) {
+      const head = new THREE.Mesh(new THREE.CylinderGeometry(1.9, 1.9, 1.2, 20), mats.steel);
+      head.rotation.x = Math.PI / 2; head.position.set(x, y, z + (up ? 0.6 : -0.6)); parent.add(head);
+      const hex = new THREE.Mesh(new THREE.CylinderGeometry(0.75, 0.75, 1.3, 6), mats.hexSocket);
+      hex.rotation.x = Math.PI / 2; hex.position.copy(head.position); parent.add(hex);
+    }
+  }
+  function screenModule(parent, cx, cy, zTop, list, dir) {
+    // AITRIP-style 2.0" module: ~36.3 x 61.7 PCB, glass 36 x 51.8, header on the top short edge.
+    const g = new THREE.Group(); parent.add(g);
+    box(g, 36.3, 61.7, 1.6, 0x2257b8, cx, cy, zTop - 4.05);
+    box(g, 36, 51.8, 2.45, 0x0a0d10, cx, cy - 3.5, zTop - 2.45, { roughness: 0.15 });
+    const scr = new THREE.Mesh(new THREE.PlaneGeometry(30.6, 40.8), new THREE.MeshBasicMaterial({ map: screenTex }));
+    scr.position.set(cx, cy - 3.5, zTop + 0.02); scr.renderOrder = 1; g.add(scr);
+    if (list) mover(list, g, dir);
+    return g;
+  }
+
+  // ================= COMPACT model =================
+  const C = { W: 54, L: 104, R: 6, IW: 42, IL: 92, IR: 7, T: 3, FRAMES: 4, slotX: 0 };
+  C.H = C.T * (C.FRAMES + 2);
+  C.screws = [[-23.5, -48.5], [23.5, -48.5], [-23.5, 48.5], [23.5, 48.5]];
+  C.btnY = -27; C.btnXs = [-15, -5, 5, 15];
+  const insideC = new THREE.Group(); device.add(insideC);
+  (function buildCompactInside() {
+    const PZ = 8.2, H = C.H, dirFor = (z) => new THREE.Vector3(0, 0, (z / H) * (C.FRAMES + 1) * 0.85);
+    const add = (m) => mover(partMovers.compact, m, dirFor(m.position.z));
+    const perf = box(insideC, C.IW - 1, C.IL - 1, 1.6, 0xffffff, 0, 0, PZ); perf.material.map = perfTex('#c9a46a', '#8a6a3c'); add(perf);
+    add(box(insideC, 20.8, 52.8, 1.6, 0x1c1f22, 0, -19.5, PZ - 4.6));
+    add(box(insideC, 9, 7.9, 3.25, 0xb8bcc0, 0, -42, PZ - 3.0, { metalness: 0.8, roughness: 0.3 }));
+    add(box(insideC, 17.8, 25.4, 1.6, 0x2c3035, -10, 22, PZ - 4.6));
+    add(box(insideC, 17.0, 13.7, 1.6, 0x3a3f45, 10, 22, PZ - 4.6));      // TROPIC01 snap-off piece
+    const scr = screenModule(insideC, 0, 13, PZ + 6.65); mover(partMovers.compact, scr, dirFor(PZ + 6));
+    for (const bx of C.btnXs) {
+      add(box(insideC, 6, 6, 3.4, 0x1d1f21, bx, C.btnY, PZ + 1.6));
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 6.6, 20), new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.4 }));
+      cap.rotation.x = Math.PI / 2; cap.position.set(bx, C.btnY, PZ + 5 + 3.3); cap.renderOrder = 1; insideC.add(cap); add(cap);
+    }
+  })();
+  function plateC(withWindow, withButtons) {
+    const s = rrShape(C.W, C.L, C.R);
+    C.screws.forEach(([x, y]) => s.holes.push(circlePath(x, y, 1.1)));
+    if (withWindow) s.holes.push(rrPath(33, 43, 2, 0, 9.5));
+    if (withButtons) C.btnXs.forEach(bx => s.holes.push(circlePath(bx, C.btnY, 2.3)));
+    return s;
+  }
+  function buildCompactShell(finish, polished) {
+    const layer = (geom, mat, z, idx, edges) => {
+      const g = new THREE.Group(); const mesh = new THREE.Mesh(geom, mat); mesh.renderOrder = 2; g.add(mesh);
+      if (edges) { const e = new THREE.LineSegments(new THREE.EdgesGeometry(geom, 25), edges); e.renderOrder = 3; g.add(e); }
+      g.position.z = z; shell.add(g); mover(shellMovers, g, new THREE.Vector3(0, 0, idx)); return g;
+    };
+    const holes = () => C.screws.map(([x, y]) => circlePath(x, y, 1.1));
+    if (finish === 'acrylic') {
+      const bot = layer(extrude(plateC(false, false), C.T), mats.acrylic, 0, 0, mats.acrylicEdge);
+      for (let i = 0; i < C.FRAMES; i++) layer(extrude(frameShape(C, i < 2 ? 5 : 0, holes()), C.T), mats.acrylic, C.T * (i + 1), i + 1, mats.acrylicEdge);
+      const top = layer(extrude(plateC(false, true), C.T), mats.acrylic, C.H - C.T, C.FRAMES + 1, mats.acrylicEdge);
+      screwHeads(top, C.screws, C.T, true); screwHeads(bot, C.screws, 0, false);
+    } else {
+      const mat = finish === 'opaque' ? mats.opaque : (polished ? mats.resinPolished : mats.resinFrosted);
+      const edge = finish === 'opaque' ? null : mats.resinEdge;
+      const bot = layer(extrude(plateC(false, false), 2.4, 0.8), mat, 0, 0, edge);
+      layer(extrude(frameShape(C, 5, holes()), C.H - 4.8), mat, 2.4, 1, null);
+      layer(extrude(plateC(true, true), 2.4, 0.8), mat, C.H - 2.4, C.FRAMES + 1, edge);
+      screwHeads(bot, C.screws, 0, false);
+    }
+  }
+
+  // ================= ROOMY model =================
+  // Inside 76 x 100 x 28 mm; 3 mm floor, lid and walls -> 82 x 106 x 34 mm.
+  const Rm = { W: 82, L: 106, R: 6, IW: 76, IL: 100, IR: 4, T: 3, slotX: -17.5 };
+  Rm.H = 34; Rm.lidZ = Rm.H - Rm.T;            // lid underside at 31
+  Rm.slotX = -18.8;
+  Rm.posts = [[-35.5, -47.5], [35.5, -47.5], [-35.5, 47.5], [35.5, 47.5]];
+  Rm.btnY = -38; Rm.btnXs = [-15, -5, 5, 15];
+  Rm.usb = { x: -18.8, z0: 14, z1: 22, w: 13 };
+  const insideR = new THREE.Group(); device.add(insideR);
+  const lidParts = new THREE.Group(); insideR.add(lidParts);
+  const wiresGroup = new THREE.Group(); insideR.add(wiresGroup);
+  const BB_TOP = Rm.T + 9.5;                   // ELEGOO mini breadboards are 9.5 mm tall
+  let wires = [];
+  (function buildRoomyInside() {
+    const floorZ = Rm.T;
+    // 2 x 2 mini breadboards (45 x 34.5 x 9.5), long axis along y, one color per job.
+    const bbColors = { '-1,-1': 0x2f6fd0, '-1,1': 0x2f6fd0, '1,1': 0xd8403a, '1,-1': 0x34a35e };
+    for (const sx of [-1, 1]) for (const sy of [-1, 1]) {
+      const c = bbColors[sx + ',' + sy];
+      const bb = box(insideR, 34.5, 45, 9.5, 0xffffff, sx * 17.25, sy * 22.5, floorZ);
+      bb.material = [0, 1, 2, 3, 4, 5].map(i => new THREE.MeshStandardMaterial(i === 4 ? { map: breadboardTex, color: c, roughness: 0.6 } : { color: c, roughness: 0.6 }));
+    }
+    const onBB = BB_TOP + 2.5;                 // board sitting on its header plastic
+    box(insideR, 20.8, 52.8, 1.6, 0x1c1f22, -18.8, -23.2, onBB);                   // U585 across the two left boards
+    box(insideR, 9, 7.9, 3.25, 0xb8bcc0, -18.8, -45.6, onBB + 1.6, { metalness: 0.8, roughness: 0.3 }); // USB-C
+    box(insideR, 25.4, 42.9, 1.6, 0x3a3f45, 17.25, 22.5, BB_TOP + 2.54);           // TROPIC01 Click
+    box(insideR, 17.8, 25.4, 1.6, 0x2c3035, 17.25, -18, onBB);                    // ATECC608
+    // Short flat jumpers lying on the breadboards.
+    const jumpers = [[-8, -10, 18, 0xd23b3b], [-8, -6, 18, 0x222222], [-8, -2, 18, 0xe3c341], [-8, 2, 18, 0x3b7bd2], [-8, 6, 18, 0x3cae5c], [-8, -30, 18, 0xe3c341], [-8, -34, 18, 0x3b7bd2]];
+    for (const [x0, y, len, c] of jumpers) box(insideR, len, 0.8, 0.8, c, x0 + len / 2, y, BB_TOP);
+    // Corner posts.
+    for (const [x, y] of Rm.posts) {
+      const p = new THREE.Mesh(new THREE.CylinderGeometry(2.6, 2.6, Rm.H - 2 * Rm.T, 6), mats.brass);
+      p.rotation.x = Math.PI / 2; p.position.set(x, y, Rm.H / 2); insideR.add(p);
+    }
+    // Lid side: screen (right-angle header pointing to the top wall) and the button strip.
+    const lidDir = new THREE.Vector3(0, 0, 9);
+    mover(partMovers.roomy, lidParts, lidDir);
+    screenModule(lidParts, 0, 2.5, Rm.lidZ);
+    box(lidParts, 20.3, 2.5, 2.5, 0x111111, 0, 33.5, Rm.lidZ - 4.05 - 2.5);       // right-angle header
+    for (let i = 0; i < 8; i++) box(lidParts, 2.4, 14, 2.4, 0x151515, -8.89 + i * 2.54, 41.5, Rm.lidZ - 4.05 - 2.5); // Dupont plugs
+    const strip = box(lidParts, 60, 40, 1.6, 0xffffff, 0, -30, Rm.lidZ - 6.6);   // 4 x 6 cm board from the kit
+    strip.material.map = perfTex('#2f8f4e', '#cdbb7a');
+    for (const bx of Rm.btnXs) {
+      box(lidParts, 6, 6, 3.4, 0x1d1f21, bx, Rm.btnY, Rm.lidZ - 5);
+      const cap = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 6.8, 20), new THREE.MeshStandardMaterial({ color: 0xd8d8d8, roughness: 0.4 }));
+      cap.rotation.x = Math.PI / 2; cap.position.set(bx, Rm.btnY, Rm.lidZ + 2.8); cap.renderOrder = 1; lidParts.add(cap);
+    }
+    // Male Dupont plugs standing in the breadboards where lid wires land.
+    const colors = [0x222222, 0xd23b3b, 0xe3c341, 0x3cae5c, 0x3b7bd2, 0xf08a24, 0x8e5bd0, 0xeeeeee];
+    for (let i = 0; i < 8; i++) {
+      const x = -30.5 + (i % 2) * 2.54 + (i >> 1) * 5.08, y = 40 - (i % 3) * 2.54;
+      box(insideR, 2.4, 2.4, 12, 0x151515, x, y, BB_TOP);
+      wires.push({ a: new THREE.Vector3(x, y, BB_TOP + 12), b: new THREE.Vector3(-8.89 + i * 2.54, 48.5, Rm.lidZ - 5.3), color: colors[i], out: new THREE.Vector3(0, 3, -3) });
+    }
+    const bcol = [0x222222, 0xd23b3b, 0xe3c341, 0x3cae5c, 0x3b7bd2];
+    for (let i = 0; i < 5; i++) {
+      const x = 22 + (i % 2) * 2.54, y = -34 - i * 2.3;
+      box(insideR, 2.4, 2.4, 12, 0x151515, x, y, BB_TOP);
+      wires.push({ a: new THREE.Vector3(x, y, BB_TOP + 12), b: new THREE.Vector3(30.3, -26 - i * 3, Rm.lidZ - 5.8), color: bcol[i], out: new THREE.Vector3(3, 0, -3) });
+    }
+    insideR.traverse(o => { if (o.isMesh) o.renderOrder = 1; });
+  })();
+  const wireMats = {};
+  function rebuildWires() {
+    for (const m of wiresGroup.children.slice()) { wiresGroup.remove(m); m.geometry.dispose(); }
+    const lift = explode * 9;
+    for (const w of wires) {
+      const b = w.b.clone(); b.z += lift;
+      const p1 = w.a.clone().add(new THREE.Vector3(0, 0, 4));
+      const p2 = b.clone().add(w.out);
+      const mid = p1.clone().lerp(p2, 0.5); mid.z = Math.max(p1.z, p2.z) - 2;
+      const curve = new THREE.CatmullRomCurve3([w.a, p1, mid, p2, b]);
+      if (!wireMats[w.color]) wireMats[w.color] = new THREE.MeshStandardMaterial({ color: w.color, roughness: 0.5 });
+      const t = new THREE.Mesh(new THREE.TubeGeometry(curve, 40, 0.55, 6, false), wireMats[w.color]);
+      t.renderOrder = 1; wiresGroup.add(t);
+    }
+  }
+  function roomyLid(withWindow) {
+    const s = rrShape(Rm.W, Rm.L, finishIsPrint() ? Rm.R : 2);
+    Rm.posts.forEach(([x, y]) => s.holes.push(circlePath(x, y, 1.6)));
+    if (withWindow) s.holes.push(rrPath(33, 43, 2, 0, -1));
+    Rm.btnXs.forEach(bx => s.holes.push(circlePath(bx, Rm.btnY, 2.3)));
+    return s;
+  }
+  function buildRoomyShell(finish, polished) {
+    const piece = (geom, mat, edges, pos, rotX, dir) => {
+      const g = new THREE.Group(); const mesh = new THREE.Mesh(geom, mat); mesh.renderOrder = 2; g.add(mesh);
+      if (edges) { const e = new THREE.LineSegments(new THREE.EdgesGeometry(geom, 25), edges); e.renderOrder = 3; g.add(e); }
+      if (rotX) g.rotation.x = rotX;
+      g.position.copy(pos); shell.add(g); mover(shellMovers, g, dir); return g;
+    };
+    const P = (x, y, z) => new THREE.Vector3(x, y, z), D = P;
+    const IH = Rm.H - 2 * Rm.T;
+    if (finish === 'acrylic') {
+      const floor = rrShape(Rm.W, Rm.L, 2); Rm.posts.forEach(([x, y]) => floor.holes.push(circlePath(x, y, 1.6)));
+      const bot = piece(extrude(floor, Rm.T), mats.acrylic, mats.acrylicEdge, P(0, 0, 0), 0, D(0, 0, -2));
+      const lid = piece(extrude(roomyLid(false), Rm.T), mats.acrylic, mats.acrylicEdge, P(0, 0, Rm.lidZ), 0, D(0, 0, 9));
+      screwHeads(lid, Rm.posts, Rm.T, true); screwHeads(bot, Rm.posts, 0, false);
+      // Walls: shapes drawn in (x, height), extruded 3 mm, stood up with rotation.x = +90deg (height -> z, depth -> -y).
+      const wallShape = (len, usb) => { const s = new THREE.Shape([V2(-len / 2, 0), V2(len / 2, 0), V2(len / 2, IH), V2(-len / 2, IH)]); if (usb) s.holes.push(rectPath(Rm.usb.x, (Rm.usb.z0 + Rm.usb.z1) / 2 - Rm.T, Rm.usb.w, Rm.usb.z1 - Rm.usb.z0)); return s; };
+      piece(extrude(wallShape(Rm.W, true), Rm.T), mats.acrylic, mats.acrylicEdge, P(0, -Rm.L / 2 + Rm.T, Rm.T), Math.PI / 2, D(0, -3, 0));
+      piece(extrude(wallShape(Rm.W, false), Rm.T), mats.acrylic, mats.acrylicEdge, P(0, Rm.L / 2, Rm.T), Math.PI / 2, D(0, 3, 0));
+      // Side walls: Rx(90) then Rz(90) -> length along y, thickness along +x from the position.
+      const side = (x, dir) => { const g = piece(extrude(wallShape(Rm.L - 2 * Rm.T, false), Rm.T), mats.acrylic, mats.acrylicEdge, P(x, 0, Rm.T), 0, D(dir, 0, 0)); g.rotation.set(Math.PI / 2, 0, Math.PI / 2, 'ZYX'); };
+      side(-Rm.W / 2, -3); side(Rm.W / 2 - Rm.T, 3);
+    } else {
+      const mat = finish === 'opaque' ? mats.opaque : (polished ? mats.resinPolished : mats.resinFrosted);
+      const edge = finish === 'opaque' ? null : mats.resinEdge;
+      const floor = rrShape(Rm.W, Rm.L, Rm.R); Rm.posts.forEach(([x, y]) => floor.holes.push(circlePath(x, y, 1.6)));
+      const bot = piece(extrude(floor, 2.4, 0.8), mat, edge, P(0, 0, 0), 0, D(0, 0, -2));
+      // Tub walls in three bands so the USB-C hole is a real hole, not a slot to the top.
+      const band = (z0, z1, slot) => piece(extrude(frameShape(Rm, slot ? Rm.usb.w / 2 : 0), z1 - z0), mat, null, P(0, 0, z0), 0, D(0, 0, 0));
+      band(2.4, Rm.usb.z0, false); band(Rm.usb.z0, Rm.usb.z1, true); band(Rm.usb.z1, Rm.lidZ, false);
+      piece(extrude(roomyLid(true), 3, 0.8), mat, edge, P(0, 0, Rm.lidZ), 0, D(0, 0, 9));
+      screwHeads(bot, Rm.posts, 0, false);
+    }
+  }
+
+  // ================= state / UI =================
+  const shell = new THREE.Group(); device.add(shell);
+  let model = 'roomy', finish = 'acrylic', polished = true;
+  const finishIsPrint = () => finish !== 'acrylic';
+  function rebuild() {
+    for (const m of shellMovers) m.obj.traverse(o => o.geometry && o.geometry.dispose());
+    shell.clear(); shellMovers = [];
+    if (model === 'compact') buildCompactShell(finish, polished); else buildRoomyShell(finish, polished);
+    insideC.visible = model === 'compact'; insideR.visible = model === 'roomy';
+    applyExplode();
+  }
+  function frameCamera() {
+    const s = model === 'roomy' ? 1.3 : 1;
+    camera.position.set(115 * s, 150 * s, 175 * s);
+    controls.target.set(0, model === 'roomy' ? 10 : 4, 0); controls.update();
+  }
+  const pick = (sel, btn) => document.querySelectorAll(sel).forEach(x => x.setAttribute('aria-pressed', String(x === btn)));
+  document.querySelectorAll('#models .choice').forEach(b => b.addEventListener('click', () => {
+    model = b.dataset.model; pick('#models .choice', b);
+    document.getElementById('legend-roomy').hidden = model !== 'roomy';
+    document.getElementById('legend-compact').hidden = model !== 'compact';
+    document.getElementById('dims').innerHTML = (model === 'roomy' ? '82 × 106 × 34 mm' : '54 × 104 × 18 mm') + '<br>placeholder';
+    rebuild(); frameCamera();
+  }));
+  document.querySelectorAll('#finishes .choice').forEach(b => b.addEventListener('click', () => {
+    finish = b.dataset.finish; pick('#finishes .choice', b);
+    document.getElementById('resin-opts').hidden = finish !== 'resin';
+    document.getElementById('color-opts').hidden = finish !== 'opaque';
+    rebuild();
+  }));
+  document.getElementById('polished').addEventListener('change', e => { polished = e.target.checked; rebuild(); });
+  document.querySelectorAll('#swatches .swatch').forEach(s => s.addEventListener('click', () => {
+    mats.opaque.color.set(s.dataset.color); pick('#swatches .swatch', s);
+  }));
+  document.getElementById('explode').addEventListener('input', e => { explode = parseFloat(e.target.value); applyExplode(); });
+
+  rebuild(); frameCamera();
+
+  function resize() {
+    const r = stage.getBoundingClientRect();
+    renderer.setSize(r.width, r.height, false);
+    camera.aspect = r.width / Math.max(r.height, 1); camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(stage); resize();
+  (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+})();
+</script>
