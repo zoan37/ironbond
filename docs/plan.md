@@ -1,0 +1,168 @@
+# DIY Hardware Wallet — Project Handoff
+
+> Imported 2026-10-14 from a planning session on claude.ai. This is the current plan; it
+> replaces the Rev A PCB design, which is archived in `archive/rev-a-pcb/` (tag
+> `archive/rev-a-pcb`). Phase 0 lives in `firmware/`.
+
+Handoff from a planning session. Owner: David. Goal: replace a Ledger with a custom, self-built hardware wallet. This doc captures every decision made so far, the parts on order, and the build plan. Treat anything marked **VERIFY** as unconfirmed — check it against datasheets/source before relying on it.
+
+---
+
+## 1. Requirements (fixed)
+
+- **Chains:** Hyperliquid, Bitcoin, Ethereum, Solana, Dogecoin, Monero.
+- **Secure element(s):** yes — dual SE from different vendors.
+- **USB connection** so it can sign from Chrome.
+- **No WiFi, no Bluetooth** — not just disabled in firmware; the main MCU must have no radio on the die.
+- **Self-contained device** (no smart cards / card slots).
+- **Clear signing:** the device decodes and shows what is being signed; it never blind-signs.
+
+## 2. Architecture
+
+Trezor Safe 7 model: secure elements guard the secret, the main MCU does parsing, UI, and signing.
+
+```
+Chrome extension ──WebHID──▶ STM32U585 (MCU) ──SPI──▶ TROPIC01 (SE #1)
+                               │  │  │        └─I2C──▶ ATECC608 (SE #2)
+                               │  │  └─SPI──▶ display
+                               │  └─GPIO──▶ buttons (approve / reject / nav)
+                               └─ hardware crypto: AES, SAES (chip-unique key), PKA (ECC)
+```
+
+### Roles
+- **STM32U585 (MCU):** USB HID, transaction parsing, display/buttons, PIN entry on-device, key derivation and signing, TrustZone isolation. Hardware crypto: SAES binds encrypted data to the physical chip (derived hardware unique key); PKA does side-channel-hardened secp256k1. Ed25519 (Solana, Monero) runs in software.
+- **TROPIC01 (primary SE):** open/auditable secure element (Tropic Square). Encrypted SPI session with the MCU (pairing keys). PIN-attempt limiting, secret storage, TRNG.
+- **ATECC608 (secondary SE):** Microchip crypto-auth chip over I2C. Second independent secret + PIN gate. Different vendor = a flaw in one chip isn't enough.
+
+### Seed protection scheme (dual SE)
+- Seed is stored **encrypted** in MCU flash.
+- Decryption key = KDF(PIN, secret_from_TROPIC01, secret_from_ATECC608), additionally bound to the U585 via SAES/DHUK.
+- Each SE releases its secret only after its own PIN check; each enforces its own attempt limit.
+- Attacker must break both SEs **and** the MCU (and get the PIN).
+- Design the KDF/storage format for dual SE from day one, even if SE #2 is integrated second.
+- To sign: PIN → both SEs release secrets → derive key → decrypt seed → derive child key → sign → **zeroize** all secrets immediately.
+
+### Seed generation
+- Mix entropy from **all** sources: U585 TRNG, TROPIC01 TRNG, ATECC608 RNG, and dice rolls (~120 rolls of regular dice; ~99 rolls = 256 bits with fair dice).
+- Weak seed generation is a real-world failure mode (reported commercial hardware wallet exploit in July 2026 targeted the generation step, not the SEs) — treat it as critical code.
+- BIP39 24-word seed. One seed for all six chains.
+
+## 3. Hardware on order
+
+| Part | Qty | Source | Notes |
+|---|---|---|---|
+| WeAct STM32U585CIU6 core board | 3 | AliExpress (WeAct Studio official store) | Thumb-sized, USB-C, 2MB flash / 768KB RAM. Headers ship unsoldered. |
+| WeAct Mini Debugger, **DAPLink-APM32** variant | 1 | AliExpress (WeAct) | CMSIS-DAP probe. Use with OpenOCD/pyOCD + VS Code Cortex-Debug (not STM32CubeIDE). |
+| Secure Tropic Click (TROPIC01), MIKROE-6559 | 2 | DigiKey | mikroBUS footprint; wire to MCU SPI with jumpers. |
+| Adafruit ATECC608 breakout (4314) | 2 | DigiKey | STEMMA QT / I2C. |
+| Adafruit 4209 STEMMA QT → male header cable | 2 | DigiKey | One per ATECC608. |
+| Adafruit 367 tactile buttons (20-pack) | 1 | DigiKey | Need 2–4. |
+| HiLetgo 8ch 24MHz USB logic analyzer | 1 | Amazon | Use with PulseView (sigrok), not Saleae software. |
+| Breadboard kit (4×830 + 4×400 + jumpers) | 1 | Amazon | |
+
+### Already owned
+- ESP32-S3 (N16R8) dev board + 2.8" ILI9341 SPI display (from a Game Boy side project) — **development stand-in only**.
+- 2.8" ILI9341 SPI TFT (240×320) — dev display.
+- 0.96" SSD1306 128×64 I2C OLED (5 pcs) — candidate final display (Ledger Nano S Plus / commercial hardware wallet class).
+- Soldering iron, jumper wires (incl. Dupont M-M/M-F/F-F), breadboards.
+- Steel seed backup plate (from Keystone; tile-style, reusable). Old Keystone seed holds no funds.
+
+### Final display decision (pending)
+- Leading option: **2.0" 240×320 ST7789 IPS** (e.g. Waveshare 2inch LCD). Same resolution as the dev ILI9341 → UI carries over.
+- Alternative: the owned 0.96" 128×64 OLED → Ledger-sized device but more paging for addresses/EIP-712 fields.
+- Build the UI against an abstract display layer so either works; decide by testing a real Hyperliquid withdrawal flow on both.
+
+## 4. Development plan
+
+### Phase 0 — ESP32-S3 stand-in (now, while parts ship)
+The ESP32 is **dev-only** (it has radios on-die and a history of secure-boot fault-injection bypasses). Use throwaway seeds only.
+1. ESP-IDF project; drive the ILI9341; read buttons.
+2. Define a thin **portable HAL** (C): SPI, I2C, GPIO, display, USB/transport, RNG, delay, secure-zeroize. All wallet logic must sit above this layer so the port to U585 is ~200 lines of glue.
+3. ESP32-S3 has built-in USB JTAG — debug over its USB-C via OpenOCD.
+
+### Phase 1 — Secure elements (when DigiKey parts arrive)
+1. TROPIC01 via **libtropic** (official SDK). First milestones: read chip ID, establish secure session with factory pairing key. Tropic Square lists an Espressif integration — **VERIFY** current ESP-IDF support.
+2. ATECC608 via **cryptoauthlib** (Microchip; has ESP-IDF port).
+3. Use the logic analyzer on SPI/I2C when a chip doesn't respond.
+
+### Phase 2 — Wallet core (portable C)
+- BIP39 (generation + entropy mixing), BIP32/SLIP-10 derivation.
+- Strongly prefer porting **trezor-crypto** (from trezor-firmware) over writing primitives: secp256k1, ed25519/SLIP-10, BIP32/39, Monero support.
+- Order: ETH signing → Hyperliquid (EIP-712) → BTC/DOGE (PSBT) → Solana → Monero.
+- Dual-SE seed storage + PIN flow.
+
+### Phase 3 — Port to STM32U585 (when WeAct boards arrive)
+- Port HAL; flash via USB DFU or the DAPLink probe.
+- Enable TrustZone, SAES (hardware-unique-key binding), PKA for secp256k1.
+- Solder headers on boards 1–2 for breadboard dev; keep board 3 bare for the enclosure build (wire directly to pads).
+
+### Phase 4 — USB + Chrome
+- USB HID only (no mass storage, no keyboard interface). Chrome talks to it via **WebHID**.
+- Existing wallets (Rabby, MetaMask, Phantom, HL UI) only speak Ledger/Trezor/Keystone protocols and filter by their USB IDs. Plan: **write our own Chrome extension wallet** that injects `window.ethereum` (ETH + Hyperliquid) and registers via the Solana Wallet Standard, forwarding signing requests to the device over WebHID. Do **not** spoof Ledger's VID/PID.
+- BTC/DOGE: HWI plugin so Sparrow can drive the device, or PSBT files.
+- Monero: Feather only supports Ledger/Trezor over USB → use a view-only wallet in Feather + offline signing (file/QR), including key-image export/import.
+
+### Phase 5 — Enclosure
+- Breadboard until firmware is solid → hand-wired perfboard v1 in a 3D-printed case (print service, e.g. JLC3DP/Craftcloud; resin for small details) → custom PCB later with bare chips bought from authorized distributors.
+- Measure the actual assembled boards before designing the case.
+
+## 5. Per-chain details
+
+| Chain | Curve | Path | Notes |
+|---|---|---|---|
+| BTC | secp256k1 | BIP84 etc. | PSBT. Must verify change outputs derive from our keys. |
+| DOGE | secp256k1 | m/44'/3'/0' | Weak host-wallet support; may need a small companion script. |
+| ETH | secp256k1 | m/44'/60'/0'/0/0 | |
+| Hyperliquid | secp256k1 | same as ETH | EIP-712. See below. |
+| Solana | ed25519 | m/44'/501'/0'/0' (SLIP-10) | |
+| Monero | ed25519-based | Ledger scheme, coin type 128 | **VERIFY** exact Ledger derivation. |
+
+### Hyperliquid policy
+- Cold key signs **only** admin/user actions: `approveAgent`, withdrawals, `usdSend`, `spotSend`, transfers. These are EIP-712 with named typed fields → straightforward clear signing.
+- Trading goes through an **agent/API wallet**, never the cold key. (L1 order actions sign a hash of a msgpack-encoded action — effectively blind unless the device decodes the msgpack and recomputes the hash. Out of scope unless needed.)
+
+### Monero
+- Derive from the same BIP39 seed using **Ledger's derivation exactly** so a Ledger can act as emergency recovery. Test: restore a throwaway seed on both this device and a real Ledger; Monero addresses must match. Ledger and Trezor derive Monero differently — pick Ledger's and never change it.
+- CLSAG + Bulletproofs+ signing in software; RAM (768KB) should suffice — **VERIFY** with real tx sizes.
+
+## 6. Clear-signing scope
+
+Rule: **if the device can't fully decode it, it refuses to sign.** No blind-sign fallback, ever.
+
+| Flow | Difficulty |
+|---|---|
+| ETH native transfers | Easy |
+| Hyperliquid admin actions (EIP-712) | Easy |
+| ERC-20 transfer/approve | Medium — token symbol/decimals from a compiled-in or signed token list, never from the host. Highlight approvals (especially unlimited). |
+| BTC/DOGE PSBT | Medium — change verification is the tricky part. |
+| Solana transfers / SPL tokens | Medium |
+| Monero | Medium |
+| Arbitrary DeFi contracts | Hard — reject as "unknown contract" (Ledger uses ERC-7730 descriptors). |
+
+Display must show full addresses (paginate if needed), amounts with correct decimals, fees, chain/network, and the action type.
+
+## 7. Security rules (non-negotiable)
+
+- **Throwaway test seeds only** until the full device is done and reviewed. Never move real funds until the real seed is stamped in steel.
+- **Never set STM32 RDP Level 2 during development** — it's irreversible and permanently locks debug. Final device only. Be careful toggling TZEN.
+- **TROPIC01:** never invalidate the factory pairing-key slot during dev; don't write I-config (irreversible bits); back up any keys written to the chip; don't burn PIN-attempt slots in test loops.
+- **ATECC608:** config-zone lock is permanent and required before use — get the config right first (we bought 2 for this reason).
+- Host (PC/Chrome) is hostile: device parses everything itself; PIN entered on device buttons only; physical button press to approve every signature.
+- Zeroize secrets immediately after use; keep signing sessions short.
+- Firmware updates: signed images + on-device confirmation.
+- Dev boards from marketplaces are fine for development; the final device uses chips from authorized distributors (DigiKey/Mouser) on our own PCB.
+- Never carry the seed backup with the device.
+
+## 8. Reference
+
+- Comparable designs: **Trezor Safe 7** (TROPIC01 + OPTIGA Trust M + STM32U5 — closest to ours), **multi-SE hardware wallet** (ATECC608B + DS28C36B dual SE, SE contents encrypted with an MCU-held one-time pad), **Keystone 3 Pro** (3 SEs).
+- Possible upgrade: swap ATECC608 → Infineon OPTIGA Trust M (EAL6+, NDA-free; exactly Trezor's pairing) — same slot in the design.
+- Tools: ESP-IDF, OpenOCD/pyOCD, VS Code + Cortex-Debug, PulseView, STM32CubeU5 HAL, libtropic, cryptoauthlib, trezor-crypto.
+
+## 9. Suggested first task for Claude Code
+
+Scaffold an ESP-IDF project for the ESP32-S3 with:
+- `hal/` interface headers (spi, i2c, gpio, display, transport, rng, zeroize) + an ESP32 implementation.
+- ILI9341 display driver behind the display interface; button input.
+- Empty `wallet/` module (portable C, no platform includes) with a placeholder for BIP39/BIP32 via trezor-crypto.
+- A README noting the dev-only status and the security rules above.

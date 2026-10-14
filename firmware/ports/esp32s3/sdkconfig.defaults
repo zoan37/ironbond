@@ -1,0 +1,8 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# Console + JTAG over the board's native USB-C port (GPIO19/20).
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
+# 1 ms ticks so short delays (LCD reset, debounce) are real.
+CONFIG_FREERTOS_HZ=1000
+# No radio stacks. They are not linked unless used; keep it that way.
+CONFIG_BT_ENABLED=n

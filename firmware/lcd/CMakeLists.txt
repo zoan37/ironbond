@@ -1,0 +1,7 @@
+if(ESP_PLATFORM)
+    idf_component_register(SRCS lcd.c INCLUDE_DIRS include REQUIRES hw)
+    return()
+endif()
+add_library(lcd STATIC lcd.c)
+target_include_directories(lcd PUBLIC include)
+target_link_libraries(lcd PUBLIC hw)

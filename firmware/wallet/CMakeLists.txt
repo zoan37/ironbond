@@ -1,0 +1,7 @@
+if(ESP_PLATFORM)
+    idf_component_register(SRCS wallet.c INCLUDE_DIRS include REQUIRES hw)
+    return()
+endif()
+add_library(wallet STATIC wallet.c)
+target_include_directories(wallet PUBLIC include)
+target_link_libraries(wallet PUBLIC hw)

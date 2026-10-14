@@ -1,0 +1,102 @@
+menu "clearsign dev board"
+
+    choice CW_LCD_CONTROLLER
+        prompt "LCD controller"
+        default CW_LCD_ILI9341
+        config CW_LCD_ILI9341
+            bool "ILI9341 (2.8\" 240x320 dev display)"
+        config CW_LCD_ST7789
+            bool "ST7789 (2.0\" 240x320 IPS, or 240x240)"
+    endchoice
+
+    config CW_LCD_WIDTH
+        int "Panel width (portrait)"
+        default 240
+    config CW_LCD_HEIGHT
+        int "Panel height (portrait)"
+        default 320
+    config CW_LCD_ROTATION
+        int "Rotation (quarter turns)"
+        range 0 3
+        default 0
+    config CW_LCD_BGR
+        bool "Panel is BGR (swap if red/blue are swapped)"
+        default y if CW_LCD_ILI9341
+        default n
+    config CW_LCD_INVERT
+        bool "Invert colors (most ST7789 IPS panels need this)"
+        default y if CW_LCD_ST7789
+        default n
+    config CW_LCD_X_OFFSET
+        int "RAM X offset"
+        default 0
+    config CW_LCD_Y_OFFSET
+        int "RAM Y offset"
+        default 0
+    config CW_LCD_SPI_MHZ
+        int "LCD SPI clock (MHz); 20 is safe on jumper wires, try 40"
+        range 1 80
+        default 20
+
+    config CW_LCD_SCLK
+        int "LCD SCK GPIO"
+        default 12
+    config CW_LCD_MOSI
+        int "LCD MOSI (SDI) GPIO"
+        default 11
+    config CW_LCD_CS
+        int "LCD CS GPIO"
+        default 10
+    config CW_LCD_DC
+        int "LCD DC GPIO"
+        default 9
+    config CW_LCD_RST
+        int "LCD RST GPIO (-1 if tied to 3V3)"
+        range -1 48
+        default 14
+    config CW_LCD_BL
+        int "LCD backlight GPIO (-1 if tied to 3V3)"
+        range -1 48
+        default 21
+
+    config CW_BTN_LEFT
+        int "Button LEFT GPIO (to GND)"
+        default 4
+    config CW_BTN_RIGHT
+        int "Button RIGHT GPIO (to GND)"
+        default 5
+    config CW_BTN_REJECT
+        int "Button REJECT GPIO (to GND)"
+        default 6
+    config CW_BTN_APPROVE
+        int "Button APPROVE GPIO (to GND)"
+        default 7
+
+    config CW_SE1_ENABLE
+        bool "TROPIC01 (SE1) connected on SPI3"
+        default n
+    config CW_SE1_SCLK
+        int "TROPIC01 SCK GPIO"
+        depends on CW_SE1_ENABLE
+        default 40
+    config CW_SE1_MOSI
+        int "TROPIC01 MOSI GPIO"
+        depends on CW_SE1_ENABLE
+        default 41
+    config CW_SE1_MISO
+        int "TROPIC01 MISO GPIO"
+        depends on CW_SE1_ENABLE
+        default 42
+    config CW_SE1_CS
+        int "TROPIC01 CS GPIO"
+        depends on CW_SE1_ENABLE
+        default 39
+
+    config CW_SE2_SDA
+        int "ATECC608 (SE2) I2C SDA GPIO"
+        default 1
+    config CW_SE2_SCL
+        int "ATECC608 (SE2) I2C SCL GPIO"
+        default 2
+
+endmenu
