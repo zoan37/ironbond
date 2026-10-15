@@ -173,3 +173,43 @@ Scaffold an ESP-IDF project for the ESP32-S3 with:
 - ILI9341 display driver behind the display interface; button input.
 - Empty `wallet/` module (portable C, no platform includes) with a placeholder for BIP39/BIP32 via trezor-crypto.
 - A README noting the dev-only status and the security rules above.
+
+---
+
+## Addendum (2026-10-15): considerations from first-principles research
+
+Full report: `docs/research/hardware-wallet-first-principles.md`. Main finding: no verified 2022–2026
+theft came from extracting a seed out of a genuine device. The real losses came from approving payloads the
+signer couldn't read (Bybit), address poisoning and social engineering, and the device's own
+trust base failing (commercial hardware wallet RNG, CryptoBilis implant). The hardware here is already sound. The
+biggest gains are in firmware. These are candidates, not commitments, ranked by impact:
+
+1. **Decode the dangerous payloads:** approve, Permit/Permit2, setApprovalForAll, EIP-7702 delegations
+   and Safe `operation`. Show distinct warning screens and require hold-to-confirm or a short delay.
+2. **Address book built on the device:** entries created and confirmed on the device, MACed with a
+   device key; warnings for first sends and lookalike addresses.
+3. **Verifiable entropy:** show the chip RNG contribution as words before mixing, publish the mix
+   function plus an offline recompute script, and fail closed on health tests. The ESP build check
+   already exists; it needs an STM32 equivalent.
+4. **Anti-exfil signing** for the secp256k1 chains through our own extension. Needs the s2c module
+   from secp256k1-zkp, not plain libsecp256k1.
+5. **Policy / co-signer mode:** BIP-388 wallet policies for BTC/DOGE, allowlists and limits created on
+   the device, default-deny for delegatecall, unknown 7702 delegates and unlimited approvals.
+6. **Cross-implementation test vectors** for all six chains, plus restore checks against a Ledger/Trezor.
+7. **Hyperliquid:** keep the cold key on admin actions only. Give approveAgent its own warning, refuse
+   re-approving a previously used agent, and decode or refuse SendMultiSig.
+8. **Secure elements:** the TROPIC01 laser break (June 2026) doesn't change the design, because the KDF
+   needs both SEs plus the PIN. The ATECC608 is the weaker chip; OPTIGA Trust M (HMAC/AES mode) or
+   NXP SE050 are drop-in candidates. Encourage an 8+ digit PIN.
+9. **Before units reach anyone else:** reference photos for inspecting the clear case, attestation
+   checked by the extension against a published key list, reproducible builds, closed boot-ROM DFU,
+   and a deliberate RDP2/OEM2KEY decision.
+10. **Backups:** require re-entering the backup before setup finishes; codex32 as an optional format later.
+
+### Multisig (2-of-3) for real balances
+Run this device as one key of a 2-of-3 with a commercial wallet and a backup key stored elsewhere,
+so a bug in our firmware can't move funds alone. Costs: three keys to keep in three places, plus a
+backup of the **wallet policy** (BTC descriptor / Safe address / Squads vault). Without the policy
+backup, two seeds may not be enough to find the funds. Per chain: BTC (descriptor multisig, BIP-388),
+EVM (Safe), Solana (Squads v4), Hyperliquid (native multisig). Monero has no safe option; keep it
+single-sig with modest balances. Use multisig only once balances justify the upkeep.
