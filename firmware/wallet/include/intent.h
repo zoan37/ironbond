@@ -5,7 +5,7 @@
 
 #include <stdint.h>
 
-#define INTENT_MAX_FIELDS 6
+#define INTENT_MAX_FIELDS 12
 
 typedef enum {
     RISK_NONE,    // plain review, press to approve

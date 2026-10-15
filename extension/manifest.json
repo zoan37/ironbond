@@ -9,7 +9,8 @@
   "host_permissions": [
     "https://ethereum-rpc.publicnode.com/*", "https://optimism-rpc.publicnode.com/*",
     "https://base-rpc.publicnode.com/*", "https://arbitrum-one-rpc.publicnode.com/*",
-    "https://ethereum-sepolia-rpc.publicnode.com/*", "https://rpc.hyperliquid.xyz/*"
+    "https://ethereum-sepolia-rpc.publicnode.com/*", "https://rpc.hyperliquid.xyz/*",
+    "http://127.0.0.1/*"
   ],
   "content_scripts": [
     {

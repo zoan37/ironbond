@@ -8,6 +8,7 @@
 #include "evm.h"
 #include "hw/hw.h"
 #include "hyperliquid.h"
+#include "message.h"
 #include "permit.h"
 #include "policy.h"
 #include "proto.h"
@@ -123,6 +124,20 @@ static void refuse(const char *why)
     v_offset = -1;
 }
 
+// Every decoded request goes through the on-device policy (address book,
+// lookalike detection, agent replay) before the user sees it.
+static void review_intent(int voff)
+{
+    const char *why = NULL;
+    if (policy_apply(&intent, &why)) {
+        refuse(why);
+        return;
+    }
+    v_offset = voff;
+    signflow_start(disp, &intent, NULL);
+    state = H_SIGNING;
+}
+
 static void handle_sign_evm(void)
 {
     static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
@@ -143,9 +158,7 @@ static void handle_sign_evm(void)
         return;
     }
     evm_tx_digest(raw, len, digest);
-    v_offset = 0;
-    signflow_start(disp, &intent, NULL);
-    state = H_SIGNING;
+    review_intent(0);
 }
 
 static void handle_sign_hl(void)
@@ -199,9 +212,7 @@ static void handle_sign_hl(void)
         return;
     }
     hl_digest(&a, digest);
-    v_offset = 27;
-    signflow_start(disp, &intent, NULL);
-    state = H_SIGNING;
+    review_intent(27);
 }
 
 static bool tlv_fixed(uint8_t tag, uint8_t *out, uint16_t want)
@@ -254,9 +265,25 @@ static void handle_sign_permit(void)
         return;
     }
     permit_digest(&p, digest);
-    v_offset = 27;
-    signflow_start(disp, &intent, NULL);
-    state = H_SIGNING;
+    review_intent(27);
+}
+
+static void handle_sign_message(void)
+{
+    static const uint8_t allowed[] = {T_PATH, T_MSG, T_AE_COMMIT};
+    const char *why = NULL;
+    uint16_t len;
+    const uint8_t *msg = proto_tlv_get(&req, T_MSG, &len);
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !msg || !get_ae()) {
+        refuse("Malformed request");
+        return;
+    }
+    if (!derive_address(&why) || msg_intent(msg, len, address, &intent, &why)) {
+        refuse(why);
+        return;
+    }
+    msg_digest(msg, len, digest);
+    review_intent(27);
 }
 
 static void handle_address(bool show)
@@ -303,6 +330,7 @@ static void handle(void)
     case MSG_SIGN_HL: handle_sign_hl(); break;
     case MSG_SIGN_PERMIT: handle_sign_permit(); break;
     case MSG_AE_REVEAL: handle_ae_reveal(); break;
+    case MSG_SIGN_MESSAGE: handle_sign_message(); break;
     default:
         begin_response();
         respond(ST_BAD_REQUEST, "Unknown request type");

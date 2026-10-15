@@ -1,5 +1,6 @@
 // One signing request, from decoded intent to the user's decision:
-//   [warning] -> review -> press (or hold, for risky intents) -> approved/rejected.
+//   [warning] -> review (OK / < > through every page) -> press (or hold, for
+//   risky intents) on the last page -> approved/rejected.
 // The same flow serves demo requests and requests from the host.
 #pragma once
 

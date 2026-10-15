@@ -15,6 +15,7 @@ static const char *refused_why;
 static stage_t stage;
 static uint32_t hold_start;
 static int last_permille = -1;
+static int page, pages;
 
 static uint32_t hold_ms(void)
 {
@@ -27,7 +28,7 @@ void signflow_redraw(void)
     case ST_REFUSED: review_draw_refused(disp, NULL, refused_why); break;
     case ST_WARNING: review_draw_warning(disp, cur); break;
     case ST_REVIEW:
-    case ST_HOLDING: review_draw(disp, cur, NULL); break;
+    case ST_HOLDING: pages = review_draw_page(disp, cur, NULL, page); break;
     }
     last_permille = -1;
 }
@@ -37,6 +38,7 @@ void signflow_start(hw_display_t *d, const intent_t *in, const char *why)
     disp = d;
     cur = in;
     refused_why = why;
+    page = 0;
     stage = !in ? ST_REFUSED : in->risk != RISK_NONE ? ST_WARNING : ST_REVIEW;
     signflow_redraw();
 }
@@ -57,8 +59,23 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
         }
         return FLOW_ACTIVE;
     case ST_REVIEW:
+        if ((pressed & BTN_MASK(BTN_LEFT)) && page > 0) {
+            page--;
+            signflow_redraw();
+            return FLOW_ACTIVE;
+        }
+        if ((pressed & BTN_MASK(BTN_RIGHT)) && page < pages - 1) {
+            page++;
+            signflow_redraw();
+            return FLOW_ACTIVE;
+        }
         if (!ok_pressed)
             return FLOW_ACTIVE;
+        if (page < pages - 1) {  // OK pages forward; approving needs the last page seen
+            page++;
+            signflow_redraw();
+            return FLOW_ACTIVE;
+        }
         if (cur->risk == RISK_NONE)
             return FLOW_APPROVED;
         stage = ST_HOLDING;

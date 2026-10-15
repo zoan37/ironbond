@@ -51,3 +51,8 @@ export function hashTypedData(typed) {
   return keccak256(cat(Uint8Array.of(0x19, 0x01), hashStruct(types, 'EIP712Domain', td.domain || {}),
     hashStruct(types, td.primaryType, td.message)));
 }
+
+// EIP-191 personal_sign digest: keccak256("\x19Ethereum Signed Message:\n" + len + message).
+export function personalDigest(bytes) {
+  return keccak256(cat(enc.encode(`\x19Ethereum Signed Message:\n${bytes.length}`), bytes));
+}

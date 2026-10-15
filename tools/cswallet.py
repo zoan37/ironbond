@@ -22,6 +22,7 @@ import zlib
 VERSION = 1
 MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01, 0x02, 0x03, 0x10, 0x11
 T_PATH, T_RAW = 0x01, 0x02
+MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
 T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST, T_HL_AMOUNT = 0x10, 0x11, 0x12, 0x13, 0x14
 T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME = 0x15, 0x16, 0x17, 0x18
 T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS = 0x20, 0x21, 0x22, 0x23, 0x24, 0x25
@@ -140,6 +141,9 @@ def main():
     e = sub.add_parser("sign-eth", help="sign an unsigned EIP-1559 transaction (hex)")
     e.add_argument("raw")
     e.add_argument("--path", default=DEFAULT_PATH)
+    m = sub.add_parser("sign-message", help="personal_sign: Sign-In-With-Ethereum or plain text")
+    m.add_argument("text", help="the message; \\n for newlines")
+    m.add_argument("--path", default=DEFAULT_PATH)
     h = sub.add_parser("sign-hl", help="sign a Hyperliquid user action")
     h.add_argument("kind", choices=sorted(HL_KINDS))
     h.add_argument("--path", default=DEFAULT_PATH)
@@ -161,6 +165,9 @@ def main():
     elif args.cmd == "sign-eth":
         raw = bytes.fromhex(args.raw[2:] if args.raw.startswith("0x") else args.raw)
         out = result(dev.request(MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw)))
+    elif args.cmd == "sign-message":
+        text = args.text.replace("\\n", "\n").encode()
+        out = result(dev.request(MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text)))
     else:
         out = sign_hl(dev, args.kind, args.path, not args.testnet, args.sig_chain, args.to, args.amount,
                       args.token, args.agent, args.agent_name, args.time)

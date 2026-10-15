@@ -8,6 +8,10 @@
 // hint: bottom bar text; NULL draws the standard Reject / Approve bar.
 void review_draw(hw_display_t *d, const intent_t *in, const char *hint);
 
+// One page of a review that may not fit one screen; returns the page count.
+// Nothing is ever drawn where it can't be seen: long reviews become pages.
+int review_draw_page(hw_display_t *d, const intent_t *in, const char *hint, int page);
+
 // Full-screen warning before the review (amber for WARN, red for DANGER).
 void review_draw_warning(hw_display_t *d, const intent_t *in);
 

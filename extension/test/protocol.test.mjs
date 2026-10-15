@@ -7,15 +7,17 @@ import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import { Client, MSG, T, concat, tlv } from '../src/proto.js';
 import { addressOf, hostCommit, signWithAntiExfil } from '../src/antiexfil.js';
-import { hashTypedData } from '../src/eip712.js';
+import { hashTypedData, personalDigest } from '../src/eip712.js';
 import { keccak256 } from '../src/keccak.js';
-import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, signedTx, unsignedTx } from '../src/requests.js';
+import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, signedTx, unsignedTx } from '../src/requests.js';
 
 const vec = readFileSync('firmware/tests/signing_vectors.h', 'utf8');
 const hl = [...vec.matchAll(/\{"(\w+)", "(\w+)", "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)", (\d+)ULL, "[0-9a-f]{64}", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+)\}/g)];
 const evm = [...vec.matchAll(/\{"(\w+)", "([0-9a-f]+)", "[0-9a-f]{64}", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d), "(\w+)"\}/g)];
 const signedRaw = [...vec.split('evm_signed_raw[]')[1].split('};')[0].matchAll(/"([0-9a-f]+)"/g)].map((m) => m[1]);
 const permits = [...vec.matchAll(/\{"(\w+)", (\d), (\d+)ULL, "(0x[0-9a-fA-F]{40})", "([^"]*)", "([^"]*)", "(0x[0-9a-fA-F]{40})", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+)ULL, (\d+)ULL, "(\w+)", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+)\}/g)];
+const msgs = [...vec.split('msg_vectors[]')[1].split('};')[0].matchAll(/\{"(\w+)", "((?:[^"\\]|\\.)*)", "([0-9a-f]{64})", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+), "(\w+)"\}/g)]
+  .map(([, name, t, digest, r, s, v, expect]) => ({ name, text: t.replace(/\\n/g, '\n').replace(/\\"/g, '"').replace(/\\\\/g, '\\'), digest, r, s, v: Number(v), expect }));
 const ACCOUNT = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
 
 // Minimal RLP decoder, only to turn the reference raw transactions back into tx objects.
@@ -97,6 +99,7 @@ function hlTypedData(kind, m) {
 let failures = 0;
 const check = (cond, msg) => { console.log((cond ? 'ok    ' : 'FAIL  ') + msg); if (!cond) failures++; };
 
+let out0;
 try {
   const sock = await connect();
   const client = new Client((b) => sock.write(b));
@@ -155,13 +158,32 @@ try {
       : { destination: dest, ...(kind === 'spotSend' ? { token } : {}), amount, time: Number(t) };
     const td = hlTypedData(kind, m);
     const out = await signWithAntiExfil(client, hlTypedDataToRequest(td), { digest: hashTypedData(td), pubkey, vOffset: 27 });
-    check(out.status === 'ok', `anti-exfil HL ${name}: signed and verified`);
+    if (kind === 'approveAgent')  // already approved above: the on-device policy refuses a replay
+      check(out.status === 'refused' && /approved before/.test(out.message), `re-approving HL agent refused: ${out.message}`);
+    else check(out.status === 'ok', `anti-exfil HL ${name}: signed and verified`);
   }
   for (const [, name, kind, chain, token, dname, dver, spender, value, nonce, deadline, expiration] of permits) {
     const td = permitTypedData(Number(kind), Number(chain), token, dname, dver, spender, BigInt('0x' + value), BigInt('0x' + nonce), BigInt(deadline), BigInt(expiration));
     const out = await signWithAntiExfil(client, permitTypedDataToRequest(td, ACCOUNT), { digest: hashTypedData(td), pubkey, vOffset: 27 });
     check(out.status === 'ok', `anti-exfil permit ${name}: signed and verified`);
   }
+
+  check(msgs.length === 4, `${msgs.length} personal_sign vectors`);
+  const hexMsg = (t) => '0x' + Buffer.from(t).toString('hex');
+  for (const m of msgs) {
+    check(Buffer.from(personalDigest(new TextEncoder().encode(m.text))).toString('hex') === m.digest, `${m.name}: EIP-191 digest`);
+    const req = personalSignToRequest(hexMsg(m.text), 'https://app.example.com');
+    const out = await client.request(req.type, req.payload);
+    check(out.status === 'ok' && out.r === '0x' + m.r && out.s === '0x' + m.s && out.v === m.v, `${m.name} (${m.expect}) matches eth-account`);
+    const ae = await signWithAntiExfil(client, req, { digest: personalDigest(req.bytes), pubkey, vOffset: 27 });
+    check(ae.status === 'ok', `${m.name}: anti-exfil signed and verified`);
+  }
+  assert.throws(() => personalSignToRequest(msgs[0].text, 'https://app-example.com'), Refused);
+  assert.throws(() => personalSignToRequest(msgs[0].text, undefined), Refused);
+  check(true, 'SIWE for another site than the asking page refused (phishing)');
+  const hashReq = personalSignToRequest('0x' + 'ab'.repeat(32), 'https://app.example.com');
+  out0 = await client.request(hashReq.type, hashReq.payload);
+  check(out0.status === 'refused', `personal_sign of a raw 32-byte value refused on the device: ${out0.message}`);
 
   const hostData = new Uint8Array(32).fill(7), commit = await hostCommit(hostData);
   const ethReq = concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, Buffer.from(evm[0][2], 'hex')));

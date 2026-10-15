@@ -25,6 +25,7 @@ enum {
     // ST_OK with T_AE_R0 only, and the signature comes in reply to MSG_AE_REVEAL.
     // Any other request in between cancels it (nothing is signed).
     MSG_AE_REVEAL = 0x13,     // T_AE_DATA -> T_R, T_S, T_V
+    MSG_SIGN_MESSAGE = 0x14,  // T_PATH, T_MSG -> T_R, T_S, T_V (27/28): personal_sign, SIWE or plain text
     MSG_RESPONSE = 0x80,
 };
 
@@ -60,6 +61,7 @@ enum {
     T_AE_COMMIT = 0x40,     // 32 bytes: TaggedHash("s2c/ecdsa/data", host_data)
     T_AE_DATA = 0x41,       // 32 bytes: the host's random data, revealed after T_AE_R0
     T_AE_R0 = 0x42,         // 33 bytes: the device's original nonce point
+    T_MSG = 0x50,           // personal_sign message bytes (<= MSG_MAX_LEN)
 };
 
 enum {

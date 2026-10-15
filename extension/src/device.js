@@ -1,10 +1,10 @@
 // Owns the USB connection (Web Serial for the ESP32-S3 dev board; WebHID for the
 // final device later) and turns background requests into device requests.
 import { AntiExfilError, addressOf, signWithAntiExfil } from './antiexfil.js';
-import { hashTypedData } from './eip712.js';
+import { hashTypedData, personalDigest } from './eip712.js';
 import { keccak256 } from './keccak.js';
 import { Client, MSG, T, concat, tlv } from './proto.js';
-import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
+import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, signedTx, unsignedTx } from './requests.js';
 
 const statusEl = document.getElementById('status');
 const logEl = document.getElementById('log');
@@ -33,6 +33,27 @@ async function open(port) {
 }
 
 document.getElementById('connect').onclick = async () => open(await navigator.serial.requestPort());
+
+// Development: the simulator through tools/sim_ws_bridge.mjs. Signatures are still
+// verified (anti-exfil), but a simulator holds a public test seed: never fund it.
+function openSim(url) {
+  const ws = new WebSocket(url);
+  ws.binaryType = 'arraybuffer';
+  ws.onopen = () => {
+    client = new Client((bytes) => ws.send(bytes));
+    statusEl.textContent = `Connected to simulator (${url})`;
+    log('simulator connected (development only)');
+  };
+  ws.onmessage = (e) => client?.onData(new Uint8Array(e.data));
+  ws.onclose = () => {
+    client = null;
+    statusEl.textContent = 'Disconnected';
+    log(`simulator disconnected (is tools/sim_ws_bridge.mjs running?)`);
+  };
+}
+document.getElementById('sim').onclick = () => openSim('ws://127.0.0.1:7778');
+const simParam = new URLSearchParams(location.search).get('sim');
+if (simParam && /^ws:\/\/127\.0\.0\.1:\d+$/.test(simParam)) openSim(simParam);
 navigator.serial?.getPorts().then((ports) => ports[0] && open(ports[0]));
 
 // The device's account, with its public key checked against the address.
@@ -78,6 +99,18 @@ async function serve(method, params) {
       return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };
     }
     return deviceSign(req, { digest: hashTypedData(td), pubkey: me.pubkey, vOffset: 27 }, joinSignature);
+  }
+  if (method === 'personalSign') {
+    let req, me;
+    try {
+      me = await account();
+      if (String(params[1]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
+      req = personalSignToRequest(params[0], params[2]);
+    } catch (e) {
+      log(`refused before the device: ${e.message}`);
+      return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };
+    }
+    return deviceSign(req, { digest: personalDigest(req.bytes), pubkey: me.pubkey, vOffset: 27 }, joinSignature);
   }
   if (method === 'signTransaction') {
     const tx = params[0];

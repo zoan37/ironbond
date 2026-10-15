@@ -29,6 +29,14 @@ static const permit_vector_t permit_vectors[] = {
     {"permit2_unlimited_base", 1, 8453ULL, "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "Permit2", "", "0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD", "000000000000000000000000ffffffffffffffffffffffffffffffffffffffff", "0000000000000000000000000000000000000000000000000000000000000003", 1760538600ULL, 1792072800ULL, "DANGER", "c4250f0d0c9b1bcd3c3ade1d1bb80691502fcb3738e9ec9e01024314b8b6b6c9", "75485ca764a6afe087a3b814ecbf0a10a9e1a8ec9f859b31fb95aa3b2c6dfad2", 28},
 };
 
+typedef struct { const char *name, *text, *digest, *r, *s; int v; const char *expect; } msg_vector_t;
+static const msg_vector_t msg_vectors[] = {
+    {"siwe_basic", "app.example.com wants you to sign in with your Ethereum account:\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n\nSign in to Example.\n\nURI: https://app.example.com/login\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2026-10-15T14:00:00Z\nExpiration Time: 2026-10-15T14:10:00Z", "49f89ab8271e53c8baf2365393a4bd70ca348983894ee870241840d5949337bd", "07f771615c40cf16b61165e8017e7757637b5d8b58d34074f784deb67c82cb8a", "37e7282d31e10f75ff0f94a5f4424e9f58882ec694be284f421d6b273b35b813", 27, "NONE"},
+    {"siwe_no_statement", "https://app.example.com wants you to sign in with your Ethereum account:\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n\nURI: https://app.example.com\nVersion: 1\nChain ID: 8453\nNonce: abc123XYZ\nIssued At: 2026-10-15T14:00:00Z", "9ac758dd5cb606e41690356845752fc969c5b14187e8a6dfd2186cf8b41e4ee9", "c1dac6e60111fe9ef3efce1e2cc0f202a72f2fc943b73c08e61fe9083f48fd74", "3cd94ab8a8390541e5f6228bab5413c7de5e2a9b211fc5a110389405414f18d7", 28, "NONE"},
+    {"siwe_uri_mismatch", "app.example.com wants you to sign in with your Ethereum account:\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n\nURI: https://evil.example.net/login\nVersion: 1\nChain ID: 1\nNonce: 32891756\nIssued At: 2026-10-15T14:00:00Z", "5bee202bc386736a0cbcd40224d05130895dd3e3702cbd314c45f6340daeb8f2", "2b480a758d4bc131c1e34a2d8ad0127d5a7571682b330beea3fad0b87b2bca01", "202d78d14c7a944a41f301a9bca454c15e217016c913c84a16ce344d8c5a3d1f", 28, "WARN"},
+    {"plain_text", "Welcome to Example!\n\nClick to sign in and accept the Terms of Service.\n\nThis request will not trigger a blockchain transaction or cost any gas fees.\n\nNonce: 9f2c1a", "9df8a6c8304cc581c7cc14fc80df8b4e51ed1f079435e11e393a5cac1494b4e0", "1a24cc6b395978cd68818a4715d1a32431bf297ae00efa1d446a0cd746574e39", "41ff62e7521ff9ef5f1aa0838905a9f52a52c9b158ac59bd968f43aecf6cdf1d", 28, "WARN"},
+};
+
 typedef struct { const char *name, *kind, *destination, *amount, *token, *agent_address, *agent_name;
                  unsigned long long time_or_nonce; const char *digest, *r, *s; int v; } hl_vector_t;
 static const hl_vector_t hl_vectors[] = {

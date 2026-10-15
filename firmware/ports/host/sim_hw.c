@@ -78,6 +78,7 @@ bool hw_rng_is_hardware(void) { return false; }
 
 void hw_delay_ms(uint32_t ms) { sim_sleep(ms); }
 uint32_t hw_millis(void) { return sim_now(); }
+#ifndef SIM_FUZZ  // the fuzz harness (firmware/fuzz) supplies its own transport
 // Host transport: a local TCP port (CLEARSIGN_SIM_PORT, default off) standing in
 // for USB, so tools/cswallet.py and the extension can talk to the simulator.
 static int listen_fd = -1, client_fd = -1;
@@ -131,6 +132,7 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
     }
     return n < 0 ? 0 : (int)n;
 }
+#endif
 
 // Persistent storage: one file per record in $CLEARSIGN_SIM_STATE. Unset means
 // RAM only (tests stay isolated; nothing survives a restart).
@@ -201,6 +203,13 @@ int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
     ram[slot].len = (int)len;
     return 0;
 }
+
+#ifdef SIM_FUZZ
+void sim_storage_reset(void)
+{
+    memset(ram, 0, sizeof(ram));
+}
+#endif
 
 int hw_storage_erase(const char *name)
 {

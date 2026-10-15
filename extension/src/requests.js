@@ -131,3 +131,29 @@ export function unsignedTx(tx) {
 export function signedTx(tx, { r, s, v }) {
   return concat(Uint8Array.of(2), rlpEncode([...fields(tx), intBytes(v), intBytes(BigInt(r)), intBytes(BigInt(s))]));
 }
+
+// ---- personal_sign ----
+const SIWE_TAIL = ' wants you to sign in with your Ethereum account:';
+// personal_sign params: [message, address]. message is 0x-hex (as most dapps send) or text.
+export function messageBytes(message) {
+  const m = String(message);
+  if (/^0x([0-9a-fA-F]{2})*$/.test(m)) return Uint8Array.from(m.slice(2).match(/../g) || [], (b) => parseInt(b, 16));
+  return new TextEncoder().encode(m);
+}
+const siweHost = (s) => {
+  const noScheme = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
+  return noScheme.split(/[/?#]/)[0].replace(/^.*@/, '').toLowerCase();
+};
+// origin: the page asking (e.g. "https://app.example.com"). A sign-in message for another
+// site is refused here: that's the phishing case the device can't see on its own.
+export function personalSignToRequest(message, origin, path = DEFAULT_PATH) {
+  const bytes = messageBytes(message);
+  const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+  const first = text.split('\n', 1)[0];
+  if (first.endsWith(SIWE_TAIL)) {
+    const domain = siweHost(first.slice(0, -SIWE_TAIL.length));
+    if (!origin || domain !== siweHost(origin))
+      throw new Refused(`This sign-in message is for ${domain}, but the page asking is ${origin}. Possible phishing.`);
+  }
+  return { type: MSG.SIGN_MESSAGE, payload: concat(tlv(T.PATH, path), tlv(T.MSG, bytes)), bytes };
+}

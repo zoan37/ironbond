@@ -7,7 +7,11 @@ let chainId = 1;
 
 const err = (code, message) => ({ error: { code, message } });
 const rpcs = {};
-const rpc = (id) => (rpcs[id] ??= httpRpc(RPC_URLS[id]));
+// Development: tests point every chain at a local fake RPC (chrome.storage "rpcOverride").
+let rpcOverride = null;
+chrome.storage?.local.get('rpcOverride').then((v) => { rpcOverride = v.rpcOverride || null; });
+chrome.storage?.onChanged.addListener((c) => { if (c.rpcOverride) { rpcOverride = c.rpcOverride.newValue || null; Object.keys(rpcs).forEach((k) => delete rpcs[k]); } });
+const rpc = (id) => (rpcs[id] ??= httpRpc(rpcOverride && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(rpcOverride) ? rpcOverride : RPC_URLS[id]));
 
 async function sendTransaction(tx) {
   const acct = await toDevice('address', []);
@@ -41,7 +45,7 @@ async function toDevice(method, params) {
   }
 }
 
-async function handle({ method, params }) {
+async function handle({ method, params }, origin) {
   switch (method) {
     case 'eth_chainId':
       return { result: '0x' + chainId.toString(16) };
@@ -63,9 +67,11 @@ async function handle({ method, params }) {
     case 'eth_sendTransaction':
       return sendTransaction(params?.[0]);
     case 'personal_sign':
+      return toDevice('personalSign', [params?.[0], params?.[1], origin]);
     case 'eth_sign':
+      return err(4200, 'Clearsign never supports eth_sign: it signs a raw hash it can\'t show you.');
     case 'eth_signTransaction':
-      return err(4200, `Clearsign (dev) does not support ${method} yet. It never signs what it can't show you.`);
+      return err(4200, 'Clearsign does not support eth_signTransaction yet; use eth_sendTransaction.');
     default:
       if (!READ_ONLY.has(method)) return err(4200, `Unsupported method ${method}`);
       try {
@@ -76,8 +82,9 @@ async function handle({ method, params }) {
   }
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.kind !== 'rpc') return false;
-  handle(msg).then(sendResponse);
+  // Chrome's sender.origin, not anything the page or content script claims.
+  handle(msg, sender.origin).then(sendResponse);
   return true;
 });

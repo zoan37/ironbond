@@ -75,35 +75,102 @@ static void bottom_bar(hw_display_t *d, const char *hint, risk_t risk)
     gfx_text(d, d->width - 12 - 10 * 8, bar + 10, "Approve OK", 1, C_BLACK, C_GREEN);
 }
 
-void review_draw(hw_display_t *d, const intent_t *in, const char *hint)
+// Lays the review out line by line across pages, so nothing is ever drawn
+// below the bottom bar where the user can't see it. Draws only `page`.
+typedef struct {
+    hw_display_t *d;
+    int page, cur;
+    uint16_t y, top, bottom;
+} layout_t;
+
+static void lay_text(layout_t *L, const char *text, uint8_t scale, hw_color_t fg)
+{
+    if (L->cur == L->page)
+        gfx_text(L->d, 8, L->y, text, scale, fg, C_BLACK);
+    L->y += scale * LINE;
+}
+
+// Break before something of height `need` that doesn't fit (unless the page is empty).
+static void lay_need(layout_t *L, uint16_t need)
+{
+    if (L->y + need > L->bottom && L->y > L->top) {
+        L->cur++;
+        L->y = L->top;
+    }
+}
+
+// Word-wrap like draw_wrapped, one line at a time. keep_first: room for a label above.
+static void lay_wrapped(layout_t *L, const char *s, int cols, hw_color_t fg, const char *label)
+{
+    char line[64];
+    bool first = true;
+    if (cols > (int)sizeof(line) - 1)
+        cols = sizeof(line) - 1;
+    while (*s || first) {
+        int n = 0, last_space = 0;
+        while (s[n] && n < cols) {
+            if (s[n] == ' ')
+                last_space = n;
+            n++;
+        }
+        int take = (s[n] && last_space) ? last_space : n;
+        memcpy(line, s, take);
+        line[take] = 0;
+        if (first && label) {
+            lay_need(L, 2 * LINE);  // a label never ends a page alone
+            lay_text(L, label, 1, C_GREY);
+        } else {
+            lay_need(L, LINE);
+        }
+        lay_text(L, line, 1, fg);
+        first = false;
+        s += take;
+        while (*s == ' ')
+            s++;
+    }
+}
+
+int review_draw_page(hw_display_t *d, const intent_t *in, const char *hint, int page)
 {
     int cols = d->width / 8 - 2;
+    layout_t L = {.d = d, .page = page, .top = 50, .bottom = d->height - BAR_H - 4};
+    L.y = L.top;
     gfx_clear(d, C_BLACK);
     banner(d, in->network, rgb(in->network_rgb), C_BLACK);
 
-    uint16_t y = 50;
     hw_color_t action_fg = in->risk == RISK_DANGER ? C_RED : in->risk == RISK_WARN ? C_AMBER : C_WHITE;
     if ((int)strlen(in->action) * 16 <= d->width - 16) {
-        gfx_text(d, 8, y, in->action, 2, action_fg, C_BLACK);
-        y += 2 * LINE + 8;
+        lay_text(&L, in->action, 2, action_fg);
+        L.y += 8;
     } else {
-        y += draw_wrapped(d, 8, y, in->action, cols, action_fg, C_BLACK) * LINE + 8;
+        lay_wrapped(&L, in->action, cols, action_fg, NULL);
+        L.y += 8;
     }
-
     for (int i = 0; i < in->nfields; i++) {
         const intent_field_t *f = &in->fields[i];
-        gfx_text(d, 8, y, f->label, 1, C_GREY, C_BLACK);
-        y += LINE;
         if (f->is_address) {
             char grouped[128];
             group4(grouped, sizeof(grouped), f->value);
-            y += draw_wrapped(d, 8, y, grouped, cols, C_AMBER, C_BLACK) * LINE;
+            lay_wrapped(&L, grouped, cols, C_AMBER, f->label);
         } else {
-            y += draw_wrapped(d, 8, y, f->value, cols, C_WHITE, C_BLACK) * LINE;
+            lay_wrapped(&L, f->value, cols, C_WHITE, f->label);
         }
-        y += 6;
+        L.y += 6;
     }
-    bottom_bar(d, hint, in->risk);
+    int pages = L.cur + 1;
+    if (pages > 1 && page < pages - 1) {
+        char bar[48];
+        snprintf(bar, sizeof(bar), "X reject  OK more (%d/%d)", page + 1, pages);
+        bottom_bar(d, hint ? hint : bar, RISK_NONE);
+    } else {
+        bottom_bar(d, hint, in->risk);
+    }
+    return pages;
+}
+
+void review_draw(hw_display_t *d, const intent_t *in, const char *hint)
+{
+    review_draw_page(d, in, hint, 0);
 }
 
 void review_draw_warning(hw_display_t *d, const intent_t *in)

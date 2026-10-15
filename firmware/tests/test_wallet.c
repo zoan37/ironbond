@@ -13,6 +13,7 @@
 #include "evm.h"
 #include "permit.h"
 #include "hyperliquid.h"
+#include "message.h"
 #include "rlp.h"
 #include "antiexfil_vectors.h"
 #include "secp.h"
@@ -444,6 +445,83 @@ static void test_permits(void)
     }
 }
 
+static int msg_check(const char *text, intent_t *in, const char **why)
+{
+    return msg_intent((const uint8_t *)text, strlen(text), "0x9858effd232b4033e47d90003d41ec34ecaeda94", in, why);
+}
+
+static void test_messages(void)
+{
+    uint8_t priv[32];
+    test_key(priv);
+    for (size_t i = 0; i < sizeof(msg_vectors) / sizeof(msg_vectors[0]); i++) {
+        const msg_vector_t *v = &msg_vectors[i];
+        uint8_t d[32], want[32], r[32], s[32];
+        char rh[65], sh[65];
+        int recid;
+        intent_t in;
+        const char *why = NULL;
+        msg_digest((const uint8_t *)v->text, strlen(v->text), d);
+        unhex(v->digest, want);
+        CHECK(memcmp(d, want, 32) == 0, "%s: EIP-191 digest", v->name);
+        CHECK(secp_sign_recoverable(d, priv, r, s, &recid) == 0, "%s: sign", v->name);
+        tohex(r, 32, rh), tohex(s, 32, sh);
+        CHECK(!strcmp(rh, v->r) && !strcmp(sh, v->s) && recid + 27 == v->v, "%s: signature matches eth-account", v->name);
+        CHECK(msg_check(v->text, &in, &why) == 0, "%s: decodes (%s)", v->name, why ? why : "");
+        const char *risk = in.risk == RISK_NONE ? "NONE" : in.risk == RISK_WARN ? "WARN" : "DANGER";
+        CHECK(!strcmp(risk, v->expect), "%s: risk %s, want %s", v->name, risk, v->expect);
+    }
+
+    intent_t in;
+    const char *why = NULL;
+    CHECK(msg_check(msg_vectors[0].text, &in, &why) == 0 && !strcmp(in.action, "Sign in") &&
+              !strcmp(in.fields[0].value, "app.example.com") && !strcmp(in.fields[1].value, "Sign in to Example."),
+          "SIWE: website and statement shown");
+    int has_exp = 0, has_chain = 0;
+    for (int i = 0; i < in.nfields; i++) {
+        has_exp |= !strcmp(in.fields[i].label, "Expires") && !strcmp(in.fields[i].value, "2026-10-15T14:10:00Z");
+        has_chain |= !strcmp(in.fields[i].label, "Chain ID") && !strcmp(in.fields[i].value, "1 (ETHEREUM)");
+    }
+    CHECK(has_exp && has_chain, "SIWE: expiry and named chain shown");
+    CHECK(msg_check(msg_vectors[3].text, &in, &why) == 0 && in.nfields == 7 && !strcmp(in.fields[1].value, ""),
+          "plain text: every line shown, blank lines included (%d fields)", in.nfields);
+
+    static const struct {
+        const char *text, *why_has;
+    } bad[] = {
+        {"0x4f8a1c2b3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8", "hex"},
+        {"  4F8A1C2B3D4E5F60718293A4B5C6D7E8F90A1B2C3D4E5F60718293A4B5C6D7E8\n", "hex"},
+        {"caf\xc3\xa9 login", "characters"},
+        {"line one\r\nline two", "characters"},
+        {"bell\x07", "characters"},
+        {"", "Empty"},
+        {"app.example.com wants you to sign in with your Ethereum account:\n0x7a16fF8270133F063aAb6C9977183D9e72835428\n\n"
+         "URI: https://app.example.com\nVersion: 1\nChain ID: 1\nNonce: 1\nIssued At: 2026-10-15T14:00:00Z", "different account"},
+        {"app.example.com wants you to sign in with your Ethereum account:\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n\n"
+         "URI: https://app.example.com\nVersion: 1\nChain ID: 1\nNonce: 1\nIssued At: 2026-10-15T14:00:00Z\n"
+         "Resources:\n- ipfs://bafy", "Resources"},
+        {"app.example.com wants you to sign in with your Ethereum account:\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n\n"
+         "URI: https://app.example.com\nVersion: 2\nChain ID: 1\nNonce: 1\nIssued At: 2026-10-15T14:00:00Z", "Malformed"},
+        {"app.example.com wants you to sign in with your Ethereum account:\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n\n"
+         "Version: 1\nURI: https://app.example.com\nChain ID: 1\nNonce: 1\nIssued At: 2026-10-15T14:00:00Z", "Malformed"},
+        {"app.example.com wants you to sign in with your Ethereum account:\n0x9858EfFD232B4033E47d90003D41EC34EcaEda94\n\n"
+         "URI: https://app.example.com\nVersion: 1\nChain ID: 1\nNonce: 1\nIssued At: 2026-10-15T14:00:00Z\nSurprise: x", "Malformed"},
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        why = NULL;
+        CHECK(msg_check(bad[i].text, &in, &why) != 0 && why && strstr(why, bad[i].why_has), "refused #%zu (%s): %s", i,
+              bad[i].why_has, why ? why : "accepted!");
+    }
+    char long_msg[1200];
+    memset(long_msg, 'a', sizeof(long_msg) - 1);
+    long_msg[sizeof(long_msg) - 1] = 0;
+    CHECK(msg_check(long_msg, &in, &why) != 0 && strstr(why, "too long"), "1199 chars refused");
+    for (int i = 0; i < 20; i++)
+        memcpy(long_msg + i * 4, "ab\n\n", 4);
+    long_msg[80] = 0;
+    CHECK(msg_check(long_msg, &in, &why) != 0 && strstr(why, "too long"), "more lines than the review can show refused");
+}
+
 // Anti-exfil: our libsecp256k1-based version must match secp256k1-zkp byte for byte.
 static void test_antiexfil(void)
 {
@@ -609,6 +687,7 @@ int main(void)
     test_hyperliquid();
     test_permits();
     test_antiexfil();
+    test_messages();
     test_seedgen();
     test_passphrase();
 
