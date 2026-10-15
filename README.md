@@ -6,10 +6,18 @@ A self-built hardware wallet that never blind-signs. It has dual secure elements
 
 **Plan:** [`docs/plan.md`](docs/plan.md) has the requirements, architecture,
 parts, phases and security rules.
-**Status:** Phase 0–2. The ESP32-S3 stand-in and the simulator run the display, buttons and
-review screens. The wallet core already turns a BIP39 seed into ETH/Hyperliquid addresses
-(checked against the official test vectors). It has no signing yet and holds no real seeds.
-The earlier PCB-first design (Rev A) is archived in [`archive/rev-a-pcb/`](archive/rev-a-pcb/).
+**Status:** firmware running in the simulator and in QEMU, real parts arriving.
+- **Clear signing:** EIP-1559 transactions and Hyperliquid user actions (withdraw, usdSend,
+  spotSend, approveAgent) are decoded and shown, then signed. Signatures match eth-account
+  and the official Hyperliquid SDK byte for byte.
+- **Danger screens and refusals:** unlimited approvals and NFT operator grants get a red
+  warning and hold-to-confirm. Unknown contracts, unknown tokens and EIP-7702 are refused.
+- **Seed creation:** dice plus device randomness, verifiable offline with
+  `tools/verify_seed.py`, plus a backup check.
+- **Host protocol, CLI and a Chrome-extension skeleton.**
+
+Seeds are held in RAM only for now; the triple secure-element storage is designed in
+`docs/key-storage.md`.
 
 > **The ESP32-S3 build is for development only.** The S3 has radios on-die and a
 > history of secure-boot fault-injection bypasses. Use throwaway seeds only, and
@@ -21,20 +29,27 @@ The earlier PCB-first design (Rev A) is archived in [`archive/rev-a-pcb/`](archi
 firmware/
   hw/              portable hardware interface (gpio, spi, i2c, display, transport, rng, time, zeroize)
   lcd/             ILI9341 / ST7789 SPI driver, written against hw/ only
-  ui/              text, buttons, clear-signing review screen, dev app
-  wallet/          wallet core: BIP39, BIP32, ETH addresses, seed entropy + RNG health checks
+  wallet/          wallet core: BIP39/32, entropy, EVM (RLP, EIP-1559, EIP-712), Hyperliquid, intents
+  ui/              review/warning/refusal screens, signing flow, seed flow, host protocol (proto.c, host.c)
   third_party/     pinned, hash-checked outside code (libsecp256k1, trezor-crypto hashes, BIP data)
   tests/           host tests: official vectors, known addresses, entropy safeguards
   ports/esp32s3/   ESP-IDF project: hw/ implementation + menuconfig pin map
   ports/host/      simulator: same code in a window (SDL3) or headless screenshots
 tools/
   vendor.py        fetch/verify third_party/ against pinned commits + MANIFEST.sha256
+  cswallet.py      host CLI for the device protocol (TCP to the simulator, or serial)
+  verify_seed.py   recompute a seed offline from the device words + dice
+  gen_signing_vectors.py   EVM/HL vectors from eth-account + the Hyperliquid SDK
+  sim_protocol_test.py     end-to-end protocol test against the simulator
   check_firmware.sh  device ELF: hardware RNG linked, no simulator code, no eFuse burning
   qemu_test.sh     boot the real firmware in QEMU and check self-test, pages, crashes, memory
   gen_wordlist.py, gen_vectors.py   BIP39 wordlist / test-vector generators
   gen_font.py      PSF console font -> C table (Terminus, OFL)
   ppm2png.py       simulator screenshots -> PNG
+extension/         Chrome extension skeleton (EIP-1193/6963 provider, Web Serial device tab)
 docs/plan.md       the plan
+docs/key-storage.md  PIN + three secure elements: unlock KDF, counters, flash format
+docs/research/     first-principles hardware wallet research report
 archive/rev-a-pcb/ old KiCad design + docs (tag archive/rev-a-pcb)
 ```
 
@@ -114,9 +129,29 @@ BOOT+RESET always gets you back to download mode. The only real risks are burnin
 and wiring mistakes, like 5 V on a GPIO pin. `check_firmware.sh` fails if any eFuse-writing
 code, secure boot, flash encryption or download-mode lockout ends up in the build.
 
-The tests cover the official BIP39 vectors (24) and BIP32 vectors (17), known MetaMask
-addresses for the public test mnemonics, EIP-55 checksums, malformed mnemonics and paths,
-and the seed-entropy rules. They also check that the vendored files are unchanged.
+The tests cover:
+- the official BIP39 vectors (24) and BIP32 vectors (17)
+- EVM and Hyperliquid signatures against eth-account and the Hyperliquid SDK
+- risk levels and refusals
+- strict RLP and the protocol framing (log noise, corrupt frames, duplicate TLVs)
+- seed mixing against the independent Python verifier
+- the vendored files being unchanged
+
+End to end:
+
+```sh
+python3 tools/sim_protocol_test.py          # CLI -> protocol -> on-screen flow -> signature
+node extension/test/protocol.test.mjs       # the extension's codec + HL typed-data mapping
+```
+
+Try it by hand:
+
+```sh
+CLEARSIGN_SIM_PORT=7777 build/host/sim-window &
+tools/cswallet.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16ff8270133f063aab6c9977183d9e72835428 --amount 25
+```
+
+That request then shows up on the simulator screen for you to approve or reject.
 
 ## Randomness rules
 
