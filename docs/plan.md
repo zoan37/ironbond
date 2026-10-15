@@ -208,7 +208,7 @@ biggest gains are in firmware. These are candidates, not commitments, ranked by 
 
 ### Next parts order (batch with the compact-build items)
 - 2× Adafruit Infineon OPTIGA Trust M breakout (#4351, DigiKey 1528-4351-ND, ~$5), to replace the ATECC608 as SE #2.
-- 30 AWG wire-wrap wire + stripper, M2/M3 brass standoff/screw kit, Hilitchi 6×6 tactile kit (if not ordered).
+- 30 AWG wire-wrap wire + stripper, M2/M3 brass standoff/screw kit. (Hilitchi tactile kit and flush cutters already ordered 2026-10-15.)
 - Optional, only if dropping TROPIC01: NXP OM-SE050ARD-E dev kit (~$60).
 
 ### Multisig (2-of-3) for real balances
