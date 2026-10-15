@@ -1,26 +1,64 @@
 #include "app.h"
 
 #include <stdio.h>
+#include <string.h>
 
-#include "buttons.h"
-#include "gfx.h"
-#include "hw/hw.h"
 #include "bip32.h"
 #include "bip39.h"
+#include "buttons.h"
 #include "entropy.h"
 #include "eth.h"
+#include "evm.h"
+#include "gfx.h"
+#include "hw/hw.h"
+#include "hyperliquid.h"
 #include "review.h"
+#include "secp.h"
+#include "signflow.h"
 #include "wallet.h"
 
 #define ATECC608_ADDR 0x60
-
-enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_HL_WITHDRAW, PAGE_ETH_SEND, PAGE__COUNT };
 
 // The standard public BIP39 test mnemonic. Anyone can derive its keys, and
 // bots sweep its addresses: it exists to check derivation, never to hold funds.
 static const char TEST_MNEMONIC[] =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 static const char ETH_PATH[] = "m/44'/60'/0'/0/0";
+
+// Demo signing requests, decoded and signed for real with the test key. They
+// are the same bytes as the reference test vectors (tools/gen_signing_vectors.py).
+typedef struct {
+    int is_hl;
+    const char *evm_hex;  // unsigned type-2 transaction
+    hl_action_t hl;
+} demo_req_t;
+
+static const demo_req_t demos[] = {
+    {1, NULL,
+     {.kind = HL_WITHDRAW, .mainnet = true, .signature_chain_id = 0x66eee,
+      .destination = "0x7a16ff8270133f063aab6c9977183d9e72835428", .amount = "250.5", .time_or_nonce = 1760536800000ULL}},
+    {1, NULL,
+     {.kind = HL_APPROVE_AGENT, .mainnet = true, .signature_chain_id = 0x66eee,
+      .agent_address = "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", .agent_name = "bot1",
+      .time_or_nonce = 1760536800003ULL}},
+    {0,
+     "02ef01078459682f008506fc23ac0082520894d8da6bf26964af9d7eed9e03e53415d37aa9604587b1a2bc2ec5000080c0",
+     {0}},
+    {0,
+     "02f86d8221050b830f42408405f5e10082ea6094833589fcd6edb6e08f4c7c32d4f71b54bda0291380b844095ea7b30000000000000000"
+     "00000000000000000022d473030f116ddee9f6b43ac78ba3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+     "ffc0",
+     {0}},
+    {0,
+     "02f86e010a843b9aca008504a817c800830493e0943fc91a3afd70395cd496c647d5a6cc9d4b2b7fad80b8443593564c00000000000000"
+     "00000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000"
+     "0000c0",
+     {0}},
+};
+#define DEMO_COUNT (int)(sizeof(demos) / sizeof(demos[0]))
+
+enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
+
 static char test_address[ETH_ADDR_STR];
 static char selftest_msg[32];
 static int selftest_rc = -1;
@@ -29,25 +67,44 @@ static hw_display_t *disp;
 static int page;
 static uint8_t shown_held = 0xFF;
 
-static const review_field_t hl_fields[] = {
-    {"Amount", "250.00 USDC", 0},
-    {"Destination", "0x7a16fF8270133F063aAb6C9977183D9e72835428", 1},
-    {"Fee", "1.00 USDC", 0},
-    {"Signer", "m/44'/60'/0'/0/0", 0},
-};
-static const review_t hl_withdraw = {
-    "HYPERLIQUID", HW_RGB(80, 230, 200), "Withdraw", hl_fields, sizeof(hl_fields) / sizeof(hl_fields[0]), NULL,
-};
+// Current demo request.
+static intent_t demo_intent;
+static const char *demo_why;
+static uint8_t demo_digest[32];
+static int demo_recid_offset;  // 27 for EIP-712 (v), 0 for EIP-1559 (y_parity)
+static bool showing_result;    // result stays up until the next button press
 
-static const review_field_t eth_fields[] = {
-    {"Amount", "0.0500 ETH", 0},
-    {"To", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", 1},
-    {"Max fee", "0.00042 ETH", 0},
-    {"Chain ID", "1", 0},
-};
-static const review_t eth_send = {
-    "ETHEREUM", HW_RGB(140, 150, 255), "Send", eth_fields, sizeof(eth_fields) / sizeof(eth_fields[0]), NULL,
-};
+static int hexval(char c)
+{
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+static size_t unhex(const char *s, uint8_t *out, size_t cap)
+{
+    size_t n = strlen(s) / 2;
+    if (n > cap)
+        return 0;
+    for (size_t i = 0; i < n; i++)
+        out[i] = (uint8_t)(hexval(s[2 * i]) << 4 | hexval(s[2 * i + 1]));
+    return n;
+}
+
+static int derive_test_key(uint8_t priv[32])
+{
+    uint8_t seed[BIP39_SEED_LEN];
+    uint32_t path[BIP32_MAX_DEPTH];
+    size_t n;
+    bip32_node_t node;
+    int rc = -1;
+    if (bip39_to_seed(TEST_MNEMONIC, "", seed) == 0 && bip32_parse_path(ETH_PATH, path, BIP32_MAX_DEPTH, &n) == 0 &&
+        bip32_derive(seed, sizeof(seed), path, n, &node) == 0) {
+        memcpy(priv, node.key, 32);
+        rc = 0;
+    }
+    hw_zeroize(seed, sizeof(seed));
+    hw_zeroize(&node, sizeof(node));
+    return rc;
+}
 
 static void draw_held(void)
 {
@@ -116,17 +173,12 @@ static const char *derive_test_address(void)
 {
     if (test_address[0])
         return test_address;
-    uint8_t seed[BIP39_SEED_LEN];
-    uint32_t path[BIP32_MAX_DEPTH];
-    size_t n;
-    bip32_node_t node;
-    if (bip39_to_seed(TEST_MNEMONIC, "", seed) == 0 && bip32_parse_path(ETH_PATH, path, BIP32_MAX_DEPTH, &n) == 0 &&
-        bip32_derive(seed, sizeof(seed), path, n, &node) == 0)
-        eth_address(node.key, test_address);
+    uint8_t priv[32];
+    if (derive_test_key(priv) == 0)
+        eth_address(priv, test_address);
     else
         snprintf(test_address, sizeof(test_address), "derivation failed");
-    hw_zeroize(seed, sizeof(seed));
-    hw_zeroize(&node, sizeof(node));
+    hw_zeroize(priv, sizeof(priv));
     return test_address;
 }
 
@@ -136,14 +188,49 @@ static void draw_address(void)
         gfx_clear(disp, C_BLACK);
         gfx_text_centered(disp, disp->height / 2 - 8, "Deriving...", 1, C_GREY, C_BLACK);
     }
-    review_field_t fields[] = {
-        {"Address (ETH + Hyperliquid)", derive_test_address(), 1},
-        {"Path", ETH_PATH, 0},
-        {"Seed", "abandon x11 about", 0},
-        {"Public test seed:", "never send funds here", 0},
-    };
-    review_t r = {"TEST WALLET", C_AMBER, "Receive", fields, 4, "< > pages"};
-    review_draw(disp, &r);
+    intent_t in;
+    intent_init(&in, "TEST WALLET", 0xF0AA00, "Receive");
+    intent_add(&in, "Address (ETH + Hyperliquid)", derive_test_address(), 1);
+    intent_add(&in, "Path", ETH_PATH, 0);
+    intent_add(&in, "Seed", "abandon x11 about", 0);
+    intent_add(&in, "Public test seed:", "never send funds here", 0);
+    review_draw(disp, &in, "< > pages");
+}
+
+static void start_demo(void)
+{
+    const demo_req_t *d = &demos[page - PAGE_FIRST_DEMO];
+    int ok;
+    if (d->is_hl) {
+        ok = hl_intent(&d->hl, &demo_intent, &demo_why) == 0;
+        if (ok)
+            hl_digest(&d->hl, demo_digest);
+        demo_recid_offset = 27;
+    } else {
+        static uint8_t raw[256];
+        evm_tx_t tx;
+        size_t len = unhex(d->evm_hex, raw, sizeof(raw));
+        ok = evm_parse_tx(raw, len, &tx, &demo_why) == 0 && evm_tx_intent(&tx, &demo_intent, &demo_why) == 0;
+        if (ok)
+            evm_tx_digest(raw, len, demo_digest);
+        demo_recid_offset = 0;
+    }
+    signflow_start(disp, ok ? &demo_intent : NULL, demo_why);
+}
+
+static void finish_demo(flow_result_t res)
+{
+    char detail[96] = "Nothing was signed.";
+    if (res == FLOW_APPROVED) {
+        uint8_t priv[32], r[32], s[32];
+        int recid;
+        if (derive_test_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0)
+            snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (test seed)", r[0], r[1], r[2], r[3],
+                     recid + demo_recid_offset);
+        hw_zeroize(priv, sizeof(priv));
+    }
+    review_draw_result(disp, res == FLOW_APPROVED, detail);
+    showing_result = true;
 }
 
 static void draw_page(void)
@@ -153,16 +240,7 @@ static void draw_page(void)
     else if (page == PAGE_ADDRESS)
         draw_address();
     else
-        review_draw(disp, page == PAGE_HL_WITHDRAW ? &hl_withdraw : &eth_send);
-}
-
-static void flash_result(bool approved)
-{
-    hw_color_t bg = approved ? C_GREEN : C_RED;
-    disp->fill_rect(disp, 0, disp->height / 2 - 40, disp->width, 80, bg);
-    gfx_text_centered(disp, disp->height / 2 - 30, approved ? "Approved" : "Rejected", 2, C_BLACK, bg);
-    gfx_text_centered(disp, disp->height / 2 + 10, "(demo: nothing signed)", 1, C_BLACK, bg);
-    hw_delay_ms(1200);
+        start_demo();
 }
 
 int app_selftest_result(void)
@@ -181,17 +259,29 @@ void app_init(void)
 void app_tick(void)
 {
     uint8_t pressed = buttons_poll();
-    if (pressed & BTN_MASK(BTN_LEFT))
-        page = (page + PAGE__COUNT - 1) % PAGE__COUNT;
-    else if (pressed & BTN_MASK(BTN_RIGHT))
-        page = (page + 1) % PAGE__COUNT;
-    else if (page >= PAGE_HL_WITHDRAW && (pressed & (BTN_MASK(BTN_APPROVE) | BTN_MASK(BTN_REJECT))))
-        flash_result(pressed & BTN_MASK(BTN_APPROVE));
-    else if (!(page == PAGE_STATUS && (pressed & BTN_MASK(BTN_APPROVE))))
-        pressed = 0;  // only OK on the status page (new RNG sample) redraws
-
-    if (pressed)
+    if (pressed & (BTN_MASK(BTN_LEFT) | BTN_MASK(BTN_RIGHT))) {
+        showing_result = false;
+        page = (page + (pressed & BTN_MASK(BTN_LEFT) ? PAGE__COUNT - 1 : 1)) % PAGE__COUNT;
         draw_page();
-    else if (page == PAGE_STATUS)
-        draw_held();
+        return;
+    }
+    if (page >= PAGE_FIRST_DEMO) {
+        if (showing_result) {
+            if (pressed) {
+                showing_result = false;
+                start_demo();
+            }
+            return;
+        }
+        flow_result_t res = signflow_tick(pressed, buttons_held());
+        if (res != FLOW_ACTIVE)
+            finish_demo(res);
+        return;
+    }
+    if (page == PAGE_STATUS) {
+        if (pressed & BTN_MASK(BTN_APPROVE))
+            draw_status();  // new RNG sample
+        else
+            draw_held();
+    }
 }

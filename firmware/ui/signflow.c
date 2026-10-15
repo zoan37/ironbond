@@ -1,0 +1,86 @@
+#include "signflow.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "buttons.h"
+#include "hw/time.h"
+#include "review.h"
+
+typedef enum { ST_REFUSED, ST_WARNING, ST_REVIEW, ST_HOLDING } stage_t;
+
+static hw_display_t *disp;
+static const intent_t *cur;
+static const char *refused_why;
+static stage_t stage;
+static uint32_t hold_start;
+static int last_permille = -1;
+
+static uint32_t hold_ms(void)
+{
+    return cur->risk == RISK_DANGER ? HOLD_MS_DANGER : HOLD_MS_WARN;
+}
+
+void signflow_redraw(void)
+{
+    switch (stage) {
+    case ST_REFUSED: review_draw_refused(disp, NULL, refused_why); break;
+    case ST_WARNING: review_draw_warning(disp, cur); break;
+    case ST_REVIEW:
+    case ST_HOLDING: review_draw(disp, cur, NULL); break;
+    }
+    last_permille = -1;
+}
+
+void signflow_start(hw_display_t *d, const intent_t *in, const char *why)
+{
+    disp = d;
+    cur = in;
+    refused_why = why;
+    stage = !in ? ST_REFUSED : in->risk != RISK_NONE ? ST_WARNING : ST_REVIEW;
+    signflow_redraw();
+}
+
+flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
+{
+    bool ok_pressed = pressed & BTN_MASK(BTN_APPROVE), ok_held = held & BTN_MASK(BTN_APPROVE);
+    if (pressed & BTN_MASK(BTN_REJECT))
+        return FLOW_REJECTED;
+
+    switch (stage) {
+    case ST_REFUSED:
+        return FLOW_ACTIVE;
+    case ST_WARNING:
+        if (ok_pressed) {
+            stage = ST_REVIEW;
+            signflow_redraw();
+        }
+        return FLOW_ACTIVE;
+    case ST_REVIEW:
+        if (!ok_pressed)
+            return FLOW_ACTIVE;
+        if (cur->risk == RISK_NONE)
+            return FLOW_APPROVED;
+        stage = ST_HOLDING;
+        hold_start = hw_millis();
+        last_permille = -1;
+        return FLOW_ACTIVE;
+    case ST_HOLDING: {
+        if (!ok_held) {  // let go early: back to the review, nothing signed
+            stage = ST_REVIEW;
+            signflow_redraw();
+            return FLOW_ACTIVE;
+        }
+        uint32_t elapsed = hw_millis() - hold_start;
+        int permille = (int)(elapsed * 1000 / hold_ms());
+        if (permille >= 1000)
+            return FLOW_APPROVED;
+        if (permille / 20 != last_permille / 20) {  // redraw in 2% steps
+            review_draw_hold(disp, permille, cur->risk);
+            last_permille = permille;
+        }
+        return FLOW_ACTIVE;
+    }
+    }
+    return FLOW_ACTIVE;
+}

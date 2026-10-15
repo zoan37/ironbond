@@ -1,0 +1,270 @@
+#include "evm.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "eth.h"
+#include "rlp.h"
+#include "sha3.h"
+
+// Banner colors are light enough for black text.
+const evm_chain_t evm_chains[] = {
+    {1, "ETHEREUM", 0x8C96FF, "ETH"},
+    {42161, "ARBITRUM", 0x6EC3F5, "ETH"},
+    {8453, "BASE", 0x6E9BFF, "ETH"},
+    {10, "OPTIMISM", 0xFF7A88, "ETH"},
+    {999, "HYPEREVM", 0x50E6C8, "HYPE"},
+    {11155111, "SEPOLIA TESTNET", 0xF0AA00, "ETH"},
+};
+const size_t evm_chain_count = sizeof(evm_chains) / sizeof(evm_chains[0]);
+
+// Token metadata is compiled in, never taken from the host. Each address is
+// checked as a valid EIP-55 checksum by the tests.
+const evm_token_t evm_tokens[] = {
+    {1, "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", "USDC", 6},
+    {1, "0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDT", 6},
+    {1, "0x6B175474E89094C44Da98b954EedeAC495271d0F", "DAI", 18},
+    {1, "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", "WETH", 18},
+    {42161, "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "USDC", 6},
+    {42161, "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "USDT", 6},
+    {42161, "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "WETH", 18},
+    {8453, "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "USDC", 6},
+    {8453, "0x4200000000000000000000000000000000000006", "WETH", 18},
+    {10, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", "USDC", 6},
+};
+const size_t evm_token_count = sizeof(evm_tokens) / sizeof(evm_tokens[0]);
+
+enum {
+    SEL_TRANSFER = 0xa9059cbb,
+    SEL_APPROVE = 0x095ea7b3,
+    SEL_INCREASE_ALLOWANCE = 0x39509351,
+    SEL_SET_APPROVAL_FOR_ALL = 0xa22cb465,
+};
+
+const evm_chain_t *evm_chain(uint64_t chain_id)
+{
+    for (size_t i = 0; i < evm_chain_count; i++)
+        if (evm_chains[i].chain_id == chain_id)
+            return &evm_chains[i];
+    return NULL;
+}
+
+static const evm_token_t *find_token(uint64_t chain_id, const uint8_t addr[20])
+{
+    for (size_t i = 0; i < evm_token_count; i++) {
+        uint8_t a[20];
+        if (evm_tokens[i].chain_id == chain_id && eth_parse_address(evm_tokens[i].address, a) == 0 &&
+            memcmp(a, addr, 20) == 0)
+            return &evm_tokens[i];
+    }
+    return NULL;
+}
+
+static int field_u256(const rlp_item_t *it, u256_t *out)
+{
+    if (it->is_list || (it->len && it->data[0] == 0))
+        return -1;
+    return u256_from_be(out, it->data, it->len);
+}
+
+int evm_parse_tx(const uint8_t *raw, size_t len, evm_tx_t *tx, const char **why)
+{
+    memset(tx, 0, sizeof(*tx));
+    *why = "Malformed transaction";
+    if (len < 2)
+        return -1;
+    if (raw[0] == 0x04) {
+        *why = "EIP-7702 account delegation is refused by policy";
+        return -1;
+    }
+    if (raw[0] != 0x02) {
+        *why = "Only EIP-1559 (type 2) transactions are supported";
+        return -1;
+    }
+    const uint8_t *cur = raw + 1, *end = raw + len;
+    rlp_item_t list, f[9];
+    if (rlp_next(&cur, end, &list) || !list.is_list || cur != end)
+        return -1;
+    const uint8_t *p = list.data, *pe = list.data + list.len;
+    for (int i = 0; i < 9; i++)
+        if (rlp_next(&p, pe, &f[i]))
+            return -1;
+    if (p != pe)
+        return -1;  // extra fields (or a signed transaction)
+
+    if (rlp_to_u64(&f[0], &tx->chain_id) || rlp_to_u64(&f[1], &tx->nonce) ||
+        field_u256(&f[2], &tx->max_priority_fee) || field_u256(&f[3], &tx->max_fee) ||
+        rlp_to_u64(&f[4], &tx->gas_limit) || field_u256(&f[6], &tx->value))
+        return -1;
+    if (f[5].is_list || (f[5].len != 0 && f[5].len != 20))
+        return -1;
+    tx->has_to = f[5].len == 20;
+    if (tx->has_to)
+        memcpy(tx->to, f[5].data, 20);
+    if (f[7].is_list || !f[8].is_list)
+        return -1;
+    tx->data = f[7].data, tx->data_len = f[7].len;
+    tx->access_list_len = f[8].len;
+    *why = NULL;
+    return 0;
+}
+
+void evm_tx_digest(const uint8_t *raw, size_t len, uint8_t digest[32])
+{
+    keccak_256(raw, len, digest);
+}
+
+static uint32_t be32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+// ABI word holding an address: 12 zero bytes then 20 address bytes.
+static int abi_address(const uint8_t *w, uint8_t out[20])
+{
+    for (int i = 0; i < 12; i++)
+        if (w[i])
+            return -1;
+    memcpy(out, w + 12, 20);
+    return 0;
+}
+
+static void fmt_amount(const u256_t *v, unsigned decimals, const char *symbol, char *out, size_t cap)
+{
+    char num[100];
+    if (u256_to_decimal(v, decimals, num, sizeof(num)))
+        snprintf(num, sizeof(num), "(too large)");
+    snprintf(out, cap, "%s %s", num, symbol);
+}
+
+static void add_address(intent_t *in, const char *label, const uint8_t a[20])
+{
+    char s[ETH_ADDR_STR];
+    eth_checksum_address(a, s);
+    intent_add(in, label, s, 1);
+}
+
+static void add_fee(intent_t *in, const evm_tx_t *tx, const evm_chain_t *ch)
+{
+    u256_t fee;
+    char s[100];
+    if (u256_mul_u64(&fee, &tx->max_fee, tx->gas_limit))
+        snprintf(s, sizeof(s), "(overflow)");
+    else
+        fmt_amount(&fee, 18, ch->native, s, sizeof(s));
+    intent_add(in, "Max network fee", s, 0);
+}
+
+int evm_tx_intent(const evm_tx_t *tx, intent_t *in, const char **why)
+{
+    char s[100];
+    const evm_chain_t *ch = evm_chain(tx->chain_id);
+    if (!ch) {
+        *why = "Unknown chain ID: refusing to sign";
+        return -1;
+    }
+    if (!tx->has_to) {
+        *why = "Contract deployment is not supported";
+        return -1;
+    }
+    if (tx->access_list_len) {
+        *why = "Access lists are not supported";
+        return -1;
+    }
+
+    if (tx->data_len == 0) {
+        intent_init(in, ch->name, ch->rgb, "Send");
+        fmt_amount(&tx->value, 18, ch->native, s, sizeof(s));
+        intent_add(in, "Amount", s, 0);
+        add_address(in, "To", tx->to);
+        add_fee(in, tx, ch);
+        return 0;
+    }
+
+    if (!u256_is_zero(&tx->value)) {
+        *why = "Sends value with a contract call: can't clear-sign";
+        return -1;
+    }
+    if (tx->data_len != 4 + 64) {
+        *why = "Unknown contract call: refusing to blind-sign";
+        return -1;
+    }
+    uint32_t sel = be32(tx->data);
+    const uint8_t *w1 = tx->data + 4, *w2 = tx->data + 36;
+    uint8_t who[20];
+    if (abi_address(w1, who)) {
+        *why = "Malformed contract call";
+        return -1;
+    }
+
+    if (sel == SEL_SET_APPROVAL_FOR_ALL) {
+        for (int i = 0; i < 32; i++)
+            if (w2[i] > (i == 31 ? 1 : 0)) {  // ABI bool: exactly 0 or 1
+                *why = "Malformed contract call";
+                return -1;
+            }
+        bool on = w2[31] == 1;
+        intent_init(in, ch->name, ch->rgb, on ? "Approve ALL NFTs" : "Revoke operator");
+        add_address(in, on ? "Operator" : "Operator removed", who);
+        add_address(in, "Collection contract", tx->to);
+        add_fee(in, tx, ch);
+        if (on) {
+            in->risk = RISK_DANGER;
+            snprintf(in->warning, sizeof(in->warning),
+                     "Gives the operator control of EVERY token you hold in this collection, "
+                     "now and later. Drainers ask for exactly this.");
+        }
+        return 0;
+    }
+
+    if (sel != SEL_TRANSFER && sel != SEL_APPROVE && sel != SEL_INCREASE_ALLOWANCE) {
+        *why = "Unknown contract call: refusing to blind-sign";
+        return -1;
+    }
+    const evm_token_t *tok = find_token(tx->chain_id, tx->to);
+    if (!tok) {
+        *why = "Unknown token contract: refusing to blind-sign";
+        return -1;
+    }
+    u256_t amount;
+    u256_from_be(&amount, w2, 32);
+
+    if (sel == SEL_TRANSFER) {
+        snprintf(s, sizeof(s), "Send %s", tok->symbol);
+        intent_init(in, ch->name, ch->rgb, s);
+        fmt_amount(&amount, tok->decimals, tok->symbol, s, sizeof(s));
+        intent_add(in, "Amount", s, 0);
+        add_address(in, "To", who);
+        add_fee(in, tx, ch);
+        return 0;
+    }
+
+    if (sel == SEL_APPROVE || sel == SEL_INCREASE_ALLOWANCE) {
+        bool unlimited = u256_is_effectively_unlimited(&amount);
+        bool revoke = sel == SEL_APPROVE && u256_is_zero(&amount);
+        snprintf(s, sizeof(s), "%s %s", revoke ? "Revoke" : "Approve", tok->symbol);
+        intent_init(in, ch->name, ch->rgb, s);
+        if (unlimited)
+            snprintf(s, sizeof(s), "UNLIMITED %s", tok->symbol);
+        else
+            fmt_amount(&amount, tok->decimals, tok->symbol, s, sizeof(s));
+        intent_add(in, sel == SEL_INCREASE_ALLOWANCE ? "Increase allowance by" : "Allowance", s, 0);
+        add_address(in, "Spender", who);
+        add_fee(in, tx, ch);
+        if (unlimited) {
+            in->risk = RISK_DANGER;
+            snprintf(in->warning, sizeof(in->warning),
+                     "UNLIMITED approval: the spender can take ALL your %s at any time, "
+                     "now or later, without asking again.", tok->symbol);
+        } else if (!revoke) {
+            in->risk = RISK_WARN;
+            snprintf(in->warning, sizeof(in->warning),
+                     "Approval: the spender can move up to this much of your %s "
+                     "later, without asking again.", tok->symbol);
+        }
+        return 0;
+    }
+
+    *why = "Unknown contract call: refusing to blind-sign";
+    return -1;
+}

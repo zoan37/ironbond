@@ -1,0 +1,31 @@
+// Hyperliquid user-signed actions (EIP-712, "HyperliquidSignTransaction"
+// domain): the actions a cold key should sign. Trading goes through an agent
+// key; L1 "phantom agent" actions are deliberately not supported here.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "intent.h"
+
+typedef enum { HL_WITHDRAW, HL_USD_SEND, HL_SPOT_SEND, HL_APPROVE_AGENT } hl_kind_t;
+
+typedef struct {
+    hl_kind_t kind;
+    bool mainnet;                 // hyperliquidChain "Mainnet" / "Testnet"
+    uint64_t signature_chain_id;  // EIP-712 domain chainId (any chain; SDK uses 0x66eee)
+    char destination[43];         // withdraw / usdSend / spotSend: lowercase hex address string
+    char amount[32];              // decimal string, exactly as signed
+    char token[80];               // spotSend: "NAME:0x<token id>"
+    char agent_address[43];       // approveAgent
+    char agent_name[33];          // approveAgent, may be empty
+    uint64_t time_or_nonce;       // ms timestamp ("time" or "nonce")
+} hl_action_t;
+
+// Validates the fields (formats the device can show unambiguously). -1 + *why on error.
+int hl_validate(const hl_action_t *a, const char **why);
+void hl_digest(const hl_action_t *a, uint8_t digest[32]);
+int hl_intent(const hl_action_t *a, intent_t *out, const char **why);
+
+// ms since epoch -> "2025-10-15 14:00:00 UTC".
+void hl_format_time(uint64_t ms, char *out, int cap);

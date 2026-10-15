@@ -1,6 +1,7 @@
 #include "eth.h"
 
 #include <stddef.h>
+#include <string.h>
 
 #include "secp.h"
 #include "sha3.h"
@@ -35,5 +36,41 @@ int eth_address(const uint8_t priv[32], char out[ETH_ADDR_STR])
     secp256k1_ec_pubkey_serialize(ctx, ser, &len, &pub, SECP256K1_EC_UNCOMPRESSED);
     keccak_256(ser + 1, 64, h);  // drop the 0x04 prefix
     eth_checksum_address(h + 12, out);
+    return 0;
+}
+
+static int hexval(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+int eth_parse_address(const char *s, uint8_t out[20])
+{
+    int lower = 0, upper = 0;
+    if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X'))
+        return -1;
+    for (int i = 0; i < 40; i++) {
+        char c = s[2 + i];
+        int v = hexval(c);
+        if (v < 0)
+            return -1;
+        lower |= (c >= 'a' && c <= 'f');
+        upper |= (c >= 'A' && c <= 'F');
+        if (i % 2 == 0)
+            out[i / 2] = (uint8_t)(v << 4);
+        else
+            out[i / 2] |= (uint8_t)v;
+    }
+    if (s[42] != 0)
+        return -1;
+    if (lower && upper) {
+        char check[ETH_ADDR_STR];
+        eth_checksum_address(out, check);
+        if (strncmp(check + 2, s + 2, 40) != 0)
+            return -1;
+    }
     return 0;
 }

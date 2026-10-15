@@ -1,5 +1,6 @@
 // Usage: sim OUT_DIR [W H] [KEYS]
-// KEYS is a string of l r x o (left, right, reject, approve). A screenshot
+// KEYS is a string of l r x o (left, right, reject, approve); O holds approve
+// for 3.5 s (hold-to-confirm). A screenshot
 // (PPM) is written before the first key and after each one: OUT_DIR/00.ppm ...
 // Time is simulated, so runs are fast and reproducible.
 #include <stdio.h>
@@ -59,11 +60,12 @@ int main(int argc, char **argv)
     ticks(10);
     shot(argv[1], 0);
     for (int k = 0; keys[k]; k++) {
-        const char *p = strchr("lrxo", keys[k]);
+        int hold = keys[k] == 'O';
+        const char *p = strchr("lrxo", hold ? 'o' : keys[k]);
         if (!p)
             continue;
         sim_buttons = BTN_MASK(p - "lrxo");
-        ticks(10);
+        ticks(hold ? 700 : 10);
         sim_buttons = 0;
         ticks(10);
         shot(argv[1], k + 1);

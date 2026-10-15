@@ -1,23 +1,20 @@
-// The clear-signing review screen: what every signature request is shown as.
-// Rule: if the firmware can't fill in every field from data it decoded itself,
-// it refuses to sign. There is no blind-sign fallback.
+// Screens for a signing request. Everything shown comes from an intent the
+// device decoded itself; there is no blind-sign screen.
 #pragma once
 
 #include "hw/display.h"
+#include "intent.h"
 
-typedef struct {
-    const char *label;  // "Amount", "To", "Fee", ...
-    const char *value;
-    int is_address;     // drawn in full, grouped in 4s, never truncated
-} review_field_t;
+// hint: bottom bar text; NULL draws the standard Reject / Approve bar.
+void review_draw(hw_display_t *d, const intent_t *in, const char *hint);
 
-typedef struct {
-    const char *network;   // big banner: "HYPERLIQUID", "ETHEREUM", ...
-    hw_color_t network_color;
-    const char *action;    // "Withdraw", "Approve agent", ...
-    const review_field_t *fields;
-    int nfields;
-    const char *hint;      // if set, shown instead of the Reject / Approve bar
-} review_t;
+// Full-screen warning before the review (amber for WARN, red for DANGER).
+void review_draw_warning(hw_display_t *d, const intent_t *in);
 
-void review_draw(hw_display_t *d, const review_t *r);
+// Request the device can't explain, so it won't sign it.
+void review_draw_refused(hw_display_t *d, const char *network, const char *why);
+
+// Hold-to-confirm progress in the bottom bar, 0..1000.
+void review_draw_hold(hw_display_t *d, int permille, risk_t risk);
+
+void review_draw_result(hw_display_t *d, int approved, const char *detail);

@@ -1,10 +1,18 @@
 #include "review.h"
 
+#include <stdbool.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "gfx.h"
 
 #define LINE 16
+#define BAR_H 36
+
+static hw_color_t rgb(uint32_t c)
+{
+    return HW_RGB((c >> 16) & 0xff, (c >> 8) & 0xff, c & 0xff);
+}
 
 // "0xAbCd..." -> "0xAbCd 1234 ..." so a human can compare it in chunks.
 static void group4(char *out, size_t cap, const char *in)
@@ -18,65 +26,126 @@ static void group4(char *out, size_t cap, const char *in)
     out[o] = 0;
 }
 
-// Draw space-separated groups, breaking lines only between groups.
-static int draw_groups(hw_display_t *d, uint16_t y, const char *s, int max_cols)
+// Word-wrap at spaces (hard-break words longer than a line). Returns lines drawn.
+static int draw_wrapped(hw_display_t *d, uint16_t x, uint16_t y, const char *s, int cols, hw_color_t fg,
+                        hw_color_t bg)
 {
     char line[64];
     int lines = 0;
+    if (cols > (int)sizeof(line) - 1)
+        cols = sizeof(line) - 1;
     while (*s) {
-        int n = 0, last_fit = 0;
-        while (s[n] && n < max_cols && n < (int)sizeof(line) - 1) {
+        int n = 0, last_space = 0;
+        while (s[n] && n < cols) {
+            if (s[n] == ' ')
+                last_space = n;
             n++;
-            if (s[n] == ' ' || s[n] == 0)
-                last_fit = n;
         }
-        if (last_fit == 0)
-            last_fit = n;
-        memcpy(line, s, last_fit);
-        line[last_fit] = 0;
-        gfx_text(d, 8, y + lines * LINE, line, 1, C_AMBER, C_BLACK);
+        int take = (s[n] && last_space) ? last_space : n;
+        memcpy(line, s, take);
+        line[take] = 0;
+        gfx_text(d, x, y + lines * LINE, line, 1, fg, bg);
         lines++;
-        s += last_fit;
+        s += take;
         while (*s == ' ')
             s++;
     }
     return lines;
 }
 
-void review_draw(hw_display_t *d, const review_t *r)
+static void banner(hw_display_t *d, const char *text, hw_color_t bg, hw_color_t fg)
 {
-    int cols = d->width / 8;
-    gfx_clear(d, C_BLACK);
+    d->fill_rect(d, 0, 0, d->width, 40, bg);
+    gfx_text_centered(d, 4, text, (strlen(text) * 16 <= d->width) ? 2 : 1, fg, bg);
+}
 
-    d->fill_rect(d, 0, 0, d->width, 40, r->network_color);
-    gfx_text_centered(d, 4, r->network, 2, C_BLACK, r->network_color);
+static void bottom_bar(hw_display_t *d, const char *hint, risk_t risk)
+{
+    uint16_t bar = d->height - BAR_H;
+    if (hint || risk != RISK_NONE) {
+        hw_color_t bg = risk == RISK_DANGER ? C_RED : risk == RISK_WARN ? C_AMBER : C_DARK;
+        hw_color_t fg = risk == RISK_NONE ? C_GREY : C_BLACK;
+        d->fill_rect(d, 0, bar, d->width, BAR_H, bg);
+        gfx_text_centered(d, bar + 10, hint ? hint : "X reject   hold OK", 1, fg, bg);
+        return;
+    }
+    d->fill_rect(d, 0, bar, d->width / 2 - 1, BAR_H, C_RED);
+    d->fill_rect(d, d->width / 2 + 1, bar, d->width / 2 - 1, BAR_H, C_GREEN);
+    gfx_text(d, 12, bar + 10, "X Reject", 1, C_WHITE, C_RED);
+    gfx_text(d, d->width - 12 - 10 * 8, bar + 10, "Approve OK", 1, C_BLACK, C_GREEN);
+}
+
+void review_draw(hw_display_t *d, const intent_t *in, const char *hint)
+{
+    int cols = d->width / 8 - 2;
+    gfx_clear(d, C_BLACK);
+    banner(d, in->network, rgb(in->network_rgb), C_BLACK);
 
     uint16_t y = 50;
-    gfx_text(d, 8, y, r->action, 2, C_WHITE, C_BLACK);
-    y += 2 * LINE + 8;
+    hw_color_t action_fg = in->risk == RISK_DANGER ? C_RED : in->risk == RISK_WARN ? C_AMBER : C_WHITE;
+    if ((int)strlen(in->action) * 16 <= d->width - 16) {
+        gfx_text(d, 8, y, in->action, 2, action_fg, C_BLACK);
+        y += 2 * LINE + 8;
+    } else {
+        y += draw_wrapped(d, 8, y, in->action, cols, action_fg, C_BLACK) * LINE + 8;
+    }
 
-    for (int i = 0; i < r->nfields; i++) {
-        const review_field_t *f = &r->fields[i];
+    for (int i = 0; i < in->nfields; i++) {
+        const intent_field_t *f = &in->fields[i];
         gfx_text(d, 8, y, f->label, 1, C_GREY, C_BLACK);
         y += LINE;
         if (f->is_address) {
             char grouped[128];
             group4(grouped, sizeof(grouped), f->value);
-            y += draw_groups(d, y, grouped, cols - 2) * LINE;
+            y += draw_wrapped(d, 8, y, grouped, cols, C_AMBER, C_BLACK) * LINE;
         } else {
-            y += gfx_text_wrapped(d, 8, y, f->value, cols - 2, 1, C_WHITE, C_BLACK) * LINE;
+            y += draw_wrapped(d, 8, y, f->value, cols, C_WHITE, C_BLACK) * LINE;
         }
         y += 6;
     }
+    bottom_bar(d, hint, in->risk);
+}
 
-    uint16_t bar = d->height - 36;
-    if (r->hint) {
-        d->fill_rect(d, 0, bar, d->width, 36, C_DARK);
-        gfx_text_centered(d, bar + 10, r->hint, 1, C_GREY, C_DARK);
-        return;
-    }
-    d->fill_rect(d, 0, bar, d->width / 2 - 1, 36, C_RED);
-    d->fill_rect(d, d->width / 2 + 1, bar, d->width / 2 - 1, 36, C_GREEN);
-    gfx_text(d, 12, bar + 10, "X Reject", 1, C_WHITE, C_RED);
-    gfx_text(d, d->width - 12 - 10 * 8, bar + 10, "Approve OK", 1, C_BLACK, C_GREEN);
+void review_draw_warning(hw_display_t *d, const intent_t *in)
+{
+    bool danger = in->risk == RISK_DANGER;
+    hw_color_t bg = danger ? C_RED : C_AMBER, fg = danger ? C_WHITE : C_BLACK;
+    gfx_clear(d, bg);
+    gfx_text_centered(d, 24, danger ? "DANGER" : "CAUTION", 3, fg, bg);
+    gfx_text_centered(d, 80, in->action, 1, fg, bg);
+    draw_wrapped(d, 12, 110, in->warning, (d->width - 24) / 8, fg, bg);
+    uint16_t bar = d->height - BAR_H;
+    d->fill_rect(d, 0, bar, d->width, BAR_H, C_BLACK);
+    gfx_text_centered(d, bar + 10, "X reject   OK details", 1, C_WHITE, C_BLACK);
+}
+
+void review_draw_refused(hw_display_t *d, const char *network, const char *why)
+{
+    gfx_clear(d, C_BLACK);
+    banner(d, network ? network : "REQUEST", C_DARK, C_WHITE);
+    gfx_text_centered(d, 60, "Refused", 2, C_RED, C_BLACK);
+    draw_wrapped(d, 12, 110, why, (d->width - 24) / 8, C_WHITE, C_BLACK);
+    draw_wrapped(d, 12, 190, "This device only signs what it can show you in full. Nothing was signed.",
+                 (d->width - 24) / 8, C_GREY, C_BLACK);
+    bottom_bar(d, "X dismiss", RISK_NONE);
+}
+
+void review_draw_hold(hw_display_t *d, int permille, risk_t risk)
+{
+    uint16_t bar = d->height - BAR_H;
+    hw_color_t fill = risk == RISK_DANGER ? C_RED : risk == RISK_WARN ? C_AMBER : C_GREEN;
+    uint16_t w = (uint16_t)((uint32_t)d->width * (permille < 0 ? 0 : permille > 1000 ? 1000 : permille) / 1000);
+    d->fill_rect(d, 0, bar, w, BAR_H, fill);
+    d->fill_rect(d, w, bar, d->width - w, BAR_H, C_DARK);
+    gfx_text_centered(d, bar + 10, "keep holding...", 1, C_WHITE, C_DARK);
+}
+
+void review_draw_result(hw_display_t *d, int approved, const char *detail)
+{
+    hw_color_t bg = approved ? C_GREEN : C_DARK;
+    gfx_clear(d, C_BLACK);
+    d->fill_rect(d, 0, d->height / 2 - 60, d->width, 120, bg);
+    gfx_text_centered(d, d->height / 2 - 48, approved ? "Signed" : "Rejected", 3, approved ? C_BLACK : C_WHITE, bg);
+    if (detail)
+        draw_wrapped(d, 12, d->height / 2 + 4, detail, (d->width - 24) / 8, approved ? C_BLACK : C_GREY, bg);
 }

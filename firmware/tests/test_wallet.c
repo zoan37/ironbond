@@ -9,6 +9,12 @@
 #include "eth.h"
 #include "hw/rng.h"
 #include "sha2.h"
+#include "evm.h"
+#include "hyperliquid.h"
+#include "rlp.h"
+#include "secp.h"
+#include "signing_vectors.h"
+#include "u256.h"
 #include "vectors.h"
 #include "wallet.h"
 
@@ -222,6 +228,192 @@ static void test_entropy(void)
     CHECK(entropy_mix(src, 2, dice, out2) == ENTROPY_OK && memcmp(out1, out2, 32), "dice ignored");
 }
 
+static void test_key(uint8_t priv[32])
+{
+    uint8_t seed[64];
+    uint32_t path[] = {44 | BIP32_HARDENED, 60 | BIP32_HARDENED, BIP32_HARDENED, 0, 0};
+    bip32_node_t node;
+    bip39_to_seed("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about", "",
+                  seed);
+    bip32_derive(seed, 64, path, 5, &node);
+    memcpy(priv, node.key, 32);
+}
+
+static void test_u256_rlp(void)
+{
+    u256_t a;
+    char s[100];
+    uint8_t one_eth[] = {0x0d, 0xe0, 0xb6, 0xb3, 0xa7, 0x64, 0x00, 0x00};
+    u256_from_be(&a, one_eth, sizeof(one_eth));
+    u256_to_decimal(&a, 18, s, sizeof(s));
+    CHECK(!strcmp(s, "1"), "1 ETH -> %s", s);
+    u256_from_u64(&a, 1234500000ULL);
+    u256_to_decimal(&a, 6, s, sizeof(s));
+    CHECK(!strcmp(s, "1,234.5"), "1234.5 -> %s", s);
+    u256_from_u64(&a, 5);
+    u256_to_decimal(&a, 18, s, sizeof(s));
+    CHECK(!strcmp(s, "0.000000000000000005"), "5 wei -> %s", s);
+    u256_from_u64(&a, 0);
+    u256_to_decimal(&a, 6, s, sizeof(s));
+    CHECK(!strcmp(s, "0"), "zero -> %s", s);
+    u256_from_u64(&a, 1000000ULL);
+    u256_to_decimal(&a, 0, s, sizeof(s));
+    CHECK(!strcmp(s, "1,000,000"), "commas -> %s", s);
+    u256_t b;
+    u256_from_u64(&a, 30000000000ULL);
+    CHECK(u256_mul_u64(&b, &a, 21000) == 0 && (u256_to_decimal(&b, 18, s, sizeof(s)), !strcmp(s, "0.00063")),
+          "fee -> %s", s);
+    memset(a.b, 0xff, 32);
+    CHECK(u256_mul_u64(&b, &a, 2) != 0, "overflow not detected");
+    CHECK(u256_is_effectively_unlimited(&a), "max not unlimited");
+
+    // Non-canonical RLP must be rejected.
+    static const uint8_t single_as_string[] = {0x81, 0x05};      // 0x05 must be a bare byte
+    static const uint8_t long_form_short[] = {0xb8, 0x01, 0xaa};  // length 1 in long form
+    static const uint8_t truncated[] = {0x83, 0x01, 0x02};
+    const uint8_t *cur;
+    rlp_item_t it;
+    cur = single_as_string;
+    CHECK(rlp_next(&cur, single_as_string + 2, &it) != 0, "non-canonical single byte accepted");
+    cur = long_form_short;
+    CHECK(rlp_next(&cur, long_form_short + 3, &it) != 0, "long form for short string accepted");
+    cur = truncated;
+    CHECK(rlp_next(&cur, truncated + 3, &it) != 0, "truncated item accepted");
+    static const uint8_t leading_zero_int[] = {0x82, 0x00, 0x01};
+    uint64_t v;
+    cur = leading_zero_int;
+    CHECK(rlp_next(&cur, leading_zero_int + 3, &it) == 0 && rlp_to_u64(&it, &v) != 0, "leading-zero int accepted");
+}
+
+static void test_evm(void)
+{
+    uint8_t priv[32];
+    test_key(priv);
+    for (size_t i = 0; i < sizeof(evm_vectors) / sizeof(evm_vectors[0]); i++) {
+        const evm_vector_t *v = &evm_vectors[i];
+        static uint8_t raw[512];
+        uint8_t digest[32], r[32], s_[32];
+        char hex[65];
+        size_t len = unhex(v->raw, raw);
+        evm_tx_t tx;
+        intent_t in;
+        const char *why = NULL;
+        int parsed = evm_parse_tx(raw, len, &tx, &why);
+        int ok = parsed == 0 && evm_tx_intent(&tx, &in, &why) == 0;
+        if (!strcmp(v->expect, "REFUSE")) {
+            CHECK(!ok && why && strstr(why, "Unknown contract call"), "%s: should be refused as unknown call (%s)",
+                  v->name, why ? why : "?");
+            continue;
+        }
+        CHECK(ok, "%s: refused (%s)", v->name, why ? why : "?");
+        if (!ok)
+            continue;
+        risk_t want = !strcmp(v->expect, "DANGER") ? RISK_DANGER : !strcmp(v->expect, "WARN") ? RISK_WARN : RISK_NONE;
+        CHECK(in.risk == want, "%s: risk %d, want %d", v->name, in.risk, want);
+        evm_tx_digest(raw, len, digest);
+        tohex(digest, 32, hex);
+        CHECK(!strcmp(hex, v->digest), "%s: digest", v->name);
+        int recid = -1;
+        secp_sign_recoverable(digest, priv, r, s_, &recid);
+        char rh[65], sh[65];
+        tohex(r, 32, rh);
+        tohex(s_, 32, sh);
+        CHECK(!strcmp(rh, v->r) && !strcmp(sh, v->s) && recid == v->y_parity, "%s: signature differs from eth-account",
+              v->name);
+    }
+
+    // Spot checks of what the user would see.
+    uint8_t raw[512];
+    evm_tx_t tx;
+    intent_t in;
+    const char *why;
+    size_t len = unhex(evm_vectors[0].raw, raw);
+    evm_parse_tx(raw, len, &tx, &why);
+    evm_tx_intent(&tx, &in, &why);
+    CHECK(!strcmp(in.network, "ETHEREUM") && !strcmp(in.fields[0].value, "0.05 ETH") &&
+              !strcmp(in.fields[1].value, "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045") &&
+              !strcmp(in.fields[2].value, "0.00063 ETH"),
+          "eth send intent: %s / %s / %s", in.fields[0].value, in.fields[1].value, in.fields[2].value);
+    len = unhex(evm_vectors[1].raw, raw);
+    evm_parse_tx(raw, len, &tx, &why);
+    evm_tx_intent(&tx, &in, &why);
+    CHECK(!strcmp(in.network, "ARBITRUM") && !strcmp(in.action, "Send USDC") && !strcmp(in.fields[0].value, "250 USDC"),
+          "usdc intent: %s %s", in.action, in.fields[0].value);
+    len = unhex(evm_vectors[2].raw, raw);
+    evm_parse_tx(raw, len, &tx, &why);
+    evm_tx_intent(&tx, &in, &why);
+    CHECK(!strcmp(in.fields[0].value, "UNLIMITED USDC") && in.warning[0], "unlimited approve intent: %s",
+          in.fields[0].value);
+
+    static const uint8_t type4[] = {0x04, 0xc0};
+    CHECK(evm_parse_tx(type4, 2, &tx, &why) != 0 && strstr(why, "7702"), "7702 tx not refused by policy");
+    static const uint8_t legacy[] = {0xc0, 0x80};
+    CHECK(evm_parse_tx(legacy, 2, &tx, &why) != 0, "legacy tx accepted");
+    // A signed tx has 12 fields, not 9: must not be accepted as a signing request.
+    len = unhex(evm_vectors[0].raw, raw);
+    CHECK(evm_parse_tx(raw, len - 1, &tx, &why) != 0, "truncated tx accepted");
+
+    for (size_t i = 0; i < evm_token_count; i++) {
+        uint8_t a[20];
+        CHECK(eth_parse_address(evm_tokens[i].address, a) == 0, "token %s %s: bad EIP-55 address",
+              evm_tokens[i].symbol, evm_tokens[i].address);
+    }
+    uint8_t a[20];
+    CHECK(eth_parse_address("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96046", a) != 0, "bad checksum accepted");
+    CHECK(eth_parse_address("0xd8da6bf26964af9d7eed9e03e53415d37aa96045", a) == 0, "lowercase rejected");
+}
+
+static void test_hyperliquid(void)
+{
+    uint8_t priv[32];
+    test_key(priv);
+    for (size_t i = 0; i < sizeof(hl_vectors) / sizeof(hl_vectors[0]); i++) {
+        const hl_vector_t *v = &hl_vectors[i];
+        hl_action_t a = {.mainnet = true, .signature_chain_id = 0x66eee, .time_or_nonce = v->time_or_nonce};
+        a.kind = !strcmp(v->kind, "withdraw3") ? HL_WITHDRAW
+                 : !strcmp(v->kind, "usdSend") ? HL_USD_SEND
+                 : !strcmp(v->kind, "spotSend") ? HL_SPOT_SEND
+                                                : HL_APPROVE_AGENT;
+        snprintf(a.destination, sizeof(a.destination), "%s", v->destination);
+        snprintf(a.amount, sizeof(a.amount), "%s", v->amount);
+        snprintf(a.token, sizeof(a.token), "%s", v->token);
+        snprintf(a.agent_address, sizeof(a.agent_address), "%s", v->agent_address);
+        snprintf(a.agent_name, sizeof(a.agent_name), "%s", v->agent_name);
+        intent_t in;
+        const char *why = NULL;
+        CHECK(hl_intent(&a, &in, &why) == 0, "%s: refused (%s)", v->name, why ? why : "?");
+        uint8_t digest[32], r[32], s_[32];
+        char hex[65], rh[65], sh[65];
+        hl_digest(&a, digest);
+        tohex(digest, 32, hex);
+        CHECK(!strcmp(hex, v->digest), "%s: EIP-712 digest differs from the Hyperliquid SDK", v->name);
+        int recid = -1;
+        secp_sign_recoverable(digest, priv, r, s_, &recid);
+        tohex(r, 32, rh);
+        tohex(s_, 32, sh);
+        CHECK(!strcmp(rh, v->r) && !strcmp(sh, v->s) && recid + 27 == v->v, "%s: signature differs from the SDK",
+              v->name);
+        CHECK((a.kind == HL_APPROVE_AGENT) == (in.risk == RISK_WARN), "%s: risk", v->name);
+    }
+
+    char t[40];
+    hl_format_time(1760536800000ULL, t, sizeof(t));
+    CHECK(!strcmp(t, "2025-10-15 14:00:00 UTC"), "time -> %s", t);
+    hl_format_time(951782400000ULL, t, sizeof(t));  // leap day
+    CHECK(!strcmp(t, "2000-02-29 00:00:00 UTC"), "leap day -> %s", t);
+
+    hl_action_t bad = {.kind = HL_WITHDRAW, .mainnet = true, .signature_chain_id = 0x66eee, .time_or_nonce = 1};
+    const char *why;
+    snprintf(bad.destination, sizeof(bad.destination), "0x7a16fF8270133F063aAb6C9977183D9e72835428");
+    snprintf(bad.amount, sizeof(bad.amount), "1");
+    CHECK(hl_validate(&bad, &why) != 0, "mixed-case HL destination accepted (signed as a string!)");
+    snprintf(bad.destination, sizeof(bad.destination), "0x7a16ff8270133f063aab6c9977183d9e72835428");
+    snprintf(bad.amount, sizeof(bad.amount), "1.2.3");
+    CHECK(hl_validate(&bad, &why) != 0, "bad amount accepted");
+    snprintf(bad.amount, sizeof(bad.amount), "-5");
+    CHECK(hl_validate(&bad, &why) != 0, "negative amount accepted");
+}
+
 int main(void)
 {
     test_wordlist();
@@ -229,6 +421,9 @@ int main(void)
     test_bip32();
     test_eth();
     test_entropy();
+    test_u256_rlp();
+    test_evm();
+    test_hyperliquid();
 
     char msg[48];
     CHECK(wallet_selftest(msg, sizeof(msg)) == 0, "power-on self-test: %s", msg);
