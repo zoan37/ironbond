@@ -2,7 +2,8 @@
 //        sim --serve approve|reject   (needs CLEARSIGN_SIM_PORT; answers host
 //                                      requests with scripted button presses)
 // KEYS is a string of l r x o (left, right, reject, approve); O holds approve
-// for 3.5 s (hold-to-confirm). A screenshot
+// for 3.5 s (hold-to-confirm). If KEYS contains '.', screenshots are taken only
+// at each '.' and at the end; otherwise a screenshot
 // (PPM) is written before the first key and after each one: OUT_DIR/00.ppm ...
 // Time is simulated, so runs are fast and reproducible.
 #include <stdio.h>
@@ -99,7 +100,12 @@ int main(int argc, char **argv)
     app_init();
     ticks(10);
     shot(argv[1], 0);
+    int marked = strchr(keys, '.') != NULL, shot_n = 1;
     for (int k = 0; keys[k]; k++) {
+        if (keys[k] == '.') {
+            shot(argv[1], shot_n++);
+            continue;
+        }
         int hold = keys[k] == 'O';
         const char *p = strchr("lrxo", hold ? 'o' : keys[k]);
         if (!p)
@@ -108,7 +114,10 @@ int main(int argc, char **argv)
         ticks(hold ? 700 : 10);
         sim_buttons = 0;
         ticks(10);
-        shot(argv[1], k + 1);
+        if (!marked)
+            shot(argv[1], k + 1);
     }
+    if (marked)
+        shot(argv[1], shot_n);
     return 0;
 }

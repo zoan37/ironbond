@@ -414,6 +414,36 @@ static void test_hyperliquid(void)
     CHECK(hl_validate(&bad, &why) != 0, "negative amount accepted");
 }
 
+// Known answer shared with tools/verify_seed.py --selftest: the C mixing and an
+// independent Python implementation must agree.
+static void test_seedgen(void)
+{
+    static const char dice[] =
+        "6243156142335165432612534621456315264135462153"
+        "42615436215634125361423561243652145632145632165432516";
+    static const char expect[] = "seed tobacco throw captain need figure chunk have result dirt ocean industry stuff inner bottom coin green direct else scan barely liquid paddle spirit";
+    uint8_t device[32], ent[32];
+    char words[BIP39_MAX_MNEMONIC];
+    const char *label = "clearsign selftest device entropy";
+    sha256_Raw((const uint8_t *)label, strlen(label), device);
+    CHECK(entropy_final(device, dice, ent) == ENTROPY_OK, "entropy_final failed");
+    bip39_from_entropy(ent, 32, words, sizeof(words));
+    CHECK(!strcmp(words, expect), "seed differs from verify_seed.py: %s", words);
+    CHECK(entropy_dice_sanity(dice) == ENTROPY_OK, "realistic dice rejected");
+
+    char d[128];
+    memset(d, '1', 99), d[99] = 0;
+    CHECK(entropy_dice_sanity(d) == ENTROPY_ERR_DICE_PATTERN, "all-ones dice accepted");
+    for (int i = 0; i < 99; i++)
+        d[i] = (char)('1' + i % 6);
+    CHECK(entropy_dice_sanity(d) == ENTROPY_ERR_DICE_PATTERN, "123456... dice accepted");
+    memcpy(d, dice, 99);
+    memset(d + 40, '4', 8);
+    CHECK(entropy_dice_sanity(d) == ENTROPY_ERR_DICE_PATTERN, "run of 8 accepted");
+    memcpy(d, dice, 99), d[98] = 0;
+    CHECK(entropy_dice_sanity(d) == ENTROPY_ERR_DICE_FEW, "98 rolls accepted");
+}
+
 int main(void)
 {
     test_wordlist();
@@ -424,6 +454,7 @@ int main(void)
     test_u256_rlp();
     test_evm();
     test_hyperliquid();
+    test_seedgen();
 
     char msg[48];
     CHECK(wallet_selftest(msg, sizeof(msg)) == 0, "power-on self-test: %s", msg);

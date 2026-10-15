@@ -15,6 +15,7 @@
 #include "hyperliquid.h"
 #include "review.h"
 #include "secp.h"
+#include "seedflow.h"
 #include "signflow.h"
 #include "wallet.h"
 
@@ -54,7 +55,7 @@ static const demo_req_t demos[] = {
 };
 #define DEMO_COUNT (int)(sizeof(demos) / sizeof(demos[0]))
 
-enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
+enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
 
 static char test_address[ETH_ADDR_STR];
 static char selftest_msg[32];
@@ -71,6 +72,7 @@ static uint8_t demo_digest[32];
 static int demo_recid_offset;  // 27 for EIP-712 (v), 0 for EIP-1559 (y_parity)
 static bool showing_result;    // result stays up until the next button press
 static bool host_active;       // a request from the computer owns the screen
+static bool seed_active;       // the new-seed flow owns the screen and all buttons
 
 static int hexval(char c)
 {
@@ -176,7 +178,7 @@ static void draw_address(void)
         gfx_text_centered(disp, disp->height / 2 - 8, "Deriving...", 1, C_GREY, C_BLACK);
     }
     intent_t in;
-    intent_init(&in, "TEST WALLET", 0xF0AA00, "Receive");
+    intent_init(&in, wallet_is_test_seed() ? "TEST WALLET" : "WALLET", 0xF0AA00, "Receive");
     intent_add(&in, "Address (ETH + Hyperliquid)", derive_test_address(), 1);
     intent_add(&in, "Path", ETH_PATH, 0);
     if (wallet_is_test_seed()) {
@@ -224,12 +226,24 @@ static void finish_demo(flow_result_t res)
     showing_result = true;
 }
 
+static void draw_new_seed_intro(void)
+{
+    intent_t in;
+    intent_init(&in, "NEW SEED", 0x28B45A, "Create a seed");
+    intent_add(&in, "Step 1", "Roll a die at least 99 times and enter each roll", 0);
+    intent_add(&in, "Step 2", "Device mixes in its own randomness (shown as words)", 0);
+    intent_add(&in, "Step 3", "Write down 24 words, then pass a backup check", 0);
+    review_draw(disp, &in, "OK start   < > pages");
+}
+
 static void draw_page(void)
 {
     if (page == PAGE_STATUS)
         draw_status();
     else if (page == PAGE_ADDRESS)
         draw_address();
+    else if (page == PAGE_NEW_SEED)
+        draw_new_seed_intro();
     else
         start_demo();
 }
@@ -260,6 +274,25 @@ void app_tick(void)
         host_active = false;
         showing_result = false;
         draw_page();
+        return;
+    }
+    if (seed_active) {
+        seedflow_result_t r = seedflow_tick(pressed);
+        if (r == SEEDFLOW_ACTIVE)
+            return;
+        seed_active = false;
+        host_set_blocked(false);
+        if (r == SEEDFLOW_DONE) {
+            test_address[0] = 0;  // new seed: re-derive the address
+            page = PAGE_ADDRESS;
+        }
+        draw_page();
+        return;
+    }
+    if (page == PAGE_NEW_SEED && (pressed & BTN_MASK(BTN_APPROVE))) {
+        seed_active = true;
+        host_set_blocked(true);
+        seedflow_start(disp);
         return;
     }
     if (pressed & (BTN_MASK(BTN_LEFT) | BTN_MASK(BTN_RIGHT))) {

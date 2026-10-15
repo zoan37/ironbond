@@ -26,6 +26,12 @@ static intent_t intent;
 static uint8_t digest[32];
 static int v_offset;              // 0: EIP-1559 y_parity, 27: EIP-712 v
 static char path[48], address[ETH_ADDR_STR];
+static bool blocked;
+
+void host_set_blocked(bool b)
+{
+    blocked = b;
+}
 
 void host_init(hw_display_t *d)
 {
@@ -270,7 +276,7 @@ bool host_tick(uint8_t pressed, uint8_t held)
         proto_frame_t f;
         if (!proto_rx_byte(&rx, buf[i], &f))
             continue;
-        if (pending()) {
+        if (pending() || blocked) {
             reply_busy(&f);
             continue;
         }

@@ -14,5 +14,8 @@ void host_init(hw_display_t *d);
 // should redraw its own page.
 bool host_tick(uint8_t pressed, uint8_t held);
 
+// While blocked (e.g. during seed creation), every request is answered "busy".
+void host_set_blocked(bool blocked);
+
 // True while a request waits for the user (for the simulator's auto-approve mode).
 bool host_waiting_for_user(void);

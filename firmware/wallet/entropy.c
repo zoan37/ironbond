@@ -11,7 +11,6 @@
 #define APT_WINDOW 512
 #define APT_CUTOFF 178
 
-static const char TAG[] = "clearsign/seed-entropy/v1";
 
 entropy_err_t entropy_health_check(const uint8_t *s, size_t len)
 {
@@ -41,7 +40,7 @@ static void put_u32(SHA256_CTX *c, uint32_t v)
     sha256_Update(c, b, 4);
 }
 
-entropy_err_t entropy_mix(const entropy_source_t *src, size_t n, const char *dice, uint8_t out[32])
+static entropy_err_t check_dice(const char *dice)
 {
     size_t rolls = strlen(dice);
     for (size_t i = 0; i < rolls; i++)
@@ -49,6 +48,36 @@ entropy_err_t entropy_mix(const entropy_source_t *src, size_t n, const char *dic
             return ENTROPY_ERR_DICE_BAD;
     if (rolls < ENTROPY_MIN_DICE)
         return ENTROPY_ERR_DICE_FEW;
+    return ENTROPY_OK;
+}
+
+entropy_err_t entropy_dice_sanity(const char *dice)
+{
+    entropy_err_t e = check_dice(dice);
+    if (e != ENTROPY_OK)
+        return e;
+    size_t counts[6] = {0}, run = 0;
+    for (size_t i = 0; dice[i]; i++) {
+        counts[dice[i] - '1']++;
+        run = (i && dice[i] == dice[i - 1]) ? run + 1 : 1;
+        if (run >= 8)
+            return ENTROPY_ERR_DICE_PATTERN;
+    }
+    for (int f = 0; f < 6; f++)
+        if (counts[f] < 3)
+            return ENTROPY_ERR_DICE_PATTERN;
+    // Sequential typing (123456123456...) has no runs and even counts; catch it too.
+    size_t steps = 0, n = strlen(dice);
+    for (size_t i = 1; i < n; i++)
+        steps += (dice[i] - '1') == ((dice[i - 1] - '1' + 1) % 6);
+    if (steps * 2 > n)
+        return ENTROPY_ERR_DICE_PATTERN;
+    return ENTROPY_OK;
+}
+
+entropy_err_t entropy_device(const entropy_source_t *src, size_t n, uint8_t device[32])
+{
+    static const char TAG[] = "clearsign/device-entropy/v1";
     if (n == 0 || n > ENTROPY_MAX_SOURCES)
         return ENTROPY_ERR_NO_SOURCE;
     for (size_t i = 0; i < n; i++) {
@@ -56,7 +85,6 @@ entropy_err_t entropy_mix(const entropy_source_t *src, size_t n, const char *dic
         if (e != ENTROPY_OK)
             return e;
     }
-
     SHA256_CTX c;
     sha256_Init(&c);
     sha256_Update(&c, (const uint8_t *)TAG, sizeof(TAG) - 1);
@@ -67,11 +95,39 @@ entropy_err_t entropy_mix(const entropy_source_t *src, size_t n, const char *dic
         put_u32(&c, src[i].len);
         sha256_Update(&c, src[i].data, src[i].len);
     }
+    sha256_Final(&c, device);
+    hw_zeroize(&c, sizeof(c));
+    return ENTROPY_OK;
+}
+
+entropy_err_t entropy_final(const uint8_t device[32], const char *dice, uint8_t out[32])
+{
+    static const char TAG[] = "clearsign/seed-entropy/v2";
+    entropy_err_t e = check_dice(dice);
+    if (e != ENTROPY_OK)
+        return e;
+    size_t rolls = strlen(dice);
+    SHA256_CTX c;
+    sha256_Init(&c);
+    sha256_Update(&c, (const uint8_t *)TAG, sizeof(TAG) - 1);
+    sha256_Update(&c, device, 32);
     put_u32(&c, rolls);
     sha256_Update(&c, (const uint8_t *)dice, rolls);
     sha256_Final(&c, out);
     hw_zeroize(&c, sizeof(c));
     return ENTROPY_OK;
+}
+
+entropy_err_t entropy_mix(const entropy_source_t *src, size_t n, const char *dice, uint8_t out[32])
+{
+    uint8_t device[32];
+    entropy_err_t e = check_dice(dice);
+    if (e == ENTROPY_OK)
+        e = entropy_device(src, n, device);
+    if (e == ENTROPY_OK)
+        e = entropy_final(device, dice, out);
+    hw_zeroize(device, sizeof(device));
+    return e;
 }
 
 const char *entropy_strerror(entropy_err_t e)
@@ -84,6 +140,7 @@ const char *entropy_strerror(entropy_err_t e)
     case ENTROPY_ERR_SHORT: return "RNG sample too short";
     case ENTROPY_ERR_REPEAT: return "RNG health: stuck output";
     case ENTROPY_ERR_PROPORTION: return "RNG health: biased output";
+    case ENTROPY_ERR_DICE_PATTERN: return "those don't look like real dice rolls";
     }
     return "unknown";
 }

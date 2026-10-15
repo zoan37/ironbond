@@ -22,6 +22,7 @@ typedef enum {
     ENTROPY_ERR_SHORT,        // a source gave less than ENTROPY_SAMPLE_LEN bytes
     ENTROPY_ERR_REPEAT,       // health: same byte repeated too often in a row
     ENTROPY_ERR_PROPORTION,   // health: one value too common in a window
+    ENTROPY_ERR_DICE_PATTERN, // dice input doesn't look like real rolls
 } entropy_err_t;
 
 typedef struct {
@@ -35,8 +36,21 @@ typedef struct {
 // stuck or badly broken sources; they cannot catch a PRNG (see above).
 entropy_err_t entropy_health_check(const uint8_t *s, size_t len);
 
-// out = SHA-256(tag || each source (name, length, bytes) || dice). Checks
-// everything first; writes out only on ENTROPY_OK.
+// Two stages, so the result is verifiable offline:
+//   device = SHA-256("clearsign/device-entropy/v1" || each source (name, length, bytes))
+//   seed   = SHA-256("clearsign/seed-entropy/v2" || device || u32 rolls || dice)
+// The device shows `device` as 24 BIP39 words before mixing; with those words and
+// the dice, tools/verify_seed.py recomputes the seed. A device that skipped its
+// RNG, or ignored the dice, gets caught.
+entropy_err_t entropy_device(const entropy_source_t *src, size_t n, uint8_t device[32]);
+entropy_err_t entropy_final(const uint8_t device[32], const char *dice, uint8_t out[32]);
+
+// Rejects input that doesn't look like real dice: any face appearing < 3 times
+// in 99+ rolls, or a run of 8+ identical rolls. (Real rolls fail this with
+// probability around 1e-4; typing "1111..." or "123456..." fails it.)
+entropy_err_t entropy_dice_sanity(const char *dice);
+
+// Both stages in one call.
 entropy_err_t entropy_mix(const entropy_source_t *src, size_t n, const char *dice, uint8_t out[32]);
 
 const char *entropy_strerror(entropy_err_t e);
