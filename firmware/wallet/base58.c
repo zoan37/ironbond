@@ -8,14 +8,21 @@ static const char ALPHABET[] = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnop
 
 int base58check_encode(const uint8_t *data, size_t len, char *out, size_t cap)
 {
-    uint8_t buf[96], h[32], digits[140];
+    uint8_t buf[96], h[32];
     if (len + 4 > sizeof(buf))
         return -1;
     memcpy(buf, data, len);
     sha256_Raw(data, len, h);
     sha256_Raw(h, 32, h);
     memcpy(buf + len, h, 4);
-    len += 4;
+    return base58_encode(buf, len + 4, out, cap);
+}
+
+int base58_encode(const uint8_t *buf, size_t len, char *out, size_t cap)
+{
+    uint8_t digits[140];
+    if (len > 100)
+        return -1;
 
     size_t zeros = 0, n = 0;
     while (zeros < len && buf[zeros] == 0)

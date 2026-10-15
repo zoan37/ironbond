@@ -11,6 +11,8 @@
 #include "hw/zeroize.h"
 #include "ripemd160.h"
 #include "secp.h"
+#include "slip10.h"
+#include "ed25519.h"
 #include "sha2.h"
 
 static const char TEST_MNEMONIC[] =
@@ -233,6 +235,37 @@ int wallet_btc_xpub(uint32_t coin, uint32_t account, char *out, size_t cap, cons
     hw_zeroize(&parent, sizeof(parent));
     hw_zeroize(&node, sizeof(node));
     return rc;
+}
+
+bool wallet_sol_path_ok(const uint32_t *p, size_t n)
+{
+    const uint32_t H = BIP32_HARDENED;
+    return n == 4 && p[0] == (44 | H) && p[1] == (501 | H) && p[2] >= H && p[2] < (100 | H) && p[3] == H;
+}
+
+int wallet_derive_sol_key(const uint32_t *path, size_t n, uint8_t priv[32], const char **why)
+{
+    uint8_t chain[32];
+    *why = NULL;
+    if (!seed_set)
+        *why = "No seed on this device";
+    else if (!wallet_sol_path_ok(path, n))
+        *why = "Only m/44'/501'/a'/0' Solana paths are allowed";
+    else if (slip10_ed25519_derive(active_seed, sizeof(active_seed), path, n, priv, chain))
+        *why = "Key derivation failed";
+    hw_zeroize(chain, sizeof(chain));
+    return *why ? -1 : 0;
+}
+
+int wallet_sol_pubkey(const uint32_t *path, size_t n, uint8_t pub[32])
+{
+    uint8_t priv[32];
+    const char *why;
+    if (wallet_derive_sol_key(path, n, priv, &why))
+        return -1;
+    ed25519_publickey(priv, pub);
+    hw_zeroize(priv, sizeof(priv));
+    return 0;
 }
 
 int wallet_selftest(char *msg, size_t cap)

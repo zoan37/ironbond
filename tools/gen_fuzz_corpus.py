@@ -92,6 +92,11 @@ def main(dest):
         open(os.path.join(dest, "host", f"psbt_{name}_antiexfil"), "wb").write(
             up + frame(0x21, sign + ae) + approve + frame(0x13, tlv(0x41, b"".join(hds))) + fetch)
         n += 1
+    sol = open(os.path.join(ROOT, "firmware/tests/sol_vectors.h")).read()
+    for name, hx in re.findall(r'\{"(\w+)", "([0-9a-f]+)", "(?:OK|WARN|REFUSE)"', sol):
+        p = tlv(1, b"m/44'/501'/0'/0'") + tlv(2, bytes.fromhex(hx))
+        open(os.path.join(dest, "host", f"sol_{name}"), "wb").write(frame(0x30, p) + approve)
+        n += 1
     open(os.path.join(dest, "host", "xpub"), "wb").write(frame(0x23, tlv(1, b"m/84'/0'/0'")) + frame(0x02, tlv(1, b"m/84'/0'/0'/0/0")))
     open(os.path.join(dest, "host", "address"), "wb").write(frame(0x02, tlv(1, PATH)) + frame(0x01, b""))
     print(f"{n} requests -> {dest}/{{host,frames,evm}}")

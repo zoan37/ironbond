@@ -7,6 +7,7 @@
 #include "bip32.h"
 #include "btc.h"
 #include "buttons.h"
+#include "ed25519.h"
 #include "eth.h"
 #include "evm.h"
 #include "hw/hw.h"
@@ -19,6 +20,8 @@
 #include "secp.h"
 #include "sha2.h"
 #include "signflow.h"
+#include "sol.h"
+#include "base58.h"
 #include "wallet.h"
 
 #define FW_VERSION "clearsign-dev 0.1"
@@ -41,6 +44,10 @@ static uint8_t sigs[MAX_SIGS][64];
 static bool sigs_ready;           // PSBT signatures, fetched with MSG_PSBT_SIG
 static uint8_t upload[32768];     // MSG_UPLOAD buffer (a PSBT with its previous transactions)
 static size_t upload_len;
+static bool is_sol;               // Solana: sol_msg is signed with Ed25519
+static uint8_t sol_msg[PROTO_MAX_PAYLOAD];
+static size_t sol_len;
+static uint32_t sol_path[4];
 static int v_offset;              // 0: EIP-1559 y_parity, 27: EIP-712 v
 static char path[48], address[64];  // ETH (42) or bech32 (42-62)
 static bool blocked;
@@ -104,6 +111,12 @@ static void reply_busy(const proto_frame_t *f)
 static bool get_path(void)
 {
     return proto_tlv_str(&req, T_PATH, path, sizeof(path));
+}
+
+static bool sol_path_from_req(void)
+{
+    size_t n;
+    return get_path() && bip32_parse_path(path, sol_path, 4, &n) == 0 && wallet_sol_path_ok(sol_path, n);
 }
 
 // Optional anti-exfil commitments, one per signature: absent is fine, present
@@ -170,6 +183,7 @@ static void review_intent(int voff)
 static void handle_sign_evm(void)
 {
     is_psbt = false;
+    is_sol = false;
     static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -194,6 +208,7 @@ static void handle_sign_evm(void)
 static void handle_sign_hl(void)
 {
     is_psbt = false;
+    is_sol = false;
     static const uint8_t allowed[] = {T_PATH, T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST,
                                       T_HL_AMOUNT, T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME,
                                       T_AE_COMMIT};
@@ -259,6 +274,7 @@ static bool tlv_fixed(uint8_t tag, uint8_t *out, uint16_t want)
 static void handle_sign_permit(void)
 {
     is_psbt = false;
+    is_sol = false;
     static const uint8_t allowed[] = {T_PATH, T_P_KIND, T_P_CHAIN, T_P_TOKEN, T_P_NAME, T_P_VERSION,
                                       T_P_SPENDER, T_P_VALUE, T_P_NONCE, T_P_DEADLINE, T_P_EXPIRATION,
                                       T_AE_COMMIT};
@@ -303,6 +319,7 @@ static void handle_sign_permit(void)
 static void handle_sign_message(void)
 {
     is_psbt = false;
+    is_sol = false;
     static const uint8_t allowed[] = {T_PATH, T_MSG, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -339,6 +356,27 @@ static void handle_address(bool show)
     static const uint8_t allowed[] = {T_PATH};
     const char *why = "Malformed request";
     begin_response();
+    bool sol = get_path() && !strncmp(path, "m/44'/501'", 10);
+    if (sol) {
+        uint8_t pub[32];
+        if (!proto_tlv_check(&req, allowed, 1) || !sol_path_from_req() || wallet_sol_pubkey(sol_path, 4, pub) ||
+            base58_encode(pub, 32, address, sizeof(address))) {
+            respond(ST_BAD_REQUEST, "Only m/44'/501'/a'/0' Solana paths");
+            return;
+        }
+        if (!show) {
+            proto_tlv_add_str(&resp, T_ADDRESS, address);
+            respond(ST_OK, NULL);
+            return;
+        }
+        intent_init(&intent, "SOLANA", 0x9945FF, "Verify address");
+        intent_add(&intent, "Does your computer show", "exactly this address?", 0);
+        intent_add(&intent, "Address", address, 1);
+        intent_add(&intent, "Path", path, 0);
+        review_draw(disp, &intent, "X no match   OK match");
+        state = H_SHOW_ADDRESS;
+        return;
+    }
     bool btc = get_path() && !strncmp(path, "m/84", 4);
     if (btc && proto_tlv_check(&req, allowed, 1) && btc_address(&why)) {
         if (!show) {
@@ -408,6 +446,7 @@ static void handle_sign_psbt(void)
     uint32_t fp;
     const char *why = NULL;
     is_psbt = false;
+    is_sol = false;
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
         !tlv_fixed(T_HASH, want, 32) || len != upload_len) {
         refuse("Malformed request");
@@ -469,6 +508,31 @@ static void handle_xpub(void)
     respond(ST_OK, NULL);
 }
 
+// ---- Solana ----
+static void handle_sign_sol(void)
+{
+    static const uint8_t allowed[] = {T_PATH, T_RAW};
+    uint8_t pub[32];
+    uint16_t len;
+    const char *why = NULL;
+    const uint8_t *raw = proto_tlv_get(&req, T_RAW, &len);
+    is_psbt = false;
+    is_sol = false;
+    ae = false;
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !raw || !sol_path_from_req()) {
+        refuse("Malformed request (Solana paths are m/44'/501'/a'/0')");
+        return;
+    }
+    if (wallet_sol_pubkey(sol_path, 4, pub) || sol_message_intent(raw, len, pub, &intent, &why)) {
+        refuse(why ? why : "No seed on this device");
+        return;
+    }
+    memcpy(sol_msg, raw, len);
+    sol_len = len;
+    is_sol = true;
+    review_intent(0);
+}
+
 static void handle_ae_reveal(void);
 
 static void handle(void)
@@ -492,6 +556,7 @@ static void handle(void)
     case MSG_SIGN_PSBT: handle_sign_psbt(); break;
     case MSG_PSBT_SIG: handle_psbt_sig(); break;
     case MSG_GET_XPUB: handle_xpub(); break;
+    case MSG_SIGN_SOL: handle_sign_sol(); break;
     default:
         begin_response();
         respond(ST_BAD_REQUEST, "Unknown request type");
@@ -572,7 +637,22 @@ static void finish_signing(flow_result_t res)
         return;
     }
     begin_response();
-    if (res == FLOW_APPROVED && ae) {
+    if (res == FLOW_APPROVED && is_sol) {
+        uint8_t priv[32], pub[32], sig[64];
+        const char *why = NULL;
+        if (wallet_derive_sol_key(sol_path, 4, priv, &why) == 0) {
+            ed25519_publickey(priv, pub);
+            ed25519_sign(sol_msg, sol_len, priv, sig);
+            proto_tlv_add(&resp, T_SIG, sig, 64);
+            proto_tlv_add(&resp, T_PUBKEY, pub, 32);
+            respond(ST_OK, NULL);
+            snprintf(detail, sizeof(detail), "Signature sent to your computer.");
+        } else {
+            respond(ST_REFUSED, why ? why : "Signing failed");
+            res = FLOW_REJECTED;
+        }
+        hw_zeroize(priv, sizeof(priv));
+    } else if (res == FLOW_APPROVED && ae) {
         // Anti-exfil step 1: commit to our nonces, then wait for the host's data.
         static uint8_t r0s[MAX_SIGS][33];
         uint8_t priv[32];

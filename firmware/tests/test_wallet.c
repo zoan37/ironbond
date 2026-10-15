@@ -7,6 +7,11 @@
 #include "bip32.h"
 #include "btc.h"
 #include "btc_vectors.h"
+#include "base58.h"
+#include "ed25519.h"
+#include "slip10.h"
+#include "sol.h"
+#include "sol_vectors.h"
 #include "bip39.h"
 #include "entropy.h"
 #include "eth.h"
@@ -541,6 +546,72 @@ static void test_btc(void)
     hw_zeroize(priv, sizeof(priv));
 }
 
+static void test_solana(void)
+{
+    wallet_use_test_seed();
+    for (size_t i = 0; i < sizeof(slip10_vectors) / sizeof(slip10_vectors[0]); i++) {
+        uint8_t seed[64], key[32], chain[32], pub[32];
+        uint32_t path[10];
+        size_t n = 0;
+        char kh[65], ph[65];
+        size_t slen = unhex(slip10_vectors[i].seed, seed);
+        CHECK(!strcmp(slip10_vectors[i].path, "m") || bip32_parse_path(slip10_vectors[i].path, path, 10, &n) == 0, "path");
+        CHECK(slip10_ed25519_derive(seed, slen, path, n, key, chain) == 0, "slip10 %zu derives", i);
+        ed25519_publickey(key, pub);
+        tohex(key, 32, kh), tohex(pub, 32, ph);
+        CHECK(!strcmp(kh, slip10_vectors[i].priv) && !strcmp(ph, slip10_vectors[i].pub), "SLIP-10 ed25519 %s",
+              slip10_vectors[i].path);
+    }
+    uint32_t nh[] = {BIP32_HARDENED, 1};
+    uint8_t k[32], c[32];
+    CHECK(slip10_ed25519_derive((const uint8_t *)"seedseedseedseed", 16, nh, 2, k, c) != 0, "non-hardened ed25519 refused");
+
+    const uint32_t H = BIP32_HARDENED;
+    uint32_t p0[] = {44 | H, 501 | H, H, H}, p1[] = {44 | H, 501 | H, 1 | H, H};
+    uint8_t pub0[32], pub1[32], priv[32];
+    char addr[64];
+    CHECK(wallet_sol_pubkey(p0, 4, pub0) == 0 && base58_encode(pub0, 32, addr, sizeof(addr)) == 0 && !strcmp(addr, sol_address0),
+          "Solana account 0 = Phantom address (%s)", addr);
+    CHECK(wallet_sol_pubkey(p1, 4, pub1) == 0 && base58_encode(pub1, 32, addr, sizeof(addr)) == 0 && !strcmp(addr, sol_address1),
+          "Solana account 1 (%s)", addr);
+    uint32_t bad[] = {44 | H, 501 | H, H};
+    const char *why = NULL;
+    CHECK(wallet_derive_sol_key(bad, 3, priv, &why) != 0, "Solana m/44'/501'/0' (no change level) refused");
+
+    CHECK(wallet_derive_sol_key(p0, 4, priv, &why) == 0, "Solana key");
+    for (size_t i = 0; i < sizeof(sol_vectors) / sizeof(sol_vectors[0]); i++) {
+        const sol_vector_t *v = &sol_vectors[i];
+        static uint8_t msg[1300];
+        size_t len = unhex(v->msg, msg);
+        intent_t in;
+        why = NULL;
+        int rc = sol_message_intent(msg, len, pub0, &in, &why);
+        if (!strcmp(v->expect, "REFUSE")) {
+            CHECK(rc != 0 && why && strstr(why, v->why), "%s refused (want '%s'): %s", v->name, v->why, why ? why : "accepted!");
+            continue;
+        }
+        CHECK(rc == 0, "%s decodes: %s", v->name, why ? why : "");
+        const char *risk = in.risk == RISK_NONE ? "OK" : in.risk == RISK_WARN ? "WARN" : "DANGER";
+        CHECK(!strcmp(risk, v->expect), "%s risk %s, want %s", v->name, risk, v->expect);
+        uint8_t sig[64];
+        char sh[129];
+        ed25519_sign(msg, len, priv, sig);
+        tohex(sig, 64, sh);
+        CHECK(!strcmp(sh, v->sig), "%s signature matches solders", v->name);
+    }
+    intent_t in;
+    size_t len;
+    static uint8_t msg[1300];
+    len = unhex(sol_vectors[1].msg, msg);
+    sol_message_intent(msg, len, pub0, &in, &why);
+    CHECK(in.nfields == 2 && !strcmp(in.fields[0].label, "0.012345678 SOL to") &&
+              !strcmp(in.fields[0].value, "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM") &&
+              !strcmp(in.fields[1].value, "0.000005023 SOL"),
+          "priority transfer shows amount, recipient and fee (5000 + ceil(450 x 50000 / 1e6) lamports): %s / %s",
+          in.fields[0].label, in.nfields > 1 ? in.fields[1].value : "");
+    hw_zeroize(priv, sizeof(priv));
+}
+
 static int msg_check(const char *text, intent_t *in, const char **why)
 {
     return msg_intent((const uint8_t *)text, strlen(text), "0x9858effd232b4033e47d90003d41ec34ecaeda94", in, why);
@@ -785,6 +856,7 @@ int main(void)
     test_antiexfil();
     test_messages();
     test_btc();
+    test_solana();
     test_seedgen();
     test_passphrase();
 

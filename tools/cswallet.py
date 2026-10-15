@@ -11,6 +11,8 @@ device such as /dev/ttyACM0 (ESP32-S3 USB Serial/JTAG). Standard library only.
     cswallet.py tcp:127.0.0.1:7777 btc-xpub                      # account 0, for a watch-only wallet
     cswallet.py tcp:127.0.0.1:7777 address --path "m/84'/0'/0'/0/0" --show
     cswallet.py tcp:127.0.0.1:7777 sign-psbt tx.psbt --out signed.psbt
+    cswallet.py tcp:127.0.0.1:7777 address --path "m/44'/501'/0'/0'"
+    cswallet.py tcp:127.0.0.1:7777 sign-sol <message hex>          # serialized Solana message
 """
 import base64
 import hashlib
@@ -29,6 +31,8 @@ MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01
 T_PATH, T_RAW = 0x01, 0x02
 MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
 MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB = 0x20, 0x21, 0x22, 0x23
+MSG_SIGN_SOL, T_SIG = 0x30, 0x67
+SOL_PATH = "m/44'/501'/0'/0'"
 T_OFFSET, T_DATA, T_LEN, T_HASH, T_INDEX, T_XPUB, T_FINGERPRINT, T_PUBKEY = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x26
 T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST, T_HL_AMOUNT = 0x10, 0x11, 0x12, 0x13, 0x14
 T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME = 0x15, 0x16, 0x17, 0x18
@@ -215,6 +219,15 @@ def sign_psbt(dev, psbt, chunk=900):
     return r, add_partial_sigs(psbt, sigs)
 
 
+def sign_sol(dev, message, path=SOL_PATH):
+    resp = dev.request(MSG_SIGN_SOL, tlv(T_PATH, path) + tlv(T_RAW, message))
+    out = result(resp)
+    if T_SIG in resp:
+        out["signature"] = resp[T_SIG].hex()
+        out["pubkey"] = resp[T_PUBKEY].hex()
+    return out, resp.get(T_SIG)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="tcp:HOST:PORT or a serial device path")
@@ -234,6 +247,9 @@ def main():
     b = sub.add_parser("sign-psbt", help="sign a Bitcoin PSBT (base64 or binary file)")
     b.add_argument("file")
     b.add_argument("--out", help="write the PSBT with signatures (base64)")
+    so = sub.add_parser("sign-sol", help="sign a serialized Solana message (hex)")
+    so.add_argument("message")
+    so.add_argument("--path", default=SOL_PATH)
     h = sub.add_parser("sign-hl", help="sign a Hyperliquid user action")
     h.add_argument("kind", choices=sorted(HL_KINDS))
     h.add_argument("--path", default=DEFAULT_PATH)
@@ -272,6 +288,8 @@ def main():
                 open(args.out, "w").write(text + "\n")
             else:
                 out["psbt"] = text
+    elif args.cmd == "sign-sol":
+        out, _ = sign_sol(dev, bytes.fromhex(args.message), args.path)
     elif args.cmd == "sign-message":
         text = args.text.replace("\\n", "\n").encode()
         out = result(dev.request(MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text)))

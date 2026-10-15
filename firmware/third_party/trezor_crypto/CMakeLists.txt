@@ -1,16 +1,26 @@
-# Wrapper for the vendored trezor-crypto hash files (upstream/ is untouched).
-# Hashes, HMAC/PBKDF2 and ChaCha20-Poly1305: no RNG, no curve code. rand.c is deliberately absent.
+# Wrapper for the vendored trezor-crypto files (upstream/ is untouched).
+# Hashes, HMAC/PBKDF2, ChaCha20-Poly1305 and Ed25519 (Solana, later Monero).
+# rand.c is deliberately absent. Ed25519's only RNG use is CoSi nonces, which we
+# never call: random_buffer is renamed at compile time to clearsign_no_software_rng
+# (fault_halt.c), which halts. So no software RNG exists in the build at all.
+set(ed upstream/ed25519-donna)
 set(srcs upstream/memzero.c upstream/sha2.c upstream/sha3.c upstream/ripemd160.c upstream/hmac.c
          upstream/pbkdf2.c upstream/consteq.c
          upstream/chacha20poly1305/chacha20poly1305.c upstream/chacha20poly1305/chacha_merged.c
          upstream/chacha20poly1305/poly1305-donna.c upstream/chacha20poly1305/rfc7539.c
+         ${ed}/curve25519-donna-32bit.c ${ed}/curve25519-donna-helpers.c ${ed}/curve25519-donna-scalarmult-base.c
+         ${ed}/ed25519-donna-32bit-tables.c ${ed}/ed25519-donna-basepoint-table.c ${ed}/ed25519-donna-impl-base.c
+         ${ed}/modm-donna-32bit.c ${ed}/ed25519.c
          fault_halt.c)
+set(defs random_buffer=clearsign_no_software_rng)
 # fault_halt.c (ours) halts on a detected glitch; trezor-crypto's fault_handler_noop.c is not used.
 if(ESP_PLATFORM)
-    idf_component_register(SRCS ${srcs} INCLUDE_DIRS upstream upstream/chacha20poly1305)
+    idf_component_register(SRCS ${srcs} INCLUDE_DIRS upstream upstream/chacha20poly1305 ${ed})
     target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-error)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE ${defs})
     return()
 endif()
 add_library(trezor_crypto STATIC ${srcs})
-target_include_directories(trezor_crypto PUBLIC upstream upstream/chacha20poly1305)
+target_include_directories(trezor_crypto PUBLIC upstream upstream/chacha20poly1305 ${ed})
 target_compile_options(trezor_crypto PRIVATE -Wno-error)
+target_compile_definitions(trezor_crypto PRIVATE ${defs})

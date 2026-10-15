@@ -47,7 +47,7 @@ int hw_transport_write(const uint8_t *buf, size_t len)
         proto_frame_t f;
         if (!proto_rx_byte(&out_rx, buf[i], &f))
             continue;
-        static const uint8_t any[] = {T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS, T_PUBKEY, T_AE_R0, T_XPUB, T_FINGERPRINT};
+        static const uint8_t any[] = {T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS, T_PUBKEY, T_AE_R0, T_XPUB, T_FINGERPRINT, T_SIG};
         if (!proto_tlv_check(&f, any, sizeof(any)))
             abort();  // the device sent a frame with bad or duplicate TLVs
         uint16_t l;
@@ -59,7 +59,7 @@ int hw_transport_write(const uint8_t *buf, size_t len)
         if (f.type == (MSG_PSBT_SIG | MSG_RESPONSE)) {
             if (ok && !psbt_signed)
                 abort();  // PSBT signatures without an approved PSBT
-        } else if (proto_tlv_get(&f, T_R, &l)) {
+        } else if (proto_tlv_get(&f, T_R, &l) || proto_tlv_get(&f, T_SIG, &l)) {
             signatures++;
         } else if (ok && (f.type == (MSG_SIGN_PSBT | MSG_RESPONSE) || f.type == (MSG_AE_REVEAL | MSG_RESPONSE)) &&
                    !proto_tlv_get(&f, T_AE_R0, &l)) {
