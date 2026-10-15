@@ -13,7 +13,8 @@ MEMORY
 PHDRS
 {
   text PT_LOAD FLAGS(5);   /* R X */
-  data PT_LOAD FLAGS(6);   /* R W */
+  data PT_LOAD FLAGS(6);   /* R W, loaded from flash */
+  bss  PT_LOAD FLAGS(6);   /* R W, zeroed at reset */
   heap PT_LOAD FLAGS(6);
 }
 
@@ -36,7 +37,7 @@ SECTIONS
   _sidata = LOADADDR(.data);
   .data : { . = ALIGN(4); _sdata = .; *(.data) *(.data*) . = ALIGN(4); _edata = .; } > RAM AT> FLASH :data
   .bss : { . = ALIGN(4); _sbss = .; __bss_start__ = _sbss; *(.bss) *(.bss*) *(COMMON) . = ALIGN(4);
-           _ebss = .; __bss_end__ = _ebss; } > RAM
+           _ebss = .; __bss_end__ = _ebss; } > RAM :bss
   ._user_heap_stack : { . = ALIGN(8); PROVIDE(end = .); PROVIDE(_end = .); . = . + _Min_Heap_Size;
                         . = . + _Min_Stack_Size; . = ALIGN(8); } > RAM :heap
 }

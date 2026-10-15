@@ -5,6 +5,9 @@ cmake_minimum_required(VERSION 3.22)
 project(clearsign-u585 C ASM)
 set(CMAKE_C_STANDARD 11)
 add_compile_options(-Wall -Wextra -Werror -Wno-unused-parameter -Os -g)
+# Reproducible: no absolute source or build paths in the image or its debug info.
+get_filename_component(REPO ${CMAKE_CURRENT_SOURCE_DIR}/../../.. ABSOLUTE)
+add_compile_options(-ffile-prefix-map=${REPO}=. -ffile-prefix-map=${CMAKE_BINARY_DIR}=build)
 add_compile_definitions(STM32U585xx)
 
 set(TP ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party)

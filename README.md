@@ -64,6 +64,7 @@ hardware: SPI, I2C, flash storage and SAES binding are stubs that fail closed.
 sudo pacman -S arm-none-eabi-gcc arm-none-eabi-newlib      # once
 cmake -S firmware/ports/stm32u585 -B build/u585 -DCMAKE_TOOLCHAIN_FILE=$PWD/firmware/ports/stm32u585/toolchain-arm.cmake
 cmake --build build/u585 && tools/check_firmware.sh build/u585/clearsign-u585.elf
+tools/repro_build.sh      # two builds in different directories must be byte-identical
 ```
 
 ## ESP32-S3 wiring (defaults)
@@ -146,6 +147,7 @@ The tests cover:
 - the extension's RLP and signed transactions against eth-account, and its Keccak and EIP-712 hashing
 - Bitcoin: BIP350/84/143 vectors from the pinned BIP documents, PSBTs signed identically to embit, refusals (`docs/bitcoin.md`)
 - personal_sign / SIWE against eth-account
+- firmware images: BIP340 vectors, an image signed by `tools/sign_firmware.py` verified by the C bootloader code, tampering (`docs/firmware-updates.md`)
 - risk levels and refusals
 - strict RLP and the protocol framing (log noise, corrupt frames, duplicate TLVs)
 - seed mixing against the independent Python verifier

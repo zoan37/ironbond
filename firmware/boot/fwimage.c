@@ -1,0 +1,82 @@
+#include "fwimage.h"
+
+#include <string.h>
+
+#include "secp256k1.h"
+#include "secp256k1_extrakeys.h"
+#include "secp256k1_schnorrsig.h"
+#include "sha2.h"
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+void fw_signing_hash(const fw_header_t *h, uint8_t out[32])
+{
+    static const char tag[] = "clearsign/fw/v1";
+    uint8_t th[32];
+    fw_header_t copy = *h;
+    copy.sig_mask = 0;  // which keys signed isn't part of what they sign
+    memset(copy.sigs, 0, sizeof(copy.sigs));
+    SHA256_CTX c;
+    sha256_Raw((const uint8_t *)tag, sizeof(tag) - 1, th);
+    sha256_Init(&c);
+    sha256_Update(&c, th, 32);
+    sha256_Update(&c, th, 32);
+    sha256_Update(&c, (const uint8_t *)&copy, sizeof(copy));
+    sha256_Final(&c, out);
+}
+
+int fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
+              uint32_t *version, const char **why)
+{
+    fw_header_t h;
+    uint8_t digest[32];
+    if (len < sizeof(h)) {
+        *why = "Image too short";
+        return -1;
+    }
+    memcpy(&h, image, sizeof(h));
+    uint32_t ver = le32((const uint8_t *)&h.version), size = le32((const uint8_t *)&h.payload_size);
+    uint8_t nz = h.reserved[0] | h.reserved[1];
+    for (size_t i = 0; i < sizeof(h.pad); i++)
+        nz |= h.pad[i];
+    if (memcmp(h.magic, FW_MAGIC, 4) || h.format != 1 || nz || (h.sig_mask & ~((1u << FW_KEYS) - 1))) {
+        *why = "Not a clearsign firmware image";
+        return -1;
+    }
+    if (size != len - sizeof(h)) {
+        *why = "Image size doesn't match its header";
+        return -1;
+    }
+    sha256_Raw(image + sizeof(h), size, digest);
+    if (memcmp(digest, h.payload_hash, 32)) {
+        *why = "Image is corrupted (hash mismatch)";
+        return -1;
+    }
+    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    int good = 0;
+    fw_signing_hash(&h, digest);
+    for (int i = 0; ctx && i < FW_KEYS; i++) {
+        secp256k1_xonly_pubkey pk;
+        if ((h.sig_mask >> i) & 1 && secp256k1_xonly_pubkey_parse(ctx, &pk, keys[i]) &&
+            secp256k1_schnorrsig_verify(ctx, h.sigs[i], digest, 32, &pk))
+            good++;
+        else if ((h.sig_mask >> i) & 1) {
+            good = -100;  // a present but invalid signature taints the image
+        }
+    }
+    if (ctx)
+        secp256k1_context_destroy(ctx);
+    if (good < FW_THRESHOLD) {
+        *why = good < 0 ? "Image has an invalid signature" : "Image is not signed by 2 of the 3 firmware keys";
+        return -1;
+    }
+    if (ver < min_version) {
+        *why = "Image is older than the installed firmware (downgrade blocked)";
+        return -1;
+    }
+    *version = ver;
+    return 0;
+}
