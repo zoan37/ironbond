@@ -13,8 +13,23 @@
 
 #include <stddef.h>
 
+#include <stdbool.h>
+#include <stdint.h>
+
 // One-line state for the dev screen.
 const char *wallet_status(void);
+
+// Active seed, held in RAM only (encrypted storage under the three SEs comes later;
+// see docs/key-storage.md). Dev builds start with the public test seed.
+void wallet_use_test_seed(void);
+// Validates the mnemonic (words + checksum) and derives the BIP39 seed. 0 on success.
+int wallet_set_mnemonic(const char *mnemonic, const char *passphrase);
+bool wallet_is_test_seed(void);
+
+// Only the standard Ethereum account path m/44'/60'/0'/0/i (i < 1000) is accepted,
+// so a host can't make the device sign with an unexpected key. Hyperliquid uses
+// the same key. Returns 0 on success; *why says what is wrong otherwise.
+int wallet_derive_eth_key(const char *path, uint8_t priv[32], const char **why);
 
 // Power-on known-answer tests: BIP39 round trip, PBKDF2 seed, BIP32 derivation
 // and the ETH address for a published test vector. Run at every boot; a failure

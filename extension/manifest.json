@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Clearsign (dev)",
+  "version": "0.1.0",
+  "description": "Connects web apps to a clearsign hardware wallet. The device decodes and shows everything it signs.",
+  "background": { "service_worker": "src/background.js", "type": "module" },
+  "action": { "default_title": "Clearsign: open the device tab" },
+  "permissions": ["storage"],
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["src/inpage.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["src/relay.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

@@ -1,0 +1,136 @@
+// clearsign protocol codec (mirror of firmware/ui/include/proto.h). Pure, no I/O:
+// works in the extension (Web Serial / WebHID) and in Node tests (TCP to the simulator).
+export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11 };
+export const T = {
+  PATH: 0x01, RAW: 0x02,
+  HL_KIND: 0x10, HL_MAINNET: 0x11, HL_SIG_CHAIN: 0x12, HL_DEST: 0x13, HL_AMOUNT: 0x14,
+  HL_TOKEN: 0x15, HL_AGENT: 0x16, HL_AGENT_NAME: 0x17, HL_TIME: 0x18,
+  R: 0x20, S: 0x21, V: 0x22, ADDRESS: 0x23, TEXT: 0x24, STATUS: 0x25,
+};
+export const STATUS = ['ok', 'rejected', 'refused', 'busy', 'bad request'];
+const VERSION = 1;
+const MAX_PAYLOAD = 1024;
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+
+const CRC_TABLE = (() => {
+  const t = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    t[n] = c >>> 0;
+  }
+  return t;
+})();
+
+export function crc32(bytes) {
+  let c = 0xffffffff;
+  for (const b of bytes) c = CRC_TABLE[(c ^ b) & 0xff] ^ (c >>> 8);
+  return (c ^ 0xffffffff) >>> 0;
+}
+
+export function tlv(tag, value) {
+  const v = typeof value === 'string' ? enc.encode(value) : value;
+  const out = new Uint8Array(3 + v.length);
+  out[0] = tag;
+  out[1] = v.length & 0xff;
+  out[2] = v.length >> 8;
+  out.set(v, 3);
+  return out;
+}
+
+export function u8(v) { return Uint8Array.of(v); }
+
+export function u64le(v) {
+  const out = new Uint8Array(8);
+  let x = BigInt(v);
+  for (let i = 0; i < 8; i++) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  return out;
+}
+
+export function concat(...parts) {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) { out.set(p, o); o += p.length; }
+  return out;
+}
+
+export function encodeFrame(type, seq, payload) {
+  if (payload.length > MAX_PAYLOAD) throw new Error('payload too large');
+  const head = Uint8Array.of(0x43, 0x53, VERSION, type, seq, payload.length & 0xff, payload.length >> 8);
+  const body = concat(head, payload);
+  const crc = crc32(body);
+  return concat(body, Uint8Array.of(crc & 0xff, (crc >>> 8) & 0xff, (crc >>> 16) & 0xff, crc >>> 24));
+}
+
+export function parseTlv(payload) {
+  const out = new Map();
+  for (let i = 0; i < payload.length;) {
+    const tag = payload[i], n = payload[i + 1] | (payload[i + 2] << 8);
+    out.set(tag, payload.slice(i + 3, i + 3 + n));
+    i += 3 + n;
+  }
+  return out;
+}
+
+// Incremental frame reader with resync (the ESP32 dev board mixes log text into the stream).
+export class FrameReader {
+  constructor() { this.buf = new Uint8Array(0); }
+  push(bytes) {
+    this.buf = concat(this.buf, bytes);
+    const frames = [];
+    for (;;) {
+      let i = 0;
+      while (i + 1 < this.buf.length && !(this.buf[i] === 0x43 && this.buf[i + 1] === 0x53)) i++;
+      this.buf = this.buf.slice(i);
+      if (this.buf.length < 7) break;
+      const n = this.buf[5] | (this.buf[6] << 8);
+      if (this.buf[2] !== VERSION || n > MAX_PAYLOAD) { this.buf = this.buf.slice(1); continue; }
+      if (this.buf.length < 11 + n) break;
+      const body = this.buf.slice(0, 7 + n);
+      const crc = (this.buf[7 + n] | (this.buf[8 + n] << 8) | (this.buf[9 + n] << 16) | (this.buf[10 + n] << 24)) >>> 0;
+      if (crc !== crc32(body)) { this.buf = this.buf.slice(1); continue; }
+      frames.push({ type: body[3], seq: body[4], payload: body.slice(7) });
+      this.buf = this.buf.slice(11 + n);
+    }
+    return frames;
+  }
+}
+
+const hex = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+
+export function decodeResponse(payload) {
+  const t = parseTlv(payload);
+  const out = { status: STATUS[t.get(T.STATUS)?.[0]] ?? 'unknown' };
+  if (t.has(T.TEXT)) out.message = dec.decode(t.get(T.TEXT));
+  if (t.has(T.ADDRESS)) out.address = dec.decode(t.get(T.ADDRESS));
+  if (t.has(T.R)) { out.r = hex(t.get(T.R)); out.s = hex(t.get(T.S)); out.v = t.get(T.V)[0]; }
+  return out;
+}
+
+// Request/response over any byte transport: write(Uint8Array) and an onData hook.
+export class Client {
+  constructor(write) {
+    this.write = write;
+    this.reader = new FrameReader();
+    this.seq = 0;
+    this.pending = null;
+  }
+  onData(bytes) {
+    for (const f of this.reader.push(bytes)) {
+      if (this.pending && f.type === (this.pending.type | 0x80) && f.seq === this.pending.seq) {
+        const p = this.pending;
+        this.pending = null;
+        p.resolve(decodeResponse(f.payload));
+      }
+    }
+  }
+  request(type, payload = new Uint8Array(0)) {
+    if (this.pending) return Promise.reject(new Error('a request is already in flight'));
+    this.seq = (this.seq + 1) & 0xff;
+    return new Promise((resolve) => {
+      this.pending = { type, seq: this.seq, resolve };
+      this.write(encodeFrame(type, this.seq, payload));
+    });
+  }
+}

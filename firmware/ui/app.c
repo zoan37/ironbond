@@ -11,6 +11,7 @@
 #include "evm.h"
 #include "gfx.h"
 #include "hw/hw.h"
+#include "host.h"
 #include "hyperliquid.h"
 #include "review.h"
 #include "secp.h"
@@ -19,10 +20,6 @@
 
 #define ATECC608_ADDR 0x60
 
-// The standard public BIP39 test mnemonic. Anyone can derive its keys, and
-// bots sweep its addresses: it exists to check derivation, never to hold funds.
-static const char TEST_MNEMONIC[] =
-    "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 static const char ETH_PATH[] = "m/44'/60'/0'/0/0";
 
 // Demo signing requests, decoded and signed for real with the test key. They
@@ -73,6 +70,7 @@ static const char *demo_why;
 static uint8_t demo_digest[32];
 static int demo_recid_offset;  // 27 for EIP-712 (v), 0 for EIP-1559 (y_parity)
 static bool showing_result;    // result stays up until the next button press
+static bool host_active;       // a request from the computer owns the screen
 
 static int hexval(char c)
 {
@@ -89,21 +87,10 @@ static size_t unhex(const char *s, uint8_t *out, size_t cap)
     return n;
 }
 
-static int derive_test_key(uint8_t priv[32])
+static int derive_key(uint8_t priv[32])
 {
-    uint8_t seed[BIP39_SEED_LEN];
-    uint32_t path[BIP32_MAX_DEPTH];
-    size_t n;
-    bip32_node_t node;
-    int rc = -1;
-    if (bip39_to_seed(TEST_MNEMONIC, "", seed) == 0 && bip32_parse_path(ETH_PATH, path, BIP32_MAX_DEPTH, &n) == 0 &&
-        bip32_derive(seed, sizeof(seed), path, n, &node) == 0) {
-        memcpy(priv, node.key, 32);
-        rc = 0;
-    }
-    hw_zeroize(seed, sizeof(seed));
-    hw_zeroize(&node, sizeof(node));
-    return rc;
+    const char *why;
+    return wallet_derive_eth_key(ETH_PATH, priv, &why);
 }
 
 static void draw_held(void)
@@ -174,7 +161,7 @@ static const char *derive_test_address(void)
     if (test_address[0])
         return test_address;
     uint8_t priv[32];
-    if (derive_test_key(priv) == 0)
+    if (derive_key(priv) == 0)
         eth_address(priv, test_address);
     else
         snprintf(test_address, sizeof(test_address), "derivation failed");
@@ -192,8 +179,12 @@ static void draw_address(void)
     intent_init(&in, "TEST WALLET", 0xF0AA00, "Receive");
     intent_add(&in, "Address (ETH + Hyperliquid)", derive_test_address(), 1);
     intent_add(&in, "Path", ETH_PATH, 0);
-    intent_add(&in, "Seed", "abandon x11 about", 0);
-    intent_add(&in, "Public test seed:", "never send funds here", 0);
+    if (wallet_is_test_seed()) {
+        intent_add(&in, "Seed", "abandon x11 about", 0);
+        intent_add(&in, "Public test seed:", "never send funds here", 0);
+    } else {
+        intent_add(&in, "Seed", "created on this device (RAM only)", 0);
+    }
     review_draw(disp, &in, "< > pages");
 }
 
@@ -224,7 +215,7 @@ static void finish_demo(flow_result_t res)
     if (res == FLOW_APPROVED) {
         uint8_t priv[32], r[32], s[32];
         int recid;
-        if (derive_test_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0)
+        if (derive_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0)
             snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (test seed)", r[0], r[1], r[2], r[3],
                      recid + demo_recid_offset);
         hw_zeroize(priv, sizeof(priv));
@@ -251,7 +242,9 @@ int app_selftest_result(void)
 void app_init(void)
 {
     selftest_rc = wallet_selftest(selftest_msg, sizeof(selftest_msg));
+    wallet_use_test_seed();
     disp = hw_display();
+    host_init(disp);
     page = PAGE_STATUS;
     draw_page();
 }
@@ -259,6 +252,16 @@ void app_init(void)
 void app_tick(void)
 {
     uint8_t pressed = buttons_poll();
+    if (host_tick(pressed, buttons_held())) {
+        host_active = true;
+        return;
+    }
+    if (host_active) {  // a host request just finished: back to the page we were on
+        host_active = false;
+        showing_result = false;
+        draw_page();
+        return;
+    }
     if (pressed & (BTN_MASK(BTN_LEFT) | BTN_MASK(BTN_RIGHT))) {
         showing_result = false;
         page = (page + (pressed & BTN_MASK(BTN_LEFT) ? PAGE__COUNT - 1 : 1)) % PAGE__COUNT;

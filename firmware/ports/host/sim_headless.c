@@ -1,4 +1,6 @@
 // Usage: sim OUT_DIR [W H] [KEYS]
+//        sim --serve approve|reject   (needs CLEARSIGN_SIM_PORT; answers host
+//                                      requests with scripted button presses)
 // KEYS is a string of l r x o (left, right, reject, approve); O holds approve
 // for 3.5 s (hold-to-confirm). A screenshot
 // (PPM) is written before the first key and after each one: OUT_DIR/00.ppm ...
@@ -7,7 +9,10 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include <unistd.h>
+
 #include "app.h"
+#include "host.h"
 #include "buttons.h"
 #include "hw/hw.h"
 #include "sim.h"
@@ -43,8 +48,43 @@ static void ticks(int n)
     }
 }
 
+static void hold(button_t b, int n)
+{
+    sim_buttons = BTN_MASK(b);
+    ticks(n);
+    sim_buttons = 0;
+    ticks(10);
+}
+
+// Each pending host request gets a tap on OK (approves a plain request, or moves
+// past a warning screen), then, if still pending, a 3.5 s hold for
+// hold-to-confirm. With "reject" it taps X instead. Runs until killed.
+static int serve(int approve)
+{
+    hw_init();
+    app_init();
+    for (;;) {
+        ticks(1);
+        if (!host_waiting_for_user()) {
+            usleep(2000);
+            continue;
+        }
+        ticks(40);  // let the request draw, like a person reading it
+        if (!approve) {
+            hold(BTN_REJECT, 10);
+            continue;
+        }
+        hold(BTN_APPROVE, 10);       // approves a plain request, or moves past a warning
+        if (host_waiting_for_user())
+            hold(BTN_APPROVE, 700);  // hold-to-confirm for risky requests
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "--serve"))
+        return serve(!strcmp(argv[2], "approve"));
     if (argc < 2) {
         fprintf(stderr, "usage: %s OUT_DIR [W H] [KEYS]\n", argv[0]);
         return 2;

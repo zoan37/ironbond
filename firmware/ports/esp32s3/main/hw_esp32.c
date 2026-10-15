@@ -226,12 +226,20 @@ uint32_t hw_millis(void)
 
 int hw_transport_write(const uint8_t *buf, size_t len)
 {
+#if CONFIG_CW_QEMU
+    return (int)len;  // no USB in QEMU
+#else
     return usb_serial_jtag_write_bytes(buf, len, pdMS_TO_TICKS(100));
+#endif
 }
 
 int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 {
+#if CONFIG_CW_QEMU
+    return 0;
+#else
     return usb_serial_jtag_read_bytes(buf, max, pdMS_TO_TICKS(timeout_ms));
+#endif
 }
 
 // ---- init ----

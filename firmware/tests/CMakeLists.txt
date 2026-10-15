@@ -20,6 +20,11 @@ target_include_directories(wallet_tests PRIVATE ${CMAKE_CURRENT_BINARY_DIR})
 target_link_libraries(wallet_tests wallet hw secp256k1 trezor_crypto)
 target_compile_options(wallet_tests PRIVATE -Wundef)
 
+add_executable(proto_tests test_proto.c ${CMAKE_CURRENT_SOURCE_DIR}/../ui/proto.c)
+target_include_directories(proto_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../ui/include)
+target_compile_options(proto_tests PRIVATE -Wundef)
+
 enable_testing()
+add_test(NAME proto COMMAND proto_tests)
 add_test(NAME wallet COMMAND wallet_tests)
 add_test(NAME vendored_files_unchanged COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/vendor.py verify)

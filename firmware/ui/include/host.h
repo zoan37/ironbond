@@ -1,0 +1,18 @@
+// Serves requests from the host (computer) over hw_transport. While a request
+// is on screen it owns the display and the buttons.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "hw/display.h"
+
+void host_init(hw_display_t *d);
+
+// Poll the transport and drive the current request. Returns true while a host
+// request owns the screen; when it returns false after being true, the caller
+// should redraw its own page.
+bool host_tick(uint8_t pressed, uint8_t held);
+
+// True while a request waits for the user (for the simulator's auto-approve mode).
+bool host_waiting_for_user(void);

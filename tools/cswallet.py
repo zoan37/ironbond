@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Talk to a clearsign device (or the simulator) over the clearsign protocol.
+
+Transports:  tcp:127.0.0.1:7777 (simulator, CLEARSIGN_SIM_PORT)  or a serial
+device such as /dev/ttyACM0 (ESP32-S3 USB Serial/JTAG). Standard library only.
+
+    cswallet.py tcp:127.0.0.1:7777 info
+    cswallet.py tcp:127.0.0.1:7777 address --show
+    cswallet.py tcp:127.0.0.1:7777 sign-eth 02ef0107...
+    cswallet.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16... --amount 250.5
+"""
+import argparse
+import json
+import os
+import socket
+import struct
+import sys
+import termios
+import time
+import zlib
+
+VERSION = 1
+MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01, 0x02, 0x03, 0x10, 0x11
+T_PATH, T_RAW = 0x01, 0x02
+T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST, T_HL_AMOUNT = 0x10, 0x11, 0x12, 0x13, 0x14
+T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME = 0x15, 0x16, 0x17, 0x18
+T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS = 0x20, 0x21, 0x22, 0x23, 0x24, 0x25
+STATUS = {0: "ok", 1: "rejected", 2: "refused", 3: "busy", 4: "bad request"}
+HL_KINDS = {"withdraw": 0, "usdsend": 1, "spotsend": 2, "approveagent": 3}
+DEFAULT_PATH = "m/44'/60'/0'/0/0"
+
+
+def tlv(tag, value):
+    if isinstance(value, str):
+        value = value.encode()
+    return struct.pack("<BH", tag, len(value)) + value
+
+
+def parse_tlv(payload):
+    out, i = {}, 0
+    while i < len(payload):
+        tag, n = struct.unpack_from("<BH", payload, i)
+        out[tag] = payload[i + 3:i + 3 + n]
+        i += 3 + n
+    return out
+
+
+class Device:
+    def __init__(self, target):
+        if target.startswith("tcp:"):
+            host, port = target[4:].rsplit(":", 1)
+            self.sock = socket.create_connection((host, int(port)))
+            self.fd = None
+        else:
+            self.sock = None
+            self.fd = os.open(target, os.O_RDWR | os.O_NOCTTY)
+            attrs = termios.tcgetattr(self.fd)
+            attrs[0] = attrs[1] = attrs[3] = 0          # raw: no input/output/local processing
+            attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
+            attrs[4] = attrs[5] = termios.B115200       # ignored by USB CDC, harmless
+            termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+        self.seq = 0
+        self.buf = b""
+
+    def _send(self, data):
+        if self.sock:
+            self.sock.sendall(data)
+        else:
+            os.write(self.fd, data)
+
+    def _recv(self):
+        if self.sock:
+            data = self.sock.recv(4096)
+            if not data:
+                raise ConnectionError("device closed the connection")
+            return data
+        return os.read(self.fd, 4096)
+
+    def request(self, mtype, payload=b"", timeout=300):
+        self.seq = (self.seq + 1) & 0xFF
+        head = struct.pack("<2sBBBH", b"CS", VERSION, mtype, self.seq, len(payload))
+        frame = head + payload
+        self._send(frame + struct.pack("<I", zlib.crc32(frame)))
+        deadline = time.time() + timeout
+        while time.time() < deadline:
+            i = self.buf.find(b"CS")
+            if i < 0:
+                self.buf = self.buf[-1:]
+            else:
+                self.buf = self.buf[i:]
+                if len(self.buf) >= 7:
+                    _, ver, rtype, rseq, n = struct.unpack_from("<2sBBBH", self.buf)
+                    if len(self.buf) >= 11 + n:
+                        body = self.buf[:7 + n]
+                        crc, = struct.unpack_from("<I", self.buf, 7 + n)
+                        if ver == VERSION and crc == zlib.crc32(body) and rseq == self.seq \
+                                and rtype == (mtype | 0x80):
+                            self.buf = self.buf[11 + n:]
+                            return parse_tlv(body[7:])
+                        self.buf = self.buf[2:]  # not ours / corrupt: resync
+                        continue
+            self.buf += self._recv()
+        raise TimeoutError("no response from device")
+
+
+def result(resp):
+    out = {"status": STATUS.get(resp.get(T_STATUS, b"\xff")[0], "?")}
+    if T_TEXT in resp:
+        out["message"] = resp[T_TEXT].decode()
+    if T_ADDRESS in resp:
+        out["address"] = resp[T_ADDRESS].decode()
+    if T_R in resp:
+        out["r"] = "0x" + resp[T_R].hex()
+        out["s"] = "0x" + resp[T_S].hex()
+        out["v"] = resp[T_V][0]
+    return out
+
+
+def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to="", amount="", token="",
+            agent="", agent_name="", time_ms=None):
+    p = tlv(T_PATH, path) + tlv(T_HL_KIND, bytes([HL_KINDS[kind]])) + tlv(T_HL_MAINNET, bytes([int(mainnet)]))
+    p += tlv(T_HL_SIG_CHAIN, struct.pack("<Q", sig_chain))
+    p += tlv(T_HL_TIME, struct.pack("<Q", time_ms if time_ms is not None else int(time.time() * 1000)))
+    for tag, val in ((T_HL_DEST, to), (T_HL_AMOUNT, amount), (T_HL_TOKEN, token), (T_HL_AGENT, agent)):
+        if val:
+            p += tlv(tag, val.lower() if tag in (T_HL_DEST, T_HL_AGENT) else val)
+    if kind == "approveagent":
+        p += tlv(T_HL_AGENT_NAME, agent_name)
+    return result(dev.request(MSG_SIGN_HL, p))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("target", help="tcp:HOST:PORT or a serial device path")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("info")
+    a = sub.add_parser("address")
+    a.add_argument("--path", default=DEFAULT_PATH)
+    a.add_argument("--show", action="store_true", help="show it on the device screen to compare")
+    e = sub.add_parser("sign-eth", help="sign an unsigned EIP-1559 transaction (hex)")
+    e.add_argument("raw")
+    e.add_argument("--path", default=DEFAULT_PATH)
+    h = sub.add_parser("sign-hl", help="sign a Hyperliquid user action")
+    h.add_argument("kind", choices=sorted(HL_KINDS))
+    h.add_argument("--path", default=DEFAULT_PATH)
+    h.add_argument("--testnet", action="store_true")
+    h.add_argument("--sig-chain", type=lambda x: int(x, 0), default=0x66eee)
+    h.add_argument("--to", default="")
+    h.add_argument("--amount", default="")
+    h.add_argument("--token", default="")
+    h.add_argument("--agent", default="")
+    h.add_argument("--agent-name", default="")
+    h.add_argument("--time", type=int, default=None, help="ms timestamp (default: now)")
+    args = ap.parse_args()
+
+    dev = Device(args.target)
+    if args.cmd == "info":
+        out = result(dev.request(MSG_INFO))
+    elif args.cmd == "address":
+        out = result(dev.request(MSG_SHOW_ADDRESS if args.show else MSG_GET_ADDRESS, tlv(T_PATH, args.path)))
+    elif args.cmd == "sign-eth":
+        raw = bytes.fromhex(args.raw[2:] if args.raw.startswith("0x") else args.raw)
+        out = result(dev.request(MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw)))
+    else:
+        out = sign_hl(dev, args.kind, args.path, not args.testnet, args.sig_chain, args.to, args.amount,
+                      args.token, args.agent, args.agent_name, args.time)
+    print(json.dumps(out, indent=2))
+    return 0 if out["status"] == "ok" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

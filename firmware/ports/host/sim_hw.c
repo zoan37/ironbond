@@ -1,6 +1,13 @@
 // Fake hardware for the simulator: a framebuffer display, buttons driven by
 // the front end, no secure elements, and a pseudo-random "TRNG".
+#include <arpa/inet.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <netinet/in.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <sys/socket.h>
+#include <unistd.h>
 
 #include "buttons.h"
 #include "hw/hw.h"
@@ -65,5 +72,56 @@ bool hw_rng_is_hardware(void) { return false; }
 
 void hw_delay_ms(uint32_t ms) { sim_sleep(ms); }
 uint32_t hw_millis(void) { return sim_now(); }
-int hw_transport_write(const uint8_t *buf, size_t len) { return (int)len; }
-int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms) { return 0; }
+// Host transport: a local TCP port (CLEARSIGN_SIM_PORT, default off) standing in
+// for USB, so tools/cswallet.py and the extension can talk to the simulator.
+static int listen_fd = -1, client_fd = -1;
+static bool transport_tried;
+
+static void transport_setup(void)
+{
+    transport_tried = true;
+    const char *port = getenv("CLEARSIGN_SIM_PORT");
+    if (!port)
+        return;
+    listen_fd = socket(AF_INET, SOCK_STREAM, 0);
+    int one = 1;
+    setsockopt(listen_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons((uint16_t)atoi(port)),
+                            .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    if (bind(listen_fd, (struct sockaddr *)&a, sizeof(a)) || listen(listen_fd, 1)) {
+        perror("sim transport");
+        close(listen_fd);
+        listen_fd = -1;
+        return;
+    }
+    fcntl(listen_fd, F_SETFL, O_NONBLOCK);
+    fprintf(stderr, "sim: listening on 127.0.0.1:%s\n", port);
+}
+
+int hw_transport_write(const uint8_t *buf, size_t len)
+{
+    if (client_fd < 0)
+        return (int)len;
+    return (int)send(client_fd, buf, len, MSG_NOSIGNAL);
+}
+
+int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
+{
+    if (!transport_tried)
+        transport_setup();
+    if (listen_fd < 0)
+        return 0;
+    if (client_fd < 0) {
+        client_fd = accept(listen_fd, NULL, NULL);
+        if (client_fd < 0)
+            return 0;
+        fcntl(client_fd, F_SETFL, O_NONBLOCK);
+    }
+    ssize_t n = recv(client_fd, buf, max, 0);
+    if (n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
+        close(client_fd);  // host went away; wait for the next one
+        client_fd = -1;
+        return 0;
+    }
+    return n < 0 ? 0 : (int)n;
+}
