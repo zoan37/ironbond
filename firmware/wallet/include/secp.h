@@ -12,6 +12,10 @@ const secp256k1_context *secp_ctx(void);
 // recovery id (0/1): EIP-1559 y_parity, or v - 27 for EIP-712/personal_sign.
 int secp_sign_recoverable(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[32], uint8_t s[32], int *recid);
 
+// Bitcoin Core's signer: RFC 6979, retried with extra entropy (counter 1, 2, ...)
+// until r < 2^255 ("low R", one byte shorter in DER). Deterministic.
+int secp_sign_low_r(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[32], uint8_t s[32]);
+
 // Compressed public key (33 bytes) for priv.
 int secp_pubkey33(const uint8_t priv[32], uint8_t out[33]);
 

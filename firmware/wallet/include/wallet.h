@@ -55,6 +55,17 @@ int wallet_aux_key(const char *label, uint8_t out[32]);
 // the same key. Returns 0 on success; *why says what is wrong otherwise.
 int wallet_derive_eth_key(const char *path, uint8_t priv[32], const char **why);
 
+// Bitcoin native SegWit (BIP84) single-sig: m/84'/c'/a'/k/i with c = 0 (mainnet)
+// or 1 (testnet), a < 100, k = 0 (receive) or 1 (change), i < 1000000.
+#define WALLET_BTC_DEPTH 5
+bool wallet_btc_path_ok(const uint32_t *path, size_t n);
+int wallet_derive_btc_key(const uint32_t *path, size_t n, uint8_t priv[32], const char **why);
+// Compressed public key and HASH160 of it for an allowed path (no private key out).
+int wallet_btc_pubkey(const uint32_t *path, size_t n, uint8_t pub[33], uint8_t h160[20]);
+// Account extended public key m/84'/c'/a' ("xpub"/"tpub" version bytes; BIP84
+// software reads it as wpkh). out needs 112 bytes.
+int wallet_btc_xpub(uint32_t coin, uint32_t account, char *out, size_t cap, const char **why);
+
 // Power-on known-answer tests: BIP39 round trip, PBKDF2 seed, BIP32 derivation
 // and the ETH address for a published test vector. Run at every boot; a failure
 // means the crypto is broken on this build/chip and nothing may be signed.

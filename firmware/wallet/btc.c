@@ -1,0 +1,536 @@
+#include "btc.h"
+
+#include <stdio.h>
+#include <string.h>
+
+#include "base58.h"
+#include "bech32.h"
+#include "bip32.h"
+#include "hyperliquid.h"
+#include "sha2.h"
+#include "wallet.h"
+
+// ---- byte reader ----
+typedef struct {
+    const uint8_t *p, *end;
+    bool err;
+} rd_t;
+
+static const uint8_t *rd_bytes(rd_t *r, size_t n)
+{
+    if (r->err || (size_t)(r->end - r->p) < n) {
+        r->err = true;
+        return NULL;
+    }
+    const uint8_t *v = r->p;
+    r->p += n;
+    return v;
+}
+
+static uint64_t rd_le(rd_t *r, int n)
+{
+    const uint8_t *b = rd_bytes(r, (size_t)n);
+    uint64_t v = 0;
+    for (int i = n - 1; b && i >= 0; i--)
+        v = v << 8 | b[i];
+    return v;
+}
+
+// CompactSize, canonical encodings only.
+static uint64_t rd_varint(rd_t *r)
+{
+    uint64_t v = rd_le(r, 1);
+    if (v == 0xfd) {
+        v = rd_le(r, 2);
+        r->err |= v < 0xfd;
+    } else if (v == 0xfe) {
+        v = rd_le(r, 4);
+        r->err |= v <= 0xffff;
+    } else if (v == 0xff) {
+        v = rd_le(r, 8);
+        r->err |= v <= 0xffffffff;
+    }
+    return v;
+}
+
+static void dsha256_final(SHA256_CTX *c, uint8_t out[32])
+{
+    sha256_Final(c, out);
+    sha256_Raw(out, 32, out);
+}
+
+// ---- unsigned transaction ----
+static int parse_tx_body(rd_t *r, btc_tx_t *tx, const char **why)
+{
+    const uint8_t *start = r->p;
+    tx->version = (uint32_t)rd_le(r, 4);
+    uint64_t nin = rd_varint(r);
+    if (r->err || nin == 0 || nin > BTC_MAX_INPUTS) {
+        *why = nin > BTC_MAX_INPUTS ? "Too many inputs (max 24 per transaction)" : "Malformed transaction";
+        return -1;
+    }
+    tx->nin = (size_t)nin;
+    for (size_t i = 0; i < tx->nin; i++) {
+        const uint8_t *op = rd_bytes(r, 36);
+        if (op)
+            memcpy(tx->in[i].prevout, op, 36);
+        if (rd_varint(r) != 0) {  // PSBT unsigned txs carry empty scriptSigs
+            *why = "Malformed transaction (scriptSig not empty)";
+            return -1;
+        }
+        tx->in[i].sequence = (uint32_t)rd_le(r, 4);
+    }
+    uint64_t nout = rd_varint(r);
+    if (r->err || nout == 0 || nout > BTC_MAX_OUTPUTS) {
+        *why = nout > BTC_MAX_OUTPUTS ? "Too many outputs (max 16 per transaction)" : "Malformed transaction";
+        return -1;
+    }
+    tx->nout = (size_t)nout;
+    for (size_t i = 0; i < tx->nout; i++) {
+        btc_output_t *o = &tx->out[i];
+        o->amount = rd_le(r, 8);
+        uint64_t sl = rd_varint(r);
+        o->script_len = (size_t)sl;
+        o->script = sl > 10000 ? (r->err = true, NULL) : rd_bytes(r, (size_t)sl);
+        o->is_change = false;
+        if (o->amount > BTC_MAX_MONEY)
+            r->err = true;
+    }
+    tx->locktime = (uint32_t)rd_le(r, 4);
+    if (r->err) {
+        *why = "Malformed transaction";
+        return -1;
+    }
+    tx->base_size = (size_t)(r->p - start);
+    return 0;
+}
+
+int btc_parse_unsigned_tx(const uint8_t *raw, size_t len, btc_tx_t *tx, const char **why)
+{
+    rd_t r = {raw, raw + len, false};
+    memset(tx, 0, sizeof(*tx));
+    if (parse_tx_body(&r, tx, why))
+        return -1;
+    if (r.p != r.end) {
+        *why = "Malformed transaction (trailing bytes)";
+        return -1;
+    }
+    return 0;
+}
+
+// A previous transaction (any serialization): its txid, and output `vout`.
+static int prev_output(const uint8_t *raw, size_t len, uint32_t vout, uint8_t txid[32], uint64_t *amount,
+                       const uint8_t **script, size_t *script_len)
+{
+    rd_t r = {raw, raw + len, false};
+    SHA256_CTX c;
+    if (!rd_bytes(&r, 4))
+        return -1;
+    sha256_Init(&c);
+    sha256_Update(&c, raw, 4);  // version
+    bool segwit = r.end - r.p >= 2 && r.p[0] == 0 && r.p[1] == 1;
+    if (segwit)
+        rd_bytes(&r, 2);  // marker, flag: not part of the txid
+    const uint8_t *body = r.p;
+    uint64_t nin = rd_varint(&r);
+    if (nin == 0 || nin > 100000)
+        return -1;
+    for (uint64_t i = 0; i < nin && !r.err; i++) {
+        rd_bytes(&r, 36);
+        rd_bytes(&r, (size_t)rd_varint(&r));
+        rd_bytes(&r, 4);
+    }
+    uint64_t nout = rd_varint(&r);
+    bool found = false;
+    for (uint64_t i = 0; i < nout && !r.err; i++) {
+        uint64_t amt = rd_le(&r, 8);
+        uint64_t sl = rd_varint(&r);
+        const uint8_t *s = rd_bytes(&r, (size_t)sl);
+        if (i == vout && s) {
+            *amount = amt, *script = s, *script_len = (size_t)sl;
+            found = true;
+        }
+    }
+    if (r.err || !found)
+        return -1;
+    sha256_Update(&c, body, (size_t)(r.p - body));
+    if (segwit)
+        for (uint64_t i = 0; i < nin && !r.err; i++) {
+            uint64_t items = rd_varint(&r);
+            for (uint64_t k = 0; k < items && !r.err; k++)
+                rd_bytes(&r, (size_t)rd_varint(&r));
+        }
+    const uint8_t *lock = rd_bytes(&r, 4);
+    if (r.err || r.p != r.end)
+        return -1;
+    sha256_Update(&c, lock, 4);
+    dsha256_final(&c, txid);
+    return 0;
+}
+
+// ---- PSBT ----
+typedef struct {
+    const uint8_t *key, *val;
+    size_t klen, vlen;
+} kv_t;
+
+// Next key-value pair of a map; returns 0 at the map's terminator, 1 for a pair, -1 on error.
+static int next_kv(rd_t *r, kv_t *kv)
+{
+    uint64_t kl = rd_varint(r);
+    if (r->err)
+        return -1;
+    if (kl == 0)
+        return 0;
+    kv->klen = (size_t)kl;
+    kv->key = rd_bytes(r, kv->klen);
+    uint64_t vl = rd_varint(r);
+    kv->vlen = (size_t)vl;
+    kv->val = rd_bytes(r, kv->vlen);
+    return r->err ? -1 : 1;
+}
+
+static uint32_t le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+// A BIP32_DERIVATION entry for our fingerprint: pubkey + path. 1 if ours, 0 if someone else's, -1 malformed.
+static int our_derivation(const kv_t *kv, uint32_t fp, uint8_t pub[33], uint32_t path[5])
+{
+    if (kv->klen != 34 || (kv->key[1] != 2 && kv->key[1] != 3) || kv->vlen < 4 || (kv->vlen - 4) % 4)
+        return -1;
+    uint32_t got = (uint32_t)kv->val[0] << 24 | (uint32_t)kv->val[1] << 16 | (uint32_t)kv->val[2] << 8 | kv->val[3];
+    if (got != fp)
+        return 0;
+    if (kv->vlen != 4 + 4 * WALLET_BTC_DEPTH)
+        return -1;
+    memcpy(pub, kv->key + 1, 33);
+    for (int i = 0; i < WALLET_BTC_DEPTH; i++)
+        path[i] = le32(kv->val + 4 + 4 * i);
+    return 1;
+}
+
+static bool is_p2wpkh(const uint8_t *s, size_t n)
+{
+    return n == 22 && s[0] == 0x00 && s[1] == 0x14;
+}
+
+int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, const char **why)
+{
+    rd_t r = {psbt, psbt + len, false};
+    kv_t kv;
+    int rc;
+    memset(tx, 0, sizeof(*tx));
+    const uint8_t *magic = rd_bytes(&r, 5);
+    if (!magic || memcmp(magic, "psbt\xff", 5)) {
+        *why = "Not a PSBT";
+        return -1;
+    }
+    bool have_tx = false;
+    while ((rc = next_kv(&r, &kv)) == 1) {
+        if (kv.key[0] == 0x00) {  // PSBT_GLOBAL_UNSIGNED_TX
+            if (have_tx || kv.klen != 1 || btc_parse_unsigned_tx(kv.val, kv.vlen, tx, why))
+                goto bad;
+            have_tx = true;
+        } else if (kv.key[0] == 0xfb) {  // PSBT_GLOBAL_VERSION
+            if (kv.vlen != 4 || le32(kv.val) != 0) {
+                *why = "Only PSBT version 0 is supported";
+                return -1;
+            }
+        }  // other global fields (xpubs, proprietary) don't change what is signed
+    }
+    if (rc < 0 || !have_tx)
+        goto bad;
+
+    tx->coin = 0xffffffff;
+    for (size_t i = 0; i < tx->nin; i++) {
+        btc_input_t *in = &tx->in[i];
+        const uint8_t *nwu = NULL, *wu = NULL;
+        size_t nwu_len = 0, wu_len = 0;
+        int mine = 0;
+        while ((rc = next_kv(&r, &kv)) == 1) {
+            switch (kv.key[0]) {
+            case 0x00:  // NON_WITNESS_UTXO
+                if (nwu || kv.klen != 1)
+                    goto bad;
+                nwu = kv.val, nwu_len = kv.vlen;
+                break;
+            case 0x01:  // WITNESS_UTXO
+                if (wu || kv.klen != 1)
+                    goto bad;
+                wu = kv.val, wu_len = kv.vlen;
+                break;
+            case 0x03:  // SIGHASH_TYPE
+                if (kv.klen != 1 || kv.vlen != 4 || le32(kv.val) != 1) {
+                    *why = "Only SIGHASH_ALL is supported";
+                    return -1;
+                }
+                break;
+            case 0x04:
+            case 0x05:
+                *why = "Script inputs (P2SH / P2WSH, multisig) are not supported yet";
+                return -1;
+            case 0x07:
+            case 0x08:
+                *why = "An input is already finalized";
+                return -1;
+            case 0x06: {  // BIP32_DERIVATION
+                int ours = our_derivation(&kv, fp, in->pubkey, in->path);
+                if (ours < 0)
+                    goto bad;
+                if (ours && mine++) {
+                    *why = "An input has two keys from this wallet";
+                    return -1;
+                }
+                break;
+            }
+            default:
+                break;  // partial sigs, proprietary, taproot fields: checked via the script below
+            }
+        }
+        if (rc < 0)
+            goto bad;
+        if (!mine) {
+            *why = "An input is not from this wallet (no matching key)";
+            return -1;
+        }
+        if (!nwu) {
+            *why = "An input is missing its previous transaction (needed to verify the amount)";
+            return -1;
+        }
+        uint8_t txid[32], h160[20], pub[33];
+        const uint8_t *script;
+        size_t script_len;
+        if (prev_output(nwu, nwu_len, le32(in->prevout + 32), txid, &in->amount, &script, &script_len) ||
+            memcmp(txid, in->prevout, 32)) {
+            *why = "An input's previous transaction doesn't match its txid";
+            return -1;
+        }
+        if (wu) {  // if both are given they must agree
+            rd_t w = {wu, wu + wu_len, false};
+            uint64_t amt = rd_le(&w, 8), sl = rd_varint(&w);
+            const uint8_t *ws = rd_bytes(&w, (size_t)sl);
+            if (w.err || w.p != w.end || amt != in->amount || sl != script_len || memcmp(ws, script, script_len)) {
+                *why = "An input's UTXO fields disagree";
+                return -1;
+            }
+        }
+        if (in->amount > BTC_MAX_MONEY || !is_p2wpkh(script, script_len)) {
+            *why = "Only native SegWit (P2WPKH) inputs are supported yet";
+            return -1;
+        }
+        if (!wallet_btc_path_ok(in->path, WALLET_BTC_DEPTH)) {
+            *why = "An input uses a key path outside this wallet's accounts";
+            return -1;
+        }
+        uint32_t coin = in->path[1] & ~BIP32_HARDENED;
+        if (tx->coin != 0xffffffff && tx->coin != coin) {
+            *why = "Inputs mix mainnet and testnet keys";
+            return -1;
+        }
+        tx->coin = coin;
+        if (wallet_btc_pubkey(in->path, WALLET_BTC_DEPTH, pub, h160) || memcmp(pub, in->pubkey, 33) ||
+            memcmp(h160, script + 2, 20)) {
+            *why = "An input's key doesn't match this wallet";
+            return -1;
+        }
+        memcpy(in->pkh, h160, 20);
+    }
+
+    for (size_t i = 0; i < tx->nout; i++) {
+        btc_output_t *o = &tx->out[i];
+        uint8_t pub[33], dpub[33], h160[20];
+        uint32_t path[5];
+        int mine = 0;
+        while ((rc = next_kv(&r, &kv)) == 1) {
+            if (kv.key[0] == 0x02) {  // BIP32_DERIVATION
+                int ours = our_derivation(&kv, fp, pub, path);
+                if (ours < 0)
+                    goto bad;
+                mine += ours;
+            }
+        }
+        if (rc < 0)
+            goto bad;
+        // Change only if exactly one of our keys is claimed, the path is a normal one in the
+        // same account as the inputs, and the device gets the same script from it.
+        if (mine == 1 && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) && (path[1] & ~BIP32_HARDENED) == tx->coin &&
+            path[2] == tx->in[0].path[2] && path[4] < 1000 && is_p2wpkh(o->script, o->script_len)) {
+            if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
+                memcmp(h160, o->script + 2, 20)) {
+                *why = "A change output doesn't match the key it claims";
+                return -1;
+            }
+            o->is_change = true;
+            memcpy(o->path, path, sizeof(path));
+        }
+    }
+    if (r.p != r.end)
+        goto bad;
+    return 0;
+bad:
+    if (!*why)
+        *why = "Malformed PSBT";
+    return -1;
+}
+
+// ---- BIP143 ----
+static void put_le(SHA256_CTX *c, uint64_t v, int n)
+{
+    uint8_t b[8];
+    for (int i = 0; i < n; i++)
+        b[i] = (uint8_t)(v >> (8 * i));
+    sha256_Update(c, b, (size_t)n);
+}
+
+static void put_varint(SHA256_CTX *c, uint64_t v)
+{
+    if (v < 0xfd)
+        put_le(c, v, 1);
+    else if (v <= 0xffff)
+        put_le(c, 0xfd, 1), put_le(c, v, 2);
+    else
+        put_le(c, 0xfe, 1), put_le(c, v, 4);
+}
+
+void btc_sighash(const btc_tx_t *tx, size_t i, uint8_t digest[32])
+{
+    uint8_t prevouts[32], sequences[32], outputs[32];
+    SHA256_CTX c;
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nin; k++)
+        sha256_Update(&c, tx->in[k].prevout, 36);
+    dsha256_final(&c, prevouts);
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nin; k++)
+        put_le(&c, tx->in[k].sequence, 4);
+    dsha256_final(&c, sequences);
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nout; k++) {
+        put_le(&c, tx->out[k].amount, 8);
+        put_varint(&c, tx->out[k].script_len);
+        sha256_Update(&c, tx->out[k].script, tx->out[k].script_len);
+    }
+    dsha256_final(&c, outputs);
+
+    const btc_input_t *in = &tx->in[i];
+    static const uint8_t code_head[] = {0x19, 0x76, 0xa9, 0x14}, code_tail[] = {0x88, 0xac};
+    sha256_Init(&c);
+    put_le(&c, tx->version, 4);
+    sha256_Update(&c, prevouts, 32);
+    sha256_Update(&c, sequences, 32);
+    sha256_Update(&c, in->prevout, 36);
+    sha256_Update(&c, code_head, sizeof(code_head));  // scriptCode: P2PKH of the key hash
+    sha256_Update(&c, in->pkh, 20);
+    sha256_Update(&c, code_tail, sizeof(code_tail));
+    put_le(&c, in->amount, 8);
+    put_le(&c, in->sequence, 4);
+    sha256_Update(&c, outputs, 32);
+    put_le(&c, tx->locktime, 4);
+    put_le(&c, 1, 4);  // SIGHASH_ALL
+    dsha256_final(&c, digest);
+}
+
+// ---- display ----
+void btc_format_amount(uint64_t sats, uint32_t coin, char *out, size_t cap)
+{
+    snprintf(out, cap, "%llu.%08llu %s", (unsigned long long)(sats / 100000000ULL),
+             (unsigned long long)(sats % 100000000ULL), coin ? "tBTC" : "BTC");
+}
+
+int btc_script_address(const uint8_t *s, size_t n, uint32_t coin, char *out, size_t cap)
+{
+    const char *hrp = coin ? "tb" : "bc";
+    if (n >= 4 && n <= 42 && (s[0] == 0x00 || (s[0] >= 0x51 && s[0] <= 0x60)) && s[1] == n - 2)
+        return segwit_addr_encode(out, cap, hrp, s[0] ? s[0] - 0x50 : 0, s + 2, n - 2);
+    uint8_t payload[21];
+    if (n == 25 && s[0] == 0x76 && s[1] == 0xa9 && s[2] == 0x14 && s[23] == 0x88 && s[24] == 0xac) {
+        payload[0] = coin ? 0x6f : 0x00;  // P2PKH
+        memcpy(payload + 1, s + 3, 20);
+        return base58check_encode(payload, 21, out, cap);
+    }
+    if (n == 23 && s[0] == 0xa9 && s[1] == 0x14 && s[22] == 0x87) {
+        payload[0] = coin ? 0xc4 : 0x05;  // P2SH
+        memcpy(payload + 1, s + 2, 20);
+        return base58check_encode(payload, 21, out, cap);
+    }
+    return -1;
+}
+
+int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
+{
+    uint64_t total_in = 0, total_out = 0, sent = 0;
+    for (size_t i = 0; i < tx->nin; i++)
+        total_in += tx->in[i].amount;  // <= 24 * MAX_MONEY: no overflow
+    for (size_t i = 0; i < tx->nout; i++) {
+        total_out += tx->out[i].amount;
+        if (!tx->out[i].is_change)
+            sent += tx->out[i].amount;
+    }
+    if (total_out > total_in) {
+        *why = "Outputs are larger than inputs";
+        return -1;
+    }
+    uint64_t fee = total_in - total_out;
+    bool testnet = tx->coin == 1;
+    intent_init(in, testnet ? "BITCOIN TESTNET" : "BITCOIN", testnet ? 0x9BE1A0 : 0xF7931A,
+                sent ? "Send" : "Send to yourself");
+
+    char s[100], addr[96];
+    for (size_t i = 0; i < tx->nout; i++) {
+        const btc_output_t *o = &tx->out[i];
+        if (o->is_change)
+            continue;
+        if (btc_script_address(o->script, o->script_len, tx->coin, addr, sizeof(addr))) {
+            *why = o->script_len && o->script[0] == 0x6a ? "Data (OP_RETURN) outputs are not supported yet"
+                                                          : "An output has a script this device can't show as an address";
+            return -1;
+        }
+        if (in->nfields + 4 > INTENT_MAX_FIELDS) {
+            *why = "Too many outputs to show in full";
+            return -1;
+        }
+        // One field per payment, so an amount is never on a different page than its address.
+        char label[sizeof(in->fields[0].label)], amt[24];  // <= "21000000.00000000 tBTC"
+        btc_format_amount(o->amount, tx->coin, amt, sizeof(amt));
+        snprintf(label, sizeof(label), "%.23s to", amt);
+        intent_add(in, label, addr, 1);
+    }
+    uint64_t change = total_out - sent;
+    if (change) {
+        int n = 0;
+        for (size_t i = 0; i < tx->nout; i++)
+            n += tx->out[i].is_change;
+        btc_format_amount(change, tx->coin, s, sizeof(s));
+        char label[28];
+        snprintf(label, sizeof(label), n > 1 ? "Change (%d outputs, yours)" : "Change (yours)", n);
+        intent_add(in, label, s, 0);
+    }
+    // vsize: base size, plus a P2WPKH witness (~108 bytes, at 1/4 weight) per input and the marker.
+    uint64_t weight = 4 * (uint64_t)tx->base_size + 2 + 108 * (uint64_t)tx->nin;
+    uint64_t vsize = (weight + 3) / 4, rate10 = fee * 10 / vsize;
+    btc_format_amount(fee, tx->coin, s, sizeof(s));
+    snprintf(s + strlen(s), sizeof(s) - strlen(s), " (%llu.%llu sat/vB)", (unsigned long long)(rate10 / 10),
+             (unsigned long long)(rate10 % 10));
+    intent_add(in, "Network fee", s, 0);
+    if (tx->locktime) {
+        if (tx->locktime < 500000000)
+            snprintf(s, sizeof(s), "not before block %lu", (unsigned long)tx->locktime);
+        else {
+            char t[40];
+            hl_format_time((uint64_t)tx->locktime * 1000, t, sizeof(t));
+            snprintf(s, sizeof(s), "not before %s", t);
+        }
+        intent_add(in, "Lock time", s, 0);
+    }
+
+    if (sent && fee > sent) {
+        in->risk = RISK_DANGER;
+        snprintf(in->warning, sizeof(in->warning), "The network fee is more than the amount you are sending.");
+    } else if (rate10 > 5000 || (!testnet && fee > 1000000)) {
+        in->risk = RISK_WARN;
+        snprintf(in->warning, sizeof(in->warning), "Unusually high network fee: check the fee before you sign.");
+    }
+    return 0;
+}

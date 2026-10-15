@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bech32.h"
+#include "bip32.h"
+#include "btc.h"
 #include "buttons.h"
 #include "eth.h"
 #include "evm.h"
@@ -14,6 +17,7 @@
 #include "proto.h"
 #include "review.h"
 #include "secp.h"
+#include "sha2.h"
 #include "signflow.h"
 #include "wallet.h"
 
@@ -26,12 +30,22 @@ static proto_rx_t rx;
 static proto_frame_t req, resp;
 static hstate_t state;
 static intent_t intent;
-static uint8_t digest[32];
+// One signature per request, or one per input for a PSBT.
+#define MAX_SIGS BTC_MAX_INPUTS
+static int nsig;
+static uint8_t digests[MAX_SIGS][32];
+#define digest digests[0]
+static bool is_psbt;
+static btc_tx_t btx;              // the PSBT under review (points into upload[])
+static uint8_t sigs[MAX_SIGS][64];
+static bool sigs_ready;           // PSBT signatures, fetched with MSG_PSBT_SIG
+static uint8_t upload[32768];     // MSG_UPLOAD buffer (a PSBT with its previous transactions)
+static size_t upload_len;
 static int v_offset;              // 0: EIP-1559 y_parity, 27: EIP-712 v
-static char path[48], address[ETH_ADDR_STR];
+static char path[48], address[64];  // ETH (42) or bech32 (42-62)
 static bool blocked;
 static bool ae;                   // this request uses anti-exfil
-static uint8_t ae_commit[32];
+static uint8_t ae_commits[MAX_SIGS][32];
 static uint32_t ae_since;
 #define AE_TIMEOUT_MS 30000
 
@@ -92,17 +106,30 @@ static bool get_path(void)
     return proto_tlv_str(&req, T_PATH, path, sizeof(path));
 }
 
-// Optional anti-exfil commitment: absent is fine, present must be 32 bytes.
-static bool get_ae(void)
+// Optional anti-exfil commitments, one per signature: absent is fine, present
+// must be exactly n * 32 bytes.
+static bool get_ae_n(int n)
 {
     uint16_t len;
     const uint8_t *v = proto_tlv_get(&req, T_AE_COMMIT, &len);
     ae = v != NULL;
-    if (ae && len != sizeof(ae_commit))
+    if (ae && len != n * 32)
         return false;
     if (ae)
-        memcpy(ae_commit, v, sizeof(ae_commit));
+        memcpy(ae_commits, v, len);
     return true;
+}
+
+static bool get_ae(void)
+{
+    return get_ae_n(1);
+}
+
+// The key for signature i of the current request.
+static int sign_key(int i, uint8_t priv[32], const char **why)
+{
+    return is_psbt ? wallet_derive_btc_key(btx.in[i].path, WALLET_BTC_DEPTH, priv, why)
+                   : wallet_derive_eth_key(path, priv, why);
 }
 
 static bool derive_address(const char **why)
@@ -134,12 +161,15 @@ static void review_intent(int voff)
         return;
     }
     v_offset = voff;
+    if (!is_psbt)
+        nsig = 1;
     signflow_start(disp, &intent, NULL);
     state = H_SIGNING;
 }
 
 static void handle_sign_evm(void)
 {
+    is_psbt = false;
     static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -163,6 +193,7 @@ static void handle_sign_evm(void)
 
 static void handle_sign_hl(void)
 {
+    is_psbt = false;
     static const uint8_t allowed[] = {T_PATH, T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST,
                                       T_HL_AMOUNT, T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME,
                                       T_AE_COMMIT};
@@ -227,6 +258,7 @@ static bool tlv_fixed(uint8_t tag, uint8_t *out, uint16_t want)
 
 static void handle_sign_permit(void)
 {
+    is_psbt = false;
     static const uint8_t allowed[] = {T_PATH, T_P_KIND, T_P_CHAIN, T_P_TOKEN, T_P_NAME, T_P_VERSION,
                                       T_P_SPENDER, T_P_VALUE, T_P_NONCE, T_P_DEADLINE, T_P_EXPIRATION,
                                       T_AE_COMMIT};
@@ -270,6 +302,7 @@ static void handle_sign_permit(void)
 
 static void handle_sign_message(void)
 {
+    is_psbt = false;
     static const uint8_t allowed[] = {T_PATH, T_MSG, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -286,12 +319,43 @@ static void handle_sign_message(void)
     review_intent(27);
 }
 
+// A Bitcoin receive/change address (m/84'/...), shown or returned like an ETH one.
+static bool btc_address(const char **why)
+{
+    uint32_t p[BIP32_MAX_DEPTH];
+    size_t n;
+    uint8_t pub[33], h160[20];
+    if (bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) || !wallet_btc_path_ok(p, n) ||
+        wallet_btc_pubkey(p, n, pub, h160) ||
+        segwit_addr_encode(address, sizeof(address), (p[1] & ~BIP32_HARDENED) ? "tb" : "bc", 0, h160, 20)) {
+        *why = "Only m/84'/0'/a'/0|1/i (or 1' for testnet) Bitcoin paths";
+        return false;
+    }
+    return true;
+}
+
 static void handle_address(bool show)
 {
     static const uint8_t allowed[] = {T_PATH};
     const char *why = "Malformed request";
     begin_response();
-    if (!proto_tlv_check(&req, allowed, 1) || !get_path() || !derive_address(&why)) {
+    bool btc = get_path() && !strncmp(path, "m/84", 4);
+    if (btc && proto_tlv_check(&req, allowed, 1) && btc_address(&why)) {
+        if (!show) {
+            proto_tlv_add_str(&resp, T_ADDRESS, address);
+            respond(ST_OK, NULL);
+            return;
+        }
+        bool test = strstr(path, "/1'/") == path + 4 || strstr(path, "/1h/") == path + 4;
+        intent_init(&intent, test ? "BITCOIN TESTNET" : "BITCOIN", test ? 0x9BE1A0 : 0xF7931A, "Verify address");
+        intent_add(&intent, "Does your computer show", "exactly this address?", 0);
+        intent_add(&intent, "Address", address, 1);
+        intent_add(&intent, "Path", path, 0);
+        review_draw(disp, &intent, "X no match   OK match");
+        state = H_SHOW_ADDRESS;
+        return;
+    }
+    if (btc || !proto_tlv_check(&req, allowed, 1) || !get_path() || !derive_address(&why)) {
         respond(ST_BAD_REQUEST, why);
         return;
     }
@@ -310,6 +374,99 @@ static void handle_address(bool show)
     intent_add(&intent, "Path", path, 0);
     review_draw(disp, &intent, "X no match   OK match");
     state = H_SHOW_ADDRESS;
+}
+
+// ---- Bitcoin ----
+static void handle_upload(void)
+{
+    static const uint8_t allowed[] = {T_OFFSET, T_DATA};
+    uint64_t off;
+    uint16_t len;
+    const uint8_t *data = proto_tlv_get(&req, T_DATA, &len);
+    begin_response();
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_OFFSET, &off) || !data) {
+        respond(ST_BAD_REQUEST, "Malformed request");
+        return;
+    }
+    if (off == 0)
+        upload_len = 0;
+    if (off != upload_len || len > sizeof(upload) - upload_len) {
+        upload_len = 0;
+        respond(ST_BAD_REQUEST, off != upload_len ? "Upload out of order" : "Too large for this device (32 KB)");
+        return;
+    }
+    memcpy(upload + upload_len, data, len);
+    upload_len += len;
+    respond(ST_OK, NULL);
+}
+
+static void handle_sign_psbt(void)
+{
+    static const uint8_t allowed[] = {T_LEN, T_HASH, T_AE_COMMIT};
+    uint64_t len;
+    uint8_t want[32], got[32];
+    uint32_t fp;
+    const char *why = NULL;
+    is_psbt = false;
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
+        !tlv_fixed(T_HASH, want, 32) || len != upload_len) {
+        refuse("Malformed request");
+        return;
+    }
+    sha256_Raw(upload, upload_len, got);
+    if (memcmp(got, want, 32)) {
+        refuse("Upload corrupted (hash mismatch)");
+        return;
+    }
+    if (wallet_fingerprint(&fp) || btc_parse_psbt(upload, upload_len, fp, &btx, &why) ||
+        btc_tx_intent(&btx, &intent, &why)) {
+        refuse(why ? why : "No seed on this device");
+        return;
+    }
+    if (!get_ae_n((int)btx.nin)) {
+        refuse("Malformed anti-exfil commitments");
+        return;
+    }
+    is_psbt = true;
+    nsig = (int)btx.nin;
+    for (int i = 0; i < nsig; i++)
+        btc_sighash(&btx, (size_t)i, digests[i]);
+    review_intent(0);
+}
+
+static void handle_psbt_sig(void)
+{
+    static const uint8_t allowed[] = {T_INDEX};
+    uint8_t idx;
+    begin_response();
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !tlv_fixed(T_INDEX, &idx, 1) || !sigs_ready || idx >= nsig) {
+        respond(ST_BAD_REQUEST, sigs_ready ? "Malformed request" : "No signed PSBT");
+        return;
+    }
+    proto_tlv_add(&resp, T_R, sigs[idx], 32);
+    proto_tlv_add(&resp, T_S, sigs[idx] + 32, 32);
+    proto_tlv_add(&resp, T_PUBKEY, btx.in[idx].pubkey, 33);
+    respond(ST_OK, NULL);
+}
+
+static void handle_xpub(void)
+{
+    static const uint8_t allowed[] = {T_PATH};
+    uint32_t p[BIP32_MAX_DEPTH], fp;
+    size_t n;
+    char xpub[120];
+    const char *why = "Only m/84'/0'/a' or m/84'/1'/a' accounts";
+    begin_response();
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) ||
+        n != 3 || p[0] != (84 | BIP32_HARDENED) || p[1] < BIP32_HARDENED || p[2] < BIP32_HARDENED ||
+        wallet_btc_xpub(p[1] & ~BIP32_HARDENED, p[2] & ~BIP32_HARDENED, xpub, sizeof(xpub), &why) || wallet_fingerprint(&fp)) {
+        respond(ST_BAD_REQUEST, why);
+        return;
+    }
+    uint8_t fpb[4] = {fp >> 24, fp >> 16, fp >> 8, (uint8_t)fp};
+    proto_tlv_add_str(&resp, T_XPUB, xpub);
+    proto_tlv_add(&resp, T_FINGERPRINT, fpb, 4);
+    respond(ST_OK, NULL);
 }
 
 static void handle_ae_reveal(void);
@@ -331,6 +488,10 @@ static void handle(void)
     case MSG_SIGN_PERMIT: handle_sign_permit(); break;
     case MSG_AE_REVEAL: handle_ae_reveal(); break;
     case MSG_SIGN_MESSAGE: handle_sign_message(); break;
+    case MSG_UPLOAD: handle_upload(); break;
+    case MSG_SIGN_PSBT: handle_sign_psbt(); break;
+    case MSG_PSBT_SIG: handle_psbt_sig(); break;
+    case MSG_GET_XPUB: handle_xpub(); break;
     default:
         begin_response();
         respond(ST_BAD_REQUEST, "Unknown request type");
@@ -349,17 +510,19 @@ static void send_signature(const uint8_t r[32], const uint8_t s[32], int recid)
 
 static void ae_cancel(void)
 {
-    hw_zeroize(ae_commit, sizeof(ae_commit));
-    hw_zeroize(digest, sizeof(digest));
+    hw_zeroize(ae_commits, sizeof(ae_commits));
+    hw_zeroize(digests, sizeof(digests));
     ae = false;
 }
 
-// Anti-exfil step 2: the host reveals its data; it must match the commitment.
+// Anti-exfil step 2: the host reveals its data (one per signature); each must
+// match its commitment. Single signatures come back now; PSBT ones via MSG_PSBT_SIG.
 static void handle_ae_reveal(void)
 {
     static const uint8_t allowed[] = {T_AE_DATA};
-    uint8_t data[32], commit[32], priv[32], r[32], s[32];
+    uint8_t commit[32], priv[32], r[32], s[32];
     int recid = 0;
+    uint16_t len;
     const char *why = NULL;
     begin_response();
     if (state != H_AE_WAIT) {
@@ -367,24 +530,35 @@ static void handle_ae_reveal(void)
         return;
     }
     state = H_IDLE;
-    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !tlv_fixed(T_AE_DATA, data, 32)) {
+    const uint8_t *data = proto_tlv_get(&req, T_AE_DATA, &len);
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !data || len != nsig * 32) {
         respond(ST_BAD_REQUEST, "Malformed request");
         ae_cancel();
         review_draw_result(disp, false, "Nothing was signed.");
         state = H_RESULT;
         return;
     }
-    secp_ae_host_commit(data, commit);
-    bool ok = memcmp(commit, ae_commit, 32) == 0;
-    if (!ok)
-        why = "Host data does not match its commitment";
-    else
-        ok = wallet_derive_eth_key(path, priv, &why) == 0 && secp_ae_sign(digest, priv, data, r, s, &recid) == 0;
+    bool ok = true;
+    for (int i = 0; ok && i < nsig; i++) {
+        secp_ae_host_commit(data + 32 * i, commit);
+        if (memcmp(commit, ae_commits[i], 32)) {
+            why = "Host data does not match its commitment";
+            ok = false;
+        } else {
+            ok = sign_key(i, priv, &why) == 0 && secp_ae_sign(digests[i], priv, data + 32 * i, r, s, &recid) == 0;
+            memcpy(sigs[i], r, 32), memcpy(sigs[i] + 32, s, 32);
+        }
+    }
     hw_zeroize(priv, sizeof(priv));
-    if (ok)
+    if (ok && !is_psbt) {
         send_signature(r, s, recid);
-    else
+    } else if (ok) {
+        sigs_ready = true;
+        respond(ST_OK, NULL);
+    } else {
+        hw_zeroize(sigs, sizeof(sigs));
         respond(ST_REFUSED, why ? why : "Signing failed");
+    }
     ae_cancel();
     review_draw_result(disp, ok, ok ? "Signature sent to your computer." : "Nothing was signed.");
     state = H_RESULT;
@@ -399,13 +573,16 @@ static void finish_signing(flow_result_t res)
     }
     begin_response();
     if (res == FLOW_APPROVED && ae) {
-        // Anti-exfil step 1: commit to our nonce, then wait for the host's data.
-        uint8_t priv[32], r0[33];
+        // Anti-exfil step 1: commit to our nonces, then wait for the host's data.
+        static uint8_t r0s[MAX_SIGS][33];
+        uint8_t priv[32];
         const char *why = NULL;
-        bool ok = wallet_derive_eth_key(path, priv, &why) == 0 && secp_ae_signer_commit(digest, priv, ae_commit, r0) == 0;
+        bool ok = true;
+        for (int i = 0; ok && i < nsig; i++)
+            ok = sign_key(i, priv, &why) == 0 && secp_ae_signer_commit(digests[i], priv, ae_commits[i], r0s[i]) == 0;
         hw_zeroize(priv, sizeof(priv));
         if (ok) {
-            proto_tlv_add(&resp, T_AE_R0, r0, sizeof(r0));
+            proto_tlv_add(&resp, T_AE_R0, r0s, (uint16_t)(33 * nsig));
             respond(ST_OK, NULL);
             review_draw_result(disp, true, "Finishing with your computer...");
             ae_since = hw_millis();
@@ -414,6 +591,23 @@ static void finish_signing(flow_result_t res)
         }
         respond(ST_REFUSED, why ? why : "Signing failed");
         res = FLOW_REJECTED;
+    } else if (res == FLOW_APPROVED && is_psbt) {
+        uint8_t priv[32];
+        const char *why = NULL;
+        bool ok = true;
+        for (int i = 0; ok && i < nsig; i++)
+            ok = sign_key(i, priv, &why) == 0 && secp_sign_low_r(digests[i], priv, sigs[i], sigs[i] + 32) == 0;
+        hw_zeroize(priv, sizeof(priv));
+        if (ok) {
+            sigs_ready = true;
+            respond(ST_OK, NULL);
+            snprintf(detail, sizeof(detail), "Signed %d input%s. Your computer collects the signatures.", nsig,
+                     nsig == 1 ? "" : "s");
+        } else {
+            hw_zeroize(sigs, sizeof(sigs));
+            respond(ST_REFUSED, why ? why : "Signing failed");
+            res = FLOW_REJECTED;
+        }
     } else if (res == FLOW_APPROVED) {
         uint8_t priv[32], r[32], s[32];
         int recid = 0;
@@ -446,6 +640,10 @@ bool host_tick(uint8_t pressed, uint8_t held)
             continue;
         }
         req = f;
+        if (sigs_ready && req.type != MSG_PSBT_SIG) {
+            hw_zeroize(sigs, sizeof(sigs));
+            sigs_ready = false;
+        }
         if (state == H_AE_WAIT && req.type != MSG_AE_REVEAL) {
             ae_cancel();  // abandoned: nothing was signed
             state = H_IDLE;

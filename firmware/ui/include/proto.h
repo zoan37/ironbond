@@ -26,6 +26,13 @@ enum {
     // Any other request in between cancels it (nothing is signed).
     MSG_AE_REVEAL = 0x13,     // T_AE_DATA -> T_R, T_S, T_V
     MSG_SIGN_MESSAGE = 0x14,  // T_PATH, T_MSG -> T_R, T_S, T_V (27/28): personal_sign, SIWE or plain text
+    // Bitcoin: PSBTs don't fit one frame, so they are uploaded first (in order,
+    // offset 0 restarts), then signed by length + SHA-256. With anti-exfil,
+    // T_AE_COMMIT / T_AE_R0 / T_AE_DATA hold one entry per input.
+    MSG_UPLOAD = 0x20,        // T_OFFSET (u64), T_DATA -> ok
+    MSG_SIGN_PSBT = 0x21,     // T_LEN (u64), T_HASH -> ok (then MSG_PSBT_SIG per input)
+    MSG_PSBT_SIG = 0x22,      // T_INDEX (u8) -> T_R, T_S, T_PUBKEY (SIGHASH_ALL, low-S; low-R without anti-exfil)
+    MSG_GET_XPUB = 0x23,      // T_PATH m/84'/c'/a' -> T_XPUB, T_FINGERPRINT
     MSG_RESPONSE = 0x80,
 };
 
@@ -62,6 +69,13 @@ enum {
     T_AE_DATA = 0x41,       // 32 bytes: the host's random data, revealed after T_AE_R0
     T_AE_R0 = 0x42,         // 33 bytes: the device's original nonce point
     T_MSG = 0x50,           // personal_sign message bytes (<= MSG_MAX_LEN)
+    T_OFFSET = 0x60,        // u64 LE
+    T_DATA = 0x61,
+    T_LEN = 0x62,           // u64 LE
+    T_HASH = 0x63,          // 32 bytes, SHA-256
+    T_INDEX = 0x64,         // u8
+    T_XPUB = 0x65,          // string
+    T_FINGERPRINT = 0x66,   // 4 bytes, BIP32 master fingerprint (big-endian, as in PSBTs)
 };
 
 enum {

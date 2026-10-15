@@ -78,6 +78,21 @@ def main(dest):
         if raw:
             w("evm", name, raw)
         n += 1
+    # PSBTs: chunked upload, sign, fetch signatures (plain and with anti-exfil).
+    btc = open(os.path.join(ROOT, "firmware/tests/btc_vectors.h")).read()
+    for name, hx in re.findall(r'\{"(\w+)", "(70736274ff[0-9a-f]+)"', btc):
+        psbt = bytes.fromhex(hx)
+        up = b"".join(frame(0x20, tlv(0x60, struct.pack("<Q", o)) + tlv(0x61, psbt[o:o + 400])) for o in range(0, len(psbt), 400))
+        sign = tlv(0x62, struct.pack("<Q", len(psbt))) + tlv(0x63, hashlib.sha256(psbt).digest())
+        fetch = frame(0x22, tlv(0x64, b"\x00")) + frame(0x22, tlv(0x64, b"\x01"))
+        open(os.path.join(dest, "host", f"psbt_{name}"), "wb").write(up + frame(0x21, sign) + approve + fetch)
+        nin = psbt.count(bytes.fromhex("fdffffff"))  # inputs (sequence 0xfffffffd) - close enough for a seed
+        hds = [bytes([k]) * 32 for k in range(max(nin, 1))]
+        ae = tlv(0x40, b"".join(tagged("s2c/ecdsa/data", h) for h in hds))
+        open(os.path.join(dest, "host", f"psbt_{name}_antiexfil"), "wb").write(
+            up + frame(0x21, sign + ae) + approve + frame(0x13, tlv(0x41, b"".join(hds))) + fetch)
+        n += 1
+    open(os.path.join(dest, "host", "xpub"), "wb").write(frame(0x23, tlv(1, b"m/84'/0'/0'")) + frame(0x02, tlv(1, b"m/84'/0'/0'/0/0")))
     open(os.path.join(dest, "host", "address"), "wb").write(frame(0x02, tlv(1, PATH)) + frame(0x01, b""))
     print(f"{n} requests -> {dest}/{{host,frames,evm}}")
 

@@ -99,13 +99,39 @@ static void lay_need(layout_t *L, uint16_t need)
     }
 }
 
-// Word-wrap like draw_wrapped, one line at a time. keep_first: room for a label above.
+// Lines draw_wrapped / lay_wrapped will use for s.
+static int wrap_count(const char *s, int cols)
+{
+    int lines = 0;
+    if (cols > 63)
+        cols = 63;
+    do {
+        int n = 0, last_space = 0;
+        while (s[n] && n < cols) {
+            if (s[n] == ' ')
+                last_space = n;
+            n++;
+        }
+        s += (s[n] && last_space) ? last_space : n;
+        while (*s == ' ')
+            s++;
+        lines++;
+    } while (*s);
+    return lines;
+}
+
+// Word-wrap like draw_wrapped, one line at a time, under an optional label. A
+// field that fits on one page is never split across pages (addresses must be
+// compared in one piece); only longer ones continue on the next page.
 static void lay_wrapped(layout_t *L, const char *s, int cols, hw_color_t fg, const char *label)
 {
     char line[64];
     bool first = true;
     if (cols > (int)sizeof(line) - 1)
         cols = sizeof(line) - 1;
+    uint16_t whole = (uint16_t)((wrap_count(s, cols) + (label ? 1 : 0)) * LINE);
+    if (whole <= L->bottom - L->top)
+        lay_need(L, whole);
     while (*s || first) {
         int n = 0, last_space = 0;
         while (s[n] && n < cols) {

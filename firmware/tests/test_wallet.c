@@ -3,11 +3,15 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "bech32.h"
 #include "bip32.h"
+#include "btc.h"
+#include "btc_vectors.h"
 #include "bip39.h"
 #include "entropy.h"
 #include "eth.h"
 #include "hw/rng.h"
+#include "hw/zeroize.h"
 #include "hw/storage.h"
 #include "sha2.h"
 #include "evm.h"
@@ -445,6 +449,98 @@ static void test_permits(void)
     }
 }
 
+static void test_btc(void)
+{
+    wallet_use_test_seed();  // earlier tests load other seeds
+    // BIP350 address vectors (bech32 for v0, bech32m for v1+).
+    for (size_t i = 0; i < sizeof(bip350_valid) / sizeof(bip350_valid[0]); i++) {
+        const char *addr = bip350_valid[i][0];
+        uint8_t script[42], prog[40];
+        size_t slen = unhex(bip350_valid[i][1], script), plen;
+        char hrp[3] = {addr[0] | 0x20, addr[1] | 0x20, 0}, enc[100], lower[100];
+        int ver;
+        CHECK(segwit_addr_decode(&ver, prog, &plen, hrp, addr) == 0 && plen == slen - 2 && !memcmp(prog, script + 2, plen) &&
+                  (ver ? ver + 0x50 : 0) == script[0],
+              "bip350 valid %zu decodes", i);
+        for (size_t k = 0; addr[k] && k < sizeof(lower) - 1; k++)
+            lower[k] = (char)(addr[k] | (addr[k] >= 'A' && addr[k] <= 'Z' ? 0x20 : 0)), lower[k + 1] = 0;
+        CHECK(segwit_addr_encode(enc, sizeof(enc), hrp, ver, prog, plen) == 0 && !strcmp(enc, lower), "bip350 valid %zu encodes", i);
+    }
+    for (size_t i = 0; i < sizeof(bip350_invalid) / sizeof(bip350_invalid[0]); i++) {
+        uint8_t prog[90];
+        size_t plen;
+        int ver;
+        CHECK(segwit_addr_decode(&ver, prog, &plen, "bc", bip350_invalid[i]) != 0 &&
+                  segwit_addr_decode(&ver, prog, &plen, "tb", bip350_invalid[i]) != 0,
+              "bip350 invalid %zu rejected: %s", i, bip350_invalid[i]);
+    }
+
+    // BIP84: account xpub and addresses for the test seed.
+    char xpub[120];
+    const char *why = NULL;
+    CHECK(wallet_btc_xpub(0, 0, xpub, sizeof(xpub), &why) == 0 && !strcmp(xpub, bip84_account0_xpub), "bip84 account xpub: %s", xpub);
+    for (size_t i = 0; i < sizeof(bip84_addresses) / sizeof(bip84_addresses[0]); i++) {
+        uint32_t path[10];
+        size_t n;
+        uint8_t pub[33], h160[20];
+        char addr[100];
+        CHECK(bip32_parse_path(bip84_addresses[i].path, path, 10, &n) == 0 && wallet_btc_pubkey(path, n, pub, h160) == 0 &&
+                  segwit_addr_encode(addr, sizeof(addr), "bc", 0, h160, 20) == 0 && !strcmp(addr, bip84_addresses[i].address),
+              "bip84 %s -> %s", bip84_addresses[i].path, bip84_addresses[i].address);
+    }
+    uint32_t bad[] = {84 | BIP32_HARDENED, BIP32_HARDENED, BIP32_HARDENED, 2, 0};
+    uint8_t priv[32];
+    CHECK(wallet_derive_btc_key(bad, 5, priv, &why) != 0, "BTC path with branch 2 refused");
+    bad[3] = 0, bad[0] = 44 | BIP32_HARDENED;
+    CHECK(wallet_derive_btc_key(bad, 5, priv, &why) != 0, "BTC legacy 44' path refused (only 84')");
+
+    // BIP143 native P2WPKH sighash (input 1 of the BIP's example).
+    static uint8_t raw[400];
+    static btc_tx_t tx;
+    size_t len = unhex(bip143_tx, raw);
+    uint8_t d[32], want[32];
+    CHECK(btc_parse_unsigned_tx(raw, len, &tx, &why) == 0 && tx.nin == 2 && tx.nout == 2, "bip143 tx parses");
+    tx.in[1].amount = bip143_amount;
+    unhex(bip143_pkh, tx.in[1].pkh);
+    btc_sighash(&tx, 1, d);
+    unhex(bip143_sighash, want);
+    CHECK(memcmp(d, want, 32) == 0, "bip143 native P2WPKH sighash");
+
+    // PSBTs built and signed by embit.
+    static uint8_t psbt[4096];
+    uint32_t fp = 0;
+    wallet_fingerprint(&fp);
+    for (size_t i = 0; i < sizeof(psbt_vectors) / sizeof(psbt_vectors[0]); i++) {
+        const psbt_vector_t *v = &psbt_vectors[i];
+        intent_t in;
+        why = NULL;
+        len = unhex(v->psbt, psbt);
+        int rc = btc_parse_psbt(psbt, len, fp, &tx, &why);
+        if (rc == 0)
+            rc = btc_tx_intent(&tx, &in, &why);
+        if (!strcmp(v->expect, "REFUSE")) {
+            CHECK(rc != 0 && why && strstr(why, v->why), "%s refused (want '%s'): %s", v->name, v->why, why ? why : "accepted!");
+            continue;
+        }
+        CHECK(rc == 0, "%s decodes: %s", v->name, why ? why : "");
+        if (rc)
+            continue;
+        const char *risk = in.risk == RISK_NONE ? "OK" : in.risk == RISK_WARN ? "WARN" : "DANGER";
+        CHECK(!strcmp(risk, v->expect), "%s risk %s, want %s", v->name, risk, v->expect);
+        CHECK((int)tx.nin == v->nsigs, "%s: %d inputs", v->name, v->nsigs);
+        for (size_t k = 0; k < tx.nin && (int)k < v->nsigs; k++) {
+            uint8_t r[32], s[32], rs[64], want_rs[64];
+            btc_sighash(&tx, k, d);
+            CHECK(wallet_derive_btc_key(tx.in[k].path, 5, priv, &why) == 0 && secp_sign_low_r(d, priv, r, s) == 0,
+                  "%s input %zu signs", v->name, k);
+            memcpy(rs, r, 32), memcpy(rs + 32, s, 32);
+            unhex(v->sigs[k], want_rs);
+            CHECK(memcmp(rs, want_rs, 64) == 0, "%s input %zu signature matches embit", v->name, k);
+        }
+    }
+    hw_zeroize(priv, sizeof(priv));
+}
+
 static int msg_check(const char *text, intent_t *in, const char **why)
 {
     return msg_intent((const uint8_t *)text, strlen(text), "0x9858effd232b4033e47d90003d41ec34ecaeda94", in, why);
@@ -688,6 +784,7 @@ int main(void)
     test_permits();
     test_antiexfil();
     test_messages();
+    test_btc();
     test_seedgen();
     test_passphrase();
 

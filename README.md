@@ -144,6 +144,8 @@ The tests cover:
 - EVM, Hyperliquid and permit signatures against eth-account and the Hyperliquid SDK
 - anti-exfil signing against secp256k1-zkp (an out-of-tree oracle only), including tampered signatures
 - the extension's RLP and signed transactions against eth-account, and its Keccak and EIP-712 hashing
+- Bitcoin: BIP350/84/143 vectors from the pinned BIP documents, PSBTs signed identically to embit, refusals (`docs/bitcoin.md`)
+- personal_sign / SIWE against eth-account
 - risk levels and refusals
 - strict RLP and the protocol framing (log noise, corrupt frames, duplicate TLVs)
 - seed mixing against the independent Python verifier
@@ -153,7 +155,9 @@ End to end:
 
 ```sh
 python3 tools/sim_protocol_test.py          # CLI -> protocol -> on-screen flow -> signature
-node extension/test/protocol.test.mjs       # extension codec, HL/permit mapping, anti-exfil flow
+node extension/test/protocol.test.mjs       # extension codec, HL/permit/SIWE mapping, anti-exfil flow
+node extension/test/browser.test.mjs        # the real extension in headless Chromium, against the simulator
+/tmp/vec/bin/python tools/btc_sim_test.py   # PSBTs through the simulator, checked with embit
 ```
 
 Try it by hand:

@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "base58.h"
 #include "bip32.h"
 #include "bip39.h"
 #include "eth.h"
@@ -148,6 +149,90 @@ int wallet_derive_eth_key(const char *path, uint8_t priv[32], const char **why)
         memcpy(priv, node.key, 32);
     hw_zeroize(&node, sizeof(node));
     return *why ? -1 : 0;
+}
+
+bool wallet_btc_path_ok(const uint32_t *p, size_t n)
+{
+    const uint32_t H = BIP32_HARDENED;
+    return n == WALLET_BTC_DEPTH && p[0] == (84 | H) && (p[1] == H || p[1] == (1 | H)) && p[2] >= H &&
+           p[2] < (100 | H) && p[3] <= 1 && p[4] < 1000000;
+}
+
+int wallet_derive_btc_key(const uint32_t *path, size_t n, uint8_t priv[32], const char **why)
+{
+    bip32_node_t node;
+    *why = NULL;
+    if (!seed_set)
+        *why = "No seed on this device";
+    else if (!wallet_btc_path_ok(path, n))
+        *why = "Only m/84'/0'/a'/0|1/i (or coin 1' for testnet) paths are allowed";
+    else if (bip32_derive(active_seed, sizeof(active_seed), path, n, &node))
+        *why = "Key derivation failed";
+    if (!*why)
+        memcpy(priv, node.key, 32);
+    hw_zeroize(&node, sizeof(node));
+    return *why ? -1 : 0;
+}
+
+static void hash160(const uint8_t *in, size_t len, uint8_t out[20])
+{
+    uint8_t sha[32];
+    sha256_Raw(in, len, sha);
+    ripemd160(sha, sizeof(sha), out);
+}
+
+static int pub33(const uint8_t priv[32], uint8_t out[33])
+{
+    secp256k1_pubkey pk;
+    size_t len = 33;
+    const secp256k1_context *c = secp_ctx();
+    return c && secp256k1_ec_pubkey_create(c, &pk, priv) &&
+                   secp256k1_ec_pubkey_serialize(c, out, &len, &pk, SECP256K1_EC_COMPRESSED)
+               ? 0
+               : -1;
+}
+
+int wallet_btc_pubkey(const uint32_t *path, size_t n, uint8_t pub[33], uint8_t h160[20])
+{
+    uint8_t priv[32];
+    const char *why;
+    int rc = wallet_derive_btc_key(path, n, priv, &why) == 0 && pub33(priv, pub) == 0 ? 0 : -1;
+    hw_zeroize(priv, sizeof(priv));
+    if (rc == 0 && h160)
+        hash160(pub, 33, h160);
+    return rc;
+}
+
+int wallet_btc_xpub(uint32_t coin, uint32_t account, char *out, size_t cap, const char **why)
+{
+    const uint32_t H = BIP32_HARDENED;
+    uint32_t path[3] = {84 | H, coin | H, account | H};
+    bip32_node_t parent, node;
+    uint8_t ser[78], ppub[33], fp[20];
+    int rc = -1;
+    *why = NULL;
+    if (!seed_set)
+        *why = "No seed on this device";
+    else if (coin > 1 || account >= 100)
+        *why = "Only m/84'/0'/a' or m/84'/1'/a' (a < 100)";
+    else if (bip32_derive(active_seed, sizeof(active_seed), path, 2, &parent) || bip32_child(&parent, path[2], &node) ||
+             pub33(parent.key, ppub) || pub33(node.key, ser + 45))
+        *why = "Key derivation failed";
+    if (!*why) {
+        uint32_t version = coin ? 0x043587CF : 0x0488B21E;  // tpub / xpub
+        hash160(ppub, 33, fp);
+        ser[0] = version >> 24, ser[1] = version >> 16, ser[2] = version >> 8, ser[3] = (uint8_t)version;
+        ser[4] = 3;  // depth
+        memcpy(ser + 5, fp, 4);
+        ser[9] = path[2] >> 24, ser[10] = path[2] >> 16, ser[11] = path[2] >> 8, ser[12] = (uint8_t)path[2];
+        memcpy(ser + 13, node.chain, 32);
+        rc = base58check_encode(ser, sizeof(ser), out, cap);
+        if (rc)
+            *why = "Buffer too small";
+    }
+    hw_zeroize(&parent, sizeof(parent));
+    hw_zeroize(&node, sizeof(node));
+    return rc;
 }
 
 int wallet_selftest(char *msg, size_t cap)

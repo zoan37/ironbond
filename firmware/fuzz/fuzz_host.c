@@ -31,6 +31,7 @@ static uint8_t inbuf[1 << 16];
 static size_t in_len, in_pos;
 static proto_rx_t out_rx;
 static int signatures;
+static bool psbt_signed;
 
 int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 {
@@ -46,12 +47,25 @@ int hw_transport_write(const uint8_t *buf, size_t len)
         proto_frame_t f;
         if (!proto_rx_byte(&out_rx, buf[i], &f))
             continue;
-        static const uint8_t any[] = {T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS, T_PUBKEY, T_AE_R0};
+        static const uint8_t any[] = {T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS, T_PUBKEY, T_AE_R0, T_XPUB, T_FINGERPRINT};
         if (!proto_tlv_check(&f, any, sizeof(any)))
             abort();  // the device sent a frame with bad or duplicate TLVs
         uint16_t l;
-        if (proto_tlv_get(&f, T_R, &l))
+        const uint8_t *status = proto_tlv_get(&f, T_STATUS, &l);
+        bool ok = status && *status == ST_OK;
+        // A signing session ends in a signature (single), or for a PSBT in an OK to
+        // MSG_SIGN_PSBT without anti-exfil / to MSG_AE_REVEAL, after which the
+        // per-input signatures are fetched with MSG_PSBT_SIG (not counted again).
+        if (f.type == (MSG_PSBT_SIG | MSG_RESPONSE)) {
+            if (ok && !psbt_signed)
+                abort();  // PSBT signatures without an approved PSBT
+        } else if (proto_tlv_get(&f, T_R, &l)) {
             signatures++;
+        } else if (ok && (f.type == (MSG_SIGN_PSBT | MSG_RESPONSE) || f.type == (MSG_AE_REVEAL | MSG_RESPONSE)) &&
+                   !proto_tlv_get(&f, T_AE_R0, &l)) {
+            signatures++;
+            psbt_signed = true;
+        }
         char text[128] = "";
         const uint8_t *st = proto_tlv_get(&f, T_STATUS, &l);
         if (getenv("FUZZ_VERBOSE")) {
@@ -83,6 +97,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     proto_rx_init(&out_rx);
     in_len = in_pos = 0;
     signatures = 0;
+    psbt_signed = false;
     sim_buttons = 0;
     budget = 20000;  // 100 s of device time
     app_init();

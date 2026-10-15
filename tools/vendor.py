@@ -82,13 +82,14 @@ SOURCES = [
         "skip": [],
     },
     {
-        "name": "bips (BIP39 wordlist, BIP32 test vectors)",
+        "name": "bips (BIP39 wordlist; BIP32/84/143/173/350 test vectors)",
         "repo": "https://github.com/bitcoin/bips.git",
         "tag": "",
         "commit": "927b6de9915c9262615a6399de51b200f81e5aa4",
         "dest": "bips",
         "strip": "",
-        "files": ["bip-0039/english.txt", "bip-0032.mediawiki"],
+        "files": ["bip-0039/english.txt", "bip-0032.mediawiki", "bip-0084.mediawiki", "bip-0143.mediawiki",
+                  "bip-0173.mediawiki", "bip-0350.mediawiki"],
         "skip": [],
     },
     {

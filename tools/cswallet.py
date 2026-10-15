@@ -8,7 +8,12 @@ device such as /dev/ttyACM0 (ESP32-S3 USB Serial/JTAG). Standard library only.
     cswallet.py tcp:127.0.0.1:7777 address --show
     cswallet.py tcp:127.0.0.1:7777 sign-eth 02ef0107...
     cswallet.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16... --amount 250.5
+    cswallet.py tcp:127.0.0.1:7777 btc-xpub                      # account 0, for a watch-only wallet
+    cswallet.py tcp:127.0.0.1:7777 address --path "m/84'/0'/0'/0/0" --show
+    cswallet.py tcp:127.0.0.1:7777 sign-psbt tx.psbt --out signed.psbt
 """
+import base64
+import hashlib
 import argparse
 import json
 import os
@@ -23,6 +28,8 @@ VERSION = 1
 MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01, 0x02, 0x03, 0x10, 0x11
 T_PATH, T_RAW = 0x01, 0x02
 MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
+MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB = 0x20, 0x21, 0x22, 0x23
+T_OFFSET, T_DATA, T_LEN, T_HASH, T_INDEX, T_XPUB, T_FINGERPRINT, T_PUBKEY = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x26
 T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST, T_HL_AMOUNT = 0x10, 0x11, 0x12, 0x13, 0x14
 T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME = 0x15, 0x16, 0x17, 0x18
 T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS = 0x20, 0x21, 0x22, 0x23, 0x24, 0x25
@@ -113,7 +120,8 @@ def result(resp):
     if T_R in resp:
         out["r"] = "0x" + resp[T_R].hex()
         out["s"] = "0x" + resp[T_S].hex()
-        out["v"] = resp[T_V][0]
+        if T_V in resp:
+            out["v"] = resp[T_V][0]
     return out
 
 
@@ -130,6 +138,83 @@ def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to=""
     return result(dev.request(MSG_SIGN_HL, p))
 
 
+# ---- Bitcoin ----
+def _varint(b, i):
+    n = b[i]
+    if n < 0xfd:
+        return n, i + 1
+    size = {0xfd: 2, 0xfe: 4, 0xff: 8}[n]
+    return int.from_bytes(b[i + 1:i + 1 + size], "little"), i + 1 + size
+
+
+def _enc_varint(n):
+    if n < 0xfd:
+        return bytes([n])
+    return b"\xfd" + n.to_bytes(2, "little") if n <= 0xffff else b"\xfe" + n.to_bytes(4, "little")
+
+
+def _map_end(b, i):
+    """Index just past the map starting at i (after its 0x00 terminator)."""
+    while True:
+        kl, i = _varint(b, i)
+        if kl == 0:
+            return i
+        i += kl
+        vl, i = _varint(b, i)
+        i += vl
+
+
+def _der(r, s):
+    def enc(x):
+        x = x.lstrip(b"\x00") or b"\x00"
+        return b"\x02" + bytes([len(x) + (x[0] >= 0x80)]) + (b"\x00" if x[0] >= 0x80 else b"") + x
+    body = enc(r) + enc(s)
+    return b"\x30" + bytes([len(body)]) + body
+
+
+def add_partial_sigs(psbt, sigs):
+    """Insert PSBT_IN_PARTIAL_SIG (pubkey -> DER || SIGHASH_ALL) into each input map."""
+    # Input count, from the unsigned tx in the global map.
+    i, nin = 5, None
+    while True:
+        kl, i = _varint(psbt, i)
+        if kl == 0:
+            break
+        key = psbt[i:i + kl]
+        vl, i = _varint(psbt, i + kl)
+        if key == b"\x00":
+            nin, _ = _varint(psbt, i + 4)  # after the tx version
+        i += vl
+    out, prev = bytearray(psbt[:i]), i
+    for k in range(nin):
+        end = _map_end(psbt, prev)
+        pub, r, s_ = sigs[k]
+        sig = _der(r, s_) + b"\x01"
+        out += psbt[prev:end - 1] + _enc_varint(34) + b"\x02" + pub + _enc_varint(len(sig)) + sig + b"\x00"
+        prev = end
+    return bytes(out + psbt[prev:])
+
+
+def sign_psbt(dev, psbt, chunk=900):
+    for off in range(0, len(psbt), chunk):
+        r = result(dev.request(MSG_UPLOAD, tlv(T_OFFSET, struct.pack("<Q", off)) + tlv(T_DATA, psbt[off:off + chunk])))
+        if r["status"] != "ok":
+            return r, None
+    resp = dev.request(MSG_SIGN_PSBT, tlv(T_LEN, struct.pack("<Q", len(psbt))) + tlv(T_HASH, hashlib.sha256(psbt).digest()))
+    r = result(resp)
+    if r["status"] != "ok":
+        return r, None
+    sigs, k = [], 0
+    while True:
+        resp = dev.request(MSG_PSBT_SIG, tlv(T_INDEX, bytes([k])))
+        if result(resp)["status"] != "ok":
+            break
+        sigs.append((resp[T_PUBKEY], resp[T_R], resp[T_S]))
+        k += 1
+    r["inputs_signed"] = k
+    return r, add_partial_sigs(psbt, sigs)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="tcp:HOST:PORT or a serial device path")
@@ -144,6 +229,11 @@ def main():
     m = sub.add_parser("sign-message", help="personal_sign: Sign-In-With-Ethereum or plain text")
     m.add_argument("text", help="the message; \\n for newlines")
     m.add_argument("--path", default=DEFAULT_PATH)
+    x = sub.add_parser("btc-xpub", help="account extended public key (BIP84) + master fingerprint")
+    x.add_argument("--path", default="m/84'/0'/0'")
+    b = sub.add_parser("sign-psbt", help="sign a Bitcoin PSBT (base64 or binary file)")
+    b.add_argument("file")
+    b.add_argument("--out", help="write the PSBT with signatures (base64)")
     h = sub.add_parser("sign-hl", help="sign a Hyperliquid user action")
     h.add_argument("kind", choices=sorted(HL_KINDS))
     h.add_argument("--path", default=DEFAULT_PATH)
@@ -165,6 +255,23 @@ def main():
     elif args.cmd == "sign-eth":
         raw = bytes.fromhex(args.raw[2:] if args.raw.startswith("0x") else args.raw)
         out = result(dev.request(MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw)))
+    elif args.cmd == "btc-xpub":
+        resp = dev.request(MSG_GET_XPUB, tlv(T_PATH, args.path))
+        out = result(resp)
+        if out["status"] == "ok":
+            fp = resp[T_FINGERPRINT].hex()
+            out.update(xpub=resp[T_XPUB].decode(), fingerprint=fp,
+                       descriptor=f"wpkh([{fp}/{args.path[2:].replace(chr(39), 'h')}]{resp[T_XPUB].decode()}/<0;1>/*)")
+    elif args.cmd == "sign-psbt":
+        data = open(args.file, "rb").read()
+        raw = data if data.startswith(b"psbt\xff") else base64.b64decode(data.strip())
+        out, signed = sign_psbt(dev, raw)
+        if signed is not None:
+            text = base64.b64encode(signed).decode()
+            if args.out:
+                open(args.out, "w").write(text + "\n")
+            else:
+                out["psbt"] = text
     elif args.cmd == "sign-message":
         text = args.text.replace("\\n", "\n").encode()
         out = result(dev.request(MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text)))

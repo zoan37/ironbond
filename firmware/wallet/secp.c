@@ -40,6 +40,28 @@ int secp_sign_recoverable(const uint8_t digest[32], const uint8_t priv[32], uint
     return 0;
 }
 
+int secp_sign_low_r(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[32], uint8_t s[32])
+{
+    const secp256k1_context *c = secp_ctx();
+    secp256k1_ecdsa_signature sig;
+    uint8_t rs[64], extra[32] = {0};
+    int ret = -1;
+    for (uint32_t counter = 0; c && counter < 256; counter++) {
+        extra[0] = (uint8_t)counter, extra[1] = (uint8_t)(counter >> 8);
+        if (!secp256k1_ecdsa_sign(c, &sig, digest, priv, secp256k1_nonce_function_rfc6979, counter ? extra : NULL))
+            break;
+        secp256k1_ecdsa_signature_serialize_compact(c, rs, &sig);
+        if (rs[0] < 0x80) {
+            memcpy(r, rs, 32);
+            memcpy(s, rs + 32, 32);
+            ret = 0;
+            break;
+        }
+    }
+    hw_zeroize(rs, sizeof(rs));
+    return ret;
+}
+
 int secp_pubkey33(const uint8_t priv[32], uint8_t out[33])
 {
     const secp256k1_context *c = secp_ctx();

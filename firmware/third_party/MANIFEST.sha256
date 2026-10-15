@@ -111,9 +111,13 @@ d8910101d0fe12d702bc88b9b9fd06ed0b969a0a52d8a7650cc8d36e628346aa  cmsis_core/ups
 56241ce5b4798048f84429e28c1949d30bb907155f0b8351cb36aaaa9cbbeabb  cmsis_core/upstream/m-profile/cmsis_gcc_m.h
 2bcc2a5fea0567eff96dd3f2fd197b88feaa144bfe0df6146abd802701456d3b  cmsis_core/upstream/tz_context.h
 b40930bbcf80744c86c46a12bc9da056641d722716c378f5659b9e555ef833e1  cmsis_core/upstream/LICENSE
-# bips (BIP39 wordlist, BIP32 test vectors): https://github.com/bitcoin/bips.git 927b6de9915c9262615a6399de51b200f81e5aa4
+# bips (BIP39 wordlist; BIP32/84/143/173/350 test vectors): https://github.com/bitcoin/bips.git 927b6de9915c9262615a6399de51b200f81e5aa4
 e5e00a8289db2f681052cf24a745320afc225e66b25d1e489a7c884d2fc7f11f  bips/bip-0032.mediawiki
 2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda  bips/bip-0039/english.txt
+1900feec6cafca65b8c09906ca0658d2d742b4c9b44cb15678996985b6bfe627  bips/bip-0084.mediawiki
+62bc71351563e68baeb12643c68355d217953ae9eb6a6e68b2b0323275b6beec  bips/bip-0143.mediawiki
+b19eab06b264bbd15ad7f7d640fa34de8f4a8809fba8a6ecc3e165545b27a543  bips/bip-0173.mediawiki
+63634b06aa8bae88b31929674736e74964c4598684269ac2b0b140c43a7a0dec  bips/bip-0350.mediawiki
 # python-mnemonic (BIP39 test vectors): https://github.com/trezor/python-mnemonic.git v0.21 d4b106cdec196202d44628026fcb8fedc8ea50c1
 d5e3c7c62a84e80073201e2f6e5130e9e6804fa05f8ac4f8b26a13c7d3969697  python-mnemonic/LICENSE
 8c3ab1d246ee95f5885751622fbfbc75ddb419a401335ff11300ee027b45b08e  python-mnemonic/vectors.json
