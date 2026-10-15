@@ -15,6 +15,7 @@
 #include "hyperliquid.h"
 #include "review.h"
 #include "secp.h"
+#include "passflow.h"
 #include "seedflow.h"
 #include "signflow.h"
 #include "wallet.h"
@@ -55,7 +56,7 @@ static const demo_req_t demos[] = {
 };
 #define DEMO_COUNT (int)(sizeof(demos) / sizeof(demos[0]))
 
-enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
+enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_PASSPHRASE, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
 
 static char test_address[ETH_ADDR_STR];
 static char selftest_msg[32];
@@ -73,6 +74,7 @@ static int demo_recid_offset;  // 27 for EIP-712 (v), 0 for EIP-1559 (y_parity)
 static bool showing_result;    // result stays up until the next button press
 static bool host_active;       // a request from the computer owns the screen
 static bool seed_active;       // the new-seed flow owns the screen and all buttons
+static bool pass_active;       // the passphrase flow owns the screen and all buttons
 
 static int hexval(char c)
 {
@@ -181,9 +183,15 @@ static void draw_address(void)
     intent_init(&in, wallet_is_test_seed() ? "TEST WALLET" : "WALLET", 0xF0AA00, "Receive");
     intent_add(&in, "Address (ETH + Hyperliquid)", derive_test_address(), 1);
     intent_add(&in, "Path", ETH_PATH, 0);
+    if (wallet_has_passphrase()) {
+        uint32_t fp = 0;
+        char fps[40];
+        wallet_fingerprint(&fp);
+        snprintf(fps, sizeof(fps), "on (fingerprint %08lx)", (unsigned long)fp);
+        intent_add(&in, "Passphrase", fps, 0);
+    }
     if (wallet_is_test_seed()) {
-        intent_add(&in, "Seed", "abandon x11 about", 0);
-        intent_add(&in, "Public test seed:", "never send funds here", 0);
+        intent_add(&in, "Seed (PUBLIC test seed)", "abandon x11 about: never send funds", 0);
     } else {
         intent_add(&in, "Seed", "created on this device (RAM only)", 0);
     }
@@ -236,6 +244,19 @@ static void draw_new_seed_intro(void)
     review_draw(disp, &in, "OK start   < > pages");
 }
 
+static void draw_passphrase_intro(void)
+{
+    intent_t in;
+    uint32_t fp = 0;
+    char fps[16];
+    intent_init(&in, "PASSPHRASE", 0xF0AA00, wallet_has_passphrase() ? "Passphrase on" : "No passphrase");
+    snprintf(fps, sizeof(fps), wallet_fingerprint(&fp) == 0 ? "%08lx" : "?", (unsigned long)fp);
+    intent_add(&in, "Wallet fingerprint", fps, 0);
+    intent_add(&in, "What it does", "Adds a secret 25th word: a stolen seed backup alone opens nothing", 0);
+    intent_add(&in, "Typed here", "Never on the computer. Not stored (yet).", 0);
+    review_draw(disp, &in, "OK enter   < > pages");
+}
+
 static void draw_page(void)
 {
     if (page == PAGE_STATUS)
@@ -244,6 +265,8 @@ static void draw_page(void)
         draw_address();
     else if (page == PAGE_NEW_SEED)
         draw_new_seed_intro();
+    else if (page == PAGE_PASSPHRASE)
+        draw_passphrase_intro();
     else
         start_demo();
 }
@@ -287,6 +310,23 @@ void app_tick(void)
             page = PAGE_ADDRESS;
         }
         draw_page();
+        return;
+    }
+    if (pass_active) {
+        passflow_result_t r = passflow_tick(pressed, buttons_held());
+        if (r == PASSFLOW_ACTIVE)
+            return;
+        pass_active = false;
+        host_set_blocked(false);
+        test_address[0] = 0;  // passphrase may have changed the wallet
+        page = r == PASSFLOW_DONE ? PAGE_ADDRESS : PAGE_PASSPHRASE;
+        draw_page();
+        return;
+    }
+    if (page == PAGE_PASSPHRASE && (pressed & BTN_MASK(BTN_APPROVE))) {
+        pass_active = true;
+        host_set_blocked(true);
+        passflow_start(disp);
         return;
     }
     if (page == PAGE_NEW_SEED && (pressed & BTN_MASK(BTN_APPROVE))) {

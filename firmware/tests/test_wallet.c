@@ -444,6 +444,39 @@ static void test_seedgen(void)
     CHECK(entropy_dice_sanity(d) == ENTROPY_ERR_DICE_FEW, "98 rolls accepted");
 }
 
+// Reference values from eth-account (address) and an independent BIP32 fingerprint calc.
+static void test_passphrase(void)
+{
+    static const struct {
+        const char *pass, *address;
+        uint32_t fp;
+    } v[] = {
+        {"", "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", 0x73c5da0a},
+        {"TREZOR", "0x9c32F71D4DB8Fb9e1A58B0a80dF79935e7256FA6", 0xb4e3f5ed},
+        {"correct horse battery staple!", "0xCb4Bc300B2833a036e4DeBDb5201031818EAA6f9", 0x84b6de09},
+        {"", "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", 0x73c5da0a},  // clearing it restores the base wallet
+    };
+    wallet_use_test_seed();
+    for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); i++) {
+        uint8_t priv[32];
+        char addr[ETH_ADDR_STR];
+        uint32_t fp = 0;
+        const char *why;
+        CHECK(wallet_set_passphrase(v[i].pass) == 0, "set passphrase '%s'", v[i].pass);
+        CHECK(wallet_has_passphrase() == (v[i].pass[0] != 0), "passphrase flag for '%s'", v[i].pass);
+        wallet_derive_eth_key("m/44'/60'/0'/0/0", priv, &why);
+        eth_address(priv, addr);
+        CHECK(!strcmp(addr, v[i].address), "passphrase '%s' -> %s", v[i].pass, addr);
+        CHECK(wallet_fingerprint(&fp) == 0 && fp == v[i].fp, "passphrase '%s' fingerprint %08x", v[i].pass,
+              (unsigned)fp);
+    }
+    CHECK(wallet_set_passphrase("caf\xc3\xa9") != 0, "non-ASCII passphrase accepted (needs NFKD)");
+    char long_pass[WALLET_MAX_PASSPHRASE + 2];
+    memset(long_pass, 'a', sizeof(long_pass) - 1), long_pass[sizeof(long_pass) - 1] = 0;
+    CHECK(wallet_set_passphrase(long_pass) != 0, "over-long passphrase accepted");
+    CHECK(!wallet_has_passphrase(), "failed set left a passphrase active");
+}
+
 int main(void)
 {
     test_wordlist();
@@ -455,6 +488,7 @@ int main(void)
     test_evm();
     test_hyperliquid();
     test_seedgen();
+    test_passphrase();
 
     char msg[48];
     CHECK(wallet_selftest(msg, sizeof(msg)) == 0, "power-on self-test: %s", msg);

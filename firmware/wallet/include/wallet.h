@@ -26,6 +26,18 @@ void wallet_use_test_seed(void);
 int wallet_set_mnemonic(const char *mnemonic, const char *passphrase);
 bool wallet_is_test_seed(void);
 
+// BIP39 passphrase ("25th word"), applied to the current mnemonic for this session
+// only; it is never stored. "" means no passphrase. Printable ASCII, up to
+// WALLET_MAX_PASSPHRASE characters. Every passphrase opens a valid but *different*
+// wallet, so show wallet_fingerprint() afterwards for the user to recognise.
+#define WALLET_MAX_PASSPHRASE 64
+int wallet_set_passphrase(const char *passphrase);
+bool wallet_has_passphrase(void);
+
+// BIP32 master fingerprint (first 4 bytes of HASH160 of the master public key),
+// the standard 8-hex-digit wallet ID ("73c5da0a" for the test seed, no passphrase).
+int wallet_fingerprint(uint32_t *fp);
+
 // Only the standard Ethereum account path m/44'/60'/0'/0/i (i < 1000) is accepted,
 // so a host can't make the device sign with an unexpected key. Hyperliquid uses
 // the same key. Returns 0 on success; *why says what is wrong otherwise.

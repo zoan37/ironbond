@@ -7,34 +7,80 @@
 #include "bip39.h"
 #include "eth.h"
 #include "hw/zeroize.h"
+#include "ripemd160.h"
+#include "secp.h"
+#include "sha2.h"
 
 static const char TEST_MNEMONIC[] =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
 static uint8_t active_seed[BIP39_SEED_LEN];
-static bool seed_set, seed_is_test;
+static char active_mnemonic[BIP39_MAX_MNEMONIC];  // kept so a passphrase can be applied or changed
+static bool seed_set, seed_is_test, has_passphrase;
 
 const char *wallet_status(void)
 {
-    return !seed_set ? "no seed" : seed_is_test ? "test seed" : "seed in RAM";
+    if (!seed_set)
+        return "no seed";
+    if (seed_is_test)
+        return has_passphrase ? "test seed + passphrase" : "test seed";
+    return has_passphrase ? "seed + passphrase (RAM)" : "seed in RAM";
 }
 
 void wallet_use_test_seed(void)
 {
-    bip39_to_seed(TEST_MNEMONIC, "", active_seed);
-    seed_set = seed_is_test = true;
+    wallet_set_mnemonic(TEST_MNEMONIC, "");
 }
 
 int wallet_set_mnemonic(const char *mnemonic, const char *passphrase)
 {
     uint8_t seed[BIP39_SEED_LEN];
-    if (bip39_check(mnemonic, NULL, NULL) || bip39_to_seed(mnemonic, passphrase, seed))
+    if (strlen(mnemonic) >= sizeof(active_mnemonic) || strlen(passphrase) > WALLET_MAX_PASSPHRASE ||
+        bip39_check(mnemonic, NULL, NULL) || bip39_to_seed(mnemonic, passphrase, seed))
         return -1;
     memcpy(active_seed, seed, sizeof(seed));
     hw_zeroize(seed, sizeof(seed));
+    hw_zeroize(active_mnemonic, sizeof(active_mnemonic));
+    strcpy(active_mnemonic, mnemonic);
     seed_set = true;
-    seed_is_test = !strcmp(mnemonic, TEST_MNEMONIC) && !passphrase[0];
+    seed_is_test = !strcmp(mnemonic, TEST_MNEMONIC);
+    has_passphrase = passphrase[0] != 0;
     return 0;
+}
+
+int wallet_set_passphrase(const char *passphrase)
+{
+    if (!seed_set)
+        return -1;
+    char mnemonic[BIP39_MAX_MNEMONIC];
+    strcpy(mnemonic, active_mnemonic);
+    int rc = wallet_set_mnemonic(mnemonic, passphrase);
+    hw_zeroize(mnemonic, sizeof(mnemonic));
+    return rc;
+}
+
+bool wallet_has_passphrase(void)
+{
+    return seed_set && has_passphrase;
+}
+
+int wallet_fingerprint(uint32_t *fp)
+{
+    bip32_node_t master;
+    uint8_t pub[33], sha[32], h160[20];
+    size_t plen = sizeof(pub);
+    secp256k1_pubkey pk;
+    int rc = -1;
+    if (seed_set && bip32_master(active_seed, sizeof(active_seed), &master) == 0 &&
+        secp256k1_ec_pubkey_create(secp_ctx(), &pk, master.key)) {
+        secp256k1_ec_pubkey_serialize(secp_ctx(), pub, &plen, &pk, SECP256K1_EC_COMPRESSED);
+        sha256_Raw(pub, sizeof(pub), sha);
+        ripemd160(sha, sizeof(sha), h160);
+        *fp = (uint32_t)h160[0] << 24 | (uint32_t)h160[1] << 16 | (uint32_t)h160[2] << 8 | h160[3];
+        rc = 0;
+    }
+    hw_zeroize(&master, sizeof(master));
+    return rc;
 }
 
 bool wallet_is_test_seed(void)
