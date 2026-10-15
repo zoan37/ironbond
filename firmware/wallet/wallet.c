@@ -16,6 +16,7 @@ static const char TEST_MNEMONIC[] =
 
 static uint8_t active_seed[BIP39_SEED_LEN];
 static char active_mnemonic[BIP39_MAX_MNEMONIC];  // kept so a passphrase can be applied or changed
+static char active_passphrase[WALLET_MAX_PASSPHRASE + 1];
 static bool seed_set, seed_is_test, has_passphrase;
 
 const char *wallet_status(void)
@@ -42,6 +43,8 @@ int wallet_set_mnemonic(const char *mnemonic, const char *passphrase)
     hw_zeroize(seed, sizeof(seed));
     hw_zeroize(active_mnemonic, sizeof(active_mnemonic));
     strcpy(active_mnemonic, mnemonic);
+    hw_zeroize(active_passphrase, sizeof(active_passphrase));
+    strcpy(active_passphrase, passphrase);
     seed_set = true;
     seed_is_test = !strcmp(mnemonic, TEST_MNEMONIC);
     has_passphrase = passphrase[0] != 0;
@@ -62,6 +65,37 @@ int wallet_set_passphrase(const char *passphrase)
 bool wallet_has_passphrase(void)
 {
     return seed_set && has_passphrase;
+}
+
+int wallet_export(uint8_t entropy[32], uint8_t *entropy_len, char passphrase[WALLET_MAX_PASSPHRASE + 1])
+{
+    size_t len = 0;
+    if (!seed_set || bip39_check(active_mnemonic, entropy, &len))
+        return -1;
+    *entropy_len = (uint8_t)len;
+    strcpy(passphrase, active_passphrase);
+    return 0;
+}
+
+int wallet_set_entropy(const uint8_t *entropy, uint8_t len, const char *passphrase)
+{
+    char mnemonic[BIP39_MAX_MNEMONIC];
+    int rc = bip39_from_entropy(entropy, len, mnemonic, sizeof(mnemonic)) || wallet_set_mnemonic(mnemonic, passphrase);
+    hw_zeroize(mnemonic, sizeof(mnemonic));
+    return rc ? -1 : 0;
+}
+
+void wallet_clear(void)
+{
+    hw_zeroize(active_seed, sizeof(active_seed));
+    hw_zeroize(active_mnemonic, sizeof(active_mnemonic));
+    hw_zeroize(active_passphrase, sizeof(active_passphrase));
+    seed_set = seed_is_test = has_passphrase = false;
+}
+
+bool wallet_has_seed(void)
+{
+    return seed_set;
 }
 
 int wallet_fingerprint(uint32_t *fp)

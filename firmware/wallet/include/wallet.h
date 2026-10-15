@@ -38,6 +38,14 @@ bool wallet_has_passphrase(void);
 // the standard 8-hex-digit wallet ID ("73c5da0a" for the test seed, no passphrase).
 int wallet_fingerprint(uint32_t *fp);
 
+// For the keystore: the current seed's BIP39 entropy and session passphrase.
+int wallet_export(uint8_t entropy[32], uint8_t *entropy_len, char passphrase[WALLET_MAX_PASSPHRASE + 1]);
+// Set the active seed from stored entropy (after a PIN unlock).
+int wallet_set_entropy(const uint8_t *entropy, uint8_t len, const char *passphrase);
+// Forget everything in RAM (lock).
+void wallet_clear(void);
+bool wallet_has_seed(void);
+
 // Only the standard Ethereum account path m/44'/60'/0'/0/i (i < 1000) is accepted,
 // so a host can't make the device sign with an unexpected key. Hyperliquid uses
 // the same key. Returns 0 on success; *why says what is wrong otherwise.

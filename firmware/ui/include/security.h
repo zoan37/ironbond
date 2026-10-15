@@ -1,0 +1,17 @@
+// PIN lifecycle: locked at boot when a PIN is set, set-a-PIN flow (with the
+// option to remember the passphrase under the PIN), lock now, wipe after 10
+// wrong PINs. While any of this owns the screen, host requests get "busy".
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#include "hw/display.h"
+
+// At boot. Returns true if the device starts locked (a PIN is set).
+bool security_init(hw_display_t *d);
+// The SECURITY page in the app, and OK on it.
+void security_draw_page(void);
+void security_page_ok(void);
+// True while a security flow owns the screen and buttons.
+bool security_tick(uint8_t pressed, uint8_t held);

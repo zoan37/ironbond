@@ -1,0 +1,35 @@
+// Seed at rest: encrypted under a key that needs the PIN, all three secure
+// elements and this device. Design and rationale: docs/key-storage.md.
+#pragma once
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#define KS_PIN_MIN 6
+#define KS_PIN_MAX 16
+#define KS_ATTEMPTS 10
+
+typedef struct {
+    uint8_t entropy[32];
+    uint8_t entropy_len;  // 16..32 (BIP39 12..24 words)
+    char passphrase[65];  // "" unless the user chose to remember it on this device
+} ks_secret_t;
+
+typedef enum {
+    KS_OK = 0,
+    KS_WRONG_PIN,  // *attempts_left says how many remain
+    KS_WIPED,      // out of attempts: secrets destroyed, restore from the 24 words
+    KS_NO_SEED,    // nothing stored
+    KS_ERROR,
+} ks_rc_t;
+
+bool keystore_exists(void);
+// PIN: KS_PIN_MIN..KS_PIN_MAX digits. Provisions all three SEs and writes the blob.
+ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s);
+ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left);
+// Minimum across the secure elements (what the screen shows before PIN entry).
+int keystore_attempts_left(void);
+// Re-encrypt with a new payload (e.g. remember or forget the passphrase); needs the PIN.
+ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_left);
+void keystore_erase(void);
+bool keystore_pin_valid(const char *pin);

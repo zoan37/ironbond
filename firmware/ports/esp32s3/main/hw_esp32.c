@@ -16,6 +16,9 @@
 #include "freertos/task.h"
 #include "hw/hw.h"
 #include "lcd.h"
+#include "nvs.h"
+#include "nvs_flash.h"
+#include "sha2.h"
 #include "sdkconfig.h"
 
 #ifndef CONFIG_CW_SE1_CS
@@ -242,6 +245,57 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 #endif
 }
 
+// ---- storage (NVS) and device binding ----
+
+static nvs_handle_t nvs;
+
+int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
+{
+    size_t len = cap;
+    return nvs && nvs_get_blob(nvs, name, buf, &len) == ESP_OK ? (int)len : -1;
+}
+
+int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
+{
+    return nvs && nvs_set_blob(nvs, name, buf, len) == ESP_OK && nvs_commit(nvs) == ESP_OK ? 0 : -1;
+}
+
+int hw_storage_erase(const char *name)
+{
+    if (!nvs)
+        return -1;
+    nvs_erase_key(nvs, name);
+    return nvs_commit(nvs) == ESP_OK ? 0 : -1;
+}
+
+int hw_device_bind(const uint8_t in[32], uint8_t out[32])
+{
+    // Dev stand-in. Real binding on the S3 needs an HMAC key burned into eFuse,
+    // which this project never does on the dev board (see check_firmware.sh).
+    uint8_t buf[48] = "clearsign-esp-device-bind-v1....";
+    memcpy(buf + 16, in, 32);
+    sha256_Raw(buf, sizeof(buf), out);
+    return 0;
+}
+
+bool hw_device_bind_is_hardware(void)
+{
+    return false;
+}
+
+static void storage_init(void)
+{
+    esp_err_t e = nvs_flash_init();
+    if (e == ESP_ERR_NVS_NO_FREE_PAGES || e == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        nvs_flash_erase();
+        e = nvs_flash_init();
+    }
+    if (e != ESP_OK || nvs_open("clearsign", NVS_READWRITE, &nvs) != ESP_OK) {
+        ESP_LOGE(TAG, "NVS unavailable: nothing will persist");
+        nvs = 0;
+    }
+}
+
 // ---- init ----
 
 hw_display_t *hw_display(void)
@@ -263,6 +317,7 @@ int hw_init(void)
     // With Wi-Fi/BT off, the S3 RNG only gets true entropy while this ADC
     // source is on. Fine for a dev board that never uses the ADC.
     bootloader_random_enable();
+    storage_init();
 
 #if CONFIG_CW_QEMU
     gpio_setup();

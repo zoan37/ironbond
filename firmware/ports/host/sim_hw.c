@@ -6,10 +6,12 @@
 #include <netinet/in.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
 #include "buttons.h"
+#include "sha2.h"
 #include "hw/hw.h"
 #include "sim.h"
 
@@ -60,6 +62,10 @@ bool hw_i2c_probe(hw_i2c_t bus, uint8_t addr) { return false; }
 // NOT random. Simulator only; it must never generate a seed anyone uses.
 void hw_rng_fill(void *buf, size_t len)
 {
+    if (getenv("CLEARSIGN_SIM_RNG_ZERO")) {  // scripted UI tests: wheels start at a known digit
+        memset(buf, 0, len);
+        return;
+    }
     uint32_t x = sim_rng_state;
     for (size_t i = 0; i < len; i++) {
         x ^= x << 13, x ^= x >> 17, x ^= x << 5;
@@ -125,3 +131,97 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
     }
     return n < 0 ? 0 : (int)n;
 }
+
+// Persistent storage: one file per record in $CLEARSIGN_SIM_STATE. Unset means
+// RAM only (tests stay isolated; nothing survives a restart).
+#define SIM_RECORDS 8
+static struct {
+    char name[16];
+    uint8_t data[512];
+    int len;
+} ram[SIM_RECORDS];
+
+static int path_for(const char *name, char *out, size_t cap)
+{
+    const char *dir = getenv("CLEARSIGN_SIM_STATE");
+    if (!dir)
+        return -1;
+    snprintf(out, cap, "%s/%s.bin", dir, name);
+    return 0;
+}
+
+int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
+{
+    char path[512];
+    if (path_for(name, path, sizeof(path)) == 0) {
+        FILE *f = fopen(path, "rb");
+        if (!f)
+            return -1;
+        int n = (int)fread(buf, 1, cap, f);
+        fclose(f);
+        return n;
+    }
+    for (int i = 0; i < SIM_RECORDS; i++)
+        if (ram[i].len > 0 && !strcmp(ram[i].name, name)) {
+            if ((size_t)ram[i].len > cap)
+                return -1;
+            memcpy(buf, ram[i].data, ram[i].len);
+            return ram[i].len;
+        }
+    return -1;
+}
+
+int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
+{
+    char path[512], tmp[520];
+    if (path_for(name, path, sizeof(path)) == 0) {
+        snprintf(tmp, sizeof(tmp), "%s.tmp", path);  // write-then-rename: never half a record
+        FILE *f = fopen(tmp, "wb");
+        if (!f || fwrite(buf, 1, len, f) != len) {
+            if (f)
+                fclose(f);
+            return -1;
+        }
+        fclose(f);
+        return rename(tmp, path);
+    }
+    if (len > sizeof(ram[0].data))
+        return -1;
+    int slot = -1;
+    for (int i = 0; i < SIM_RECORDS && slot < 0; i++)  // existing record first...
+        if (ram[i].len > 0 && !strcmp(ram[i].name, name))
+            slot = i;
+    for (int i = 0; i < SIM_RECORDS && slot < 0; i++)  // ...else the first free one
+        if (ram[i].len <= 0)
+            slot = i;
+    if (slot < 0)
+        return -1;
+    snprintf(ram[slot].name, sizeof(ram[slot].name), "%s", name);
+    memcpy(ram[slot].data, buf, len);
+    ram[slot].len = (int)len;
+    return 0;
+}
+
+int hw_storage_erase(const char *name)
+{
+    char path[512];
+    if (path_for(name, path, sizeof(path)) == 0) {
+        remove(path);
+        return 0;
+    }
+    for (int i = 0; i < SIM_RECORDS; i++)
+        if (ram[i].len > 0 && !strcmp(ram[i].name, name))
+            ram[i].len = 0;
+    return 0;
+}
+
+int hw_device_bind(const uint8_t in[32], uint8_t out[32])
+{
+    // Simulated: a public constant, so nothing is actually bound to this machine.
+    uint8_t buf[48] = "clearsign-sim-device-bind-v1....";
+    memcpy(buf + 16, in, 32);
+    sha256_Raw(buf, sizeof(buf), out);
+    return 0;
+}
+
+bool hw_device_bind_is_hardware(void) { return false; }

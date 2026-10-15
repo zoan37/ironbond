@@ -8,6 +8,7 @@
 #include "hw/i2c.h"
 #include "hw/rng.h"
 #include "hw/spi.h"
+#include "hw/storage.h"
 #include "hw/time.h"
 #include "hw/transport.h"
 #include "hw/zeroize.h"

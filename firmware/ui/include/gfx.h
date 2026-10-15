@@ -23,6 +23,6 @@ uint16_t gfx_text(hw_display_t *d, uint16_t x, uint16_t y, const char *s, uint8_
 // Text centered horizontally in the full display width.
 void gfx_text_centered(hw_display_t *d, uint16_t y, const char *s, uint8_t scale, hw_color_t fg, hw_color_t bg);
 
-// Hard-wrap text to max_cols characters per line. Returns the number of lines drawn.
+// Word-wrap text to max_cols characters per line. Returns the number of lines drawn.
 int gfx_text_wrapped(hw_display_t *d, uint16_t x, uint16_t y, const char *s, int max_cols, uint8_t scale,
                      hw_color_t fg, hw_color_t bg);

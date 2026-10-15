@@ -8,6 +8,7 @@
 #include "entropy.h"
 #include "eth.h"
 #include "hw/rng.h"
+#include "hw/storage.h"
 #include "sha2.h"
 #include "evm.h"
 #include "hyperliquid.h"
@@ -41,6 +42,13 @@ bool hw_rng_is_hardware(void)
 {
     return false;
 }
+
+// The wallet library now links the keystore, which needs storage and binding.
+int hw_storage_read(const char *name, uint8_t *buf, size_t cap) { (void)name, (void)buf, (void)cap; return -1; }
+int hw_storage_write(const char *name, const uint8_t *buf, size_t len) { (void)name, (void)buf, (void)len; return -1; }
+int hw_storage_erase(const char *name) { (void)name; return 0; }
+int hw_device_bind(const uint8_t in[32], uint8_t out[32]) { memcpy(out, in, 32); return 0; }
+bool hw_device_bind_is_hardware(void) { return false; }
 
 static size_t unhex(const char *s, uint8_t *out)
 {

@@ -16,6 +16,7 @@
 #include "review.h"
 #include "secp.h"
 #include "passflow.h"
+#include "security.h"
 #include "seedflow.h"
 #include "signflow.h"
 #include "wallet.h"
@@ -56,7 +57,7 @@ static const demo_req_t demos[] = {
 };
 #define DEMO_COUNT (int)(sizeof(demos) / sizeof(demos[0]))
 
-enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_PASSPHRASE, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
+enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_PASSPHRASE, PAGE_SECURITY, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
 
 static char test_address[ETH_ADDR_STR];
 static char selftest_msg[32];
@@ -75,6 +76,7 @@ static bool showing_result;    // result stays up until the next button press
 static bool host_active;       // a request from the computer owns the screen
 static bool seed_active;       // the new-seed flow owns the screen and all buttons
 static bool pass_active;       // the passphrase flow owns the screen and all buttons
+static bool sec_active;        // PIN screens (unlock, set PIN) own the screen
 
 static int hexval(char c)
 {
@@ -267,6 +269,8 @@ static void draw_page(void)
         draw_new_seed_intro();
     else if (page == PAGE_PASSPHRASE)
         draw_passphrase_intro();
+    else if (page == PAGE_SECURITY)
+        security_draw_page();
     else
         start_demo();
 }
@@ -279,16 +283,33 @@ int app_selftest_result(void)
 void app_init(void)
 {
     selftest_rc = wallet_selftest(selftest_msg, sizeof(selftest_msg));
-    wallet_use_test_seed();
     disp = hw_display();
     host_init(disp);
     page = PAGE_STATUS;
+    if (security_init(disp)) {  // a PIN is set: start locked
+        sec_active = true;
+        host_set_blocked(true);
+        return;
+    }
+    wallet_use_test_seed();  // dev build: no stored seed, use the public test seed
     draw_page();
 }
 
 void app_tick(void)
 {
     uint8_t pressed = buttons_poll();
+    if (security_tick(pressed, buttons_held())) {
+        sec_active = true;
+        host_set_blocked(true);
+        return;
+    }
+    if (sec_active) {  // unlocked, PIN set, or cancelled: back to the app
+        sec_active = false;
+        host_set_blocked(false);
+        test_address[0] = 0;
+        draw_page();
+        return;
+    }
     if (host_tick(pressed, buttons_held())) {
         host_active = true;
         return;
@@ -322,6 +343,10 @@ void app_tick(void)
         page = r == PASSFLOW_DONE ? PAGE_ADDRESS : PAGE_PASSPHRASE;
         draw_page();
         return;
+    }
+    if (page == PAGE_SECURITY && (pressed & BTN_MASK(BTN_APPROVE))) {
+        security_page_ok();
+        return;  // the next tick picks up the flow
     }
     if (page == PAGE_PASSPHRASE && (pressed & BTN_MASK(BTN_APPROVE))) {
         pass_active = true;

@@ -24,7 +24,12 @@ add_executable(proto_tests test_proto.c ${CMAKE_CURRENT_SOURCE_DIR}/../ui/proto.
 target_include_directories(proto_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../ui/include)
 target_compile_options(proto_tests PRIVATE -Wundef)
 
+add_executable(keystore_tests test_keystore.c)
+target_link_libraries(keystore_tests wallet hw secp256k1 trezor_crypto)
+target_compile_options(keystore_tests PRIVATE -Wundef)
+
 enable_testing()
+add_test(NAME keystore COMMAND keystore_tests)
 add_test(NAME proto COMMAND proto_tests)
 add_test(NAME wallet COMMAND wallet_tests)
 add_test(NAME verify_seed_matches_firmware COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/verify_seed.py --selftest)

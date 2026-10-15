@@ -50,19 +50,26 @@ void gfx_text_centered(hw_display_t *d, uint16_t y, const char *s, uint8_t scale
 int gfx_text_wrapped(hw_display_t *d, uint16_t x, uint16_t y, const char *s, int max_cols, uint8_t scale,
                      hw_color_t fg, hw_color_t bg)
 {
+    // Breaks at spaces; a word longer than a line is split.
     char line[64];
     int lines = 0;
     if (max_cols > (int)sizeof(line) - 1)
         max_cols = sizeof(line) - 1;
     while (*s) {
-        int n = 0;
-        while (s[n] && n < max_cols)
+        int n = 0, last_space = 0;
+        while (s[n] && n < max_cols) {
+            if (s[n] == ' ')
+                last_space = n;
             n++;
-        memcpy(line, s, n);
-        line[n] = 0;
+        }
+        int take = (s[n] && last_space) ? last_space : n;
+        memcpy(line, s, take);
+        line[take] = 0;
         gfx_text(d, x, y + lines * font_8x16.height * scale, line, scale, fg, bg);
-        s += n;
         lines++;
+        s += take;
+        while (*s == ' ')
+            s++;
     }
     return lines;
 }

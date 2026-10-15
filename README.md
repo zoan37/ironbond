@@ -15,9 +15,12 @@ parts, phases and security rules.
 - **Seed creation:** dice plus device randomness, verifiable offline with
   `tools/verify_seed.py`, plus a backup check.
 - **Host protocol, CLI and a Chrome-extension skeleton.**
+- **BIP39 passphrase:** entered on the device, with a wallet-fingerprint check.
+- **PIN:** the seed is encrypted under PIN + 3 secure elements + device binding. The device
+  boots locked, wipes after 10 wrong PINs, and can optionally remember the passphrase.
 
-Seeds are held in RAM only for now; the triple secure-element storage is designed in
-`docs/key-storage.md`.
+The secure elements are simulated in software (`firmware/wallet/soft_se.c`) until the real
+chips arrive; see `docs/key-storage.md`.
 
 > **The ESP32-S3 build is for development only.** The S3 has radios on-die and a
 > history of secure-boot fault-injection bypasses. Use throwaway seeds only, and
@@ -151,7 +154,8 @@ CLEARSIGN_SIM_PORT=7777 build/host/sim-window &
 tools/cswallet.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16ff8270133f063aab6c9977183d9e72835428 --amount 25
 ```
 
-That request then shows up on the simulator screen for you to approve or reject.
+That request then shows up on the simulator screen for you to approve or reject. Add
+`CLEARSIGN_SIM_STATE=some/dir` to keep the PIN and the encrypted seed across simulator restarts.
 
 ## Randomness rules
 

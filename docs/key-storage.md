@@ -1,5 +1,18 @@
 # Key storage: PIN + three secure elements
 
+> **Status (2026-10-15): implemented against a software model of the secure elements.**
+> Built: `firmware/wallet/keystore.c`, `soft_se.c`, `hkdf.c`, with tests in
+> `firmware/tests/test_keystore.c`, plus UI in `firmware/ui/security.c` and `pinflow.c`.
+> It runs in the simulator and on the ESP32 (NVS flash). Differences from the text below:
+> - **The blob uses ChaCha20-Poly1305 (RFC 8439)**, not AES-GCM. It's constant-time in software
+>   and works on every port. Hardware AES on the U585 is optional later.
+> - **PIN stretch:** PBKDF2-HMAC-SHA256, 10,000 iterations (tune on the U585).
+> - **The software SE spends the attempt before checking** (and persists it), so a power cut
+>   can't buy a free guess. The real chips must behave the same way.
+> - **Remember the passphrase:** optional at PIN setup; stored inside the encrypted blob.
+> - **Device binding is simulated** on the simulator and ESP32 (`hw_device_bind_is_hardware()`
+>   is false). The real binding is the U585's SAES hardware-unique key.
+
 Design for keeping the seed on the device: PIN-protected, needing all three secure
 elements (TROPIC01, OPTIGA Trust M, ATECC608) plus the STM32U585 itself. Written
 before any chip is configured, because several chip settings are **permanent**.
