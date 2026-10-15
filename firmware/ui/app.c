@@ -16,6 +16,7 @@
 #include "review.h"
 #include "secp.h"
 #include "passflow.h"
+#include "policy.h"
 #include "restoreflow.h"
 #include "security.h"
 #include "seedflow.h"
@@ -45,6 +46,9 @@ static const demo_req_t demos[] = {
     {0,
      "02ef01078459682f008506fc23ac0082520894d8da6bf26964af9d7eed9e03e53415d37aa9604587b1a2bc2ec5000080c0",
      {0}},
+    // Address poisoning: same first/last characters as the demo recipient above.
+    // Approve the ETH send first; then this one is flagged as a lookalike.
+    {0, "02ef01088459682f008506fc23ac0082520894d8d000000000000000000000000000000000604587b1a2bc2ec5000080c0", {0}},
     {0,
      "02f86d8221050b830f42408405f5e10082ea6094833589fcd6edb6e08f4c7c32d4f71b54bda0291380b844095ea7b30000000000000000"
      "00000000000000000022d473030f116ddee9f6b43ac78ba3ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
@@ -207,7 +211,7 @@ static void start_demo(void)
     const demo_req_t *d = &demos[page - PAGE_FIRST_DEMO];
     int ok;
     if (d->is_hl) {
-        ok = hl_intent(&d->hl, &demo_intent, &demo_why) == 0;
+        ok = hl_intent(&d->hl, &demo_intent, &demo_why) == 0 && policy_apply(&demo_intent, &demo_why) == 0;
         if (ok)
             hl_digest(&d->hl, demo_digest);
         demo_recid_offset = 27;
@@ -215,7 +219,8 @@ static void start_demo(void)
         static uint8_t raw[256];
         evm_tx_t tx;
         size_t len = unhex(d->evm_hex, raw, sizeof(raw));
-        ok = evm_parse_tx(raw, len, &tx, &demo_why) == 0 && evm_tx_intent(&tx, &demo_intent, &demo_why) == 0;
+        ok = evm_parse_tx(raw, len, &tx, &demo_why) == 0 && evm_tx_intent(&tx, &demo_intent, &demo_why) == 0 &&
+             policy_apply(&demo_intent, &demo_why) == 0;
         if (ok)
             evm_tx_digest(raw, len, demo_digest);
         demo_recid_offset = 0;
@@ -229,9 +234,11 @@ static void finish_demo(flow_result_t res)
     if (res == FLOW_APPROVED) {
         uint8_t priv[32], r[32], s[32];
         int recid;
-        if (derive_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0)
+        if (derive_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0) {
             snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (test seed)", r[0], r[1], r[2], r[3],
                      recid + demo_recid_offset);
+            policy_record(&demo_intent);
+        }
         hw_zeroize(priv, sizeof(priv));
     }
     review_draw_result(disp, res == FLOW_APPROVED, detail);

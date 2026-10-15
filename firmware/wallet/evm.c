@@ -177,6 +177,8 @@ int evm_tx_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         fmt_amount(&tx->value, 18, ch->native, s, sizeof(s));
         intent_add(in, "Amount", s, 0);
         add_address(in, "To", tx->to);
+        in->has_recipient = 1;
+        memcpy(in->recipient, tx->to, 20);
         add_fee(in, tx, ch);
         return 0;
     }
@@ -236,6 +238,8 @@ int evm_tx_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         intent_add(in, "Amount", s, 0);
         add_address(in, "To", who);
         add_fee(in, tx, ch);
+        in->has_recipient = 1;
+        memcpy(in->recipient, who, 20);
         return 0;
     }
 

@@ -6,6 +6,7 @@
 #include "bip32.h"
 #include "bip39.h"
 #include "eth.h"
+#include "hmac.h"
 #include "hw/zeroize.h"
 #include "ripemd160.h"
 #include "secp.h"
@@ -96,6 +97,14 @@ void wallet_clear(void)
 bool wallet_has_seed(void)
 {
     return seed_set;
+}
+
+int wallet_aux_key(const char *label, uint8_t out[32])
+{
+    if (!seed_set)
+        return -1;
+    hmac_sha256(active_seed, sizeof(active_seed), (const uint8_t *)label, (uint32_t)strlen(label), out);
+    return 0;
 }
 
 int wallet_fingerprint(uint32_t *fp)

@@ -46,6 +46,10 @@ int wallet_set_entropy(const uint8_t *entropy, uint8_t len, const char *passphra
 void wallet_clear(void);
 bool wallet_has_seed(void);
 
+// A 32-byte key for local data that belongs to this wallet (e.g. the list of
+// known recipients), derived from the seed: different for every passphrase.
+int wallet_aux_key(const char *label, uint8_t out[32]);
+
 // Only the standard Ethereum account path m/44'/60'/0'/0/i (i < 1000) is accepted,
 // so a host can't make the device sign with an unexpected key. Hyperliquid uses
 // the same key. Returns 0 on success; *why says what is wrong otherwise.

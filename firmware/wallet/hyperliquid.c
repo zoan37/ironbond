@@ -154,6 +154,7 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
 {
     if (hl_validate(a, why))
         return -1;
+    uint8_t who[20];
     char s[100], t[40];
     const char *net = a->mainnet ? "HYPERLIQUID" : "HL TESTNET";
     uint32_t rgb = a->mainnet ? HL_TEAL : HL_TESTNET_AMBER;
@@ -189,6 +190,8 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
     case HL_APPROVE_AGENT:
         intent_init(in, net, rgb, "Approve agent");
         add_dest(in, "Agent", a->agent_address);
+        in->has_agent = 1;
+        eth_parse_address(a->agent_address, in->agent);
         intent_add(in, "Agent name", a->agent_name[0] ? a->agent_name : "(unnamed)", 0);
         intent_add(in, "Request time", t, 0);
         in->risk = RISK_WARN;
@@ -196,6 +199,10 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
                  "This agent key will be able to place trades on your Hyperliquid account. "
                  "Only approve agents you created yourself.");
         break;
+    }
+    if (a->kind != HL_APPROVE_AGENT && eth_parse_address(a->destination, who) == 0) {
+        in->has_recipient = 1;
+        memcpy(in->recipient, who, 20);
     }
     return 0;
 }

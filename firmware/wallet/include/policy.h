@@ -1,0 +1,24 @@
+// Local policy that only the device can apply, because only the device knows
+// what this wallet has done before:
+//   - recipients: first-time sends get a warning; an address that *looks like* a
+//     known one (same first and last characters) but isn't gets DANGER: that's
+//     address poisoning;
+//   - Hyperliquid agents: an agent approved before can't be approved again
+//     (re-approving a pruned agent can make old signed actions replayable).
+// Lists are per wallet (fingerprint) and MAC'd with a key from the seed, so
+// someone with the flash can't plant a "known" address.
+#pragma once
+
+#include <stdint.h>
+
+#include "intent.h"
+
+typedef enum { RECIPIENT_NEW, RECIPIENT_KNOWN, RECIPIENT_LOOKALIKE } recipient_t;
+
+// Add warnings/risk to an intent, or refuse it (-1, *why set).
+int policy_apply(intent_t *in, const char **why);
+// After the user approved and the device signed: remember recipient/agent.
+void policy_record(const intent_t *in);
+
+// Lower level (also used by tests).
+recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20]);

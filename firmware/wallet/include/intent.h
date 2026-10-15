@@ -27,6 +27,9 @@ typedef struct {
     int nfields;
     risk_t risk;
     char warning[160];     // shown on its own screen when risk != RISK_NONE
+    // Set by decoders so policy (policy.h) can check them against what this wallet has seen.
+    uint8_t has_recipient, recipient[20];  // where funds go
+    uint8_t has_agent, agent[20];          // Hyperliquid agent being approved
 } intent_t;
 
 // Helpers for decoders.

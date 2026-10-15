@@ -7,7 +7,10 @@
 #include "hkdf.h"
 #include "hw/rng.h"
 #include "hw/storage.h"
+#include "eth.h"
 #include "keystore.h"
+#include "policy.h"
+#include "wallet.h"
 #include "se.h"
 
 static int failures, checks;
@@ -33,10 +36,10 @@ void hw_rng_fill(void *buf, size_t len)
 }
 bool hw_rng_is_hardware(void) { return false; }
 
-static struct { char name[8]; uint8_t data[256]; int len; } rec[8];
+static struct { char name[16]; uint8_t data[2048]; int len; } rec[16];
 static int find(const char *n)
 {
-    for (int i = 0; i < 8; i++)
+    for (int i = 0; i < 16; i++)
         if (rec[i].len >= 0 && rec[i].name[0] && !strcmp(rec[i].name, n))
             return i;
     return -1;
@@ -52,7 +55,7 @@ int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
 {
     int i = find(name);
-    for (int j = 0; i < 0 && j < 8; j++)
+    for (int j = 0; i < 0 && j < 16; j++)
         if (!rec[j].name[0])
             i = j;
     if (i < 0 || len > sizeof(rec[i].data))
@@ -185,10 +188,68 @@ static void test_keystore(void)
     CHECK(keystore_unlock("13572468", &out, &left) == KS_WIPED, "right PIN can't open after a chip is destroyed");
 }
 
+static void addr(const char *s, uint8_t out[20])
+{
+    eth_parse_address(s, out);
+}
+
+static void test_policy(void)
+{
+    intent_t in;
+    const char *why;
+    uint8_t friend[20], poison[20], other[20], agent[20], similar[20];
+    int uses;
+    wallet_use_test_seed();
+    addr("0x7a16ff8270133f063aab6c9977183d9e72835428", friend);
+    addr("0x7a1600000000000000000000000000000000b428", poison);  // same first 3 / last 3 hex
+    addr("0xd8da6bf26964af9d7eed9e03e53415d37aa96045", other);
+    addr("0x1111111111111111111111111111111111111111", agent);
+
+    intent_init(&in, "ETHEREUM", 0, "Send");
+    in.has_recipient = 1, memcpy(in.recipient, friend, 20);
+    CHECK(policy_apply(&in, &why) == 0 && in.risk == RISK_WARN, "first send is WARN");
+    policy_record(&in);
+
+    intent_init(&in, "ETHEREUM", 0, "Send");
+    in.has_recipient = 1, memcpy(in.recipient, friend, 20);
+    CHECK(policy_apply(&in, &why) == 0 && in.risk == RISK_NONE, "known recipient: no warning");
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_KNOWN && uses == 1, "known, 1 use (%d)", uses);
+
+    intent_init(&in, "ETHEREUM", 0, "Send");
+    in.has_recipient = 1, memcpy(in.recipient, poison, 20);
+    CHECK(policy_apply(&in, &why) == 0 && in.risk == RISK_DANGER && strstr(in.warning, "LOOKS LIKE"),
+          "lookalike is DANGER");
+    CHECK(policy_recipient(other, &uses, similar) == RECIPIENT_NEW, "unrelated address is NEW");
+
+    intent_init(&in, "HYPERLIQUID", 0, "Approve agent");
+    in.has_agent = 1, memcpy(in.agent, agent, 20);
+    CHECK(policy_apply(&in, &why) == 0, "first agent approval allowed");
+    policy_record(&in);
+    CHECK(policy_apply(&in, &why) != 0 && why, "re-approving the same agent refused");
+
+    // A different wallet (passphrase) has its own lists.
+    wallet_set_passphrase("TREZOR");
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_NEW, "lists are per wallet");
+    wallet_set_passphrase("");
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_KNOWN, "back to the base wallet's list");
+
+    // Tampering with the stored list removes trust instead of adding it.
+    char name[16];
+    uint32_t fp;
+    wallet_fingerprint(&fp);
+    snprintf(name, sizeof(name), "kn%08lx", (unsigned long)fp);
+    uint8_t buf[2048];
+    int n = hw_storage_read(name, buf, sizeof(buf));
+    buf[8] ^= 1;  // flip a bit of the first stored address
+    hw_storage_write(name, buf, (size_t)n);
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_NEW, "tampered list treated as empty");
+}
+
 int main(void)
 {
     test_primitives();
     test_keystore();
+    test_policy();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

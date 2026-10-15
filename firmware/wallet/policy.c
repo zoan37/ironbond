@@ -1,0 +1,178 @@
+#include "policy.h"
+
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "consteq.h"
+#include "eth.h"
+#include "hmac.h"
+#include "hw/storage.h"
+#include "hw/zeroize.h"
+#include "wallet.h"
+
+#define MAX_ENTRIES 64
+
+typedef struct {
+    uint8_t addr[20];
+    uint16_t uses;
+} entry_t;
+
+typedef struct {
+    uint8_t magic[4];  // "CSAB"
+    uint8_t version, kind, count, pad;
+    entry_t e[MAX_ENTRIES];
+    uint8_t mac[32];
+} book_t;
+
+enum { BOOK_RECIPIENTS = 1, BOOK_AGENTS = 2 };
+
+static int book_name(int kind, char out[16])
+{
+    uint32_t fp;
+    if (wallet_fingerprint(&fp))
+        return -1;
+    snprintf(out, 16, "%s%08lx", kind == BOOK_RECIPIENTS ? "kn" : "ag", (unsigned long)fp);
+    return 0;
+}
+
+static void book_mac(const book_t *b, uint8_t out[32])
+{
+    uint8_t key[32];
+    wallet_aux_key("clearsign/policy-book/v1", key);
+    hmac_sha256(key, sizeof(key), (const uint8_t *)b, (uint32_t)offsetof(book_t, mac), out);
+    hw_zeroize(key, sizeof(key));
+}
+
+// Missing or tampered lists load as empty (a tampered list never adds trust).
+static void load(int kind, book_t *b)
+{
+    char name[16];
+    uint8_t mac[32];
+    memset(b, 0, sizeof(*b));
+    if (book_name(kind, name) == 0 && hw_storage_read(name, (uint8_t *)b, sizeof(*b)) == (int)sizeof(*b) &&
+        !memcmp(b->magic, "CSAB", 4) && b->kind == kind && b->count <= MAX_ENTRIES) {
+        book_mac(b, mac);
+        if (consteq(mac, b->mac, 32))
+            return;
+    }
+    memset(b, 0, sizeof(*b));
+    memcpy(b->magic, "CSAB", 4);
+    b->version = 1;
+    b->kind = (uint8_t)kind;
+}
+
+static void save(book_t *b)
+{
+    char name[16];
+    if (book_name(b->kind, name))
+        return;
+    book_mac(b, b->mac);
+    hw_storage_write(name, (const uint8_t *)b, sizeof(*b));
+}
+
+static int find(const book_t *b, const uint8_t a[20])
+{
+    for (int i = 0; i < b->count; i++)
+        if (!memcmp(b->e[i].addr, a, 20))
+            return i;
+    return -1;
+}
+
+// Same first 3 and last 3 hex characters, but a different address: what
+// address-poisoning tools generate (vanity prefixes/suffixes).
+static int lookalike(const uint8_t a[20], const uint8_t b[20])
+{
+    bool head = a[0] == b[0] && (a[1] >> 4) == (b[1] >> 4);
+    bool tail = a[19] == b[19] && (a[18] & 0x0f) == (b[18] & 0x0f);
+    return head && tail && memcmp(a, b, 20) != 0;
+}
+
+recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20])
+{
+    static book_t b;
+    load(BOOK_RECIPIENTS, &b);
+    int i = find(&b, addr);
+    *uses = i >= 0 ? b.e[i].uses : 0;
+    if (i >= 0)
+        return RECIPIENT_KNOWN;
+    for (int k = 0; k < b.count; k++)
+        if (lookalike(addr, b.e[k].addr)) {
+            memcpy(similar, b.e[k].addr, 20);
+            return RECIPIENT_LOOKALIKE;
+        }
+    return RECIPIENT_NEW;
+}
+
+int policy_apply(intent_t *in, const char **why)
+{
+    *why = NULL;
+    if (in->has_agent) {
+        static book_t ag;
+        load(BOOK_AGENTS, &ag);
+        if (find(&ag, in->agent) >= 0) {
+            *why = "This agent was approved before. Re-approving an old agent can replay old orders: create a new one.";
+            return -1;
+        }
+    }
+    if (in->has_recipient) {
+        int uses = 0;
+        uint8_t similar[20];
+        char s[100], addr[ETH_ADDR_STR];
+        switch (policy_recipient(in->recipient, &uses, similar)) {
+        case RECIPIENT_KNOWN:
+            snprintf(s, sizeof(s), "sent here %d time%s before", uses, uses == 1 ? "" : "s");
+            intent_add(in, "Recipient", s, 0);
+            break;
+        case RECIPIENT_LOOKALIKE:
+            eth_checksum_address(similar, addr);
+            in->risk = RISK_DANGER;
+            snprintf(in->warning, sizeof(in->warning),
+                     "This address LOOKS LIKE one you used (%.6s...%s) but is DIFFERENT. Likely an "
+                     "address-poisoning scam.", addr, addr + 38);
+            intent_add(in, "Recipient", "LOOKALIKE of a known address", 0);
+            break;
+        case RECIPIENT_NEW:
+            if (in->risk < RISK_WARN) {
+                in->risk = RISK_WARN;
+                snprintf(in->warning, sizeof(in->warning),
+                         "First time sending to this address. Check every character with the person you're "
+                         "paying, not from your transaction history.");
+            }
+            intent_add(in, "Recipient", "NEW: never sent here before", 0);
+            break;
+        }
+    }
+    return 0;
+}
+
+static void remember(int kind, const uint8_t a[20])
+{
+    static book_t b;
+    load(kind, &b);
+    int i = find(&b, a);
+    if (i >= 0) {
+        if (b.e[i].uses < 0xffff)
+            b.e[i].uses++;
+    } else {
+        if (b.count == MAX_ENTRIES) {  // full: drop the least-used entry
+            int lo = 0;
+            for (int k = 1; k < b.count; k++)
+                if (b.e[k].uses < b.e[lo].uses)
+                    lo = k;
+            b.e[lo] = b.e[--b.count];
+        }
+        memcpy(b.e[b.count].addr, a, 20);
+        b.e[b.count].uses = 1;
+        b.count++;
+    }
+    save(&b);
+}
+
+void policy_record(const intent_t *in)
+{
+    if (in->has_recipient)
+        remember(BOOK_RECIPIENTS, in->recipient);
+    if (in->has_agent)
+        remember(BOOK_AGENTS, in->agent);
+}

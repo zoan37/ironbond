@@ -134,10 +134,10 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 
 // Persistent storage: one file per record in $CLEARSIGN_SIM_STATE. Unset means
 // RAM only (tests stay isolated; nothing survives a restart).
-#define SIM_RECORDS 8
+#define SIM_RECORDS 16
 static struct {
     char name[16];
-    uint8_t data[512];
+    uint8_t data[2048];
     int len;
 } ram[SIM_RECORDS];
 

@@ -8,6 +8,7 @@
 #include "evm.h"
 #include "hw/hw.h"
 #include "hyperliquid.h"
+#include "policy.h"
 #include "proto.h"
 #include "review.h"
 #include "secp.h"
@@ -255,6 +256,7 @@ static void finish_signing(flow_result_t res)
             proto_tlv_add(&resp, T_S, s, 32);
             proto_tlv_add(&resp, T_V, &v, 1);
             respond(ST_OK, NULL);
+            policy_record(&intent);  // now a known recipient / used agent
             snprintf(detail, sizeof(detail), "Signature sent to your computer.");
         } else {
             respond(ST_REFUSED, why ? why : "Signing failed");
