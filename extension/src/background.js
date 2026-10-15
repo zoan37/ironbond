@@ -1,9 +1,34 @@
 // Routes page requests. Chain and account state live here; anything that needs
 // the device goes to the device tab, which owns the Web Serial connection.
+import { READ_ONLY, RPC_URLS, RpcError, fillTx, httpRpc } from './rpc.js';
+
 const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 999: 'HyperEVM', 8453: 'Base', 42161: 'Arbitrum', 11155111: 'Sepolia' };
 let chainId = 1;
 
 const err = (code, message) => ({ error: { code, message } });
+const rpcs = {};
+const rpc = (id) => (rpcs[id] ??= httpRpc(RPC_URLS[id]));
+
+async function sendTransaction(tx) {
+  const acct = await toDevice('address', []);
+  if (acct.error) return acct;
+  const id = chainId;  // fixed for the whole request, even if the dapp switches chains meanwhile
+  let full;
+  try {
+    full = await fillTx(rpc(id), tx, acct.result, id);
+  } catch (e) {
+    return err(e.code ?? -32603, e.message);
+  }
+  // bigint doesn't survive extension messaging; send decimal strings.
+  const wire = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
+  const signed = await toDevice('signTransaction', [wire]);
+  if (signed.error) return signed;
+  try {
+    return { result: await rpc(id)('eth_sendRawTransaction', [signed.result]) };
+  } catch (e) {
+    return err(e instanceof RpcError ? e.code : -32603, `Signed, but broadcasting failed: ${e.message}`);
+  }
+}
 
 chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runtime.getURL('device.html') }));
 
@@ -35,13 +60,19 @@ async function handle({ method, params }) {
     }
     case 'eth_signTypedData_v4':
       return toDevice('signTypedData', params);
+    case 'eth_sendTransaction':
+      return sendTransaction(params?.[0]);
     case 'personal_sign':
     case 'eth_sign':
     case 'eth_signTransaction':
-    case 'eth_sendTransaction':
       return err(4200, `Clearsign (dev) does not support ${method} yet. It never signs what it can't show you.`);
     default:
-      return err(4200, `Unsupported method ${method}`);
+      if (!READ_ONLY.has(method)) return err(4200, `Unsupported method ${method}`);
+      try {
+        return { result: await rpc(chainId)(method, params ?? []) };
+      } catch (e) {
+        return err(e.code ?? -32603, e.message);
+      }
   }
 }
 

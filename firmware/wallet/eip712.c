@@ -12,6 +12,9 @@ static const char *type_str(eip712_type_t t)
     case EIP712_UINT64: return "uint64";
     case EIP712_UINT256: return "uint256";
     case EIP712_BOOL: return "bool";
+    case EIP712_UINT160: return "uint160";
+    case EIP712_UINT48: return "uint48";
+    case EIP712_STRUCT: return "";
     }
     return "?";
 }
@@ -25,6 +28,12 @@ static void put_u64(uint8_t w[32], uint64_t v)
 
 void eip712_hash_struct(const char *type_name, const eip712_field_t *f, size_t n, uint8_t out[32])
 {
+    eip712_hash_struct_ex(type_name, f, n, "", out);
+}
+
+void eip712_hash_struct_ex(const char *type_name, const eip712_field_t *f, size_t n, const char *referenced,
+                           uint8_t out[32])
+{
     SHA3_CTX c;
     uint8_t w[32];
 
@@ -33,7 +42,7 @@ void eip712_hash_struct(const char *type_name, const eip712_field_t *f, size_t n
     keccak_Update(&c, (const uint8_t *)type_name, strlen(type_name));
     keccak_Update(&c, (const uint8_t *)"(", 1);
     for (size_t i = 0; i < n; i++) {
-        const char *ts = type_str(f[i].type);
+        const char *ts = f[i].type == EIP712_STRUCT ? f[i].struct_type : type_str(f[i].type);
         if (i)
             keccak_Update(&c, (const uint8_t *)",", 1);
         keccak_Update(&c, (const uint8_t *)ts, strlen(ts));
@@ -41,6 +50,7 @@ void eip712_hash_struct(const char *type_name, const eip712_field_t *f, size_t n
         keccak_Update(&c, (const uint8_t *)f[i].name, strlen(f[i].name));
     }
     keccak_Update(&c, (const uint8_t *)")", 1);
+    keccak_Update(&c, (const uint8_t *)referenced, strlen(referenced));
     uint8_t type_hash[32];
     keccak_Final(&c, type_hash);
 
@@ -66,6 +76,13 @@ void eip712_hash_struct(const char *type_name, const eip712_field_t *f, size_t n
             break;
         case EIP712_BOOL:
             put_u64(w, f[i].b ? 1 : 0);
+            break;
+        case EIP712_UINT48:
+            put_u64(w, f[i].u64);
+            break;
+        case EIP712_UINT160:
+        case EIP712_STRUCT:
+            memcpy(w, f[i].u256, 32);
             break;
         }
         keccak_Update(&c, w, 32);

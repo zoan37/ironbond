@@ -6,6 +6,11 @@
   "background": { "service_worker": "src/background.js", "type": "module" },
   "action": { "default_title": "Clearsign: open the device tab" },
   "permissions": ["storage"],
+  "host_permissions": [
+    "https://ethereum-rpc.publicnode.com/*", "https://optimism-rpc.publicnode.com/*",
+    "https://base-rpc.publicnode.com/*", "https://arbitrum-one-rpc.publicnode.com/*",
+    "https://ethereum-sepolia-rpc.publicnode.com/*", "https://rpc.hyperliquid.xyz/*"
+  ],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],

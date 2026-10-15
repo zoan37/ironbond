@@ -1,10 +1,12 @@
 // clearsign protocol codec (mirror of firmware/ui/include/proto.h). Pure, no I/O:
 // works in the extension (Web Serial / WebHID) and in Node tests (TCP to the simulator).
-export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11 };
+export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12 };
 export const T = {
   PATH: 0x01, RAW: 0x02,
   HL_KIND: 0x10, HL_MAINNET: 0x11, HL_SIG_CHAIN: 0x12, HL_DEST: 0x13, HL_AMOUNT: 0x14,
   HL_TOKEN: 0x15, HL_AGENT: 0x16, HL_AGENT_NAME: 0x17, HL_TIME: 0x18,
+  P_KIND: 0x30, P_CHAIN: 0x31, P_TOKEN: 0x32, P_NAME: 0x33, P_VERSION: 0x34, P_SPENDER: 0x35,
+  P_VALUE: 0x36, P_NONCE: 0x37, P_DEADLINE: 0x38, P_EXPIRATION: 0x39,
   R: 0x20, S: 0x21, V: 0x22, ADDRESS: 0x23, TEXT: 0x24, STATUS: 0x25,
 };
 export const STATUS = ['ok', 'rejected', 'refused', 'busy', 'bad request'];

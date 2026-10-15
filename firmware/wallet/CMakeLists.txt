@@ -1,4 +1,4 @@
-set(srcs bip32.c bip39.c bip39_wordlist.c eip712.c entropy.c eth.c evm.c hkdf.c hyperliquid.c intent.c keystore.c policy.c rlp.c secp.c soft_se.c u256.c wallet.c)
+set(srcs bip32.c bip39.c bip39_wordlist.c eip712.c entropy.c eth.c evm.c hkdf.c hyperliquid.c intent.c keystore.c permit.c policy.c rlp.c secp.c soft_se.c u256.c wallet.c)
 if(ESP_PLATFORM)
     idf_component_register(SRCS ${srcs} INCLUDE_DIRS include REQUIRES hw secp256k1 trezor_crypto)
     target_compile_options(${COMPONENT_LIB} PRIVATE -Wundef)

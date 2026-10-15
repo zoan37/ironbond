@@ -48,3 +48,86 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
 export function joinSignature({ r, s, v }) {
   return r + s.slice(2) + v.toString(16).padStart(2, '0');
 }
+
+// ---- permits (EIP-2612, Permit2 PermitSingle) ----
+const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
+const hexBytes = (h, n) => {
+  const s = String(h).toLowerCase().replace(/^0x/, '');
+  if (!/^[0-9a-f]*$/.test(s) || s.length !== n * 2) throw new Refused('Malformed address in permit.');
+  return Uint8Array.from(s.match(/../g).map((b) => parseInt(b, 16)));
+};
+const u256 = (v) => {
+  let x = BigInt(v);
+  if (x < 0n || x >= 1n << 256n) throw new Refused('Malformed number in permit.');
+  const out = new Uint8Array(32);
+  for (let i = 31; i >= 0; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
+  return out;
+};
+const sameFields = (decl, names) => JSON.stringify((decl || []).map((f) => f.name)) === JSON.stringify(names);
+
+// eth_signTypedData_v4 -> SIGN_PERMIT payload, or throws Refused.
+export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
+  const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
+  const d = td.domain || {}, m = td.message || {};
+  if (td.primaryType === 'Permit' && sameFields(td.types.Permit, ['owner', 'spender', 'value', 'nonce', 'deadline'])) {
+    if (String(m.owner).toLowerCase() !== account.toLowerCase()) throw new Refused('This permit is for a different account.');
+    let p = concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(0)), tlv(T.P_CHAIN, u64le(BigInt(d.chainId))),
+      tlv(T.P_TOKEN, hexBytes(d.verifyingContract, 20)), tlv(T.P_NAME, String(d.name ?? '')),
+      tlv(T.P_SPENDER, hexBytes(m.spender, 20)), tlv(T.P_VALUE, u256(m.value)), tlv(T.P_NONCE, u256(m.nonce)),
+      tlv(T.P_DEADLINE, u64le(BigInt(m.deadline))));
+    if (d.version !== undefined) p = concat(p, tlv(T.P_VERSION, String(d.version)));
+    return { type: MSG.SIGN_PERMIT, payload: p };
+  }
+  if (td.primaryType === 'PermitSingle' && d.name === 'Permit2' && String(d.verifyingContract).toLowerCase() === PERMIT2 &&
+      sameFields(td.types.PermitSingle, ['details', 'spender', 'sigDeadline']) &&
+      sameFields(td.types.PermitDetails, ['token', 'amount', 'expiration', 'nonce'])) {
+    const det = m.details || {};
+    return {
+      type: MSG.SIGN_PERMIT,
+      payload: concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(1)), tlv(T.P_CHAIN, u64le(BigInt(d.chainId))),
+        tlv(T.P_TOKEN, hexBytes(det.token, 20)), tlv(T.P_SPENDER, hexBytes(m.spender, 20)),
+        tlv(T.P_VALUE, u256(det.amount)), tlv(T.P_NONCE, u256(det.nonce)),
+        tlv(T.P_DEADLINE, u64le(BigInt(m.sigDeadline))), tlv(T.P_EXPIRATION, u64le(BigInt(det.expiration)))),
+    };
+  }
+  throw new Refused('Clearsign can only sign requests it can fully decode and show you.');
+}
+
+// ---- transactions: minimal RLP for EIP-1559 ----
+function rlpLength(len, offset) {
+  if (len < 56) return Uint8Array.of(offset + len);
+  const bytes = [];
+  for (let n = len; n > 0; n = Math.floor(n / 256)) bytes.unshift(n & 0xff);
+  return Uint8Array.of(offset + 55 + bytes.length, ...bytes);
+}
+export function rlpEncode(item) {
+  if (Array.isArray(item)) {
+    const body = concat(...item.map(rlpEncode));
+    return concat(rlpLength(body.length, 0xc0), body);
+  }
+  if (item.length === 1 && item[0] < 0x80) return item;
+  return concat(rlpLength(item.length, 0x80), item);
+}
+// Unsigned integers as minimal big-endian bytes (0 -> empty).
+export function intBytes(v) {
+  let x = BigInt(v);
+  const out = [];
+  while (x > 0n) { out.unshift(Number(x & 0xffn)); x >>= 8n; }
+  return Uint8Array.from(out);
+}
+const hexToBytes = (h) => {
+  const s = String(h ?? '').replace(/^0x/, '');
+  return Uint8Array.from((s.length % 2 ? '0' + s : s).match(/../g) || [], (b) => parseInt(b, 16));
+};
+function fields(tx) {
+  return [intBytes(tx.chainId), intBytes(tx.nonce), intBytes(tx.maxPriorityFeePerGas), intBytes(tx.maxFeePerGas),
+    intBytes(tx.gas), hexToBytes(tx.to), intBytes(tx.value ?? 0), hexToBytes(tx.data), []];
+}
+// 0x02 || rlp([...]): what the device decodes and signs.
+export function unsignedTx(tx) {
+  return concat(Uint8Array.of(2), rlpEncode(fields(tx)));
+}
+// The broadcastable transaction, with the device's signature appended.
+export function signedTx(tx, { r, s, v }) {
+  return concat(Uint8Array.of(2), rlpEncode([...fields(tx), intBytes(v), intBytes(BigInt(r)), intBytes(BigInt(s))]));
+}

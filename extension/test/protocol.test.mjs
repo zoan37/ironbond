@@ -6,11 +6,58 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import { Client, MSG, T, concat, tlv } from '../src/proto.js';
-import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature } from '../src/requests.js';
+import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, signedTx, unsignedTx } from '../src/requests.js';
 
 const vec = readFileSync('firmware/tests/signing_vectors.h', 'utf8');
 const hl = [...vec.matchAll(/\{"(\w+)", "(\w+)", "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)", (\d+)ULL, "[0-9a-f]{64}", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+)\}/g)];
 const evm = [...vec.matchAll(/\{"(\w+)", "([0-9a-f]+)", "[0-9a-f]{64}", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d), "(\w+)"\}/g)];
+const signedRaw = [...vec.split('evm_signed_raw[]')[1].split('};')[0].matchAll(/"([0-9a-f]+)"/g)].map((m) => m[1]);
+const permits = [...vec.matchAll(/\{"(\w+)", (\d), (\d+)ULL, "(0x[0-9a-fA-F]{40})", "([^"]*)", "([^"]*)", "(0x[0-9a-fA-F]{40})", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+)ULL, (\d+)ULL, "(\w+)", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+)\}/g)];
+const ACCOUNT = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
+
+// Minimal RLP decoder, only to turn the reference raw transactions back into tx objects.
+function rlpDecode(b, i = 0) {
+  const p = b[i];
+  if (p < 0x80) return [b.slice(i, i + 1), i + 1];
+  const long = (base) => { const n = p - base; let len = 0; for (let k = 1; k <= n; k++) len = len * 256 + b[i + k]; return [i + 1 + n, len]; };
+  if (p < 0xc0) {
+    const [start, len] = p <= 0xb7 ? [i + 1, p - 0x80] : long(0xb7);
+    return [b.slice(start, start + len), start + len];
+  }
+  const [start, len] = p <= 0xf7 ? [i + 1, p - 0xc0] : long(0xf7);
+  const items = [];
+  for (let j = start; j < start + len;) { const [it, nj] = rlpDecode(b, j); items.push(it); j = nj; }
+  return [items, start + len];
+}
+const big = (u) => u.reduce((a, x) => a * 256n + BigInt(x), 0n);
+const hexOf = (u) => '0x' + Buffer.from(u).toString('hex');
+function txFromRaw(raw) {
+  const [f] = rlpDecode(Buffer.from(raw, 'hex'), 1);
+  return { chainId: big(f[0]), nonce: big(f[1]), maxPriorityFeePerGas: big(f[2]), maxFeePerGas: big(f[3]), gas: big(f[4]),
+    to: hexOf(f[5]), value: big(f[6]), data: hexOf(f[7]) };
+}
+
+// What a dapp sends for EIP-2612 Permit and Permit2 PermitSingle.
+function permitTypedData(kind, chain, token, name, version, spender, value, nonce, deadline, expiration) {
+  const dom = (fields) => fields.map(([n, t]) => ({ name: n, type: t }));
+  if (kind === 0) {
+    return {
+      domain: { name, version, chainId: chain, verifyingContract: token },
+      types: { EIP712Domain: dom([['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]),
+        Permit: dom([['owner', 'address'], ['spender', 'address'], ['value', 'uint256'], ['nonce', 'uint256'], ['deadline', 'uint256']]) },
+      primaryType: 'Permit',
+      message: { owner: ACCOUNT, spender, value: value.toString(), nonce: nonce.toString(), deadline: Number(deadline) },
+    };
+  }
+  return {
+    domain: { name: 'Permit2', chainId: chain, verifyingContract: '0x000000000022D473030F116dDEE9F6B43aC78BA3' },
+    types: { EIP712Domain: dom([['name', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]),
+      PermitSingle: dom([['details', 'PermitDetails'], ['spender', 'address'], ['sigDeadline', 'uint256']]),
+      PermitDetails: dom([['token', 'address'], ['amount', 'uint160'], ['expiration', 'uint48'], ['nonce', 'uint48']]) },
+    primaryType: 'PermitSingle',
+    message: { details: { token, amount: value.toString(), expiration: Number(expiration), nonce: Number(nonce) }, spender, sigDeadline: deadline.toString() },
+  };
+}
 
 const port = 17000 + Math.floor(Math.random() * 1000);
 const sim = spawn('build/host/sim', ['--serve', 'approve'], { env: { ...process.env, CLEARSIGN_SIM_PORT: String(port) }, stdio: 'ignore' });
@@ -69,6 +116,26 @@ try {
     if (expect === 'REFUSE') check(out.status === 'refused', `${name} refused: ${out.message}`);
     else check(out.status === 'ok' && out.r === '0x' + r && out.s === '0x' + s && out.v === Number(yp), `${name} matches eth-account`);
   }
+
+  check(evm.length === signedRaw.length && evm.length > 0, `${evm.length} EVM vectors with signed raw transactions`);
+  evm.forEach(([, name, raw, r, s, yp], i) => {
+    const tx = txFromRaw(raw);
+    check(Buffer.from(unsignedTx(tx)).toString('hex') === raw, `${name}: RLP builder reproduces the unsigned payload`);
+    check(Buffer.from(signedTx(tx, { r: '0x' + r, s: '0x' + s, v: Number(yp) })).toString('hex') === signedRaw[i],
+      `${name}: signed transaction matches eth-account byte for byte`);
+  });
+
+  check(permits.length === 2, `${permits.length} permit vectors`);
+  for (const [, name, kind, chain, token, dname, dver, spender, value, nonce, deadline, expiration, expect, r, s, v] of permits) {
+    const td = permitTypedData(Number(kind), Number(chain), token, dname, dver, spender, BigInt('0x' + value), BigInt('0x' + nonce), BigInt(deadline), BigInt(expiration));
+    const req = permitTypedDataToRequest(JSON.stringify(td), ACCOUNT);
+    const out = await client.request(req.type, req.payload);
+    check(out.status === 'ok' && out.r === '0x' + r && out.s === '0x' + s && out.v === Number(v), `permit ${name} (${expect}) matches eth-account`);
+    if (kind === '0') assert.throws(() => permitTypedDataToRequest(td, '0x7a16fF8270133F063aAb6C9977183D9e72835428'), Refused);
+  }
+  check(true, 'EIP-2612 permit for another account refused before reaching the device');
+  assert.throws(() => permitTypedDataToRequest({ ...permitTypedData(1, 1, ACCOUNT, '', '', ACCOUNT, 1n, 0n, 1n, 1n), primaryType: 'PermitBatch' }, ACCOUNT), Refused);
+  check(true, 'Permit2 PermitBatch refused (not decoded yet)');
 
   assert.throws(() => hlTypedDataToRequest(JSON.stringify({ domain: { name: 'Exchange' }, primaryType: 'Agent', types: {}, message: {} })), Refused);
   check(true, 'HL L1 (phantom agent) typed data refused before reaching the device');

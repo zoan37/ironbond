@@ -11,6 +11,7 @@
 #include "hw/storage.h"
 #include "sha2.h"
 #include "evm.h"
+#include "permit.h"
 #include "hyperliquid.h"
 #include "rlp.h"
 #include "secp.h"
@@ -402,6 +403,45 @@ static void test_evm(void)
     CHECK(eth_parse_address("0xd8da6bf26964af9d7eed9e03e53415d37aa96045", a) == 0, "lowercase rejected");
 }
 
+static void test_permits(void)
+{
+    uint8_t priv[32], me[20];
+    char addr[ETH_ADDR_STR];
+    test_key(priv);
+    eth_address(priv, addr);
+    eth_parse_address(addr, me);
+    for (size_t i = 0; i < sizeof(permit_vectors) / sizeof(permit_vectors[0]); i++) {
+        const permit_vector_t *v = &permit_vectors[i];
+        permit_t p = {.kind = (permit_kind_t)v->kind, .chain_id = v->chain, .deadline = v->deadline,
+                      .expiration = v->expiration};
+        eth_parse_address(v->token, p.token);
+        eth_parse_address(v->spender, p.spender);
+        memcpy(p.owner, me, 20);
+        snprintf(p.domain_name, sizeof(p.domain_name), "%s", v->dname);
+        snprintf(p.domain_version, sizeof(p.domain_version), "%s", v->dversion);
+        unhex(v->value, p.value);
+        unhex(v->nonce, p.nonce);
+        intent_t in;
+        const char *why = NULL;
+        CHECK(permit_intent(&p, me, &in, &why) == 0, "%s refused: %s", v->name, why ? why : "?");
+        risk_t want = !strcmp(v->expect, "DANGER") ? RISK_DANGER : RISK_WARN;
+        CHECK(in.risk == want, "%s risk %d want %d", v->name, in.risk, want);
+        uint8_t digest[32], r[32], s_[32];
+        char rh[65], sh[65];
+        int recid;
+        permit_digest(&p, digest);
+        secp_sign_recoverable(digest, priv, r, s_, &recid);
+        tohex(r, 32, rh);
+        tohex(s_, 32, sh);
+        CHECK(!strcmp(rh, v->r) && !strcmp(sh, v->s) && recid + 27 == v->v, "%s: signature differs from eth-account",
+              v->name);
+        if (p.kind == PERMIT_EIP2612) {
+            uint8_t other[20] = {1};
+            CHECK(permit_intent(&p, other, &in, &why) != 0, "permit for another owner accepted");
+        }
+    }
+}
+
 static void test_hyperliquid(void)
 {
     uint8_t priv[32];
@@ -527,6 +567,7 @@ int main(void)
     test_u256_rlp();
     test_evm();
     test_hyperliquid();
+    test_permits();
     test_seedgen();
     test_passphrase();
 

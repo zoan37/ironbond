@@ -20,6 +20,7 @@ enum {
     MSG_SHOW_ADDRESS = 0x03,  // T_PATH -> T_ADDRESS, T_STATUS (user confirmed it on screen?)
     MSG_SIGN_EVM_TX = 0x10,   // T_PATH, T_RAW -> T_R, T_S, T_V (y_parity)
     MSG_SIGN_HL = 0x11,       // T_PATH, T_HL_* -> T_R, T_S, T_V (27/28)
+    MSG_SIGN_PERMIT = 0x12,   // T_PATH, T_P_* -> T_R, T_S, T_V (27/28); owner is always this account
     MSG_RESPONSE = 0x80,
 };
 
@@ -35,6 +36,16 @@ enum {
     T_HL_AGENT = 0x16,
     T_HL_AGENT_NAME = 0x17,
     T_HL_TIME = 0x18,       // u64 LE (time or nonce, ms)
+    T_P_KIND = 0x30,        // 0 = EIP-2612 permit, 1 = Permit2 PermitSingle
+    T_P_CHAIN = 0x31,       // u64 LE
+    T_P_TOKEN = 0x32,       // 20 bytes
+    T_P_NAME = 0x33,        // EIP-2612 domain name
+    T_P_VERSION = 0x34,     // EIP-2612 domain version
+    T_P_SPENDER = 0x35,     // 20 bytes
+    T_P_VALUE = 0x36,       // 32 bytes big-endian (value / amount)
+    T_P_NONCE = 0x37,       // 32 bytes big-endian
+    T_P_DEADLINE = 0x38,    // u64 LE (deadline / sigDeadline)
+    T_P_EXPIRATION = 0x39,  // u64 LE (Permit2 only)
     T_R = 0x20,
     T_S = 0x21,
     T_V = 0x22,

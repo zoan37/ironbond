@@ -8,6 +8,7 @@
 #include "evm.h"
 #include "hw/hw.h"
 #include "hyperliquid.h"
+#include "permit.h"
 #include "policy.h"
 #include "proto.h"
 #include "review.h"
@@ -196,6 +197,60 @@ static void handle_sign_hl(void)
     state = H_SIGNING;
 }
 
+static bool tlv_fixed(uint8_t tag, uint8_t *out, uint16_t want)
+{
+    uint16_t len;
+    const uint8_t *v = proto_tlv_get(&req, tag, &len);
+    if (!v || len != want)
+        return false;
+    memcpy(out, v, want);
+    return true;
+}
+
+static void handle_sign_permit(void)
+{
+    static const uint8_t allowed[] = {T_PATH, T_P_KIND, T_P_CHAIN, T_P_TOKEN, T_P_NAME, T_P_VERSION,
+                                      T_P_SPENDER, T_P_VALUE, T_P_NONCE, T_P_DEADLINE, T_P_EXPIRATION};
+    const char *why = NULL;
+    permit_t p;
+    uint8_t kind = 0xff, me[20];
+    uint16_t len;
+    memset(&p, 0, sizeof(p));
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !tlv_fixed(T_P_KIND, &kind, 1) ||
+        kind > PERMIT2_SINGLE || !proto_tlv_u64(&req, T_P_CHAIN, &p.chain_id) || !tlv_fixed(T_P_TOKEN, p.token, 20) ||
+        !tlv_fixed(T_P_SPENDER, p.spender, 20) || !tlv_fixed(T_P_VALUE, p.value, 32) ||
+        !tlv_fixed(T_P_NONCE, p.nonce, 32) || !proto_tlv_u64(&req, T_P_DEADLINE, &p.deadline)) {
+        refuse("Malformed request");
+        return;
+    }
+    p.kind = (permit_kind_t)kind;
+    if (p.kind == PERMIT_EIP2612 &&
+        (!proto_tlv_str(&req, T_P_NAME, p.domain_name, sizeof(p.domain_name)) ||
+         (proto_tlv_get(&req, T_P_VERSION, &len) &&
+          !proto_tlv_str(&req, T_P_VERSION, p.domain_version, sizeof(p.domain_version))))) {
+        refuse("Malformed permit domain");
+        return;
+    }
+    if (p.kind == PERMIT2_SINGLE && !proto_tlv_u64(&req, T_P_EXPIRATION, &p.expiration)) {
+        refuse("Malformed Permit2 expiration");
+        return;
+    }
+    if (!derive_address(&why)) {
+        refuse(why);
+        return;
+    }
+    eth_parse_address(address, me);
+    memcpy(p.owner, me, 20);  // a permit always grants from this account
+    if (permit_intent(&p, me, &intent, &why)) {
+        refuse(why);
+        return;
+    }
+    permit_digest(&p, digest);
+    v_offset = 27;
+    signflow_start(disp, &intent, NULL);
+    state = H_SIGNING;
+}
+
 static void handle_address(bool show)
 {
     static const uint8_t allowed[] = {T_PATH};
@@ -232,6 +287,7 @@ static void handle(void)
     case MSG_SHOW_ADDRESS: handle_address(true); break;
     case MSG_SIGN_EVM_TX: handle_sign_evm(); break;
     case MSG_SIGN_HL: handle_sign_hl(); break;
+    case MSG_SIGN_PERMIT: handle_sign_permit(); break;
     default:
         begin_response();
         respond(ST_BAD_REQUEST, "Unknown request type");
