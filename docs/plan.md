@@ -212,10 +212,14 @@ biggest gains are in firmware. These are candidates, not commitments, ranked by 
 - If any one chip dies or is bricked, restore from the seed backup. No 2-of-3 sharing across the chips; the backup already covers that failure.
 - Don't burn retry counters or lock config in test loops, now for all three chips. A stronger third chip later: NXP SE050 in place of the ATECC608.
 
-### Next parts order (batch with the compact-build items)
-- 2× Adafruit Infineon OPTIGA Trust M breakout (#4351, DigiKey 1528-4351-ND, ~$5), to replace the ATECC608 as SE #2.
-- 30 AWG wire-wrap wire + stripper, M2/M3 brass standoff/screw kit. (Hilitchi tactile kit and flush cutters already ordered 2026-10-15.)
-- Optional, only if dropping TROPIC01: NXP OM-SE050ARD-E dev kit (~$60).
+### Parts ordered 2026-10-15 (DigiKey)
+- 2× OPTIGA Trust M breakout (1528-4351-ND), Adafruit 4209 STEMMA QT cable, Adafruit 1446 30 AWG wire-wrap wire,
+  Jonard JIC-2030 stripper (20–30 AWG), Chip Quik CQ4LF flux pen, Chip Quik 2.0 mm solder wick,
+  2× straight + 1× right-angle 40-pin header strips, Olimex 10 mm Kapton tape.
+- Also ordered elsewhere: Hakko CHP-170 cutters, 6×6 tactile switch kit (4.3–13 mm), ELEGOO perfboard kit,
+  ELEGOO 170-pt mini breadboards, AITRIP 2.0" ST7789V ×2, caliper.
+- Still to buy, once the compact case is designed: M2/M3 standoffs/screws (Amazon assortment) and the acrylic (SendCutSend).
+  Optional later: NXP SE050 kit (~$80) as a stronger third SE.
 
 ### Multisig (2-of-3) for real balances
 Run this device as one key of a 2-of-3 with a commercial wallet and a backup key stored elsewhere,
