@@ -1,4 +1,4 @@
-set(srcs app.c buttons.c font_8x16.c gfx.c host.c proto.c passflow.c pinflow.c review.c security.c seedflow.c signflow.c)
+set(srcs app.c buttons.c font_8x16.c gfx.c host.c proto.c passflow.c pinflow.c restoreflow.c review.c security.c seedflow.c signflow.c)
 if(ESP_PLATFORM)
     idf_component_register(SRCS ${srcs} INCLUDE_DIRS include REQUIRES hw wallet secp256k1 trezor_crypto)
     target_compile_options(${COMPONENT_LIB} PRIVATE -Wundef)

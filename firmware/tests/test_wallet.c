@@ -125,6 +125,37 @@ static void test_bip39(void)
     CHECK(bip39_to_seed(ok, "caf\xc3\xa9", seed) != 0, "non-ASCII passphrase accepted (needs NFKD)");
 }
 
+static void test_bip39_prefix(void)
+{
+    char next[27];
+    int exact, first, n;
+    n = bip39_prefix("", next, &exact, &first);
+    CHECK(n == 2048 && exact < 0 && first == 0 && strlen(next) == 25, "empty prefix: %d words, %zu letters", n,
+          strlen(next));  // no BIP39 word starts with 'x'
+    CHECK(!strchr(next, 'x'), "'x' offered as a first letter");
+    n = bip39_prefix("act", next, &exact, &first);
+    CHECK(n > 1 && exact >= 0 && !strcmp(bip39_wordlist[exact], "act"), "act is both a word and a prefix");
+    n = bip39_prefix("abou", next, &exact, &first);
+    CHECK(n == 1 && !strcmp(bip39_wordlist[first], "about"), "abou -> about");
+    n = bip39_prefix("zz", next, &exact, &first);
+    CHECK(n == 0 && first < 0 && next[0] == 0, "no match");
+    // Every word is reachable and unique within its first 4 letters.
+    int max_letters = 0;
+    for (int i = 0; i < BIP39_WORDLIST_LEN; i++) {
+        char p[9] = {0};
+        for (int k = 1; k <= 8; k++) {
+            strncpy(p, bip39_wordlist[i], k);
+            p[k] = 0;
+            if (bip39_prefix(p, next, &exact, &first) == 1 || exact == i) {
+                if (k > max_letters)
+                    max_letters = k;
+                break;
+            }
+        }
+    }
+    CHECK(max_letters <= 4, "some word needs %d letters", max_letters);
+}
+
 static void test_bip32(void)
 {
     for (size_t i = 0; i < sizeof(bip32_vectors) / sizeof(bip32_vectors[0]); i++) {
@@ -489,6 +520,7 @@ int main(void)
 {
     test_wordlist();
     test_bip39();
+    test_bip39_prefix();
     test_bip32();
     test_eth();
     test_entropy();

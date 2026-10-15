@@ -113,3 +113,28 @@ int bip39_to_seed(const char *mnemonic, const char *passphrase, uint8_t seed[BIP
     hw_zeroize(salt, sizeof(salt));
     return 0;
 }
+
+int bip39_prefix(const char *prefix, char next[27], int *exact, int *first)
+{
+    size_t pl = strlen(prefix);
+    int count = 0, seen[26] = {0};
+    *exact = -1, *first = -1;
+    for (int i = 0; i < BIP39_WORDLIST_LEN; i++) {
+        const char *w = bip39_wordlist[i];
+        if (strncmp(w, prefix, pl))
+            continue;
+        if (*first < 0)
+            *first = i;
+        count++;
+        if (!w[pl])
+            *exact = i;
+        else
+            seen[w[pl] - 'a'] = 1;
+    }
+    int n = 0;
+    for (int c = 0; c < 26; c++)
+        if (seen[c])
+            next[n++] = (char)('a' + c);
+    next[n] = 0;
+    return count;
+}

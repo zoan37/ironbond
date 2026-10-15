@@ -16,6 +16,7 @@
 #include "review.h"
 #include "secp.h"
 #include "passflow.h"
+#include "restoreflow.h"
 #include "security.h"
 #include "seedflow.h"
 #include "signflow.h"
@@ -57,7 +58,7 @@ static const demo_req_t demos[] = {
 };
 #define DEMO_COUNT (int)(sizeof(demos) / sizeof(demos[0]))
 
-enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_PASSPHRASE, PAGE_SECURITY, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
+enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_RESTORE, PAGE_PASSPHRASE, PAGE_SECURITY, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
 
 static char test_address[ETH_ADDR_STR];
 static char selftest_msg[32];
@@ -77,6 +78,7 @@ static bool host_active;       // a request from the computer owns the screen
 static bool seed_active;       // the new-seed flow owns the screen and all buttons
 static bool pass_active;       // the passphrase flow owns the screen and all buttons
 static bool sec_active;        // PIN screens (unlock, set PIN) own the screen
+static bool restore_active;    // the restore flow owns the screen and all buttons
 
 static int hexval(char c)
 {
@@ -246,6 +248,16 @@ static void draw_new_seed_intro(void)
     review_draw(disp, &in, "OK start   < > pages");
 }
 
+static void draw_restore_intro(void)
+{
+    intent_t in;
+    intent_init(&in, "RESTORE", 0x28B45A, "Restore a seed");
+    intent_add(&in, "How", "Enter your 12, 18 or 24 backup words here, one by one", 0);
+    intent_add(&in, "Fast", "Only letters that fit a real word are offered; words auto-complete", 0);
+    intent_add(&in, "Never", "type your words into a computer or phone", 0);
+    review_draw(disp, &in, "OK start   < > pages");
+}
+
 static void draw_passphrase_intro(void)
 {
     intent_t in;
@@ -267,6 +279,8 @@ static void draw_page(void)
         draw_address();
     else if (page == PAGE_NEW_SEED)
         draw_new_seed_intro();
+    else if (page == PAGE_RESTORE)
+        draw_restore_intro();
     else if (page == PAGE_PASSPHRASE)
         draw_passphrase_intro();
     else if (page == PAGE_SECURITY)
@@ -342,6 +356,23 @@ void app_tick(void)
         test_address[0] = 0;  // passphrase may have changed the wallet
         page = r == PASSFLOW_DONE ? PAGE_ADDRESS : PAGE_PASSPHRASE;
         draw_page();
+        return;
+    }
+    if (restore_active) {
+        restore_result_t r = restore_tick(pressed, buttons_held());
+        if (r == RESTORE_ACTIVE)
+            return;
+        restore_active = false;
+        host_set_blocked(false);
+        test_address[0] = 0;
+        page = r == RESTORE_DONE ? PAGE_ADDRESS : PAGE_RESTORE;
+        draw_page();
+        return;
+    }
+    if (page == PAGE_RESTORE && (pressed & BTN_MASK(BTN_APPROVE))) {
+        restore_active = true;
+        host_set_blocked(true);
+        restore_start(disp);
         return;
     }
     if (page == PAGE_SECURITY && (pressed & BTN_MASK(BTN_APPROVE))) {

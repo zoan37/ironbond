@@ -23,3 +23,10 @@ int bip39_to_seed(const char *mnemonic, const char *passphrase, uint8_t seed[BIP
 
 // Index of word in the list, or -1.
 int bip39_word_index(const char *word, size_t len);
+
+// For on-device word entry. Given the letters typed so far:
+//   returns how many words start with prefix;
+//   next: the letters that keep at least one match, in order (NUL-terminated, <= 26);
+//   *exact: index of the word equal to prefix, or -1 (e.g. "act" is a word and a prefix);
+//   *first: index of the first match (the word itself when the count is 1).
+int bip39_prefix(const char *prefix, char next[27], int *exact, int *first);
