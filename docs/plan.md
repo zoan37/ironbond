@@ -206,6 +206,11 @@ biggest gains are in firmware. These are candidates, not commitments, ranked by 
    and a deliberate RDP2/OEM2KEY decision.
 10. **Backups:** require re-entering the backup before setup finishes; codex32 as an optional format later.
 
+### Next parts order (batch with the compact-build items)
+- 2× Adafruit Infineon OPTIGA Trust M breakout (#4351, DigiKey 1528-4351-ND, ~$5), to replace the ATECC608 as SE #2.
+- 30 AWG wire-wrap wire + stripper, M2/M3 brass standoff/screw kit, Hilitchi 6×6 tactile kit (if not ordered).
+- Optional, only if dropping TROPIC01: NXP OM-SE050ARD-E dev kit (~$60).
+
 ### Multisig (2-of-3) for real balances
 Run this device as one key of a 2-of-3 with a commercial wallet and a backup key stored elsewhere,
 so a bug in our firmware can't move funds alone. Costs: three keys to keep in three places, plus a
