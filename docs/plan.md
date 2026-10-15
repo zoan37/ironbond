@@ -206,6 +206,12 @@ biggest gains are in firmware. These are candidates, not commitments, ranked by 
    and a deliberate RDP2/OEM2KEY decision.
 10. **Backups:** require re-entering the backup before setup finishes; codex32 as an optional format later.
 
+### Triple secure element (decided 2026-10-15)
+- Go beyond dual: **TROPIC01 (SPI) + OPTIGA Trust M (I2C) + ATECC608 (I2C)**, three vendors. Precedent: Keystone 3 Pro has 3 SEs.
+- **All three required** to unlock: key = KDF(PIN, s_tropic, s_optiga, s_atecc), bound to the U585 via SAES/DHUK. Each SE releases its secret only after its own PIN check and retry counter.
+- If any one chip dies or is bricked, restore from the seed backup. No 2-of-3 sharing across the chips; the backup already covers that failure.
+- Don't burn retry counters or lock config in test loops, now for all three chips. A stronger third chip later: NXP SE050 in place of the ATECC608.
+
 ### Next parts order (batch with the compact-build items)
 - 2× Adafruit Infineon OPTIGA Trust M breakout (#4351, DigiKey 1528-4351-ND, ~$5), to replace the ATECC608 as SE #2.
 - 30 AWG wire-wrap wire + stripper, M2/M3 brass standoff/screw kit. (Hilitchi tactile kit and flush cutters already ordered 2026-10-15.)
