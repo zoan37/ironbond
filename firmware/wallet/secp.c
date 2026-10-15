@@ -4,8 +4,9 @@
 #include <string.h>
 
 #include "hw/rng.h"
-#include "secp256k1_recovery.h"
 #include "hw/zeroize.h"
+#include "secp256k1_recovery.h"
+#include "sha2.h"
 
 static secp256k1_context *ctx;
 
@@ -37,4 +38,98 @@ int secp_sign_recoverable(const uint8_t digest[32], const uint8_t priv[32], uint
     hw_zeroize(rs, sizeof(rs));
     hw_zeroize(&sig, sizeof(sig));
     return 0;
+}
+
+int secp_pubkey33(const uint8_t priv[32], uint8_t out[33])
+{
+    const secp256k1_context *c = secp_ctx();
+    secp256k1_pubkey pub;
+    size_t len = 33;
+    if (!c || !secp256k1_ec_pubkey_create(c, &pub, priv))
+        return -1;
+    return secp256k1_ec_pubkey_serialize(c, out, &len, &pub, SECP256K1_EC_COMPRESSED) && len == 33 ? 0 : -1;
+}
+
+// BIP340-style tagged hash: SHA256(SHA256(tag) || SHA256(tag) || a || b).
+static void tagged_hash(const char *tag, const uint8_t *a, size_t alen, const uint8_t *b, size_t blen, uint8_t out[32])
+{
+    uint8_t th[32];
+    SHA256_CTX h;
+    sha256_Raw((const uint8_t *)tag, strlen(tag), th);
+    sha256_Init(&h);
+    sha256_Update(&h, th, 32);
+    sha256_Update(&h, th, 32);
+    sha256_Update(&h, a, alen);
+    if (blen)
+        sha256_Update(&h, b, blen);
+    sha256_Final(&h, out);
+    hw_zeroize(&h, sizeof(h));
+}
+
+void secp_ae_host_commit(const uint8_t host_data[32], uint8_t commit[32])
+{
+    tagged_hash("s2c/ecdsa/data", host_data, 32, NULL, 0, commit);
+}
+
+// k0 and R0 for a commitment: the first valid RFC 6979 nonce, as zkp does.
+static int ae_original_nonce(const uint8_t digest[32], const uint8_t priv[32], const uint8_t commit[32], uint8_t k0[32],
+                             uint8_t r0[33])
+{
+    const secp256k1_context *c = secp_ctx();
+    if (!c)
+        return -1;
+    for (unsigned count = 0; count < 8; count++) {
+        if (!secp256k1_nonce_function_rfc6979(k0, digest, priv, NULL, (void *)commit, count))
+            break;
+        if (secp256k1_ec_seckey_verify(c, k0))
+            return secp_pubkey33(k0, r0);
+    }
+    hw_zeroize(k0, 32);
+    return -1;
+}
+
+int secp_ae_signer_commit(const uint8_t digest[32], const uint8_t priv[32], const uint8_t commit[32], uint8_t r0[33])
+{
+    uint8_t k0[32];
+    int ret = ae_original_nonce(digest, priv, commit, k0, r0);
+    hw_zeroize(k0, sizeof(k0));
+    return ret;
+}
+
+// Hands libsecp256k1 the precomputed nonce once; any retry fails the signature.
+static int fixed_nonce(unsigned char *nonce32, const unsigned char *msg32, const unsigned char *key32,
+                       const unsigned char *algo16, void *data, unsigned int counter)
+{
+    (void)msg32, (void)key32, (void)algo16;
+    if (counter != 0)
+        return 0;
+    memcpy(nonce32, data, 32);
+    return 1;
+}
+
+int secp_ae_sign(const uint8_t digest[32], const uint8_t priv[32], const uint8_t host_data[32], uint8_t r[32], uint8_t s[32],
+                 int *recid)
+{
+    const secp256k1_context *c = secp_ctx();
+    uint8_t commit[32], k[32], r0[33], tweak[32], rs[64];
+    secp256k1_ecdsa_recoverable_signature sig;
+    int ret = -1;
+    secp_ae_host_commit(host_data, commit);
+    if (!c || ae_original_nonce(digest, priv, commit, k, r0))
+        goto out;
+    tagged_hash("s2c/ecdsa/point", r0, 33, host_data, 32, tweak);
+    if (!secp256k1_ec_seckey_tweak_add(c, k, tweak))  // k = k0 + tweak
+        goto out;
+    if (!secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, fixed_nonce, k))
+        goto out;
+    secp256k1_ecdsa_recoverable_signature_serialize_compact(c, rs, recid, &sig);
+    memcpy(r, rs, 32);
+    memcpy(s, rs + 32, 32);
+    ret = 0;
+out:
+    hw_zeroize(k, sizeof(k));
+    hw_zeroize(tweak, sizeof(tweak));
+    hw_zeroize(rs, sizeof(rs));
+    hw_zeroize(&sig, sizeof(sig));
+    return ret;
 }

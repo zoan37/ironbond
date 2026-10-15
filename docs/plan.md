@@ -191,8 +191,9 @@ biggest gains are in firmware. These are candidates, not commitments, ranked by 
 3. **Verifiable entropy:** show the chip RNG contribution as words before mixing, publish the mix
    function plus an offline recompute script, and fail closed on health tests. The ESP build check
    already exists; it needs an STM32 equivalent.
-4. **Anti-exfil signing** for the secp256k1 chains through our own extension. Needs the s2c module
-   from secp256k1-zkp, not plain libsecp256k1.
+4. **Anti-exfil signing** for the secp256k1 chains through our own extension. **Done for EVM / HL /
+   permits** (`docs/anti-exfil.md`): rebuilt on plain libsecp256k1's public API and matched byte for
+   byte against secp256k1-zkp, which is used only as an out-of-tree test oracle, never vendored.
 5. **Policy / co-signer mode:** BIP-388 wallet policies for BTC/DOGE, allowlists and limits created on
    the device, default-deny for delegatecall, unknown 7702 delegates and unlimited approvals.
 6. **Cross-implementation test vectors** for all six chains, plus restore checks against a Ledger/Trezor.

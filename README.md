@@ -134,7 +134,9 @@ code, secure boot, flash encryption or download-mode lockout ends up in the buil
 
 The tests cover:
 - the official BIP39 vectors (24) and BIP32 vectors (17)
-- EVM and Hyperliquid signatures against eth-account and the Hyperliquid SDK
+- EVM, Hyperliquid and permit signatures against eth-account and the Hyperliquid SDK
+- anti-exfil signing against secp256k1-zkp (an out-of-tree oracle only), including tampered signatures
+- the extension's RLP and signed transactions against eth-account, and its Keccak and EIP-712 hashing
 - risk levels and refusals
 - strict RLP and the protocol framing (log noise, corrupt frames, duplicate TLVs)
 - seed mixing against the independent Python verifier
@@ -144,7 +146,7 @@ End to end:
 
 ```sh
 python3 tools/sim_protocol_test.py          # CLI -> protocol -> on-screen flow -> signature
-node extension/test/protocol.test.mjs       # the extension's codec + HL typed-data mapping
+node extension/test/protocol.test.mjs       # extension codec, HL/permit mapping, anti-exfil flow
 ```
 
 Try it by hand:

@@ -50,6 +50,14 @@ int main(void)
     out.len -= 1;  // truncate the last record
     CHECK(!proto_tlv_check(&out, allowed, 2), "truncated TLV rejected");
 
+    proto_frame_t hi = {.len = 0};  // tags above 63 are tracked too
+    const uint8_t allowed_hi[] = {0x40, 0xF0};
+    proto_tlv_add_u8(&hi, 0x40, 1);
+    proto_tlv_add_u8(&hi, 0xF0, 1);
+    CHECK(proto_tlv_check(&hi, allowed_hi, 2), "high tags pass");
+    proto_tlv_add_u8(&hi, 0xF0, 2);
+    CHECK(!proto_tlv_check(&hi, allowed_hi, 2), "duplicate high tag rejected");
+
     // Oversized length field must not wedge the receiver.
     proto_rx_init(&rx);
     const uint8_t huge[] = {'C', 'S', 1, 0x10, 1, 0xff, 0xff};

@@ -6,6 +6,9 @@ import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
 import { Client, MSG, T, concat, tlv } from '../src/proto.js';
+import { addressOf, hostCommit, signWithAntiExfil } from '../src/antiexfil.js';
+import { hashTypedData } from '../src/eip712.js';
+import { keccak256 } from '../src/keccak.js';
 import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, signedTx, unsignedTx } from '../src/requests.js';
 
 const vec = readFileSync('firmware/tests/signing_vectors.h', 'utf8');
@@ -101,6 +104,8 @@ try {
 
   const addr = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
   check(addr.address === '0x9858EfFD232B4033E47d90003D41EC34EcaEda94', `address ${addr.address}`);
+  check(addressOf(addr.pubkey) === addr.address.toLowerCase(), 'device public key matches its address');
+  const pubkey = addr.pubkey;
 
   for (const [, name, kind, dest, amount, token, agent, agentName, t, r, s, v] of hl) {
     const m = kind === 'approveAgent' ? { agentAddress: agent, agentName, nonce: Number(t) }
@@ -136,6 +141,42 @@ try {
   check(true, 'EIP-2612 permit for another account refused before reaching the device');
   assert.throws(() => permitTypedDataToRequest({ ...permitTypedData(1, 1, ACCOUNT, '', '', ACCOUNT, 1n, 0n, 1n, 1n), primaryType: 'PermitBatch' }, ACCOUNT), Refused);
   check(true, 'Permit2 PermitBatch refused (not decoded yet)');
+
+  // Anti-exfil: every signing path, with the host's randomness in the nonce and
+  // the signature checked against a digest the host computed itself.
+  for (const [, name, raw, , , , expect] of evm) {
+    if (expect === 'REFUSE') continue;
+    const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, Buffer.from(raw, 'hex'))) };
+    const out = await signWithAntiExfil(client, req, { digest: keccak256(Buffer.from(raw, 'hex')), pubkey, vOffset: 0 });
+    check(out.status === 'ok', `anti-exfil ${name}: signed and verified`);
+  }
+  for (const [, name, kind, dest, amount, token, agent, agentName, t] of hl) {
+    const m = kind === 'approveAgent' ? { agentAddress: agent, agentName, nonce: Number(t) }
+      : { destination: dest, ...(kind === 'spotSend' ? { token } : {}), amount, time: Number(t) };
+    const td = hlTypedData(kind, m);
+    const out = await signWithAntiExfil(client, hlTypedDataToRequest(td), { digest: hashTypedData(td), pubkey, vOffset: 27 });
+    check(out.status === 'ok', `anti-exfil HL ${name}: signed and verified`);
+  }
+  for (const [, name, kind, chain, token, dname, dver, spender, value, nonce, deadline, expiration] of permits) {
+    const td = permitTypedData(Number(kind), Number(chain), token, dname, dver, spender, BigInt('0x' + value), BigInt('0x' + nonce), BigInt(deadline), BigInt(expiration));
+    const out = await signWithAntiExfil(client, permitTypedDataToRequest(td, ACCOUNT), { digest: hashTypedData(td), pubkey, vOffset: 27 });
+    check(out.status === 'ok', `anti-exfil permit ${name}: signed and verified`);
+  }
+
+  const hostData = new Uint8Array(32).fill(7), commit = await hostCommit(hostData);
+  const ethReq = concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, Buffer.from(evm[0][2], 'hex')));
+  let out = await client.request(MSG.AE_REVEAL, tlv(T.AE_DATA, hostData));
+  check(out.status === 'bad request', `reveal with nothing pending: ${out.message}`);
+  out = await client.request(MSG.SIGN_EVM_TX, concat(ethReq, tlv(T.AE_COMMIT, commit)));
+  check(out.status === 'ok' && out.r0?.length === 33 && !out.r, 'with a commitment, approval returns R0 and no signature');
+  out = await client.request(MSG.AE_REVEAL, tlv(T.AE_DATA, new Uint8Array(32).fill(8)));
+  check(out.status === 'refused' && !out.r, `reveal that doesn't match the commitment: ${out.message}`);
+  out = await client.request(MSG.SIGN_EVM_TX, concat(ethReq, tlv(T.AE_COMMIT, commit)));
+  await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
+  out = await client.request(MSG.AE_REVEAL, tlv(T.AE_DATA, hostData));
+  check(out.status === 'bad request' && !out.r, 'another request in between cancels the pending signature');
+  out = await client.request(MSG.SIGN_EVM_TX, concat(ethReq, tlv(T.AE_COMMIT, commit.slice(1))));
+  check(out.status === 'refused', 'malformed commitment refused');
 
   assert.throws(() => hlTypedDataToRequest(JSON.stringify({ domain: { name: 'Exchange' }, primaryType: 'Agent', types: {}, message: {} })), Refused);
   check(true, 'HL L1 (phantom agent) typed data refused before reaching the device');

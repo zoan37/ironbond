@@ -37,4 +37,5 @@ add_test(NAME vendored_files_unchanged COMMAND ${Python3_EXECUTABLE} ${ROOT}/too
 find_program(NODE node)
 if(NODE)
   add_test(NAME extension_rpc COMMAND ${NODE} ${ROOT}/extension/test/rpc.test.mjs)
+  add_test(NAME extension_antiexfil COMMAND ${NODE} ${ROOT}/extension/test/antiexfil.test.mjs WORKING_DIRECTORY ${ROOT})
 endif()

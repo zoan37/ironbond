@@ -14,7 +14,9 @@
 #include "permit.h"
 #include "hyperliquid.h"
 #include "rlp.h"
+#include "antiexfil_vectors.h"
 #include "secp.h"
+#include "secp256k1_recovery.h"
 #include "signing_vectors.h"
 #include "u256.h"
 #include "vectors.h"
@@ -442,6 +444,44 @@ static void test_permits(void)
     }
 }
 
+// Anti-exfil: our libsecp256k1-based version must match secp256k1-zkp byte for byte.
+static void test_antiexfil(void)
+{
+    const secp256k1_context *c = secp_ctx();
+    for (size_t i = 0; i < sizeof(ae_vectors) / sizeof(ae_vectors[0]); i++) {
+        const ae_vector_t *v = &ae_vectors[i];
+        uint8_t priv[32], msg[32], data[32], want_commit[32], want_r0[33], want_sig[64], want_pub[33];
+        uint8_t commit[32], r0[33], pub[33], r[32], s[32], rs[64], rec65[65];
+        int recid = -1;
+        unhex(v->priv, priv), unhex(v->msg, msg), unhex(v->host_data, data);
+        unhex(v->commit, want_commit), unhex(v->r0, want_r0), unhex(v->sig, want_sig), unhex(v->pub, want_pub);
+        secp_ae_host_commit(data, commit);
+        CHECK(memcmp(commit, want_commit, 32) == 0, "ae %zu: host commitment", i);
+        CHECK(secp_pubkey33(priv, pub) == 0 && memcmp(pub, want_pub, 33) == 0, "ae %zu: pubkey", i);
+        CHECK(secp_ae_signer_commit(msg, priv, commit, r0) == 0 && memcmp(r0, want_r0, 33) == 0, "ae %zu: R0 matches zkp", i);
+        CHECK(secp_ae_sign(msg, priv, data, r, s, &recid) == 0, "ae %zu: sign", i);
+        memcpy(rs, r, 32), memcpy(rs + 32, s, 32);
+        CHECK(memcmp(rs, want_sig, 64) == 0, "ae %zu: signature matches zkp", i);
+
+        // The recovery id is right: recovering gives back the signer's key.
+        secp256k1_ecdsa_recoverable_signature rsig;
+        secp256k1_pubkey rpub;
+        size_t len = 33;
+        CHECK(recid == 0 || recid == 1, "ae %zu: recid %d", i, recid);
+        CHECK(secp256k1_ecdsa_recoverable_signature_parse_compact(c, &rsig, rs, recid) &&
+                  secp256k1_ecdsa_recover(c, &rpub, &rsig, msg) &&
+                  secp256k1_ec_pubkey_serialize(c, rec65, &len, &rpub, SECP256K1_EC_COMPRESSED) &&
+                  memcmp(rec65, want_pub, 33) == 0,
+              "ae %zu: recovers the signer", i);
+
+        // Different host data -> a different nonce; same data -> deterministic.
+        uint8_t r2[32], s2[32];
+        int recid2;
+        data[0] ^= 1;
+        CHECK(secp_ae_sign(msg, priv, data, r2, s2, &recid2) == 0 && memcmp(r2, r, 32) != 0, "ae %zu: host data changes R", i);
+    }
+}
+
 static void test_hyperliquid(void)
 {
     uint8_t priv[32];
@@ -568,6 +608,7 @@ int main(void)
     test_evm();
     test_hyperliquid();
     test_permits();
+    test_antiexfil();
     test_seedgen();
     test_passphrase();
 

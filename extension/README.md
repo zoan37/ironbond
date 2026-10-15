@@ -13,6 +13,9 @@ forwards requests; the device decodes everything itself and refuses what it can'
     allowance and expiry, and marks unlimited or long-lived permits as dangerous.
     Other typed data (Permit2 batch, Seaport orders, …) is refused.
   - An EIP-1559 RLP builder for transactions and the signed result.
+- `src/antiexfil.js` (+ `secp256k1.js`, `keccak.js`, `eip712.js`, no npm dependencies):
+  every signature uses anti-exfil and is verified against a digest computed here before it
+  is returned. See `docs/anti-exfil.md`.
 - `src/rpc.js`: chain RPC. Read-only methods (`eth_call`, `eth_getBalance`, …) are
   forwarded. For `eth_sendTransaction` it fills in missing nonce, gas (+20%) and fees,
   the device signs, and the extension broadcasts with `eth_sendRawTransaction`. The RPC
@@ -32,6 +35,7 @@ access lists.
 ```sh
 node extension/test/protocol.test.mjs     # from the repo root; needs build/host/sim
 node extension/test/rpc.test.mjs
+node extension/test/antiexfil.test.mjs
 ```
 
 Load it: chrome://extensions → Developer mode → Load unpacked → this folder. Then click

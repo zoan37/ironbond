@@ -27,7 +27,7 @@ the datasheets and SDKs before use.
 | Bus sniffing / interposer between MCU and SEs | **Yes.** Every MCU↔SE link is an encrypted, paired session. |
 | One SE vendor backdoored or broken in a lab | **Yes.** The other two still hold their secrets and counters. |
 | Device lost, broken, or a chip dies | **Yes,** by restoring from the 24-word backup. The device copy is a convenience, not the only copy. |
-| Malicious or buggy firmware running while unlocked | **No.** It sees the seed. Countered elsewhere: signed firmware, anti-rollback, anti-exfil signing, reproducible builds. |
+| Malicious or buggy firmware running while unlocked | **No.** It sees the seed. Countered elsewhere: signed firmware, anti-rollback, anti-exfil signing (done, `docs/anti-exfil.md`), reproducible builds. |
 | Coercion ("wrench attack") | Partly: optional duress PIN (below). Real defense is on-chain (time-locks, multisig). |
 
 ## Secrets

@@ -1,5 +1,8 @@
 // Owns the USB connection (Web Serial for the ESP32-S3 dev board; WebHID for the
 // final device later) and turns background requests into device requests.
+import { AntiExfilError, addressOf, signWithAntiExfil } from './antiexfil.js';
+import { hashTypedData } from './eip712.js';
+import { keccak256 } from './keccak.js';
 import { Client, MSG, T, concat, tlv } from './proto.js';
 import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
 
@@ -32,9 +35,25 @@ async function open(port) {
 document.getElementById('connect').onclick = async () => open(await navigator.serial.requestPort());
 navigator.serial?.getPorts().then((ports) => ports[0] && open(ports[0]));
 
-async function deviceSign(req, format) {
+// The device's account, with its public key checked against the address.
+async function account() {
+  const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
+  if (me.status !== 'ok' || !me.pubkey || addressOf(me.pubkey) !== me.address?.toLowerCase())
+    throw new AntiExfilError('public key does not match the address');
+  return me;
+}
+
+// Every signature goes through anti-exfil and is verified against a digest
+// computed here, from what the dapp asked for, before anything is returned.
+async function deviceSign(req, check, format) {
   log('Request sent to the device. Review it there.');
-  const out = await client.request(req.type, req.payload);
+  let out;
+  try {
+    out = await signWithAntiExfil(client, req, check);
+  } catch (e) {
+    log(`STOP: ${e.message}`);
+    return { error: { code: 4100, message: e.message } };
+  }
   log(`device: ${out.status}${out.message ? ' (' + out.message + ')' : ''}`);
   if (out.status === 'ok') return { result: format(out) };
   return { error: { code: out.status === 'refused' ? 4200 : 4001, message: out.message || `Device ${out.status}` } };
@@ -47,23 +66,31 @@ async function serve(method, params) {
     return out.status === 'ok' ? { result: out.address } : { error: { code: 4100, message: out.message } };
   }
   if (method === 'signTypedData') {
-    let req;
+    let req, me, td;
     try {
-      const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
-      if (String(params[0]).toLowerCase() !== me.address?.toLowerCase()) throw new Refused('Request is for a different account.');
-      const td = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
+      me = await account();
+      if (String(params[0]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
+      td = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
       req = td?.domain?.name === 'HyperliquidSignTransaction' || td?.domain?.name === 'Exchange'
         ? hlTypedDataToRequest(td) : permitTypedDataToRequest(td, me.address);
     } catch (e) {
       log(`refused before the device: ${e.message}`);
       return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };
     }
-    return deviceSign(req, joinSignature);
+    return deviceSign(req, { digest: hashTypedData(td), pubkey: me.pubkey, vOffset: 27 }, joinSignature);
   }
   if (method === 'signTransaction') {
     const tx = params[0];
-    const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, unsignedTx(tx))) };
-    return deviceSign(req, (sig) => '0x' + Array.from(signedTx(tx, sig), (b) => b.toString(16).padStart(2, '0')).join(''));
+    let me;
+    try {
+      me = await account();
+    } catch (e) {
+      return { error: { code: 4100, message: e.message } };
+    }
+    const unsigned = unsignedTx(tx);
+    const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, unsigned)) };
+    return deviceSign(req, { digest: keccak256(unsigned), pubkey: me.pubkey, vOffset: 0 },
+      (sig) => '0x' + Array.from(signedTx(tx, sig), (b) => b.toString(16).padStart(2, '0')).join(''));
   }
   return { error: { code: 4200, message: 'Unsupported' } };
 }

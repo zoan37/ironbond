@@ -16,11 +16,15 @@
 
 enum {
     MSG_INFO = 0x01,          // -> T_TEXT (firmware + port), T_STATUS
-    MSG_GET_ADDRESS = 0x02,   // T_PATH -> T_ADDRESS
+    MSG_GET_ADDRESS = 0x02,   // T_PATH -> T_ADDRESS, T_PUBKEY
     MSG_SHOW_ADDRESS = 0x03,  // T_PATH -> T_ADDRESS, T_STATUS (user confirmed it on screen?)
     MSG_SIGN_EVM_TX = 0x10,   // T_PATH, T_RAW -> T_R, T_S, T_V (y_parity)
     MSG_SIGN_HL = 0x11,       // T_PATH, T_HL_* -> T_R, T_S, T_V (27/28)
     MSG_SIGN_PERMIT = 0x12,   // T_PATH, T_P_* -> T_R, T_S, T_V (27/28); owner is always this account
+    // Anti-exfil: a sign request may carry T_AE_COMMIT. Then approval answers
+    // ST_OK with T_AE_R0 only, and the signature comes in reply to MSG_AE_REVEAL.
+    // Any other request in between cancels it (nothing is signed).
+    MSG_AE_REVEAL = 0x13,     // T_AE_DATA -> T_R, T_S, T_V
     MSG_RESPONSE = 0x80,
 };
 
@@ -52,6 +56,10 @@ enum {
     T_ADDRESS = 0x23,
     T_TEXT = 0x24,
     T_STATUS = 0x25,
+    T_PUBKEY = 0x26,        // 33 bytes, compressed
+    T_AE_COMMIT = 0x40,     // 32 bytes: TaggedHash("s2c/ecdsa/data", host_data)
+    T_AE_DATA = 0x41,       // 32 bytes: the host's random data, revealed after T_AE_R0
+    T_AE_R0 = 0x42,         // 33 bytes: the device's original nonce point
 };
 
 enum {

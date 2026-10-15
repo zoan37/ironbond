@@ -1,13 +1,14 @@
 // clearsign protocol codec (mirror of firmware/ui/include/proto.h). Pure, no I/O:
 // works in the extension (Web Serial / WebHID) and in Node tests (TCP to the simulator).
-export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12 };
+export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12, AE_REVEAL: 0x13 };
 export const T = {
   PATH: 0x01, RAW: 0x02,
   HL_KIND: 0x10, HL_MAINNET: 0x11, HL_SIG_CHAIN: 0x12, HL_DEST: 0x13, HL_AMOUNT: 0x14,
   HL_TOKEN: 0x15, HL_AGENT: 0x16, HL_AGENT_NAME: 0x17, HL_TIME: 0x18,
   P_KIND: 0x30, P_CHAIN: 0x31, P_TOKEN: 0x32, P_NAME: 0x33, P_VERSION: 0x34, P_SPENDER: 0x35,
   P_VALUE: 0x36, P_NONCE: 0x37, P_DEADLINE: 0x38, P_EXPIRATION: 0x39,
-  R: 0x20, S: 0x21, V: 0x22, ADDRESS: 0x23, TEXT: 0x24, STATUS: 0x25,
+  R: 0x20, S: 0x21, V: 0x22, ADDRESS: 0x23, TEXT: 0x24, STATUS: 0x25, PUBKEY: 0x26,
+  AE_COMMIT: 0x40, AE_DATA: 0x41, AE_R0: 0x42,
 };
 export const STATUS = ['ok', 'rejected', 'refused', 'busy', 'bad request'];
 const VERSION = 1;
@@ -107,6 +108,8 @@ export function decodeResponse(payload) {
   if (t.has(T.TEXT)) out.message = dec.decode(t.get(T.TEXT));
   if (t.has(T.ADDRESS)) out.address = dec.decode(t.get(T.ADDRESS));
   if (t.has(T.R)) { out.r = hex(t.get(T.R)); out.s = hex(t.get(T.S)); out.v = t.get(T.V)[0]; }
+  if (t.has(T.PUBKEY)) out.pubkey = t.get(T.PUBKEY);
+  if (t.has(T.AE_R0)) out.r0 = t.get(T.AE_R0);
   return out;
 }
 

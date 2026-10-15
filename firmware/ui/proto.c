@@ -139,7 +139,7 @@ bool proto_tlv_check(const proto_frame_t *f, const uint8_t *allowed, size_t n)
 {
     const uint8_t *v;
     uint16_t l;
-    uint64_t seen = 0;
+    uint64_t seen[4] = {0};  // one bit per tag value
     if (!walk(f, 0xFF, &v, &l))
         return false;
     for (size_t i = 0; i < f->len;) {
@@ -147,9 +147,9 @@ bool proto_tlv_check(const proto_frame_t *f, const uint8_t *allowed, size_t n)
         bool ok = false;
         for (size_t k = 0; k < n; k++)
             ok |= allowed[k] == tag;
-        if (!ok || tag >= 64 || (seen & (1ull << tag)))
+        if (!ok || (seen[tag >> 6] & (1ull << (tag & 63))))
             return false;  // unexpected or duplicated tag
-        seen |= 1ull << tag;
+        seen[tag >> 6] |= 1ull << (tag & 63);
         i += 3 + (size_t)(f->payload[i + 1] | f->payload[i + 2] << 8);
     }
     return true;

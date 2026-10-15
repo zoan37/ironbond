@@ -28,6 +28,13 @@ fi
 if ! echo "$syms" | grep -qE ' [Tt] bootloader_random_enable$'; then
     echo "FAIL: RNG entropy source (bootloader_random_enable) not linked"; fail=1
 fi
+# secp256k1-zkp is a test oracle only (docs/anti-exfil.md); it must never reach firmware.
+if echo "$syms" | grep -qE ' [Tt] secp256k1_(ecdsa_s2c|anti_exfil|ecdsa_anti_exfil|rangeproof|surjectionproof|pedersen)'; then
+    echo "FAIL: secp256k1-zkp code is linked in"; fail=1
+fi
+if ! echo "$syms" | grep -qE ' [Tt] secp_ae_sign$'; then
+    echo "FAIL: anti-exfil signing (secp_ae_sign) missing"; fail=1
+fi
 # Bricking guard: no code that writes eFuses, and no config that burns them
 # (secure boot, flash encryption, disabling download mode) on the dev board.
 if echo "$syms" | grep -qE ' [Tt] esp_efuse_(write|burn|set_)'; then
@@ -41,5 +48,5 @@ if [ -f "$cfg" ]; then
 else
     echo "FAIL: $cfg not found"; fail=1
 fi
-[ $fail -eq 0 ] && echo "ok: $elf uses the hardware RNG, has no simulator code, and can't burn eFuses"
+[ $fail -eq 0 ] && echo "ok: $elf uses the hardware RNG, has no simulator or zkp code, and can't burn eFuses"
 exit $fail

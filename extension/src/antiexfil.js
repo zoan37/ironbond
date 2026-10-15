@@ -1,0 +1,55 @@
+// Anti-exfil signing, host side (same construction as secp256k1-zkp's ecdsa_s2c):
+// the host's fresh randomness goes into every nonce, so a malicious device can't
+// leak key bits through its signatures. Every signature is then checked here:
+//   r is x(R0 + TaggedHash("s2c/ecdsa/point", R0||host_data)*G)   (nonce has our randomness)
+//   s is low (s <= n/2)                                            (no 1-bit choice of s or n-s)
+//   (r, s, v) recovers to this account's key over OUR digest       (no data hidden in s or v)
+import { MSG, T, concat, tlv } from './proto.js';
+import { N, add, mulG, parsePoint, recover, serialize33, serialize64, toBig } from './secp256k1.js';
+import { keccak256 } from './keccak.js';
+
+const enc = new TextEncoder();
+async function sha256(...parts) {
+  return new Uint8Array(await crypto.subtle.digest('SHA-256', concat(...parts)));
+}
+async function taggedHash(tag, ...parts) {
+  const t = await sha256(enc.encode(tag));
+  return sha256(t, t, ...parts);
+}
+export const hostCommit = (hostData) => taggedHash('s2c/ecdsa/data', hostData);
+
+export class AntiExfilError extends Error {
+  constructor(msg) { super(`Device signature failed the anti-exfil check: ${msg}. Do not use this device.`); this.code = 4100; }
+}
+
+// Address from a compressed public key (checks the device's GET_ADDRESS answer).
+export function addressOf(pub33) {
+  const pt = parsePoint(pub33);
+  if (!pt) return null;
+  const h = keccak256(serialize64(pt));
+  return '0x' + Array.from(h.slice(12), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export async function verify({ r0, hostData, digest, pubkey, r, s, recid }) {
+  const R0 = parsePoint(r0), Q = parsePoint(pubkey);
+  if (!R0 || !Q) throw new AntiExfilError('bad nonce point or public key');
+  const t = toBig(await taggedHash('s2c/ecdsa/point', serialize33(R0), hostData));
+  const R = add(R0, mulG(t));
+  if (!R || R[0] % N !== r) throw new AntiExfilError('nonce does not include our randomness');
+  if (s > N / 2n) throw new AntiExfilError('high s');
+  const rec = recover(toBig(digest), r, s, recid);
+  if (!rec || rec[0] !== Q[0] || rec[1] !== Q[1]) throw new AntiExfilError('signature is not for this key and request');
+}
+
+// Run one signing request with anti-exfil. vOffset: 0 for transactions, 27 for typed data.
+// Returns the device's answer ({status, r, s, v, ...}); throws AntiExfilError on a bad signature.
+export async function signWithAntiExfil(client, req, { digest, pubkey, vOffset }) {
+  const hostData = crypto.getRandomValues(new Uint8Array(32));
+  const first = await client.request(req.type, concat(req.payload, tlv(T.AE_COMMIT, await hostCommit(hostData))));
+  if (first.status !== 'ok') return first;
+  if (!first.r0) throw new AntiExfilError('device skipped the anti-exfil step');
+  const out = await client.request(MSG.AE_REVEAL, tlv(T.AE_DATA, hostData));
+  if (out.status !== 'ok') return out;
+  await verify({ r0: first.r0, hostData, digest, pubkey, r: BigInt(out.r), s: BigInt(out.s), recid: out.v - vOffset });
+  return out;
+}
