@@ -56,8 +56,15 @@ docs/research/     first-principles hardware wallet research report
 archive/rev-a-pcb/ old KiCad design + docs (tag archive/rev-a-pcb)
 ```
 
-Only the `ports/` folders include platform headers. Porting to the STM32U585
-means writing one more `ports/stm32u585/` that implements `hw/hw.h`.
+Only the `ports/` folders include platform headers. `ports/stm32u585/` is the final
+MCU's port. It builds cleanly (134 KB of flash, 120 KB of RAM) but is untested on
+hardware: SPI, I2C, flash storage and SAES binding are stubs that fail closed.
+
+```sh
+sudo pacman -S arm-none-eabi-gcc arm-none-eabi-newlib      # once
+cmake -S firmware/ports/stm32u585 -B build/u585 -DCMAKE_TOOLCHAIN_FILE=$PWD/firmware/ports/stm32u585/toolchain-arm.cmake
+cmake --build build/u585 && tools/check_firmware.sh build/u585/clearsign-u585.elf
+```
 
 ## ESP32-S3 wiring (defaults)
 

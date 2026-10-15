@@ -63,7 +63,7 @@ SOURCES = [
         "commit": "6e67187dec98035893692ab2923914cb5f4e0117",
         "dest": "cmsis_u5/upstream",
         "strip": "",
-        "files": ["LICENSE.md", "Include/stm32u585xx.h", "Include/system_stm32u5xx.h",
+        "files": ["LICENSE.md", "Include/stm32u5xx.h", "Include/stm32u585xx.h", "Include/system_stm32u5xx.h",
                   "Include/partition_stm32u5xx.h", "Source/Templates/gcc/startup_stm32u585xx.s",
                   "Source/Templates/system_stm32u5xx.c"],
         "skip": [],

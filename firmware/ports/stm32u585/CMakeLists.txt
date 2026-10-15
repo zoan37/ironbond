@@ -1,4 +1,4 @@
-# STM32U585 port (WeAct core board). Compile-only until the boards arrive:
+# STM32U585 port (WeAct core board). Builds clean; untested on hardware until the boards arrive:
 #   cmake -S firmware/ports/stm32u585 -B build/u585 -DCMAKE_TOOLCHAIN_FILE=firmware/ports/stm32u585/toolchain-arm.cmake
 #   cmake --build build/u585          -> clearsign-u585.elf / .bin
 cmake_minimum_required(VERSION 3.22)
@@ -18,6 +18,7 @@ add_executable(clearsign-u585.elf
 target_link_libraries(clearsign-u585.elf ui lcd wallet hw secp256k1 trezor_crypto)
 target_link_options(clearsign-u585.elf PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/stm32u585.ld
                     -Wl,-Map=clearsign-u585.map -Wl,--print-memory-usage)
+set_target_properties(clearsign-u585.elf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/stm32u585.ld)
 set_source_files_properties(${TP}/cmsis_u5/upstream/Source/Templates/system_stm32u5xx.c PROPERTIES COMPILE_OPTIONS -Wno-error)
 add_custom_command(TARGET clearsign-u585.elf POST_BUILD
     COMMAND arm-none-eabi-objcopy -O binary clearsign-u585.elf clearsign-u585.bin)

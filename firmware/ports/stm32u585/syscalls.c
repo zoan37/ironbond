@@ -2,6 +2,7 @@
 // that fail. No filesystem, no stdout; logs go through hw_transport if anywhere.
 #include <errno.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <sys/stat.h>
 
 extern char end;      // from the linker script: start of the heap
@@ -10,14 +11,18 @@ extern char _estack;  // top of RAM; the stack grows down from here
 
 void *_sbrk(ptrdiff_t incr)
 {
-    static char *brk = &end;
-    if (brk + incr > &_estack - STACK_RESERVE) {
+    // Compared as integers: these are linker addresses, not one C object.
+    static uintptr_t brk;
+    uintptr_t limit = (uintptr_t)&_estack - STACK_RESERVE;
+    if (!brk)
+        brk = (uintptr_t)&end;
+    if (incr < 0 || (uintptr_t)incr > limit - brk) {
         errno = ENOMEM;
         return (void *)-1;
     }
-    char *prev = brk;
-    brk += incr;
-    return prev;
+    uintptr_t prev = brk;
+    brk += (uintptr_t)incr;
+    return (void *)prev;
 }
 
 int _write(int fd, const char *buf, int len) { (void)fd, (void)buf; return len; }

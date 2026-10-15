@@ -134,7 +134,10 @@ static void fmt_amount(const u256_t *v, unsigned decimals, const char *symbol, c
     char num[100];
     if (u256_to_decimal(v, decimals, num, sizeof(num)))
         snprintf(num, sizeof(num), "(too large)");
-    snprintf(out, cap, "%s %s", num, symbol);
+    // Never show a cut-off amount: if it doesn't fit, say so instead.
+    int n = snprintf(out, cap, "%s %s", num, symbol);
+    if (n < 0 || (size_t)n >= cap)
+        snprintf(out, cap, "(too long to show)");
 }
 
 static void add_address(intent_t *in, const char *label, const uint8_t a[20])
