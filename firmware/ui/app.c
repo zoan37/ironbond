@@ -23,6 +23,7 @@
 #include "signflow.h"
 #include "wallet.h"
 
+#define OPTIGA_ADDR 0x30
 #define ATECC608_ADDR 0x60
 
 static const char ETH_PATH[] = "m/44'/60'/0'/0/0";
@@ -139,11 +140,14 @@ static void draw_status(void)
     gfx_text(disp, 8, y, "Selftest", 1, C_WHITE, C_BLACK);
     gfx_text(disp, 8 + 9 * 8, y, selftest_msg, 1, selftest_rc == 0 ? C_GREEN : C_RED, C_BLACK), y += 18;
 
-    bool se2 = hw_i2c_probe(HW_I2C_SE2, ATECC608_ADDR);
-    gfx_text(disp, 8, y, "SE1      TROPIC01", 1, C_WHITE, C_BLACK);
+    // Both I2C secure elements share one bus (OPTIGA 0x30, ATECC608 0x60).
+    bool se2 = hw_i2c_probe(HW_I2C_SE2, OPTIGA_ADDR), se3 = hw_i2c_probe(HW_I2C_SE2, ATECC608_ADDR);
+    gfx_text(disp, 8, y, "SE1 TROPIC01", 1, C_WHITE, C_BLACK);
     gfx_text(disp, 8 + 18 * 8, y, "--", 1, C_GREY, C_BLACK), y += 18;
-    gfx_text(disp, 8, y, "SE2      ATECC608", 1, C_WHITE, C_BLACK);
-    gfx_text(disp, 8 + 18 * 8, y, se2 ? "found" : "absent", 1, se2 ? C_GREEN : C_GREY, C_BLACK), y += 26;
+    gfx_text(disp, 8, y, "SE2 OPTIGA", 1, C_WHITE, C_BLACK);
+    gfx_text(disp, 8 + 18 * 8, y, se2 ? "found" : "absent", 1, se2 ? C_GREEN : C_GREY, C_BLACK), y += 18;
+    gfx_text(disp, 8, y, "SE3 ATECC608", 1, C_WHITE, C_BLACK);
+    gfx_text(disp, 8 + 18 * 8, y, se3 ? "found" : "absent", 1, se3 ? C_GREEN : C_GREY, C_BLACK), y += 26;
 
     static uint8_t sample[ENTROPY_SAMPLE_LEN];
     hw_rng_fill(sample, sizeof(sample));
@@ -162,7 +166,7 @@ static void draw_status(void)
     gfx_text(disp, 8, y, line, 1, C_WHITE, C_BLACK), y += 26;
     hw_zeroize(rnd, sizeof(rnd));
 
-    gfx_text(disp, 8, y, "< > pages   OK: new sample", 1, C_GREY, C_BLACK);
+    gfx_text(disp, 8, y - 6, "< > pages   OK: new sample", 1, C_GREY, C_BLACK);
     shown_held = 0xFF;
     draw_held();
 }
