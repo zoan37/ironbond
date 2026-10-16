@@ -67,6 +67,15 @@ The signed PSBT can be finalized and broadcast by Sparrow or Bitcoin Core
 
 ## Tests
 
+**Against Bitcoin Core** (`tools/btc_regtest_test.py`, run by CI):
+- Bitcoin Core 31.1 on regtest builds PSBTs for the device's own descriptors:
+  SegWit, Taproot, mixed, anti-exfil and a spend of the device's change.
+- The simulator signs them.
+- Core finalizes them, accepts them to its mempool and mines them, so consensus code
+  checks every signature.
+
+**Unit and simulator tests:**
+
 - **Official vectors from the pinned BIP documents:**
   - BIP350 addresses (8 valid, 15 invalid)
   - the BIP84 account and its addresses

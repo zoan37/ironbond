@@ -10,6 +10,7 @@
 #   IDF_PATH  ESP-IDF (default ~/esp/esp-idf-v6.0.2)
 #   CORPUS    where fuzz corpora persist between runs (default build/fuzz)
 #   LOGS      where step logs go (default build/ci-logs)
+#   ANVIL     Foundry's anvil, for the Ethereum mainnet-fork test (default: anvil on PATH)
 set -u
 mode=${1:-quick}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -26,7 +27,12 @@ summary=()
 run() {  # run NAME COMMAND...
     local name=$1 t0=$SECONDS r
     shift
-    if "$@" >"$LOGS/$name.log" 2>&1; then r=PASS; else r=FAIL; fails=$((fails + 1)); fi
+    "$@" >"$LOGS/$name.log" 2>&1
+    case $? in
+    0) r=PASS ;;
+    77) r=SKIP ;;  # the test itself found a prerequisite missing (its log says which)
+    *) r=FAIL fails=$((fails + 1)) ;;
+    esac
     summary+=("$(printf '%-4s %-20s %5ss' "$r" "$name" $((SECONDS - t0)))")
     echo "${summary[-1]}"
 }
@@ -88,8 +94,18 @@ else
     skip sim_bitcoin "no VECENV"
     skip sim_solana "no VECENV"
 fi
+if command -v bitcoind >/dev/null; then
+    run btc_regtest python3 tools/btc_regtest_test.py
+else
+    skip btc_regtest "no bitcoind"
+fi
 if command -v chromium >/dev/null || command -v google-chrome-stable >/dev/null; then
     run browser node extension/test/browser.test.mjs
+    if command -v "${ANVIL:-anvil}" >/dev/null; then
+        run eth_mainnet_fork env ANVIL="${ANVIL:-anvil}" node extension/test/anvil.test.mjs
+    else
+        skip eth_mainnet_fork "no anvil"
+    fi
 else
     skip browser "no chromium"
 fi

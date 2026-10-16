@@ -10,7 +10,7 @@ BARE=$CI/clearsign-wallet.git
 exec 9>"$CI/lock"
 flock 9
 export FUZZ_HOURS=${FUZZ_HOURS:-1}  # nightly: 1 h per fuzz target (3 h total)
-export VECENV=$CI/venv/vec TVLENV=$CI/venv/tvl CORPUS=$CI/corpus IDF_PATH=$HOME/esp/esp-idf-v6.0.2
+export VECENV=$CI/venv/vec TVLENV=$CI/venv/tvl CORPUS=$CI/corpus IDF_PATH=$HOME/esp/esp-idf-v6.0.2 ANVIL=$CI/bin/anvil
 
 run_one() {  # run_one SHA MODE
     local sha=$1 mode=$2 id logs rc

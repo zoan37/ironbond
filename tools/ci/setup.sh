@@ -3,9 +3,12 @@
 #   VECENV=... TVLENV=... tools/ci/setup.sh [HOST]        (HOST default: beelink)
 #
 # On HOST:
-#   - Arch packages: valgrind, arm-none-eabi-gcc/newlib, chromium, bitcoin-daemon (regtest)
+#   - Arch packages: valgrind, arm-none-eabi-gcc/newlib, chromium, bitcoin-daemon (regtest),
+#     libslirp (for ESP-IDF's QEMU)
 #     - all from the official repos;
 #   - this laptop's ESP-IDF and its tools, copied to the same paths (no new downloads);
+#   - anvil (Foundry v1.8.3, for the mainnet-fork test): tarball checked against a
+#     pinned SHA-256 and, when gh is installed, its GitHub build provenance;
 #   - the test-oracle virtualenvs, rebuilt offline from hash-pinned files
 #     (tools/ci/oracles-*.txt, regenerated here from VECENV/TVLENV);
 #   - ~/ci: bare repo + post-receive hook, runner, systemd units (nightly timer),
@@ -19,7 +22,7 @@ ci=$root/tools/ci
 work=$(mktemp -d)
 
 echo "== packages and linger on $host"
-ssh "$host" 'sudo pacman -S --needed --noconfirm valgrind arm-none-eabi-gcc arm-none-eabi-newlib chromium bitcoin-daemon &&
+ssh "$host" 'sudo pacman -S --needed --noconfirm valgrind arm-none-eabi-gcc arm-none-eabi-newlib chromium bitcoin-daemon libslirp &&
              sudo loginctl enable-linger "$USER"'
 
 echo "== ESP-IDF and its tools (same paths as here)"
@@ -27,6 +30,21 @@ ssh "$host" 'mkdir -p esp .espressif'
 rsync -a --info=stats1 "$HOME/esp/esp-idf-v6.0.2" "$host:esp/"
 rsync -a --info=stats1 "$HOME/.espressif/tools" "$HOME/.espressif/python_env" "$HOME"/.espressif/*.json \
     "$HOME"/.espressif/*.txt "$host:.espressif/"
+
+echo "== anvil (Foundry v1.8.3)"
+FOUNDRY=https://github.com/foundry-rs/foundry/releases/download/v1.8.3/foundry_v1.8.3_linux_amd64.tar.gz
+FOUNDRY_SHA256=7ca48e6ca3cac1bce1403ca67e5bc1dc3bc1fd818199c9957c7165079c228568  # GitHub's recorded digest
+ANVIL_SHA256=674a06c97a01350cd00241762bbfb01ebcafce9b6e8cbd6c8758ecea6ef4b968
+mkdir -p "$work/foundry"
+curl -sSL -o "$work/foundry/foundry.tar.gz" "$FOUNDRY"
+echo "$FOUNDRY_SHA256  $work/foundry/foundry.tar.gz" | sha256sum -c --quiet
+if command -v gh >/dev/null; then  # built by foundry-rs's release workflow from tag v1.8.3
+    (cd "$work/foundry" && gh attestation verify foundry.tar.gz -R foundry-rs/foundry >/dev/null) && echo "provenance ok"
+fi
+tar -xzf "$work/foundry/foundry.tar.gz" -C "$work/foundry" anvil
+echo "$ANVIL_SHA256  $work/foundry/anvil" | sha256sum -c --quiet
+ssh "$host" 'mkdir -p ci/bin'
+scp -q "$work/foundry/anvil" "$host:ci/bin/anvil"
 
 echo "== test oracles: exact files, hash-pinned"
 pin() {  # pin VENV NAME: download what VENV has installed; write oracles-NAME.txt with hashes
