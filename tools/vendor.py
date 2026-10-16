@@ -43,7 +43,7 @@ SOURCES = [
         "skip": SECP_SKIP,
     },
     {
-        "name": "trezor-crypto (hashes, ChaCha20-Poly1305, Ed25519)",
+        "name": "trezor-crypto (hashes, ChaCha20-Poly1305, Ed25519, Monero)",
         "repo": "https://github.com/trezor/trezor-firmware.git",
         "tag": "core/v2.12.5",
         "commit": "66ac7295aaa0aa9fb427a0cc035b34dd61b6d472",
@@ -54,7 +54,18 @@ SOURCES = [
                   "crypto/sha3.c", "crypto/sha3.h", "crypto/ripemd160.c", "crypto/ripemd160.h",
                   "crypto/hmac.c", "crypto/hmac.h", "crypto/pbkdf2.c", "crypto/pbkdf2.h",
                   "crypto/consteq.c", "crypto/consteq.h", "crypto/fault_handler.h", "crypto/chacha20poly1305/*",
-                  "crypto/ed25519-donna/*", "crypto/rand.h"],
+                  "crypto/ed25519-donna/*", "crypto/rand.h", "crypto/monero/*"],
+        "skip": [],
+    },
+    {
+        "name": "trezor-firmware Monero device tests (test vectors only)",
+        "repo": "https://github.com/trezor/trezor-firmware.git",
+        "tag": "core/v2.12.5",
+        "commit": "66ac7295aaa0aa9fb427a0cc035b34dd61b6d472",
+        "dest": "trezor_tests",
+        "strip": "tests/",
+        "files": ["tests/common.py", "tests/device_tests/monero/test_getaddress.py",
+                  "tests/device_tests/monero/test_getwatchkey.py"],
         "skip": [],
     },
     {

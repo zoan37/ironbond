@@ -1,5 +1,6 @@
 # Wrapper for the vendored trezor-crypto files (upstream/ is untouched).
-# Hashes, HMAC/PBKDF2, ChaCha20-Poly1305 and Ed25519 (Solana, later Monero).
+# Hashes, HMAC/PBKDF2, ChaCha20-Poly1305 and Ed25519 (Solana, Monero). monero/ is
+# vendored for the signing stage but not compiled yet (it needs trezor's hasher.c).
 # rand.c is deliberately absent. Ed25519's only RNG use is CoSi nonces, which we
 # never call: random_buffer is renamed at compile time to clearsign_no_software_rng
 # (fault_halt.c), which halts. So no software RNG exists in the build at all.

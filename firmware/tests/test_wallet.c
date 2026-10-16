@@ -23,6 +23,8 @@
 #include "permit.h"
 #include "hyperliquid.h"
 #include "message.h"
+#include "monero_wallet.h"
+#include "xmr_vectors.h"
 #include "rlp.h"
 #include "antiexfil_vectors.h"
 #include "secp.h"
@@ -683,6 +685,35 @@ static void test_solana(void)
     hw_zeroize(priv, sizeof(priv));
 }
 
+static void test_monero(void)
+{
+    CHECK(wallet_set_mnemonic(xmr_mnemonic, "") == 0, "Trezor's test mnemonic loads");
+    const uint32_t H = BIP32_HARDENED;
+    for (size_t i = 0; i < sizeof(xmr_accounts) / sizeof(xmr_accounts[0]); i++) {
+        uint32_t path[3] = {44 | H, 128 | H, xmr_accounts[i].account | H};
+        char addr[100], vh[65];
+        uint8_t view[32];
+        CHECK(xmr_address(path, 3, 0, 0, addr, sizeof(addr)) == 0 && strlen(addr) == XMR_ADDRESS_LEN &&
+                  !strcmp(addr, xmr_accounts[i].address),
+              "Monero account %u address = Trezor's", xmr_accounts[i].account);
+        CHECK(xmr_view_key(path, 3, view) == 0, "view key");
+        tohex(view, 32, vh);
+        CHECK(!strcmp(vh, xmr_accounts[i].view_key), "Monero account %u view key = Trezor's", xmr_accounts[i].account);
+    }
+    for (size_t i = 0; i < sizeof(xmr_subaddresses) / sizeof(xmr_subaddresses[0]); i++) {
+        uint32_t path[3] = {44 | H, 128 | H, xmr_subaddresses[i].account | H};
+        char addr[100];
+        CHECK(xmr_address(path, 3, xmr_subaddresses[i].major, xmr_subaddresses[i].minor, addr, sizeof(addr)) == 0 &&
+                  !strcmp(addr, xmr_subaddresses[i].address),
+              "Monero subaddress %u/%u/%u = monero-python's", xmr_subaddresses[i].account, xmr_subaddresses[i].major,
+              xmr_subaddresses[i].minor);
+    }
+    uint32_t bad[3] = {44 | H, 128 | H, 0};  // account not hardened
+    char addr[100];
+    CHECK(xmr_address(bad, 3, 0, 0, addr, sizeof(addr)) != 0, "non-hardened Monero account refused");
+    wallet_use_test_seed();
+}
+
 static int msg_check(const char *text, intent_t *in, const char **why)
 {
     return msg_intent((const uint8_t *)text, strlen(text), "0x9858effd232b4033e47d90003d41ec34ecaeda94", in, why);
@@ -928,6 +959,7 @@ int main(void)
     test_messages();
     test_btc();
     test_solana();
+    test_monero();
     test_seedgen();
     test_passphrase();
 

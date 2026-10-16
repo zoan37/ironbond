@@ -14,6 +14,7 @@
 #include "hw/hw.h"
 #include "hyperliquid.h"
 #include "message.h"
+#include "monero_wallet.h"
 #include "permit.h"
 #include "policy.h"
 #include "proto.h"
@@ -46,11 +47,13 @@ static bool sigs_ready;           // PSBT signatures, fetched with MSG_PSBT_SIG
 static uint8_t upload[32768];     // MSG_UPLOAD buffer (a PSBT with its previous transactions)
 static size_t upload_len;
 static bool is_sol;               // Solana: sol_msg is signed with Ed25519
+static bool is_xmr_watch;         // Monero view-key export (approval, no signature)
+static uint32_t xmr_path[3];
 static uint8_t sol_msg[PROTO_MAX_PAYLOAD];
 static size_t sol_len;
 static uint32_t sol_path[4];
 static int v_offset;              // 0: EIP-1559 y_parity, 27: EIP-712 v
-static char path[48], address[64];  // ETH (42) or bech32 (42-62)
+static char path[48], address[100];  // ETH (42), bech32 (42-62), Monero (95)
 static bool blocked;
 static bool ae;                   // this request uses anti-exfil
 static uint8_t ae_commits[MAX_SIGS][32];
@@ -112,6 +115,12 @@ static void reply_busy(const proto_frame_t *f)
 static bool get_path(void)
 {
     return proto_tlv_str(&req, T_PATH, path, sizeof(path));
+}
+
+static bool xmr_path_from_req(void)
+{
+    size_t n;
+    return get_path() && bip32_parse_path(path, xmr_path, 3, &n) == 0 && wallet_xmr_path_ok(xmr_path, n);
 }
 
 static bool sol_path_from_req(void)
@@ -185,6 +194,7 @@ static void handle_sign_evm(void)
 {
     is_psbt = false;
     is_sol = false;
+    is_xmr_watch = false;
     static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -210,6 +220,7 @@ static void handle_sign_hl(void)
 {
     is_psbt = false;
     is_sol = false;
+    is_xmr_watch = false;
     static const uint8_t allowed[] = {T_PATH, T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST,
                                       T_HL_AMOUNT, T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME,
                                       T_AE_COMMIT};
@@ -276,6 +287,7 @@ static void handle_sign_permit(void)
 {
     is_psbt = false;
     is_sol = false;
+    is_xmr_watch = false;
     static const uint8_t allowed[] = {T_PATH, T_P_KIND, T_P_CHAIN, T_P_TOKEN, T_P_NAME, T_P_VERSION,
                                       T_P_SPENDER, T_P_VALUE, T_P_NONCE, T_P_DEADLINE, T_P_EXPIRATION,
                                       T_AE_COMMIT};
@@ -321,6 +333,7 @@ static void handle_sign_message(void)
 {
     is_psbt = false;
     is_sol = false;
+    is_xmr_watch = false;
     static const uint8_t allowed[] = {T_PATH, T_MSG, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -365,6 +378,37 @@ static void handle_address(bool show)
     static const uint8_t allowed[] = {T_PATH};
     const char *why = "Malformed request";
     begin_response();
+    bool xmr = get_path() && !strncmp(path, "m/44'/128'", 10);
+    if (xmr) {
+        static const uint8_t allowed_xmr[] = {T_PATH, T_XMR_SUB};
+        uint8_t sub[8] = {0};
+        uint16_t sl = 0;
+        const uint8_t *sv = proto_tlv_get(&req, T_XMR_SUB, &sl);
+        if (sv && sl == 8)
+            memcpy(sub, sv, 8);
+        uint32_t major = (uint32_t)sub[0] | (uint32_t)sub[1] << 8 | (uint32_t)sub[2] << 16 | (uint32_t)sub[3] << 24;
+        uint32_t minor = (uint32_t)sub[4] | (uint32_t)sub[5] << 8 | (uint32_t)sub[6] << 16 | (uint32_t)sub[7] << 24;
+        if (!proto_tlv_check(&req, allowed_xmr, sizeof(allowed_xmr)) || (sv && sl != 8) || !xmr_path_from_req() ||
+            xmr_address(xmr_path, 3, major, minor, address, sizeof(address))) {
+            respond(ST_BAD_REQUEST, "Only m/44'/128'/a' Monero accounts");
+            return;
+        }
+        if (!show) {
+            proto_tlv_add_str(&resp, T_ADDRESS, address);
+            respond(ST_OK, NULL);
+            return;
+        }
+        char idx[32];
+        snprintf(idx, sizeof(idx), major || minor ? "subaddress %lu/%lu" : "primary address", (unsigned long)major,
+                 (unsigned long)minor);
+        intent_init(&intent, "MONERO", 0xFF6600, "Verify address");
+        intent_add(&intent, "Does your computer show", "exactly this address?", 0);
+        intent_add(&intent, "Address", address, 1);
+        intent_add(&intent, path, idx, 0);
+        review_draw(disp, &intent, "X no match   OK match");
+        state = H_SHOW_ADDRESS;
+        return;
+    }
     bool sol = get_path() && !strncmp(path, "m/44'/501'", 10);
     if (sol) {
         uint8_t pub[32];
@@ -458,6 +502,7 @@ static void handle_sign_psbt(void)
     const char *why = NULL;
     is_psbt = false;
     is_sol = false;
+    is_xmr_watch = false;
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
         !tlv_fixed(T_HASH, want, 32) || len != upload_len) {
         refuse("Malformed request");
@@ -530,6 +575,32 @@ static void handle_xpub(void)
     respond(ST_OK, NULL);
 }
 
+// ---- Monero ----
+static void handle_xmr_watch_key(void)
+{
+    static const uint8_t allowed[] = {T_PATH};
+    is_psbt = false;
+    is_sol = false;
+    is_xmr_watch = false;
+    ae = false;
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !xmr_path_from_req() ||
+        xmr_address(xmr_path, 3, 0, 0, address, sizeof(address))) {
+        refuse("Only m/44'/128'/a' Monero accounts");
+        return;
+    }
+    char acct[16];
+    snprintf(acct, sizeof(acct), "%lu", (unsigned long)(xmr_path[2] & ~BIP32_HARDENED));
+    intent_init(&intent, "MONERO", 0xFF6600, "Export view key");
+    intent_add(&intent, "Account", acct, 0);
+    intent_add(&intent, "Address", address, 1);
+    intent_add(&intent, "It can", "see incoming payments, not spend", 0);
+    intent.risk = RISK_WARN;
+    snprintf(intent.warning, sizeof(intent.warning),
+             "Your computer will see every payment to this account, including all its subaddresses. It can't spend.");
+    is_xmr_watch = true;
+    review_intent(0);
+}
+
 // ---- Solana ----
 static void handle_sign_sol(void)
 {
@@ -541,6 +612,7 @@ static void handle_sign_sol(void)
     const uint8_t *owners = proto_tlv_get(&req, T_SOL_OWNERS, &olen);
     is_psbt = false;
     is_sol = false;
+    is_xmr_watch = false;
     ae = false;
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !raw || !sol_path_from_req() || olen % 32 || olen > 8 * 32) {
         refuse("Malformed request (Solana paths are m/44'/501'/a'/0')");
@@ -580,6 +652,7 @@ static void handle(void)
     case MSG_PSBT_SIG: handle_psbt_sig(); break;
     case MSG_GET_XPUB: handle_xpub(); break;
     case MSG_SIGN_SOL: handle_sign_sol(); break;
+    case MSG_XMR_WATCH_KEY: handle_xmr_watch_key(); break;
     default:
         begin_response();
         respond(ST_BAD_REQUEST, "Unknown request type");
@@ -671,7 +744,20 @@ static void finish_signing(flow_result_t res)
         return;
     }
     begin_response();
-    if (res == FLOW_APPROVED && is_sol) {
+    if (res == FLOW_APPROVED && is_xmr_watch) {
+        REQUIRE_APPROVED(res);
+        uint8_t view[32];
+        if (xmr_view_key(xmr_path, 3, view) == 0 && xmr_address(xmr_path, 3, 0, 0, address, sizeof(address)) == 0) {
+            proto_tlv_add(&resp, T_XMR_VIEW, view, 32);
+            proto_tlv_add_str(&resp, T_ADDRESS, address);
+            respond(ST_OK, NULL);
+            snprintf(detail, sizeof(detail), "View key sent to your computer.");
+        } else {
+            respond(ST_REFUSED, "Key derivation failed");
+            res = FLOW_REJECTED;
+        }
+        hw_zeroize(view, sizeof(view));
+    } else if (res == FLOW_APPROVED && is_sol) {
         REQUIRE_APPROVED(res);
         uint8_t priv[32], pub[32], sig[64];
         const char *why = NULL;

@@ -13,6 +13,7 @@
 #include "eth.h"
 #include "hkdf.h"
 #include "keystore.h"
+#include "monero_wallet.h"
 #include "secp.h"
 #include "slip10.h"
 #include "wallet.h"
@@ -138,6 +139,14 @@ int main(void)
     uint32_t bpath[5] = {84 | BIP32_HARDENED, BIP32_HARDENED, BIP32_HARDENED, 0, 0};
     uint8_t h160[20];
     wallet_btc_pubkey(bpath, 5, pub, h160);
+
+    step("Monero: view key, primary address, subaddress (variable-base scalar mult)");
+    uint32_t xpath[3] = {44 | BIP32_HARDENED, 128 | BIP32_HARDENED, BIP32_HARDENED};
+    uint8_t xview[32];
+    char xaddr[100];
+    xmr_view_key(xpath, 3, xview);
+    xmr_address(xpath, 3, 0, 0, xaddr, sizeof(xaddr));
+    xmr_address(xpath, 3, 1, 2, xaddr, sizeof(xaddr));
 
     step("keystore: setup + unlock with the right PIN and a wrong one");
     ks_secret_t sec = {.entropy_len = 32};

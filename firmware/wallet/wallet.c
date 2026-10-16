@@ -278,6 +278,16 @@ int wallet_derive_sol_key(const uint32_t *path, size_t n, uint8_t priv[32], cons
     return *why ? -1 : 0;
 }
 
+int wallet_slip10_ed25519(const uint32_t *path, size_t n, uint8_t key[32], uint8_t chain[32], const char **why)
+{
+    *why = NULL;
+    if (!seed_set)
+        *why = "No seed on this device";
+    else if (slip10_ed25519_derive(active_seed, sizeof(active_seed), path, n, key, chain))
+        *why = "Key derivation failed";
+    return *why ? -1 : 0;
+}
+
 int wallet_sol_pubkey(const uint32_t *path, size_t n, uint8_t pub[32])
 {
     uint8_t priv[32];

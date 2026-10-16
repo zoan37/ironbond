@@ -74,6 +74,9 @@ bool wallet_sol_path_ok(const uint32_t *path, size_t n);
 int wallet_derive_sol_key(const uint32_t *path, size_t n, uint8_t priv[32], const char **why);
 int wallet_sol_pubkey(const uint32_t *path, size_t n, uint8_t pub[32]);
 
+// SLIP-10 Ed25519 derivation for Monero accounts (m/44'/128'/a', checked by the caller).
+int wallet_slip10_ed25519(const uint32_t *path, size_t n, uint8_t key[32], uint8_t chain[32], const char **why);
+
 // Power-on known-answer tests: BIP39 round trip, PBKDF2 seed, BIP32 derivation
 // and the ETH address for a published test vector. Run at every boot; a failure
 // means the crypto is broken on this build/chip and nothing may be signed.

@@ -13,6 +13,8 @@ device such as /dev/ttyACM0 (ESP32-S3 USB Serial/JTAG). Standard library only.
     cswallet.py tcp:127.0.0.1:7777 sign-psbt tx.psbt --out signed.psbt
     cswallet.py tcp:127.0.0.1:7777 address --path "m/44'/501'/0'/0'"
     cswallet.py tcp:127.0.0.1:7777 sign-sol <message hex>          # serialized Solana message
+    cswallet.py tcp:127.0.0.1:7777 xmr-address --sub 0/1 --show    # Monero (sub)address on the device
+    cswallet.py tcp:127.0.0.1:7777 xmr-watch-key                   # view key for a watch-only wallet
 """
 import base64
 import hashlib
@@ -32,6 +34,7 @@ T_PATH, T_RAW = 0x01, 0x02
 MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
 MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB = 0x20, 0x21, 0x22, 0x23
 MSG_SIGN_SOL, T_SIG, T_SOL_OWNERS = 0x30, 0x67, 0x68
+MSG_XMR_WATCH_KEY, T_XMR_SUB, T_XMR_VIEW = 0x41, 0x69, 0x6a
 SOL_PATH = "m/44'/501'/0'/0'"
 T_OFFSET, T_DATA, T_LEN, T_HASH, T_INDEX, T_XPUB, T_FINGERPRINT, T_PUBKEY = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x26
 T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST, T_HL_AMOUNT = 0x10, 0x11, 0x12, 0x13, 0x14
@@ -261,6 +264,12 @@ def main():
     so.add_argument("message")
     so.add_argument("--path", default=SOL_PATH)
     so.add_argument("--owner", action="append", default=[], help="recipient wallet (hex, 32 bytes) for token transfers")
+    xa = sub.add_parser("xmr-address", help="Monero primary address or subaddress")
+    xa.add_argument("--account", type=int, default=0)
+    xa.add_argument("--sub", default="0/0", help="major/minor (0/0 = primary address)")
+    xa.add_argument("--show", action="store_true")
+    xw = sub.add_parser("xmr-watch-key", help="Monero private view key (needs a hold on the device)")
+    xw.add_argument("--account", type=int, default=0)
     h = sub.add_parser("sign-hl", help="sign a Hyperliquid user action")
     h.add_argument("kind", choices=sorted(HL_KINDS))
     h.add_argument("--path", default=DEFAULT_PATH)
@@ -302,6 +311,15 @@ def main():
                 out["psbt"] = text
     elif args.cmd == "sign-sol":
         out, _ = sign_sol(dev, bytes.fromhex(args.message), args.path, b"".join(bytes.fromhex(o) for o in args.owner))
+    elif args.cmd == "xmr-address":
+        major, minor = (int(x) for x in args.sub.split("/"))
+        p = tlv(T_PATH, f"m/44'/128'/{args.account}'") + (tlv(T_XMR_SUB, struct.pack("<II", major, minor)) if major or minor else b"")
+        out = result(dev.request(MSG_SHOW_ADDRESS if args.show else MSG_GET_ADDRESS, p))
+    elif args.cmd == "xmr-watch-key":
+        resp = dev.request(MSG_XMR_WATCH_KEY, tlv(T_PATH, f"m/44'/128'/{args.account}'"))
+        out = result(resp)
+        if T_XMR_VIEW in resp:
+            out["view_key"] = resp[T_XMR_VIEW].hex()
     elif args.cmd == "sign-message":
         text = args.text.replace("\\n", "\n").encode()
         out = result(dev.request(MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text)))

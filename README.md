@@ -147,7 +147,8 @@ The tests cover:
 - the extension's RLP and signed transactions against eth-account, and its Keccak and EIP-712 hashing
 - Bitcoin: BIP350/84/143 vectors from the pinned BIP documents, PSBTs signed identically to embit, refusals (`docs/bitcoin.md`)
 - personal_sign / SIWE against eth-account
-- Solana: SLIP-10 vectors from the pinned spec, Phantom's address, messages signed identically to solders (`docs/solana.md`)
+- Solana: SLIP-10 vectors from the pinned spec, Phantom's address, messages and token transfers signed identically to solders (`docs/solana.md`)
+- Monero: Trezor's own device-test addresses and view keys (pinned), subaddresses against monero-python (`docs/monero.md`)
 - firmware images: BIP340 vectors, an image signed by `tools/sign_firmware.py` verified by the C bootloader code, tampering (`docs/firmware-updates.md`)
 - risk levels and refusals
 - strict RLP and the protocol framing (log noise, corrupt frames, duplicate TLVs)
@@ -163,6 +164,7 @@ node extension/test/browser.test.mjs        # the real extension in headless Chr
 /tmp/vec/bin/python tools/btc_sim_test.py   # PSBTs through the simulator, checked with embit
 /tmp/vec/bin/python tools/sol_sim_test.py   # Solana messages through the simulator, checked with solders
 /tmp/vec/bin/python tools/faultsim.py       # glitch simulation: skip each instruction, nothing may get through
+python3 tools/xmr_sim_test.py               # Monero addresses, subaddresses, view key through the simulator
 ```
 
 Try it by hand:
