@@ -23,4 +23,4 @@ int fee_guard(intent_t *in, uint64_t fee, uint64_t sent, const fee_limits_t *lim
 
 // Per-chain limits (smallest units). Rough values: warn ~$20-50, danger ~$100-200,
 // refuse ~$300-1000 at late-2026 prices; testnets only warn.
-extern const fee_limits_t FEE_BTC, FEE_BTC_TEST, FEE_DOGE, FEE_SOL;
+extern const fee_limits_t FEE_BTC, FEE_BTC_TEST, FEE_DOGE, FEE_SOL, FEE_XMR;

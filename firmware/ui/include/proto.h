@@ -38,6 +38,11 @@ enum {
     // Key image sync (docs/monero.md 2a): one approval for N outputs, then N requests.
     MSG_XMR_KI_SYNC = 0x42,    // T_PATH, T_LEN (u64, number of outputs) -> ok, after approval on the device
     MSG_XMR_KEY_IMAGE = 0x43,  // T_XMR_TXPUB, T_XMR_INDEX, T_XMR_OUTKEY [, T_XMR_SUB] -> T_XMR_KI, T_SIG (c || r)
+    // Monero transfer (docs/monero.md 2b): upload the request (MSG_UPLOAD), then
+    MSG_XMR_TX_SIGN = 0x44,    // T_PATH, T_LEN, T_HASH -> ok after review and approval on the device
+    MSG_XMR_TX_PART = 0x45,    // T_XMR_PART (0 keys, 1 output, 2 input) [, T_INDEX] -> the part's TLVs
+    MSG_XMR_TX_BP = 0x46,      // T_HASH: keccak of the range proof's A, A1, B, r1, s1, d1, L[], R[]
+    MSG_XMR_TX_CLSAG = 0x47,   // T_INDEX -> T_DATA (s[16] || c1 || D, 576 bytes), once per input
     MSG_SIGN_SOL = 0x30,      // T_PATH m/44'/501'/a'/0', T_RAW (message) [, T_SOL_OWNERS] -> T_SIG, T_PUBKEY (32)
     MSG_RESPONSE = 0x80,
 };
@@ -89,6 +94,12 @@ enum {
     T_XMR_OUTKEY = 0x6c,    // 32 bytes: the output's one-time public key P
     T_XMR_KI = 0x6d,        // 32 bytes: key image
     T_XMR_INDEX = 0x6e,     // u32 LE: the output's index in its transaction
+    T_XMR_PART = 0x6f,      // u8: which part of a built transaction
+    T_XMR_COMMIT = 0x70,    // 32 bytes: amount commitment
+    T_XMR_ENC = 0x71,       // 8 bytes: encrypted amount (ecdhInfo)
+    T_XMR_MASK = 0x72,      // 32 bytes: commitment mask (for the host's range proof)
+    T_XMR_PSEUDO = 0x73,    // 32 bytes: pseudo-output commitment
+    T_XMR_VIEWTAG = 0x74,   // 1 byte
     T_SOL_OWNERS = 0x68,    // n x 32 bytes: wallets that may own token-transfer destinations (re-derived, hints only)
 };
 

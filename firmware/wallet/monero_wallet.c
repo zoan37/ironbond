@@ -256,19 +256,24 @@ bool xmr_ring1_check(const uint8_t prefix[32], const uint8_t image[32], const ui
     return memcmp(cc, sig, 32) == 0;
 }
 
-int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint32_t index, uint32_t major,
-                  uint32_t minor, const uint8_t out_key[32], uint8_t ki[32], uint8_t sig[64])
+// The one-time secret x for an output this account received (and the amount key
+// s = Hs(8aR || index) that encrypts its amount and mask). Returns -1 unless
+// x*G == out_key, i.e. unless the output really is this account's.
+static int onetime(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint32_t index, uint32_t major,
+                   uint32_t minor, const uint8_t out_key[32], bignum256modm x, uint8_t amount_key[32])
 {
-    bignum256modm spend, view, x, m, k, c, r;
-    ge25519 ALIGN(16) X, H, I, A, B;
-    uint8_t deriv[32], buf[96], xb[32], seed[32 + 32 + 32 + 32];
+    bignum256modm spend, view, m, s0;
+    ge25519 ALIGN(16) X;
+    uint8_t deriv[32], buf[32 + 5], xb[32];
     int rc = -1;
     if (account_keys(path, n, spend, view))
         return -1;
     contract256_modm(xb, view);
     if (xmr_key_derivation(tx_pub, xb, deriv))  // 8 * view * R
         goto out;
-    derive_secret(x, deriv, index, spend);  // x = Hs(8aR || index) + b
+    memcpy(buf, deriv, 32);
+    hash_to_scalar(s0, buf, 32u + (size_t)varint(buf + 32, index));  // amount key
+    add256_modm(x, s0, spend);  // x = Hs(8aR || index) + b
     if (major || minor) {
         subaddress_scalar(m, major, minor, view);
         add256_modm(x, x, m);
@@ -278,6 +283,41 @@ int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint
     ct_declassify(xb, 32);  // x*G is public: it must equal the output key P
     if (memcmp(xb, out_key, 32) != 0)  // not this account's output (or wrong index/subaddress)
         goto out;
+    if (amount_key)
+        contract256_modm(amount_key, s0);
+    rc = 0;
+out:
+    hw_zeroize(spend, sizeof(spend));
+    hw_zeroize(view, sizeof(view));
+    hw_zeroize(m, sizeof(m));
+    hw_zeroize(s0, sizeof(s0));
+    hw_zeroize(deriv, sizeof(deriv));
+    hw_zeroize(buf, sizeof(buf));
+    if (rc)
+        hw_zeroize(x, sizeof(bignum256modm));
+    return rc;
+}
+
+int xmr_onetime(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint32_t index, uint32_t major,
+                uint32_t minor, const uint8_t out_key[32], uint8_t x[32], uint8_t amount_key[32])
+{
+    bignum256modm xs;
+    int rc = onetime(path, n, tx_pub, index, major, minor, out_key, xs, amount_key);
+    if (rc == 0)
+        contract256_modm(x, xs);
+    hw_zeroize(xs, sizeof(xs));
+    return rc;
+}
+
+int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint32_t index, uint32_t major,
+                  uint32_t minor, const uint8_t out_key[32], uint8_t ki[32], uint8_t sig[64])
+{
+    bignum256modm x, k, c, r;
+    ge25519 ALIGN(16) H, I, A, B;
+    uint8_t buf[96], seed[32 + 32 + 32 + 32];
+    int rc = -1;
+    if (onetime(path, n, tx_pub, index, major, minor, out_key, x, NULL))
+        return -1;
 
     hp(&H, out_key);
     ge25519_scalarmult(&I, &H, x);
@@ -308,15 +348,346 @@ int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint
     rc = xmr_ring1_check(ki, ki, out_key, sig) ? 0 : -1;
     if (rc)
         memset(sig, 0, 64), memset(ki, 0, 32);
-out:
-    hw_zeroize(spend, sizeof(spend));
-    hw_zeroize(view, sizeof(view));
     hw_zeroize(x, sizeof(x));
-    hw_zeroize(m, sizeof(m));
     hw_zeroize(k, sizeof(k));
     hw_zeroize(r, sizeof(r));
     hw_zeroize(seed, sizeof(seed));
-    hw_zeroize(xb, sizeof(xb));
-    hw_zeroize(deriv, sizeof(deriv));
+    return rc;
+}
+
+// ---- spending (stage 2b): addresses, outputs, commitments, CLSAG ---------------------------
+
+// Monero's second generator for amounts in commitments (rct::H).
+static const uint8_t XMR_H[32] = {0x8b, 0x65, 0x59, 0x70, 0x15, 0x37, 0x99, 0xaf, 0x2a, 0xea, 0xdc, 0x9f, 0xf1, 0xad, 0xd0, 0xea,
+                                  0x6c, 0x72, 0x51, 0xd5, 0x41, 0x54, 0xcf, 0xa9, 0x2c, 0x17, 0x3a, 0x0d, 0xd3, 0x9c, 0x1f, 0x94};
+// 8^-1 mod l
+static const uint8_t INV_EIGHT[32] = {0x79, 0x2f, 0xdc, 0xe2, 0x29, 0xe5, 0x06, 0x61, 0xd0, 0xda, 0x1c, 0x7d, 0xb3, 0x9d, 0xd3, 0x07,
+                                      0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x06};
+
+int xmr_base58_decode(const char *s, uint8_t *out, size_t cap, size_t *len)
+{
+    size_t n = strlen(s), full = n / 11, rest = n % 11, rest_bytes = 0, o = 0;
+    for (size_t b = 1; b < 9; b++)
+        if ((size_t)BLOCK_CHARS[b] == rest)
+            rest_bytes = b;
+    if (rest && !rest_bytes)
+        return -1;
+    if (full * 8 + rest_bytes > cap)
+        return -1;
+    for (size_t b = 0; b <= full; b++) {
+        size_t chars = b < full ? 11 : rest, bytes = b < full ? 8 : rest_bytes;
+        if (!chars)
+            break;
+        uint64_t v = 0;  // 11 base58 digits can exceed 2^64: that block is invalid
+        for (size_t i = 0; i < chars; i++) {
+            const char *p = strchr(ALPHABET, s[11 * b + i]);
+            if (!p || !s[11 * b + i] || __builtin_mul_overflow(v, 58u, &v) || __builtin_add_overflow(v, (uint64_t)(p - ALPHABET), &v))
+                return -1;
+        }
+        if (bytes < 8 && (v >> (8 * bytes)) != 0)
+            return -1;  // doesn't fit the block size: not a valid encoding
+        for (size_t i = 0; i < bytes; i++)
+            out[o + i] = (uint8_t)(v >> (8 * (bytes - 1 - i)));
+        o += bytes;
+    }
+    *len = o;
+    return 0;
+}
+
+int xmr_address_decode(const char *s, xmr_addr_t *a)
+{
+    uint8_t raw[80], h[32];
+    size_t n;
+    ge25519 ALIGN(16) P;
+    memset(a, 0, sizeof(*a));
+    if (xmr_base58_decode(s, raw, sizeof(raw), &n) || (n != 69 && n != 77))
+        return -1;
+    keccak_256(raw, n - 4, h);
+    if (memcmp(h, raw + n - 4, 4))
+        return -1;  // checksum
+    if (raw[0] == 0x12 && n == 69)
+        a->kind = XMR_ADDR_STANDARD;
+    else if (raw[0] == 0x2a && n == 69)
+        a->kind = XMR_ADDR_SUBADDRESS;
+    else if (raw[0] == 0x13 && n == 77)
+        a->kind = XMR_ADDR_INTEGRATED;
+    else
+        return -1;  // another network (testnet/stagenet) or type
+    memcpy(a->spend, raw + 1, 32);
+    memcpy(a->view, raw + 33, 32);
+    if (a->kind == XMR_ADDR_INTEGRATED)
+        memcpy(a->payment_id, raw + 65, 8);
+    if (!ge25519_unpack_vartime(&P, a->spend) || !ge25519_unpack_vartime(&P, a->view))
+        return -1;
+    return 0;
+}
+
+static void scalar_from_u64(bignum256modm r, uint64_t v)
+{
+    uint8_t b[32] = {0};
+    for (int i = 0; i < 8; i++)
+        b[i] = (uint8_t)(v >> (8 * i));
+    expand256_modm(r, b, 32);
+}
+
+// C = mask*G + amount*H (constant time: the mask hides the amount)
+void xmr_commit(const uint8_t mask[32], uint64_t amount, uint8_t out[32])
+{
+    bignum256modm m, v;
+    ge25519 ALIGN(16) Hp, mG, vH, C;
+    expand256_modm(m, mask, 32);
+    scalar_from_u64(v, amount);
+    ge25519_unpack_vartime(&Hp, XMR_H);  // public constant
+    ge25519_scalarmult_base_wrapper(&mG, m);
+    ge25519_scalarmult(&vH, &Hp, v);
+    ge25519_add(&C, &mG, &vH, 0);
+    ge25519_pack(out, &C);
+    hw_zeroize(m, sizeof(m));
+}
+
+// genCommitmentMask: Hs("commitment_mask" || amount_key)
+void xmr_commitment_mask(const uint8_t amount_key[32], uint8_t mask[32])
+{
+    uint8_t buf[15 + 32];
+    bignum256modm m;
+    memcpy(buf, "commitment_mask", 15);
+    memcpy(buf + 15, amount_key, 32);
+    hash_to_scalar(m, buf, sizeof(buf));
+    contract256_modm(mask, m);
+    hw_zeroize(buf, sizeof(buf));
+    hw_zeroize(m, sizeof(m));
+}
+
+// The 8 amount bytes in ecdhInfo: amount (LE) XOR keccak("amount" || amount_key).
+void xmr_amount_xor(const uint8_t amount_key[32], uint8_t io[8])
+{
+    uint8_t buf[6 + 32], h[32];
+    memcpy(buf, "amount", 6);
+    memcpy(buf + 6, amount_key, 32);
+    keccak_256(buf, sizeof(buf), h);
+    for (int i = 0; i < 8; i++)
+        io[i] ^= h[i];
+    hw_zeroize(buf, sizeof(buf));
+    hw_zeroize(h, sizeof(h));
+}
+
+void xmr_output(const uint8_t deriv[32], uint32_t index, const uint8_t spend_pub[32], uint64_t amount, xmr_out_t *o)
+{
+    uint8_t buf[32 + 8 + 5], h[32];
+    bignum256modm s;
+    ge25519 ALIGN(16) sG, B, P;
+    int vn;
+    // amount key s = Hs(derivation || varint(index)); P = sG + B
+    memcpy(buf, deriv, 32);
+    vn = varint(buf + 32, index);
+    hash_to_scalar(s, buf, 32u + (size_t)vn);
+    contract256_modm(o->amount_key, s);
+    ge25519_scalarmult_base_wrapper(&sG, s);
+    ge25519_unpack_vartime(&B, spend_pub);
+    ge25519_add(&P, &sG, &B, 0);
+    ge25519_pack(o->key, &P);
+    // view tag: first byte of keccak("view_tag" || derivation || varint(index))
+    memcpy(buf, "view_tag", 8);
+    memcpy(buf + 8, deriv, 32);
+    vn = varint(buf + 40, index);
+    keccak_256(buf, 40u + (size_t)vn, h);
+    o->view_tag = h[0];
+    xmr_commitment_mask(o->amount_key, o->mask);
+    xmr_commit(o->mask, amount, o->commitment);
+    for (int i = 0; i < 8; i++)
+        o->enc_amount[i] = (uint8_t)(amount >> (8 * i));
+    xmr_amount_xor(o->amount_key, o->enc_amount);
+    hw_zeroize(buf, sizeof(buf));
+    hw_zeroize(s, sizeof(s));
+}
+
+// ---- CLSAG (Monero's CLSAG_Gen / verRctCLSAGSimple, ring signatures over P and C) ----
+
+#define CLSAG_MAX_RING 16
+
+static void hash_keys(bignum256modm out, const uint8_t (*k)[32], size_t n)  // hash_to_scalar(keyV)
+{
+    SHA3_CTX c;
+    uint8_t h[32];
+    keccak_256_Init(&c);
+    for (size_t i = 0; i < n; i++)
+        sha3_Update(&c, k[i], 32);
+    keccak_Final(&c, h);
+    expand256_modm(out, h, 32);
+}
+
+static void domain_key(uint8_t k[32], const char *s)
+{
+    memset(k, 0, 32);
+    memcpy(k, s, strlen(s));
+}
+
+// aggregation coefficients mu_P, mu_C over (domain, P[], C[], I, D/8, C_offset)
+static void clsag_mu(size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32], const uint8_t I[32], const uint8_t D8[32],
+                     const uint8_t c_offset[32], bignum256modm mu_P, bignum256modm mu_C)
+{
+    static uint8_t buf[2 * CLSAG_MAX_RING + 4][32];
+    domain_key(buf[0], "CLSAG_agg_0");
+    memcpy(buf[1], P, 32 * n);
+    memcpy(buf[1 + n], C, 32 * n);
+    memcpy(buf[2 * n + 1], I, 32);
+    memcpy(buf[2 * n + 2], D8, 32);
+    memcpy(buf[2 * n + 3], c_offset, 32);
+    hash_keys(mu_P, (const uint8_t(*)[32])buf, 2 * n + 4);
+    domain_key(buf[0], "CLSAG_agg_1");
+    hash_keys(mu_C, (const uint8_t(*)[32])buf, 2 * n + 4);
+}
+
+static void clsag_round(size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32], const uint8_t c_offset[32],
+                        const uint8_t msg[32], const uint8_t L[32], const uint8_t R[32], bignum256modm c)
+{
+    static uint8_t buf[2 * CLSAG_MAX_RING + 5][32];
+    domain_key(buf[0], "CLSAG_round");
+    memcpy(buf[1], P, 32 * n);
+    memcpy(buf[1 + n], C, 32 * n);
+    memcpy(buf[2 * n + 1], c_offset, 32);
+    memcpy(buf[2 * n + 2], msg, 32);
+    memcpy(buf[2 * n + 3], L, 32);
+    memcpy(buf[2 * n + 4], R, 32);
+    hash_keys(c, (const uint8_t(*)[32])buf, 2 * n + 5);
+}
+
+// L = s*G + c_p*P + c_c*(C - C_offset); R = s*Hp(P) + c_p*I + c_c*D. Public values only.
+static int clsag_LR(const uint8_t Pi[32], const uint8_t Ci[32], const ge25519 *Coff, const ge25519 *I, const ge25519 *D,
+                    const bignum256modm s, const bignum256modm c_p, const bignum256modm c_c, uint8_t L[32], uint8_t R[32])
+{
+    ge25519 ALIGN(16) P, Cz, t, u, Hp;
+    if (!ge25519_unpack_vartime(&P, Pi) || !ge25519_unpack_vartime(&Cz, Ci))
+        return -1;
+    ge25519_add(&Cz, &Cz, Coff, 1);  // C - C_offset
+    ge25519_double_scalarmult_vartime(&t, &P, c_p, s);  // c_p*P + s*G
+    ge25519_scalarmult(&u, &Cz, c_c);
+    ge25519_add(&t, &t, &u, 0);
+    ge25519_pack(L, &t);
+    hp(&Hp, Pi);
+    ge25519_double_scalarmult_vartime2(&t, &Hp, s, I, c_p);  // s*Hp + c_p*I
+    ge25519_scalarmult(&u, D, c_c);
+    ge25519_add(&t, &t, &u, 0);
+    ge25519_pack(R, &t);
+    return 0;
+}
+
+bool xmr_clsag_verify(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32],
+                      const uint8_t c_offset[32], const xmr_clsag_t *sig)
+{
+    ge25519 ALIGN(16) Coff, I, D8, D;
+    bignum256modm mu_P, mu_C, c, c_p, c_c, s, eight;
+    uint8_t L[32], R[32], t[32], ident[32] = {1};
+    if (n < 1 || n > CLSAG_MAX_RING || !canonical(sig->c1) || !memcmp(sig->I, ident, 32))
+        return false;
+    for (size_t i = 0; i < n; i++)
+        if (!canonical(sig->s[i]))
+            return false;
+    if (!ge25519_unpack_vartime(&Coff, c_offset) || !ge25519_unpack_vartime(&I, sig->I) ||
+        !ge25519_unpack_vartime(&D8, sig->D))
+        return false;
+    scalar_from_u64(eight, 8);
+    ge25519_scalarmult(&D, &D8, eight);  // D = 8 * (D/8)
+    ge25519_pack(t, &D);
+    if (!memcmp(t, ident, 32))
+        return false;
+    clsag_mu(n, P, C, sig->I, sig->D, c_offset, mu_P, mu_C);
+    expand256_modm(c, sig->c1, 32);
+    for (size_t i = 0; i < n; i++) {
+        mul256_modm(c_p, mu_P, c);
+        mul256_modm(c_c, mu_C, c);
+        expand256_modm(s, sig->s[i], 32);
+        if (clsag_LR(P[i], C[i], &Coff, &I, &D, s, c_p, c_c, L, R))
+            return false;
+        clsag_round(n, P, C, c_offset, msg, L, R, c);
+        if (iszero256_modm(c))
+            return false;
+    }
+    contract256_modm(t, c);
+    return memcmp(t, sig->c1, 32) == 0;
+}
+
+int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32],
+                   const uint8_t c_offset[32], const uint8_t p_bytes[32], const uint8_t z_bytes[32], size_t l, xmr_clsag_t *sig)
+{
+    bignum256modm p, z, a, mu_P, mu_C, c, c_p, c_c, s, inv8, t1, t2;
+    ge25519 ALIGN(16) Hl, Ip, Dp, D8p, Coff, aG, aH;
+    uint8_t aGb[32], aHb[32], L[32], R[32], seed[32 * 5 + 1];
+    int rc = -1;
+    if (n < 1 || n > CLSAG_MAX_RING || l >= n || !ge25519_unpack_vartime(&Coff, c_offset))
+        return -1;
+    memset(sig, 0, sizeof(*sig));
+    expand256_modm(p, p_bytes, 32);
+    expand256_modm(z, z_bytes, 32);
+    hp(&Hl, P[l]);
+    ge25519_scalarmult(&Ip, &Hl, p);  // I = p*Hp(P_l)
+    ge25519_pack(sig->I, &Ip);
+    ct_declassify(sig->I, 32);
+    ge25519_scalarmult(&Dp, &Hl, z);  // D = z*Hp(P_l), published as D/8
+    expand256_modm(inv8, INV_EIGHT, 32);
+    ge25519_scalarmult(&D8p, &Dp, inv8);
+    ge25519_pack(sig->D, &D8p);
+    ct_declassify(sig->D, 32);
+    ct_declassify(&Ip, sizeof(Ip));  // I and D are published (D as D/8): the loop below may be variable-time
+    ct_declassify(&Dp, sizeof(Dp));
+    // Hedged nonce a, and the decoy responses derived from it.
+    memcpy(seed, "clearsign/clsag-nonce/v1\0\0\0\0\0\0\0\0", 32);
+    memcpy(seed + 32, p_bytes, 32);
+    memcpy(seed + 64, z_bytes, 32);
+    memcpy(seed + 96, msg, 32);
+    hw_rng_fill(seed + 128, 32);
+    seed[160] = (uint8_t)l;
+    hash_to_scalar(a, seed, sizeof(seed));
+    ge25519_scalarmult_base_wrapper(&aG, a);
+    ge25519_scalarmult(&aH, &Hl, a);
+    ge25519_pack(aGb, &aG);
+    ge25519_pack(aHb, &aH);
+    ct_declassify(aGb, 32);
+    ct_declassify(aHb, 32);
+    clsag_mu(n, P, C, sig->I, sig->D, c_offset, mu_P, mu_C);
+    clsag_round(n, P, C, c_offset, msg, aGb, aHb, c);
+    size_t i = (l + 1) % n;
+    if (i == 0)
+        contract256_modm(sig->c1, c);
+    while (i != l) {
+        uint8_t sb[32 + 32 + 1];  // decoy response: Hs(a || "clsag-s" || i), unpredictable without a
+        contract256_modm(sb, a);
+        memcpy(sb + 32, "clearsign/clsag-decoy-response\0\0", 32);
+        sb[64] = (uint8_t)i;
+        hash_to_scalar(s, sb, sizeof(sb));
+        hw_zeroize(sb, sizeof(sb));
+        contract256_modm(sig->s[i], s);
+        ct_declassify(sig->s[i], 32);
+        ct_declassify(s, sizeof(bignum256modm));  // a decoy response: published in the signature
+        mul256_modm(c_p, mu_P, c);
+        mul256_modm(c_c, mu_C, c);
+        if (clsag_LR(P[i], C[i], &Coff, &Ip, &Dp, s, c_p, c_c, L, R))
+            goto out;
+        clsag_round(n, P, C, c_offset, msg, L, R, c);
+        i = (i + 1) % n;
+        if (i == 0)
+            contract256_modm(sig->c1, c);
+    }
+    // s_l = a - c*(mu_P*p + mu_C*z)
+    mul256_modm(t1, mu_P, p);
+    mul256_modm(t2, mu_C, z);
+    add256_modm(t1, t1, t2);
+    mul256_modm(t1, c, t1);
+    sub256_modm(s, a, t1);
+    contract256_modm(sig->s[l], s);
+    ct_declassify(sig->s[l], 32);
+    ct_declassify(sig->c1, 32);
+    // Check our own signature before it leaves: a fault must not release a bad s_l.
+    rc = xmr_clsag_verify(msg, n, P, C, c_offset, sig) ? 0 : -1;
+out:
+    if (rc)
+        memset(sig, 0, sizeof(*sig));
+    hw_zeroize(p, sizeof(p));
+    hw_zeroize(z, sizeof(z));
+    hw_zeroize(a, sizeof(a));
+    hw_zeroize(s, sizeof(s));
+    hw_zeroize(t1, sizeof(t1));
+    hw_zeroize(t2, sizeof(t2));
+    hw_zeroize(seed, sizeof(seed));
     return rc;
 }

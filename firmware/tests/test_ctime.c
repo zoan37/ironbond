@@ -169,6 +169,43 @@ int main(void)
             printf("  FAIL: key image not produced (signing path not covered)\n");
     }
 
+    step("Monero: CLSAG ring signature spending that output");
+    {
+        uint8_t spub[32], vpub[32], rb[32] = {7}, R[32], deriv[32], x[32], ak[32], coff[32], z[32], msg[32] = {3};
+        uint8_t ring_P[16][32], ring_C[16][32], pmask[32] = {0x22};
+        bignum256modm r, ms, as;
+        ge25519 ALIGN(16) Rp, K;
+        xmr_out_t o;
+        xmr_public_keys(xpath, 3, 0, 0, spub, vpub);
+        expand256_modm(r, rb, 32);
+        ge25519_scalarmult_base_wrapper(&Rp, r);
+        ge25519_pack(R, &Rp);
+        xmr_key_derivation(vpub, rb, deriv);
+        xmr_output(deriv, 5, spub, 77777, &o);  // public: what a sender put on chain
+        PUBLIC(&o, sizeof(o));
+        for (int i = 0; i < 16; i++) {
+            uint8_t k[32] = {(uint8_t)(i + 1), 9};
+            bignum256modm ks;
+            expand256_modm(ks, k, 32);
+            ge25519_scalarmult_base_wrapper(&K, ks);
+            ge25519_pack(ring_P[i], &K);
+            ge25519_pack(ring_C[i], &K);
+        }
+        memcpy(ring_P[6], o.key, 32);
+        memcpy(ring_C[6], o.commitment, 32);
+        if (xmr_onetime(xpath, 3, R, 5, 0, 0, o.key, x, ak) != 0)
+            printf("  FAIL: output not recognized (signing path not covered)\n");
+        xmr_commit(pmask, 77777, coff);
+        PUBLIC(coff, 32);  // the pseudo-output is published
+        expand256_modm(ms, o.mask, 32);
+        expand256_modm(as, pmask, 32);
+        sub256_modm(ms, ms, as);
+        contract256_modm(z, ms);
+        xmr_clsag_t sig;
+        if (xmr_clsag_sign(msg, 16, (const uint8_t(*)[32])ring_P, (const uint8_t(*)[32])ring_C, coff, x, z, 6, &sig) != 0)
+            printf("  FAIL: CLSAG not produced (signing path not covered)\n");
+    }
+
     step("keystore: setup + unlock with the right PIN and a wrong one");
     ks_secret_t sec = {.entropy_len = 32};
     memset(sec.entropy, 0x11, 32);

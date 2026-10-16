@@ -181,6 +181,8 @@ python3 tools/xmr_sim_test.py               # Monero addresses, subaddresses, vi
   contracts accept the device's transfers and permits.
 - `tools/xmr_regtest_test.py`: monerod plus a view-only `monero-wallet-rpc` wallet
   import the device's key images.
+- `tools/xmr_spend_regtest_test.py`: the device signs Monero transfers, and monerod
+  accepts and mines them.
 
 `tools/ci.sh` runs everything above.
 

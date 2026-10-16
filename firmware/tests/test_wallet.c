@@ -27,6 +27,7 @@
 #include "monero_wallet.h"
 #include "xmr_vectors.h"
 #include "xmr_ki_vectors.h"
+#include "sha3.h"
 #include "ed25519-donna.h"  // sender-side math for the end-to-end key-image check
 #include "rlp.h"
 #include "antiexfil_vectors.h"
@@ -837,6 +838,106 @@ static void test_monero_key_images(void)
     }
 }
 
+static void test_monero_spend_primitives(void)
+{
+    const uint32_t H = BIP32_HARDENED, path[3] = {44 | H, 128 | H, 0 | H};
+    // Addresses: decode what we encode, primary and subaddress.
+    const uint32_t subs[3][2] = {{0, 0}, {0, 1}, {3, 9}};
+    for (int t = 0; t < 3; t++) {
+        char addr[100];
+        uint8_t sp[32], vp[32];
+        xmr_addr_t a;
+        xmr_address(path, 3, subs[t][0], subs[t][1], addr, sizeof(addr));
+        xmr_public_keys(path, 3, subs[t][0], subs[t][1], sp, vp);
+        CHECK(xmr_address_decode(addr, &a) == 0 && a.kind == (t ? XMR_ADDR_SUBADDRESS : XMR_ADDR_STANDARD) &&
+                  !memcmp(a.spend, sp, 32) && !memcmp(a.view, vp, 32),
+              "Monero address %u/%u decodes to its keys", subs[t][0], subs[t][1]);
+        addr[50] = addr[50] == 'A' ? 'B' : 'A';
+        CHECK(xmr_address_decode(addr, &a) != 0, "  a changed character fails the checksum");
+    }
+    {   // testnet prefix (53) with a valid checksum: refused (mainnet only)
+        uint8_t raw[69], h[32];
+        char addr[100];
+        xmr_addr_t a;
+        raw[0] = 53;
+        xmr_public_keys(path, 3, 0, 0, raw + 1, raw + 33);
+        keccak_256(raw, 65, h);
+        memcpy(raw + 65, h, 4);
+        xmr_base58_encode(raw, 69, addr, sizeof(addr));
+        CHECK(xmr_address_decode(addr, &a) != 0, "testnet address refused");
+        CHECK(xmr_address_decode("4", &a) != 0 && xmr_address_decode("", &a) != 0 && xmr_address_decode("0OIl", &a) != 0,
+              "garbage addresses refused");
+    }
+
+    // Outputs: what the sender builds, the receiver (this device) recognizes.
+    uint8_t sp[32], vp[32], rb[32] = {9}, R[32], deriv[32], x[32], ak[32], mask[32], C[32], enc[8];
+    xmr_out_t o;
+    bignum256modm r;
+    ge25519 ALIGN(16) Rp;
+    xmr_public_keys(path, 3, 0, 0, sp, vp);
+    expand256_modm(r, rb, 32);
+    ge25519_scalarmult_base_wrapper(&Rp, r);
+    ge25519_pack(R, &Rp);
+    xmr_key_derivation(vp, rb, deriv);
+    const uint64_t amount = 1234567890123ull;
+    xmr_output(deriv, 1, sp, amount, &o);
+    CHECK(xmr_onetime(path, 3, R, 1, 0, 0, o.key, x, ak) == 0 && !memcmp(ak, o.amount_key, 32), "sender's output: receiver finds it, same amount key");
+    xmr_commitment_mask(ak, mask);
+    memcpy(enc, o.enc_amount, 8);
+    xmr_amount_xor(ak, enc);
+    uint64_t dec = 0;
+    for (int i = 0; i < 8; i++)
+        dec |= (uint64_t)enc[i] << (8 * i);
+    xmr_commit(mask, amount, C);
+    CHECK(!memcmp(mask, o.mask, 32) && dec == amount && !memcmp(C, o.commitment, 32), "  mask, amount and commitment decode");
+
+    // CLSAG: ring of 16 with the real input at several positions.
+    for (int l = 0; l < 16; l += 7) {
+        uint8_t P[16][32], Cs[16][32], coff[32], a[32], z[32], msg[32];
+        for (int i = 0; i < 16; i++) {
+            uint8_t k[32] = {(uint8_t)(i + 1), 0x42, (uint8_t)l};
+            bignum256modm ks;
+            ge25519 ALIGN(16) K;
+            expand256_modm(ks, k, 32);
+            ge25519_scalarmult_base_wrapper(&K, ks);
+            ge25519_pack(P[i], &K);
+            k[1] = 0x43;
+            expand256_modm(ks, k, 32);
+            ge25519_scalarmult_base_wrapper(&K, ks);
+            ge25519_pack(Cs[i], &K);
+        }
+        memcpy(P[l], o.key, 32);           // our output
+        memcpy(Cs[l], o.commitment, 32);   // its commitment: mask*G + amount*H
+        memset(a, 0x11, 32), a[31] = 0;    // pseudo-output mask
+        xmr_commit(a, amount, coff);       // same amount, other mask
+        bignum256modm ys, as, zs;
+        expand256_modm(ys, o.mask, 32);
+        expand256_modm(as, a, 32);
+        sub256_modm(zs, ys, as);
+        contract256_modm(z, zs);
+        memset(msg, 0x5a, 32);
+        xmr_clsag_t sig;
+        CHECK(xmr_clsag_sign(msg, 16, (const uint8_t(*)[32])P, (const uint8_t(*)[32])Cs, coff, x, z, (size_t)l, &sig) == 0 &&
+                  xmr_clsag_verify(msg, 16, (const uint8_t(*)[32])P, (const uint8_t(*)[32])Cs, coff, &sig),
+              "CLSAG: real input at position %d signs and verifies", l);
+        uint8_t ki[32], kisig[64];
+        CHECK(xmr_key_image(path, 3, R, 1, 0, 0, o.key, ki, kisig) == 0 && !memcmp(ki, sig.I, 32), "  its key image is the output's key image");
+        msg[0] ^= 1;
+        CHECK(!xmr_clsag_verify(msg, 16, (const uint8_t(*)[32])P, (const uint8_t(*)[32])Cs, coff, &sig), "  other message: fails");
+        msg[0] ^= 1;
+        sig.s[(l + 3) % 16][0] ^= 1;
+        CHECK(!xmr_clsag_verify(msg, 16, (const uint8_t(*)[32])P, (const uint8_t(*)[32])Cs, coff, &sig), "  tampered response: fails");
+        sig.s[(l + 3) % 16][0] ^= 1;
+        Cs[(l + 1) % 16][5] ^= 1;
+        CHECK(!xmr_clsag_verify(msg, 16, (const uint8_t(*)[32])P, (const uint8_t(*)[32])Cs, coff, &sig), "  other ring commitment: fails");
+        Cs[(l + 1) % 16][5] ^= 1;
+        uint8_t coff2[32];
+        xmr_commit(a, amount + 1, coff2);
+        CHECK(xmr_clsag_sign(msg, 16, (const uint8_t(*)[32])P, (const uint8_t(*)[32])Cs, coff2, x, z, (size_t)l, &sig) != 0,
+              "  pseudo-output with another amount: the device refuses to release it");
+    }
+}
+
 static int msg_check(const char *text, intent_t *in, const char **why)
 {
     return msg_intent((const uint8_t *)text, strlen(text), "0x9858effd232b4033e47d90003d41ec34ecaeda94", in, why);
@@ -1084,6 +1185,7 @@ int main(void)
     test_solana();
     test_monero();
     test_monero_key_images();
+    test_monero_spend_primitives();
     test_feeguard();
     test_seedgen();
     test_passphrase();

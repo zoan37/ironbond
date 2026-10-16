@@ -15,7 +15,7 @@ typedef enum {
 
 typedef struct {
     char label[28];
-    char value[100];
+    char value[112];  // a Monero integrated address is 106 characters
     uint8_t is_address;  // drawn in full, grouped, never truncated
 } intent_field_t;
 

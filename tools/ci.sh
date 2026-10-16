@@ -97,8 +97,10 @@ else
 fi
 if command -v monerod >/dev/null && [ -n "$VPY" ]; then
     run xmr_regtest "$VPY" tools/xmr_regtest_test.py
+    run xmr_spend "$VPY" tools/xmr_spend_regtest_test.py
 else
     skip xmr_regtest "no monerod or VECENV"
+    skip xmr_spend "no monerod or VECENV"
 fi
 if command -v bitcoind >/dev/null; then
     run btc_regtest python3 tools/btc_regtest_test.py

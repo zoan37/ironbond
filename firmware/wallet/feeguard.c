@@ -6,6 +6,7 @@ const fee_limits_t FEE_BTC = {50000, 200000, 1000000};                    // 0.0
 const fee_limits_t FEE_BTC_TEST = {50000, 200000, 0};
 const fee_limits_t FEE_DOGE = {200000000ULL, 2000000000ULL, 20000000000ULL};  // 2 / 20 / 200 DOGE
 const fee_limits_t FEE_SOL = {5000000, 50000000, 500000000};              // 0.005 / 0.05 / 0.5 SOL
+const fee_limits_t FEE_XMR = {1000000000ULL, 10000000000ULL, 100000000000ULL};  // 0.001 / 0.01 / 0.1 XMR (a normal fee is ~0.00006)
 
 static void raise_to(intent_t *in, risk_t r, const char *msg, const char *fee_text)
 {

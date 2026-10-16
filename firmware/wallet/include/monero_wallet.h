@@ -51,3 +51,39 @@ void xmr_derive_secret_key(const uint8_t derivation[32], uint32_t index, const u
 int xmr_generate_key_image(const uint8_t pub[32], const uint8_t sec[32], uint8_t out[32]);
 // check_ring_signature for a ring of one key.
 bool xmr_ring1_check(const uint8_t prefix[32], const uint8_t image[32], const uint8_t pub[32], const uint8_t sig[64]);
+
+// ---- spending (stage 2b; docs/monero.md) ------------------------------------------------
+
+typedef enum { XMR_ADDR_STANDARD = 1, XMR_ADDR_SUBADDRESS, XMR_ADDR_INTEGRATED } xmr_addr_kind_t;
+typedef struct {
+    xmr_addr_kind_t kind;
+    uint8_t spend[32], view[32];  // subaddress: D and C
+    uint8_t payment_id[8];        // integrated addresses
+} xmr_addr_t;
+// Mainnet addresses only (4.../8.../integrated); checksum and points checked.
+int xmr_address_decode(const char *s, xmr_addr_t *a);
+int xmr_base58_decode(const char *s, uint8_t *out, size_t cap, size_t *len);
+
+// The one-time secret x of an output this account received, and its amount key
+// Hs(8aR || index). -1 unless x*G == out_key.
+int xmr_onetime(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint32_t index, uint32_t major,
+                uint32_t minor, const uint8_t out_key[32], uint8_t x[32], uint8_t amount_key[32]);
+
+// One output, from its key derivation (8*r*A, or 8*a*R for change).
+typedef struct {
+    uint8_t key[32], view_tag, commitment[32], enc_amount[8], mask[32], amount_key[32];
+} xmr_out_t;
+void xmr_output(const uint8_t derivation[32], uint32_t index, const uint8_t spend_pub[32], uint64_t amount, xmr_out_t *o);
+void xmr_commit(const uint8_t mask[32], uint64_t amount, uint8_t out[32]);  // mask*G + amount*H
+void xmr_commitment_mask(const uint8_t amount_key[32], uint8_t mask[32]);
+void xmr_amount_xor(const uint8_t amount_key[32], uint8_t io[8]);  // encrypt/decrypt ecdhInfo amount
+
+// CLSAG over ring (P[i], C[i]) with pseudo-output c_offset: secret p for P[l], and
+// z = (input mask - pseudo-output mask). Verified before it is returned.
+typedef struct {
+    uint8_t s[16][32], c1[32], I[32], D[32];  // D is stored divided by 8, as on chain
+} xmr_clsag_t;
+int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32],
+                   const uint8_t c_offset[32], const uint8_t p[32], const uint8_t z[32], size_t l, xmr_clsag_t *sig);
+bool xmr_clsag_verify(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32],
+                      const uint8_t c_offset[32], const xmr_clsag_t *sig);

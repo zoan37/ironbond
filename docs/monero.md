@@ -1,13 +1,15 @@
 # Monero
 
-> **Status (2026-10-15): stage 1 and stage 2a built.**
+> **Status (2026-10-16): stages 1, 2a and 2b built.**
 > - **Built:**
 >   - keys, primary addresses and subaddresses, verified on the device screen;
 >   - view-key export for a watch-only wallet (needs a hold-to-confirm);
 >   - **key images with proofs (2a).** Monero's own wallet (`monero-wallet-rpc`)
 >     accepts them in CI.
-> - **Not built yet:** signing a transfer (stage 2b). This document is the design
->   for it.
+>   - **sending XMR (2b).** Monero's own daemon accepts and mines the device-signed
+>     transactions in CI.
+> - **Not built yet:** a user-facing wallet flow (today it runs through
+>   `tools/xmr_tx.py`), and a privacy review of decoy selection before mainnet.
 
 ## Keys (built): Trezor-compatible
 
@@ -100,47 +102,90 @@ that, and they can't move funds.
     proof and reports the exact balance as unspent.
   - A tampered proof is rejected.
 
-### 2b. Signing a transfer
+### 2b. Signing a transfer (built)
 
-The device, in order:
-1. Receives the destinations (address + amount each) and the fee, **displays and
-   requires approval of them first**. Addresses are checked as real Monero
-   addresses (checksum, network byte); subaddress vs. standard changes the
-   one-time-key math.
-2. **Generates the transaction secret `r` itself** (hardware RNG), so it alone
-   derives each output's one-time key `P = Hs(rA ‖ i)G + B` and the encrypted
-   amount. A host can't redirect funds, because the device computes the outputs
-   it signs.
-3. For each input, receives the ring (public keys and commitments) and the real
-   index. It checks the real member is an output it owns (re-derived from `a`, `b`
-   and the subaddress index) and that its commitment opens to the claimed amount
-   (decrypted with the view key). That catches a host lying about input amounts,
-   Monero's version of the SegWit fee attack.
-4. Checks the balance: Σ input commitments = Σ output commitments + fee·H, using
-   commitment masks it generated. The fee goes through the same **fee guard** as
-   every other chain (`docs/fees.md`): shown, warned on, refused above a hard limit.
-5. Range proofs (Bulletproofs+): Trezor computes these on the device; Ledger lets
-   the host compute them and the device verifies. Plan: **verify on the device**
-   (cheaper than proving), and refuse on failure.
-6. Signs each input with **CLSAG**, binding the full transaction prefix hash, which
-   the device computed, not the host.
-7. Remembers nothing secret afterwards. Change outputs go to its own subaddress
-   (re-derived, shown as "change").
+**Split between the device and the host:**
+- **The device** (`firmware/wallet/monero_tx.c`) decides and shows where the money goes,
+  and signs.
+- **The host** (`tools/xmr_tx.py`) does the public, heavy parts.
 
-### Host side, and the open question
+**What the device does:**
+1. **Parses the uploaded request:** destinations (address and amount each), the fee, and
+   each input with its 16-member ring.
+   - Addresses must be real mainnet addresses (checksum, network byte, valid points):
+     standard, subaddress or integrated.
+   - Change must go to one of this account's own (sub)addresses, which the device
+     re-derives.
+2. **Checks every input:**
+   - **It's this account's:** the device re-derives its one-time secret `x` and requires
+     `x·G` to equal the claimed ring member.
+   - **Its amount is real:** the commitment must open to the claimed amount with the
+     mask the device derives itself; coinbase outputs use mask 1.
+   - This catches a host lying about input amounts, Monero's version of the SegWit fee
+     attack.
+   - Key images must be sorted, as consensus requires.
+3. **Checks the balance and fee:** inputs = outputs + fee, and the fee goes through the
+   fee guard (`FEE_XMR`: warn above 0.001 XMR, danger above 0.01, refuse above 0.1; a
+   normal fee is about 0.00006).
+4. **Shows the review:** each destination and amount, the fee, and the change. Up to 5
+   destinations.
+5. **After approval, builds the transaction as wallet2 does:**
+   - it generates the transaction secret `r` itself (hardware RNG, hedged);
+   - it applies the subaddress rules (`R = r·D` for a single subaddress destination;
+     per-output keys when standard and subaddress destinations mix) and derives each
+     output's one-time key, view tag, encrypted amount and commitment;
+   - it builds the extra field: tx key, additional keys, and the encrypted payment ID
+     (an integrated address's, or a dummy, as wallet2 adds so transactions look alike);
+   - it picks pseudo-output masks that balance the commitments.
+6. **Computes the hashes itself:** the transaction prefix hash and the RingCT base hash.
+   So **what the CLSAGs sign commits to exactly the outputs it showed.**
+7. **Takes the range proof's hash from the host** and signs each input with **CLSAG**:
+   - a port of Monero's `CLSAG_Gen`, with a hedged nonce;
+   - each signature is verified on the device before it leaves;
+   - one signature per input per approval.
 
-Monero GUI and Feather only talk to Ledger and Trezor devices, through their own
-protocols. Options:
-- **(a) Our own host tool:** builds transactions with a Monero library (decoys,
-  BP+) and drives the device, plus a view-only Feather wallet for balance and
-  history. Most control, most work.
-- **(b) Offline-signing flow:** Feather exports an unsigned transaction set and
-  imports the signed one; a bridge passes each step to the device. Reuses
-  Feather's transaction building.
+**What the host does:** picks decoys (wallet2's gamma distribution, unlocked outputs
+only), fetches rings from monerod, proves the range (Bulletproofs+, a port of Monero's
+prover) over the masks the device returns, and serializes the transaction.
 
-Recommendation: start with (b) for stage 2a (key images make the view-only
-wallet's balance correct), then decide on (a) vs (b) for spending once
-Feather's offline-signing format is studied.
+**Why the device doesn't verify the range proof** (the original plan): a bad proof
+can't move money. It only makes the transaction invalid on chain, because the device
+computed the outputs and commitments that the signatures cover. Ledger works the same
+way.
+
+**Limits for now:**
+- 1–16 inputs and 1–16 outputs, of which at most 5 are non-change destinations.
+- Mainnet addresses only.
+- The transaction key isn't exported yet, so there are no payment proofs.
+
+**Tests:**
+- **Primitives** (`test_wallet.c`): address decoding (including testnet and garbage
+  refused); outputs the receiver recognizes; CLSAG sign and verify at several ring
+  positions, failing under tampering.
+- **Constant time:** CLSAG signing is in the valgrind check.
+- **End to end with Monero itself** (`tools/xmr_spend_regtest_test.py`, run by CI):
+  - The device signs two transfers on regtest:
+    - one input → standard address + change;
+    - a coinbase input plus a subaddress input → standard + subaddress destinations
+      (additional tx keys), with change to a subaddress.
+  - **monerod accepts and mines both** (it verifies the CLSAGs, the range proofs and
+    the balance), and the recipient's wallet receives the exact amounts.
+  - An output key swapped after signing is rejected by monerod.
+  - An inflated input amount and a 0.2 XMR fee are refused by the device.
+
+**Before mainnet with real money:**
+- **Decoy selection** needs a privacy review. It's a port of wallet2's gamma picker, not
+  wallet2 itself, and a fingerprintable ring reveals the real input.
+- **There's no user-facing wallet flow yet.** Today it's driven by the test and
+  `tools/xmr_tx.py`.
+
+### Host side
+
+- **Chosen: option (a), our own host tool** (`tools/xmr_tx.py`).
+- **Not used: Feather's offline-signing format.** It is boost-serialized and
+  version-specific, while our own tool reads and writes only plain Monero formats.
+- **Scanning and balance:** a view-only `monero-wallet-rpc` wallet built from the
+  device's view key, fed the device's key images (2a).
 
 ### Test oracles for stage 2
 

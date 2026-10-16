@@ -13,6 +13,7 @@ third-party runner: just a bare git repo, a hook, and two systemd user units.
 | tests | the CTest suite: wallet/boot/keystore/proto unit tests, the TROPIC01 model, OPTIGA and ATECC608 drivers, the constant-time check under valgrind and its canary, and the extension's Node tests |
 | host, sim_* | the simulator builds; the protocol, Bitcoin, Solana and Monero end-to-end tests run against it |
 | browser | the real extension in headless Chromium (throwaway profile, synthetic dapp, fake RPC) |
+| xmr_regtest, xmr_spend | monerod regtest: a view-only wallet imports the device's key images; the device signs Monero transfers (CLSAG, outputs it derived itself; range proof on the host) that monerod accepts and mines, and the recipient's wallet receives (`tools/xmr_regtest_test.py`, `tools/xmr_spend_regtest_test.py`) |
 | btc_regtest | Bitcoin Core 31.1 on regtest builds PSBTs for the device's descriptors (SegWit, Taproot, mixed, anti-exfil, own change); the simulator signs; Core finalizes, accepts and mines them (`tools/btc_regtest_test.py`) |
 | eth_mainnet_fork | Anvil forks Ethereum mainnet. Through the real extension the device signs an ETH send, a USDC transfer, an EIP-2612 USDC permit and a Permit2 PermitSingle, and mainnet's own USDC and Permit2 contracts accept them (`extension/test/anvil.test.mjs`). Reads state from a public RPC and never broadcasts to it; prints SKIP if it can't fork |
 | u585, repro | the STM32U585 image builds, passes `check_firmware.sh`, and builds byte-identical twice |
