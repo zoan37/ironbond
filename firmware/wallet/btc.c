@@ -243,6 +243,11 @@ static bool is_p2tr(const uint8_t *s, size_t n)
     return n == 34 && s[0] == 0x51 && s[1] == 0x20;
 }
 
+static bool is_p2pkh(const uint8_t *s, size_t n)
+{
+    return n == 25 && s[0] == 0x76 && s[1] == 0xa9 && s[2] == 0x14 && s[23] == 0x88 && s[24] == 0xac;
+}
+
 int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, const char **why)
 {
     rd_t r = {psbt, psbt + len, false};
@@ -419,15 +424,33 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             }
             in->pubkey[0] = 0;
             memcpy(in->pubkey + 1, p, 32);
+        } else if (is_p2pkh(script, script_len) && mine == 1 && nwu) {  // Dogecoin (legacy)
+            uint8_t h160[20], pub[33];
+            in->kind = BTC_P2PKH;
+            if (have_sighash && sighash != 1) {
+                *why = "Only SIGHASH_ALL is supported";
+                return -1;
+            }
+            in->sighash = 1;
+            if (!wallet_btc_path_ok(in->path, WALLET_BTC_DEPTH) || in->path[0] != (44 | BIP32_HARDENED)) {
+                *why = "An input uses a key path outside this wallet's accounts";
+                return -1;
+            }
+            if (wallet_btc_pubkey(in->path, WALLET_BTC_DEPTH, pub, h160) || memcmp(pub, in->pubkey, 33) ||
+                memcmp(h160, script + 3, 20)) {
+                *why = "An input's key doesn't match this wallet";
+                return -1;
+            }
+            memcpy(in->pkh, h160, 20);
         } else {
-            *why = "Only native SegWit (P2WPKH) and Taproot (P2TR) inputs from this wallet are supported";
+            *why = "Only native SegWit (P2WPKH), Taproot (P2TR) and Dogecoin (P2PKH) inputs from this wallet are supported";
             return -1;
         }
         memcpy(in->spk, script, script_len);
         in->spk_len = (uint8_t)script_len;
         uint32_t coin = in->path[1] & ~BIP32_HARDENED;
         if (tx->coin != 0xffffffff && tx->coin != coin) {
-            *why = "Inputs mix mainnet and testnet keys";
+            *why = "Inputs mix coins or networks (Bitcoin, testnet, Dogecoin)";
             return -1;
         }
         tx->coin = coin;
@@ -460,6 +483,16 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             is_p2wpkh(o->script, o->script_len)) {
             if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
                 memcmp(h160, o->script + 2, 20)) {
+                *why = "A change output doesn't match the key it claims";
+                return -1;
+            }
+            o->is_change = true;
+            memcpy(o->path, path, sizeof(path));
+        } else if (mine == 1 && !tap_mine && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
+                   path[0] == (44 | BIP32_HARDENED) && (path[1] & ~BIP32_HARDENED) == tx->coin &&
+                   path[2] == tx->in[0].path[2] && path[4] < 1000 && is_p2pkh(o->script, o->script_len)) {
+            if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
+                memcmp(h160, o->script + 3, 20)) {
                 *why = "A change output doesn't match the key it claims";
                 return -1;
             }
@@ -593,10 +626,41 @@ static void sighash_bip341(const btc_tx_t *tx, size_t i, uint8_t digest[32])
     sha256_Final(&c, digest);
 }
 
+// Legacy (pre-SegWit) SIGHASH_ALL: the transaction with input i's scriptSig set to
+// the UTXO's script and every other scriptSig empty, then the hash type; double SHA-256.
+static void sighash_legacy(const btc_tx_t *tx, size_t i, uint8_t digest[32])
+{
+    SHA256_CTX c;
+    sha256_Init(&c);
+    put_le(&c, tx->version, 4);
+    put_varint(&c, tx->nin);
+    for (size_t k = 0; k < tx->nin; k++) {
+        sha256_Update(&c, tx->in[k].prevout, 36);
+        if (k == i) {
+            put_varint(&c, tx->in[k].spk_len);
+            sha256_Update(&c, tx->in[k].spk, tx->in[k].spk_len);
+        } else {
+            put_varint(&c, 0);
+        }
+        put_le(&c, tx->in[k].sequence, 4);
+    }
+    put_varint(&c, tx->nout);
+    for (size_t k = 0; k < tx->nout; k++) {
+        put_le(&c, tx->out[k].amount, 8);
+        put_varint(&c, tx->out[k].script_len);
+        sha256_Update(&c, tx->out[k].script, tx->out[k].script_len);
+    }
+    put_le(&c, tx->locktime, 4);
+    put_le(&c, 1, 4);  // SIGHASH_ALL
+    dsha256_final(&c, digest);
+}
+
 void btc_sighash(const btc_tx_t *tx, size_t i, uint8_t digest[32])
 {
     if (tx->in[i].kind == BTC_P2TR)
         sighash_bip341(tx, i, digest);
+    else if (tx->in[i].kind == BTC_P2PKH)
+        sighash_legacy(tx, i, digest);
     else
         sighash_bip143(tx, i, digest);
 }
@@ -605,22 +669,24 @@ void btc_sighash(const btc_tx_t *tx, size_t i, uint8_t digest[32])
 void btc_format_amount(uint64_t sats, uint32_t coin, char *out, size_t cap)
 {
     snprintf(out, cap, "%llu.%08llu %s", (unsigned long long)(sats / 100000000ULL),
-             (unsigned long long)(sats % 100000000ULL), coin ? "tBTC" : "BTC");
+             (unsigned long long)(sats % 100000000ULL),
+             coin == BTC_COIN_DOGE ? "DOGE" : coin == BTC_COIN_TEST ? "tBTC" : "BTC");
 }
 
 int btc_script_address(const uint8_t *s, size_t n, uint32_t coin, char *out, size_t cap)
 {
     const char *hrp = coin ? "tb" : "bc";
+    bool doge = coin == BTC_COIN_DOGE;
     if (n >= 4 && n <= 42 && (s[0] == 0x00 || (s[0] >= 0x51 && s[0] <= 0x60)) && s[1] == n - 2)
-        return segwit_addr_encode(out, cap, hrp, s[0] ? s[0] - 0x50 : 0, s + 2, n - 2);
+        return doge ? -1 : segwit_addr_encode(out, cap, hrp, s[0] ? s[0] - 0x50 : 0, s + 2, n - 2);  // no SegWit on Dogecoin
     uint8_t payload[21];
     if (n == 25 && s[0] == 0x76 && s[1] == 0xa9 && s[2] == 0x14 && s[23] == 0x88 && s[24] == 0xac) {
-        payload[0] = coin ? 0x6f : 0x00;  // P2PKH
+        payload[0] = doge ? 0x1e : coin ? 0x6f : 0x00;  // P2PKH: D... / m,n... / 1...
         memcpy(payload + 1, s + 3, 20);
         return base58check_encode(payload, 21, out, cap);
     }
     if (n == 23 && s[0] == 0xa9 && s[1] == 0x14 && s[22] == 0x87) {
-        payload[0] = coin ? 0xc4 : 0x05;  // P2SH
+        payload[0] = doge ? 0x16 : coin ? 0xc4 : 0x05;  // P2SH: 9,A... / 2... / 3...
         memcpy(payload + 1, s + 2, 20);
         return base58check_encode(payload, 21, out, cap);
     }
@@ -642,9 +708,9 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
         return -1;
     }
     uint64_t fee = total_in - total_out;
-    bool testnet = tx->coin == 1;
-    intent_init(in, testnet ? "BITCOIN TESTNET" : "BITCOIN", testnet ? 0x9BE1A0 : 0xF7931A,
-                sent ? "Send" : "Send to yourself");
+    bool testnet = tx->coin == BTC_COIN_TEST, doge = tx->coin == BTC_COIN_DOGE;
+    intent_init(in, doge ? "DOGECOIN" : testnet ? "BITCOIN TESTNET" : "BITCOIN",
+                doge ? 0xC2A633 : testnet ? 0x9BE1A0 : 0xF7931A, sent ? "Send" : "Send to yourself");
 
     char s[100], addr[96];
     for (size_t i = 0; i < tx->nout; i++) {
@@ -676,12 +742,20 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
         snprintf(label, sizeof(label), n > 1 ? "Change (%d outputs, yours)" : "Change (yours)", n);
         intent_add(in, label, s, 0);
     }
-    // vsize: base size, plus a P2WPKH witness (~108 bytes, at 1/4 weight) per input and the marker.
-    uint64_t weight = 4 * (uint64_t)tx->base_size + 2 + 108 * (uint64_t)tx->nin;
+    // Signed size estimate per input type: P2WPKH witness ~108 bytes and P2TR ~66 (both at
+    // 1/4 weight, plus the 2-byte SegWit marker), P2PKH scriptSig ~107 bytes (full weight).
+    uint64_t weight = 4 * (uint64_t)tx->base_size;
+    bool segwit = false;
+    for (size_t i = 0; i < tx->nin; i++) {
+        weight += tx->in[i].kind == BTC_P2PKH ? 4 * 107 : tx->in[i].kind == BTC_P2TR ? 66 : 108;
+        segwit |= tx->in[i].kind != BTC_P2PKH;
+    }
+    weight += segwit ? 2 : 0;
     uint64_t vsize = (weight + 3) / 4, rate10 = fee * 10 / vsize;
     btc_format_amount(fee, tx->coin, s, sizeof(s));
-    snprintf(s + strlen(s), sizeof(s) - strlen(s), " (%llu.%llu sat/vB)", (unsigned long long)(rate10 / 10),
-             (unsigned long long)(rate10 % 10));
+    if (!doge)
+        snprintf(s + strlen(s), sizeof(s) - strlen(s), " (%llu.%llu sat/vB)", (unsigned long long)(rate10 / 10),
+                 (unsigned long long)(rate10 % 10));
     intent_add(in, "Network fee", s, 0);
     if (tx->locktime) {
         if (tx->locktime < 500000000)
@@ -697,7 +771,7 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
     if (sent && fee > sent) {
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning), "The network fee is more than the amount you are sending.");
-    } else if (rate10 > 5000 || (!testnet && fee > 1000000)) {
+    } else if (doge ? fee > 1000000000ULL /* 10 DOGE */ : (rate10 > 5000 || (!testnet && fee > 1000000))) {
         in->risk = RISK_WARN;
         snprintf(in->warning, sizeof(in->warning), "Unusually high network fee: check the fee before you sign.");
     }

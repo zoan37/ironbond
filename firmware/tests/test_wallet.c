@@ -515,6 +515,20 @@ static void test_btc(void)
                   segwit_addr_encode(addr, sizeof(addr), "bc", 1, ok, 32) == 0 && !strcmp(addr, bip86_addresses[i].address),
               "bip86 %s -> %s", bip86_addresses[i].path, bip86_addresses[i].address);
     }
+    // Dogecoin: dgub account key and D... addresses.
+    CHECK(wallet_btc_xpub(44, 3, 0, xpub, sizeof(xpub), &why) == 0 && !strcmp(xpub, doge_account0_xpub), "dogecoin account dgub");
+    for (size_t i = 0; i < sizeof(doge_addresses) / sizeof(doge_addresses[0]); i++) {
+        uint32_t path[10];
+        size_t n;
+        uint8_t pub[33], payload[21] = {0x1e};
+        char addr[64];
+        CHECK(bip32_parse_path(doge_addresses[i].path, path, 10, &n) == 0 && wallet_btc_pubkey(path, n, pub, payload + 1) == 0 &&
+                  base58check_encode(payload, 21, addr, sizeof(addr)) == 0 && !strcmp(addr, doge_addresses[i].address),
+              "dogecoin %s -> %s", doge_addresses[i].path, doge_addresses[i].address);
+    }
+    uint32_t btc44[] = {44 | BIP32_HARDENED, BIP32_HARDENED, BIP32_HARDENED, 0, 0};
+    CHECK(wallet_derive_btc_key(btc44, 5, priv, &why) != 0, "m/44'/0' (legacy Bitcoin) refused: only Dogecoin uses 44'");
+
     // BIP341 key-path vector without a script tree: the tweak gives the right keys.
     {
         uint8_t k[32], tk[32], ik[32], ok[32], tpub[33];

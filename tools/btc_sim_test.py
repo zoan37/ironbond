@@ -86,7 +86,7 @@ def vectors():
 
 
 def embit_verify(psbt_bytes, sigs):
-    """Every signature verifies under embit's own sighash (BIP143 / BIP341)."""
+    """Every signature verifies under embit's own sighash (BIP143 / BIP341 / legacy)."""
     ps = PSBT.parse(psbt_bytes)
     for i, sg in enumerate(sigs):
         inp = ps.inputs[i]
@@ -101,9 +101,12 @@ def embit_verify(psbt_bytes, sigs):
             continue
         _, pub, r, s = sg
         utxo = inp.non_witness_utxo.vout[ps.tx.vin[i].vout]
-        pkh_script = bytes.fromhex("76a914") + utxo.script_pubkey.data[2:] + bytes.fromhex("88ac")
         from embit.script import Script
-        h = ps.tx.sighash_segwit(i, Script(pkh_script), utxo.value)
+        if utxo.script_pubkey.data[0] == 0x76:  # P2PKH (Dogecoin): legacy sighash
+            h = ps.tx.sighash_legacy(i, utxo.script_pubkey)
+        else:  # P2WPKH: BIP143 with the P2PKH script code
+            pkh_script = bytes.fromhex("76a914") + utxo.script_pubkey.data[2:] + bytes.fromhex("88ac")
+            h = ps.tx.sighash_segwit(i, Script(pkh_script), utxo.value)
         sig = ec.Signature.parse(cw._der(r, s))
         if not ec.PublicKey.parse(pub).verify(sig, h):
             return False
@@ -180,6 +183,13 @@ try:
     check(ok, "anti-exfil: every nonce includes the host's randomness, low-S")
     check(embit_verify(psbt, sigs), "anti-exfil: signatures verify under embit's sighash")
     check([f"{int.from_bytes(r_, 'big'):064x}" for _, _, r_, _ in sigs] != [w[:64] for w in want], "anti-exfil signatures differ from deterministic ones")
+
+    # Dogecoin: dgub account key and D... addresses.
+    vtext = open(os.path.join(ROOT, "firmware/tests/btc_vectors.h")).read()
+    resp = dev.request(cw.MSG_GET_XPUB, cw.tlv(cw.T_PATH, "m/44'/3'/0'"))
+    check(resp[cw.T_XPUB].decode() == re.search(r'doge_account0_xpub\[\] = "(\w+)"', vtext).group(1), "Dogecoin dgub = account 0")
+    r = cw.result(dev.request(cw.MSG_SHOW_ADDRESS, cw.tlv(cw.T_PATH, "m/44'/3'/0'/0/0")))
+    check(r.get("address") == "DBus3bamQjgJULBJtYXpEzDWQRwF5iwxgC", f"Dogecoin address shown on device: {r.get('address')}")
 
     # Taproot: xpub, address, and anti-exfil refused (no vetted Schnorr scheme yet).
     resp = dev.request(cw.MSG_GET_XPUB, cw.tlv(cw.T_PATH, "m/86'/0'/0'"))

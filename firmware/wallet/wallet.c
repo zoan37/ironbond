@@ -162,8 +162,9 @@ int wallet_derive_eth_key(const char *path, uint8_t priv[32], const char **why)
 bool wallet_btc_path_ok(const uint32_t *p, size_t n)
 {
     const uint32_t H = BIP32_HARDENED;
-    return n == WALLET_BTC_DEPTH && (p[0] == (84 | H) || p[0] == (86 | H)) && (p[1] == H || p[1] == (1 | H)) && p[2] >= H &&
-           p[2] < (100 | H) && p[3] <= 1 && p[4] < 1000000;
+    bool btc = (p[0] == (84 | H) || p[0] == (86 | H)) && (p[1] == H || p[1] == (1 | H));
+    bool doge = p[0] == (44 | H) && p[1] == (3 | H);  // Dogecoin, BIP44 (legacy P2PKH)
+    return n == WALLET_BTC_DEPTH && (btc || doge) && p[2] >= H && p[2] < (100 | H) && p[3] <= 1 && p[4] < 1000000;
 }
 
 int wallet_derive_btc_key(const uint32_t *path, size_t n, uint8_t priv[32], const char **why)
@@ -173,7 +174,7 @@ int wallet_derive_btc_key(const uint32_t *path, size_t n, uint8_t priv[32], cons
     if (!seed_set)
         *why = "No seed on this device";
     else if (!wallet_btc_path_ok(path, n))
-        *why = "Only m/84'|86'/0'/a'/0|1/i (or coin 1' for testnet) paths are allowed";
+        *why = "Only m/84'|86'/0'|1'/a'/0|1/i (Bitcoin) or m/44'/3'/a'/0|1/i (Dogecoin) paths are allowed";
     else if (bip32_derive(active_seed, sizeof(active_seed), path, n, &node))
         *why = "Key derivation failed";
     if (!*why)
@@ -235,13 +236,13 @@ int wallet_btc_xpub(uint32_t purpose, uint32_t coin, uint32_t account, char *out
     *why = NULL;
     if (!seed_set)
         *why = "No seed on this device";
-    else if ((purpose != 84 && purpose != 86) || coin > 1 || account >= 100)
-        *why = "Only m/84'|86'/0'|1'/a' (a < 100)";
+    else if (!(((purpose == 84 || purpose == 86) && coin <= 1) || (purpose == 44 && coin == 3)) || account >= 100)
+        *why = "Only m/84'|86'/0'|1'/a' or m/44'/3'/a' (a < 100)";
     else if (bip32_derive(active_seed, sizeof(active_seed), path, 2, &parent) || bip32_child(&parent, path[2], &node) ||
              pub33(parent.key, ppub) || pub33(node.key, ser + 45))
         *why = "Key derivation failed";
     if (!*why) {
-        uint32_t version = coin ? 0x043587CF : 0x0488B21E;  // tpub / xpub
+        uint32_t version = coin == 3 ? 0x02FACAFD : coin ? 0x043587CF : 0x0488B21E;  // dgub / tpub / xpub
         hash160(ppub, 33, fp);
         ser[0] = version >> 24, ser[1] = version >> 16, ser[2] = version >> 8, ser[3] = (uint8_t)version;
         ser[4] = 3;  // depth

@@ -181,6 +181,43 @@ add("taproot_and_segwit_inputs", build_tr([("m/86h/0h/0h/0/1", 400_000), ("m/84h
                                           [(LEGACY, 250_000, None), (P2TR(pub("m/86h/0h/0h/1/1")), 748_000, "m/86h/0h/0h/1/1")]), "OK")
 add("taproot_sighash_all", build_tr([("m/86h/0h/0h/0/2", 500_000)], [(EXT, 499_000, None)], sighash=1), "OK")
 
+# Dogecoin: legacy P2PKH (BIP44 m/44'/3'/...), full previous transactions.
+from embit.hashes import hash160 as H160
+def doge_addr(p):
+    return base58.encode_check(b"\x1e" + H160(pub(p).sec()))
+doge_addrs = [(p, doge_addr(p)) for p in ("m/44h/3h/0h/0/0", "m/44h/3h/0h/0/1", "m/44h/3h/0h/1/0")]
+doge_xpub = root.derive("m/44h/3h/0h").to_public().to_base58(version=bytes.fromhex("02facafd"))
+
+
+def build_doge(ins, outs):
+    prevs = [funding(p2pkh(pub(p)), amt, p) for p, amt in ins]
+    tx = Transaction(version=1, vin=[TransactionInput(pv.txid(), 1, sequence=0xffffffff) for pv in prevs],
+                     vout=[TransactionOutput(amt, sc) for sc, amt, _ in outs])
+    ps = PSBT(tx)
+    for i, (p, _) in enumerate(ins):
+        ps.inputs[i].non_witness_utxo = prevs[i]
+        ps.inputs[i].bip32_derivations[pub(p)] = DerivationPath(FP, path(p))
+    for i, (_, _, p) in enumerate(outs):
+        if p:
+            ps.outputs[i].bip32_derivations[pub(p)] = DerivationPath(FP, path(p))
+    return ps
+
+
+DOGE_EXT = p2pkh(pub("m/44h/3h/9h/0/0"))  # someone else's
+add("doge_send", build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)],
+                            [(DOGE_EXT, 12_345_000_000, None), (p2pkh(pub("m/44h/3h/0h/1/0")), 37_650_000_000, "m/44h/3h/0h/1/0")]), "OK")
+add("doge_two_inputs", build_doge([("m/44h/3h/0h/0/1", 1_000_000_000), ("m/44h/3h/0h/0/2", 2_500_000_000)],
+                                  [(DOGE_EXT, 3_400_000_000, None)]), "OK")
+add("doge_segwit_output", build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)], [(EXT, 49_000_000_000, None)]),
+    "REFUSE", "can't show as an address")
+ps = build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)], [(DOGE_EXT, 40_000_000_000, None)])
+add("doge_huge_fee", ps, "WARN")
+ps = build([("m/84h/0h/0h/0/0", 1_000_000)], [(EXT, 990_000, None)])
+psd = build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)], [(DOGE_EXT, 49_000_000_000, None)])
+mixed = PSBT(Transaction(version=2, vin=ps.tx.vin + psd.tx.vin, vout=ps.tx.vout))
+mixed.inputs[0], mixed.inputs[1] = ps.inputs[0], psd.inputs[0]
+add("btc_doge_mixed", mixed, "REFUSE", "mix coins")
+
 # Refusals: each breaks one rule.
 ps = build([("m/84h/0h/0h/0/0", 1_000_000)], [(EXT, 990_000, None)])
 ps.inputs[0].non_witness_utxo = None
@@ -253,6 +290,11 @@ print("};")
 print("static const struct { const char *priv, *internal, *tweaked_priv; } bip341_tweaks[] = {")
 for pk, ip, tp in tweaks341:
     print(f"    {{{c(pk)}, {c(ip)}, {c(tp)}}},")
+print("};\n")
+print(f"static const char doge_account0_xpub[] = {c(doge_xpub)};  // m/44'/3'/0', dgub")
+print("static const struct { const char *path, *address; } doge_addresses[] = {")
+for p_, a in doge_addrs:
+    print(f"    {{{c(p_.replace('h', chr(39)))}, {c(a)}}},")
 print("};\n")
 print("typedef struct { const char *name, *psbt, *expect, *why; int nsigs; const char *sigs[3]; } psbt_vector_t;")
 print("static const psbt_vector_t psbt_vectors[] = {")

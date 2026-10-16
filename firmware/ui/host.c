@@ -345,13 +345,18 @@ static bool btc_address(const char **why)
     uint8_t pub[33], h160[20], internal[32], output[32];
     bool ok = bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) == 0 && wallet_btc_path_ok(p, n);
     const char *hrp = ok && (p[1] & ~BIP32_HARDENED) ? "tb" : "bc";
-    if (ok && p[0] == (86 | BIP32_HARDENED))  // Taproot: bech32m of the tweaked output key
+    if (ok && p[0] == (44 | BIP32_HARDENED)) {  // Dogecoin: base58check P2PKH, "D..."
+        uint8_t payload[21] = {0x1e};
+        ok = wallet_btc_pubkey(p, n, pub, h160) == 0;
+        memcpy(payload + 1, h160, 20);
+        ok = ok && base58check_encode(payload, sizeof(payload), address, sizeof(address)) == 0;
+    } else if (ok && p[0] == (86 | BIP32_HARDENED))  // Taproot: bech32m of the tweaked output key
         ok = wallet_btc_taproot_keys(p, n, internal, output) == 0 &&
              segwit_addr_encode(address, sizeof(address), hrp, 1, output, 32) == 0;
     else if (ok)  // native SegWit: bech32 of HASH160(pubkey)
         ok = wallet_btc_pubkey(p, n, pub, h160) == 0 && segwit_addr_encode(address, sizeof(address), hrp, 0, h160, 20) == 0;
     if (!ok)
-        *why = "Only m/84'|86'/0'/a'/0|1/i (or 1' for testnet) Bitcoin paths";
+        *why = "Only m/84'|86'/0'|1'/a'/0|1/i (Bitcoin) or m/44'/3'/a'/0|1/i (Dogecoin) paths";
     return ok;
 }
 
@@ -381,7 +386,8 @@ static void handle_address(bool show)
         state = H_SHOW_ADDRESS;
         return;
     }
-    bool btc = get_path() && (!strncmp(path, "m/84", 4) || !strncmp(path, "m/86", 4));
+    bool doge = get_path() && !strncmp(path, "m/44'/3'/", 9);
+    bool btc = get_path() && (!strncmp(path, "m/84", 4) || !strncmp(path, "m/86", 4) || doge);
     if (btc && proto_tlv_check(&req, allowed, 1) && btc_address(&why)) {
         if (!show) {
             proto_tlv_add_str(&resp, T_ADDRESS, address);
@@ -389,7 +395,8 @@ static void handle_address(bool show)
             return;
         }
         bool test = strstr(path, "/1'/") == path + 4 || strstr(path, "/1h/") == path + 4;
-        intent_init(&intent, test ? "BITCOIN TESTNET" : "BITCOIN", test ? 0x9BE1A0 : 0xF7931A, "Verify address");
+        intent_init(&intent, doge ? "DOGECOIN" : test ? "BITCOIN TESTNET" : "BITCOIN",
+                    doge ? 0xC2A633 : test ? 0x9BE1A0 : 0xF7931A, "Verify address");
         intent_add(&intent, "Does your computer show", "exactly this address?", 0);
         intent_add(&intent, "Address", address, 1);
         intent_add(&intent, "Path", path, 0);
@@ -509,7 +516,7 @@ static void handle_xpub(void)
     uint32_t p[BIP32_MAX_DEPTH], fp;
     size_t n;
     char xpub[120];
-    const char *why = "Only m/84'/0'/a' or m/84'/1'/a' accounts";
+    const char *why = "Only m/84'|86'/0'|1'/a' or m/44'/3'/a' accounts";
     begin_response();
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) ||
         n != 3 || p[0] < BIP32_HARDENED || p[1] < BIP32_HARDENED || p[2] < BIP32_HARDENED ||

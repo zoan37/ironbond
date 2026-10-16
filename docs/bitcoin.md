@@ -1,7 +1,27 @@
-# Bitcoin
+# Bitcoin (and Dogecoin)
 
 > **Status (2026-10-15):** native SegWit (BIP84) and Taproot key-path (BIP86) single-sig,
-> mainnet and testnet, via PSBT. Multisig, Taproot script paths and DOGE come next.
+> mainnet and testnet, plus **Dogecoin** (legacy P2PKH, BIP44 `m/44'/3'/...`), all via
+> PSBT. Multisig and Taproot script paths come next.
+
+## Dogecoin
+
+Dogecoin has no SegWit, so it reuses the same PSBT path with:
+- legacy P2PKH inputs (full previous transaction required, as always) and the
+  original pre-SegWit signature hash
+- `D…` addresses and `dgub` account keys
+- SegWit outputs refused (they don't exist on Dogecoin)
+- WARN above a 10 DOGE fee
+
+The coin is identified by the key path (`m/44'/3'`, mainnet only). Mixing
+Bitcoin and Dogecoin inputs is refused. Legacy Bitcoin `m/44'/0'` is not
+supported.
+
+Tests:
+- addresses and the `dgub` key, cross-checked against the address published for
+  the test seed
+- PSBTs signed byte-identically to embit, verified under embit's legacy sighash
+- refusals for a SegWit output and for mixed coins
 
 ## What the device checks before you see anything
 

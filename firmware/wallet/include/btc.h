@@ -24,7 +24,11 @@
 #define BTC_MAX_OUTPUTS 16
 #define BTC_MAX_MONEY 2100000000000000ULL
 
-typedef enum { BTC_P2WPKH, BTC_P2TR } btc_kind_t;
+typedef enum { BTC_P2WPKH, BTC_P2TR, BTC_P2PKH } btc_kind_t;  // P2PKH: Dogecoin
+
+#define BTC_COIN_MAIN 0  // BIP44 coin types: Bitcoin, Bitcoin testnet, Dogecoin
+#define BTC_COIN_TEST 1
+#define BTC_COIN_DOGE 3
 
 typedef struct {
     uint8_t prevout[36];  // txid (internal byte order) || vout LE
@@ -48,7 +52,7 @@ typedef struct {
 } btc_output_t;
 
 typedef struct {
-    uint32_t version, locktime, coin;  // coin: 0 mainnet, 1 testnet
+    uint32_t version, locktime, coin;  // BTC_COIN_*
     size_t nin, nout;
     btc_input_t in[BTC_MAX_INPUTS];
     btc_output_t out[BTC_MAX_OUTPUTS];
@@ -61,8 +65,8 @@ int btc_parse_unsigned_tx(const uint8_t *raw, size_t len, btc_tx_t *tx, const ch
 // Full PSBT; fingerprint = this wallet's master fingerprint. Pointers in tx point into psbt.
 int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fingerprint, btc_tx_t *tx, const char **why);
 
-// Signature hash for input i: BIP143 (P2WPKH, SIGHASH_ALL) or BIP341 (P2TR key
-// path, SIGHASH_DEFAULT / ALL).
+// Signature hash for input i: BIP143 (P2WPKH, SIGHASH_ALL), BIP341 (P2TR key
+// path, SIGHASH_DEFAULT / ALL) or legacy (P2PKH, Dogecoin, SIGHASH_ALL).
 void btc_sighash(const btc_tx_t *tx, size_t i, uint8_t digest[32]);
 
 int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why);
@@ -70,5 +74,5 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why);
 // Address for an output script, or -1 for scripts the device won't show.
 int btc_script_address(const uint8_t *script, size_t len, uint32_t coin, char *out, size_t cap);
 
-// "0.00123456 BTC" (exact, 8 decimals).
+// "0.00123456 BTC" / "12.50000000 DOGE" (exact, 8 decimals).
 void btc_format_amount(uint64_t sats, uint32_t coin, char *out, size_t cap);

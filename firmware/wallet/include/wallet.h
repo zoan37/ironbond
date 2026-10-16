@@ -56,8 +56,8 @@ int wallet_aux_key(const char *label, uint8_t out[32]);
 int wallet_derive_eth_key(const char *path, uint8_t priv[32], const char **why);
 
 // Bitcoin single-sig: m/p'/c'/a'/k/i with p = 84 (native SegWit, BIP84) or 86
-// (Taproot, BIP86), c = 0 (mainnet) or 1 (testnet), a < 100, k = 0 (receive) or
-// 1 (change), i < 1000000.
+// (Taproot, BIP86), c = 0 (mainnet) or 1 (testnet); or Dogecoin m/44'/3'/a'/k/i
+// (legacy P2PKH). a < 100, k = 0 (receive) or 1 (change), i < 1000000.
 #define WALLET_BTC_DEPTH 5
 bool wallet_btc_path_ok(const uint32_t *path, size_t n);
 int wallet_derive_btc_key(const uint32_t *path, size_t n, uint8_t priv[32], const char **why);
