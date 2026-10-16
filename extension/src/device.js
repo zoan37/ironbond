@@ -5,6 +5,7 @@ import { hashTypedData, personalDigest } from './eip712.js';
 import { keccak256 } from './keccak.js';
 import { Client, MSG, T, concat, tlv } from './proto.js';
 import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, signedTx, unsignedTx } from './requests.js';
+import { WalletConnectWallet } from './walletconnect.js';
 
 const statusEl = document.getElementById('status');
 const logEl = document.getElementById('log');
@@ -112,7 +113,9 @@ async function serve(method, params) {
     try {
       me = await account();
       if (String(params[1]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
-      req = personalSignToRequest(params[0], params[2]);
+      req = personalSignToRequest(params[0], params[2], DEFAULT_PATH, params[3]);
+      if (params[3] && req.bytes && /wants you to sign in/.test(new TextDecoder().decode(req.bytes)))
+        log(`Sign-in request relayed by ${params[3]}: Clearsign can't see which website asked. Check the domain on the device.`);
     } catch (e) {
       log(`refused before the device: ${e.message}`);
       return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };
@@ -140,3 +143,87 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   serve(msg.method, msg.params).then(sendResponse);
   return true;
 });
+
+// ---- WalletConnect bridge (Rabby and other apps that sign through WalletConnect) ----
+// Lives here because this tab stays open with the device; a service worker would be
+// suspended and drop the relay connection. Requests go through the same background
+// handler (and device review) as a website's.
+const CHAIN_IDS = [1, 10, 999, 8453, 42161, 11155111];
+const wcStore = { get: async (k) => (await chrome.storage.local.get(k))[k], set: (k, v) => chrome.storage.local.set({ [k]: v }) };
+const $ = (id) => document.getElementById(id);
+let wc = null;
+
+function renderSessions() {
+  const box = $('wc-sessions');
+  box.textContent = '';
+  for (const s of wc?.listSessions() ?? []) {
+    const row = document.createElement('div');
+    row.className = 'wc-session';
+    row.textContent = `Connected: ${s.peer?.name ?? '?'} (${s.peer?.url ?? '?'}), ${s.chains.length} chains, until ${new Date(s.expiry * 1000).toLocaleDateString()} `;
+    const b = document.createElement('button');
+    b.textContent = 'Disconnect';
+    b.onclick = () => wc.disconnect(s.topic).then(renderSessions);
+    row.append(b);
+    box.append(row);
+  }
+}
+
+function showProposal(p) {
+  const box = $('wc-proposal');
+  box.hidden = false;
+  box.textContent = `${p.peer.name ?? 'An app'} (${p.peer.url ?? 'no URL'}) wants to use this device. `;
+  const yes = document.createElement('button'), no = document.createElement('button');
+  yes.id = 'wc-approve';
+  yes.textContent = 'Approve';
+  no.textContent = 'Reject';
+  const done = (msg) => { box.hidden = true; log(msg); renderSessions(); };
+  yes.onclick = async () => {
+    const addr = await serve('address', []);
+    if (addr.error) return log(`WalletConnect: connect the device first (${addr.error.message})`);
+    try {
+      await wc.approve(p.id, addr.result, CHAIN_IDS);
+      done(`WalletConnect: connected to ${p.peer.name ?? 'app'}`);
+    } catch (e) { done(`WalletConnect: could not connect (${e.message})`); }
+  };
+  no.onclick = () => wc.reject(p.id).then(() => done('WalletConnect: rejected'));
+  box.append(yes, ' ', no);
+}
+
+async function startWalletConnect() {
+  wc?.stop();
+  wc = null;
+  const projectId = $('wc-project').value.trim();
+  if (!projectId) return;
+  // Development: tests point the bridge at a local relay (?wcRelay=ws://127.0.0.1:port).
+  const dev = new URLSearchParams(location.search).get('wcRelay');
+  wc = new WalletConnectWallet({
+    projectId,
+    relayUrl: dev && /^ws:\/\/127\.0\.0\.1:\d+$/.test(dev) ? dev : 'wss://relay.walletconnect.org',
+    metadata: { name: 'Clearsign', description: 'Clear-signing hardware wallet', url: 'https://github.com/zoan37/clearsign-wallet', icons: [] },
+    store: wcStore,
+    log,
+    onChange: renderSessions,
+    onProposal: showProposal,
+    onRequest: async ({ method, params, chainId, peer }) => {
+      log(`WalletConnect: ${peer?.name ?? 'app'} asks ${method} on chain ${chainId}`);
+      const out = await chrome.runtime.sendMessage({ kind: 'wc-rpc', method, params, chainId, peer: peer?.name ?? peer?.url });
+      return out ?? { error: { code: -32603, message: 'No answer from the extension' } };
+    },
+  });
+  try {
+    await wc.start();
+    log('WalletConnect relay connected');
+  } catch (e) { log(`WalletConnect: ${e.message}`); }
+  renderSessions();
+}
+
+$('wc-project').onchange = async () => { await chrome.storage.local.set({ wcProjectId: $('wc-project').value.trim() }); startWalletConnect(); };
+$('wc-pair').onclick = async () => {
+  if (!wc) return log('WalletConnect: enter a project ID first');
+  try {
+    await wc.pair($('wc-uri').value);
+    $('wc-uri').value = '';
+    log('WalletConnect: paired; waiting for the app to propose a session...');
+  } catch (e) { log(`WalletConnect: ${e.message}`); }
+};
+chrome.storage.local.get('wcProjectId').then(({ wcProjectId }) => { if (wcProjectId) { $('wc-project').value = wcProjectId; startWalletConnect(); } });

@@ -11,6 +11,7 @@
 #   CORPUS    where fuzz corpora persist between runs (default build/fuzz)
 #   LOGS      where step logs go (default build/ci-logs)
 #   ANVIL     Foundry's anvil, for the Ethereum mainnet-fork test (default: anvil on PATH)
+#   WC_ORACLE WalletConnect's SDK (npm ci of tools/ci/wc-oracle), for the WalletConnect tests
 set -u
 mode=${1:-quick}
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -106,6 +107,11 @@ else
 fi
 if command -v chromium >/dev/null || command -v google-chrome-stable >/dev/null; then
     run browser node extension/test/browser.test.mjs
+    if [ -n "${WC_ORACLE:-}" ]; then
+        run walletconnect sh -c 'node extension/test/walletconnect.interop.test.mjs && node extension/test/walletconnect.browser.test.mjs'
+    else
+        skip walletconnect "no WC_ORACLE (WalletConnect SDK)"
+    fi
     if command -v "${ANVIL:-anvil}" >/dev/null; then
         run eth_mainnet_fork env ANVIL="${ANVIL:-anvil}" node extension/test/anvil.test.mjs
     else

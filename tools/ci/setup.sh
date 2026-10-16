@@ -7,6 +7,8 @@
 #     (regtest), libslirp (for ESP-IDF's QEMU)
 #     - all from the official repos;
 #   - this laptop's ESP-IDF and its tools, copied to the same paths (no new downloads);
+#   - WalletConnect's SDK (tools/ci/wc-oracle, the dapp side Rabby uses) for the
+#     WalletConnect tests: npm ci from the committed lockfile, install scripts off;
 #   - anvil (Foundry v1.8.3, for the mainnet-fork test): tarball checked against a
 #     pinned SHA-256 and, when gh is installed, its GitHub build provenance;
 #   - the test-oracle virtualenvs, rebuilt offline from hash-pinned files
@@ -78,6 +80,11 @@ pin() {  # pin VENV NAME: download what VENV has installed; write oracles-NAME.t
 ssh "$host" 'mkdir -p ci/queue ci/done ci/status ci/logs ci/corpus ci/venv'
 pin "$VECENV" vec
 pin "$TVLENV" tvl
+
+echo "== WalletConnect SDK (test oracle; exact versions + integrity hashes from the lockfile)"
+ssh "$host" 'mkdir -p ci/wc-oracle'
+scp -q "$ci/wc-oracle/package.json" "$ci/wc-oracle/package-lock.json" "$host:ci/wc-oracle/"
+ssh "$host" 'cd ci/wc-oracle && npm ci --ignore-scripts --no-audit --no-fund --silent'
 
 echo "== repo, hook, runner, units"
 ssh "$host" '[ -d ci/clearsign-wallet.git ] || git init -q --bare ci/clearsign-wallet.git

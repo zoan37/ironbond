@@ -4,7 +4,7 @@ import { READ_ONLY, RPC_URLS, RpcError, fillTx, httpRpc } from './rpc.js';
 import { codeWarning } from './requests.js';
 
 const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 999: 'HyperEVM', 8453: 'Base', 42161: 'Arbitrum', 11155111: 'Sepolia' };
-let chainId = 1;
+let currentChain = 1;  // the page-facing provider's chain (wallet_switchEthereumChain)
 
 const err = (code, message) => ({ error: { code, message } });
 const rpcs = {};
@@ -34,10 +34,9 @@ async function checkAccount(id, address) {
   toDevice('warn', [warning]);  // shows or clears the banner; not awaited
 }
 
-async function sendTransaction(tx) {
+async function sendTransaction(tx, id = currentChain) {  // id fixed for the whole request, even if the dapp switches chains
   const acct = await toDevice('address', []);
   if (acct.error) return acct;
-  const id = chainId;  // fixed for the whole request, even if the dapp switches chains meanwhile
   await checkAccount(id, acct.result);
   let full;
   try {
@@ -67,7 +66,11 @@ async function toDevice(method, params) {
   }
 }
 
-async function handle({ method, params }, origin) {
+// relayed: a request from an app connected over WalletConnect (e.g. Rabby): its
+// chain comes with the request, and we can't know which website it is serving.
+async function handle({ method, params }, origin, relayed = null) {
+  const chainId = relayed ? relayed.chainId : currentChain;
+  if (relayed && !CHAINS[chainId]) return err(4901, 'Clearsign does not support this chain yet.');
   switch (method) {
     case 'eth_chainId':
       return { result: '0x' + chainId.toString(16) };
@@ -76,7 +79,7 @@ async function handle({ method, params }, origin) {
     case 'wallet_switchEthereumChain': {
       const id = parseInt(params?.[0]?.chainId, 16);
       if (!CHAINS[id]) return err(4902, 'Clearsign does not support this chain yet.');
-      chainId = id;
+      if (!relayed) currentChain = id;  // over WalletConnect the chain travels with each request
       return { result: null };
     }
     case 'eth_accounts':
@@ -85,14 +88,15 @@ async function handle({ method, params }, origin) {
       if (!r.error) await checkAccount(chainId, r.result);
       return r.error ? r : { result: [r.result] };
     }
+    case 'eth_signTypedData':  // Rabby's name for it over WalletConnect; v3/v4 JSON either way
     case 'eth_signTypedData_v4':
       await checkAccount(chainId, params?.[0]);
       return toDevice('signTypedData', params);
     case 'eth_sendTransaction':
-      return sendTransaction(params?.[0]);
+      return sendTransaction(params?.[0], chainId);
     case 'personal_sign':
       await checkAccount(chainId, params?.[1]);
-      return toDevice('personalSign', [params?.[0], params?.[1], origin]);
+      return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null]);
     case 'eth_sign':
       return err(4200, 'Clearsign never supports eth_sign: it signs a raw hash it can\'t show you.');
     case 'eth_signTransaction':
@@ -108,6 +112,11 @@ async function handle({ method, params }, origin) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (msg?.kind === 'wc-rpc') {  // from our own device tab's WalletConnect bridge only
+    if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL('device.html'))) return false;
+    handle(msg, null, { chainId: Number(msg.chainId), peer: String(msg.peer ?? 'a WalletConnect app') }).then(sendResponse);
+    return true;
+  }
   if (msg?.kind !== 'rpc') return false;
   // Chrome's sender.origin, not anything the page or content script claims.
   handle(msg, sender.origin).then(sendResponse);

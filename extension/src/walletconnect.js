@@ -1,0 +1,354 @@
+// WalletConnect v2 (Sign protocol), wallet side, so apps like Rabby can use the
+// device as a signer: Rabby shows a wc: link, you paste it into the Clearsign tab,
+// and Rabby's requests then come here and go to the device like a dapp's.
+//
+// Dependency-free, like the rest of the extension: WebCrypto for X25519, Ed25519,
+// HKDF and SHA-256; our own ChaCha20-Poly1305. Interoperability is tested against
+// WalletConnect's official SDK (extension/test/walletconnect.interop.test.mjs).
+//
+// Protocol, in short:
+// - The relay (wss://relay.walletconnect.org) moves opaque, encrypted messages
+//   between "topics". It never sees keys or contents.
+// - The pairing link carries a topic and a symmetric key. On it, the app proposes
+//   a session (wc_sessionPropose, with its X25519 public key).
+// - Approving: we answer with our X25519 public key; both sides derive the session
+//   key (X25519 + HKDF-SHA256); session topic = SHA-256(session key). We send
+//   wc_sessionSettle there, and the app's requests arrive there as wc_sessionRequest.
+// - Every message: base64(0x00 || nonce(12) || ChaCha20-Poly1305(key, nonce, JSON)).
+import { open, seal } from './chacha20poly1305.js';
+
+const te = new TextEncoder();
+const td = new TextDecoder();
+export const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+export const unhex = (h) => Uint8Array.from(String(h).match(/../g) ?? [], (x) => parseInt(x, 16));
+function b64(bytes) {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+const b64url = (bytes) => b64(bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+export const sha256 = async (bytes) => new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+
+const B58 = '123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz';
+export function base58(bytes) {
+  let n = bytes.reduce((acc, b) => (acc << 8n) | BigInt(b), 0n);
+  let out = '';
+  while (n > 0n) { out = B58[Number(n % 58n)] + out; n /= 58n; }
+  for (const b of bytes) { if (b !== 0) break; out = '1' + out; }
+  return out;
+}
+
+// ---- pairing link ----------------------------------------------------------------------
+
+export function parsePairingUri(uri) {
+  const m = /^wc:([0-9a-f]{64})@2\?(.+)$/i.exec(String(uri).trim());
+  if (!m) throw new Error('Not a WalletConnect v2 link (wc:…@2?…).');
+  const q = new URLSearchParams(m[2]);
+  const symKey = q.get('symKey') ?? '';
+  if (!/^[0-9a-f]{64}$/i.test(symKey)) throw new Error('The link has no valid symKey.');
+  if ((q.get('relay-protocol') ?? 'irn') !== 'irn') throw new Error('Unsupported relay protocol.');
+  const expiry = Number(q.get('expiryTimestamp') ?? 0);
+  if (expiry && expiry < Date.now() / 1000) throw new Error('This link has expired; get a fresh one.');
+  return { topic: m[1].toLowerCase(), symKey: unhex(symKey), expiry };
+}
+
+// ---- envelopes ---------------------------------------------------------------------------
+
+export function encodeEnvelope(key, obj, iv = crypto.getRandomValues(new Uint8Array(12))) {
+  const sealed = seal(key, iv, te.encode(JSON.stringify(obj)));
+  const out = new Uint8Array(1 + 12 + sealed.length);
+  out[0] = 0;
+  out.set(iv, 1);
+  out.set(sealed, 13);
+  return b64(out);
+}
+
+// null for anything we can't open (wrong key, tampered, or a type we don't use).
+export function decodeEnvelope(key, message) {
+  let bytes;
+  try { bytes = unb64(message); } catch { return null; }
+  if (bytes.length < 13 + 16 || bytes[0] !== 0) return null;
+  const plain = open(key, bytes.subarray(1, 13), bytes.subarray(13));
+  if (!plain) return null;
+  try { return JSON.parse(td.decode(plain)); } catch { return null; }
+}
+
+// ---- keys --------------------------------------------------------------------------------
+
+export async function x25519KeyPair() {
+  const kp = await crypto.subtle.generateKey({ name: 'X25519' }, true, ['deriveBits']);
+  return { privateKey: kp.privateKey, publicKey: hex(new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey))) };
+}
+
+// Session key = HKDF-SHA256(X25519(ours, theirs)), no salt, no info.
+export async function deriveSymKey(privateKey, peerPublicKeyHex) {
+  const peer = await crypto.subtle.importKey('raw', unhex(peerPublicKeyHex), { name: 'X25519' }, false, []);
+  const shared = await crypto.subtle.deriveBits({ name: 'X25519', public: peer }, privateKey, 256);
+  const ikm = await crypto.subtle.importKey('raw', shared, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits(
+    { name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new Uint8Array(0) }, ikm, 256));
+}
+
+export const topicOf = async (symKey) => hex(await sha256(symKey));
+
+// The relay authenticates clients by an Ed25519 did:key and a short JWT (no account).
+export async function relayJwt(edPrivateKey, edPublicKeyRaw, aud, ttl = 86400, now = Math.floor(Date.now() / 1000)) {
+  const iss = 'did:key:z' + base58(Uint8Array.of(0xed, 0x01, ...edPublicKeyRaw));
+  const header = b64url(te.encode(JSON.stringify({ alg: 'EdDSA', typ: 'JWT' })));
+  const payload = b64url(te.encode(JSON.stringify({ iss, sub: hex(crypto.getRandomValues(new Uint8Array(32))), aud, iat: now, exp: now + ttl })));
+  const sig = new Uint8Array(await crypto.subtle.sign('Ed25519', edPrivateKey, te.encode(`${header}.${payload}`)));
+  return `${header}.${payload}.${b64url(sig)}`;
+}
+
+// ---- the wallet --------------------------------------------------------------------------
+
+const TAGS = {  // [request, response] relay tags, as WalletConnect's SDK
+  wc_sessionPropose: [1100, 1101], wc_sessionSettle: [1102, 1103], wc_sessionUpdate: [1104, 1105],
+  wc_sessionExtend: [1106, 1107], wc_sessionRequest: [1108, 1109], wc_sessionEvent: [1110, 1111],
+  wc_sessionDelete: [1112, 1113], wc_sessionPing: [1114, 1115], wc_pairingDelete: [1000, 1001], wc_pairingPing: [1002, 1003],
+};
+const REJECT_TAG = 1120;
+const TTL = { short: 300, request: 900, day: 86400 };
+const SESSION_DAYS = 7;
+export const SUPPORTED_METHODS = ['eth_sendTransaction', 'personal_sign', 'eth_signTypedData', 'eth_signTypedData_v4',
+  'eth_accounts', 'eth_requestAccounts', 'eth_chainId', 'wallet_switchEthereumChain'];
+const EVENTS = ['chainChanged', 'accountsChanged'];
+
+export const payloadId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
+
+// What we can offer for a proposal: the eip155 chains and methods both sides have.
+// Throws (with the code to reject with) if a required part is missing.
+export function sessionNamespaces(params, address, chainIds) {
+  const req = params.requiredNamespaces ?? {}, opt = params.optionalNamespaces ?? {};
+  for (const ns of Object.keys(req)) if (ns !== 'eip155') throw Object.assign(new Error(`Unsupported namespace ${ns}`), { code: 5104 });
+  const want = (k) => [...(req.eip155?.[k] ?? []), ...(opt.eip155?.[k] ?? [])];
+  const ours = chainIds.map((c) => `eip155:${c}`);
+  const chains = ours.filter((c) => want('chains').includes(c));
+  const missing = (req.eip155?.chains ?? []).filter((c) => !ours.includes(c));
+  if (missing.length) throw Object.assign(new Error(`Unsupported chains ${missing.join(', ')}`), { code: 5100 });
+  const badMethods = (req.eip155?.methods ?? []).filter((m) => !SUPPORTED_METHODS.includes(m));
+  if (badMethods.length) throw Object.assign(new Error(`Unsupported methods ${badMethods.join(', ')}`), { code: 5101 });
+  if (!chains.length) throw Object.assign(new Error('No chain in common'), { code: 5100 });
+  const methods = [...new Set([...SUPPORTED_METHODS.filter((m) => want('methods').includes(m)), ...(req.eip155?.methods ?? [])])];
+  return { eip155: { chains, methods, events: EVENTS, accounts: chains.map((c) => `${c}:${address}`) } };
+}
+
+export class WalletConnectWallet {
+  // store: async get(key) / set(key, value) (chrome.storage.local in the extension).
+  // onProposal({ id, peer, chains, methods }) - show it; call approve()/reject().
+  // onRequest({ topic, peer, method, params, chainId }) -> { result } | { error }.
+  constructor({ projectId, relayUrl = 'wss://relay.walletconnect.org', metadata, store, onProposal, onRequest, onChange, log, WebSocketImpl }) {
+    Object.assign(this, { projectId, relayUrl, metadata, store, onProposal, onRequest });
+    this.onChange = onChange ?? (() => {});
+    this.log = log ?? (() => {});
+    this.WS = WebSocketImpl ?? globalThis.WebSocket;
+    this.keys = new Map();       // topic -> symKey
+    this.sessions = new Map();   // topic -> { symKey, peer, namespaces, expiry, address }
+    this.pairings = new Map();   // topic -> { symKey, expiry }
+    this.proposals = new Map();  // id -> { params, pairingTopic }
+    this.pending = new Map();    // relay request id -> { resolve, reject }
+    this.seen = new Set();       // topic:id of handled requests (relays may redeliver)
+    this.subs = new Map();       // topic -> relay subscription id
+    this.backoff = 1000;
+  }
+
+  async start() {
+    const saved = (await this.store.get('wc')) ?? {};
+    const now = Date.now() / 1000;
+    for (const [t, s] of Object.entries(saved.sessions ?? {}))
+      if (s.expiry > now) this.sessions.set(t, { ...s, symKey: unhex(s.symKey) });
+    for (const [t, p] of Object.entries(saved.pairings ?? {}))
+      if (p.expiry > now) this.pairings.set(t, { ...p, symKey: unhex(p.symKey) });
+    for (const [t, s] of [...this.sessions, ...this.pairings]) this.keys.set(t, s.symKey);
+    if (saved.edPkcs8) {
+      this.ed = { privateKey: await crypto.subtle.importKey('pkcs8', unhex(saved.edPkcs8), 'Ed25519', true, ['sign']), publicRaw: unhex(saved.edPub) };
+    } else {
+      const kp = await crypto.subtle.generateKey('Ed25519', true, ['sign', 'verify']);
+      this.ed = { privateKey: kp.privateKey, publicRaw: new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey)) };
+      this.edSaved = { edPkcs8: hex(new Uint8Array(await crypto.subtle.exportKey('pkcs8', kp.privateKey))), edPub: hex(this.ed.publicRaw) };
+    }
+    await this.save();
+    await this.connect();
+  }
+
+  async save() {
+    const prev = (await this.store.get('wc')) ?? {};
+    const ser = (m) => Object.fromEntries([...m].map(([t, v]) => [t, { ...v, symKey: hex(v.symKey) }]));
+    await this.store.set('wc', { ...prev, ...this.edSaved, sessions: ser(this.sessions), pairings: ser(this.pairings) });
+    this.onChange();
+  }
+
+  listSessions() {
+    return [...this.sessions].map(([topic, s]) => ({ topic, peer: s.peer, expiry: s.expiry, chains: s.namespaces?.eip155?.chains ?? [] }));
+  }
+
+  // ---- relay connection ----
+
+  async connect() {
+    const jwt = await relayJwt(this.ed.privateKey, this.ed.publicRaw, this.relayUrl);
+    const url = `${this.relayUrl}/?auth=${jwt}&projectId=${encodeURIComponent(this.projectId)}&ua=${encodeURIComponent('wc-2/js-clearsign/browser')}`;
+    await new Promise((resolve, reject) => {
+      const ws = new this.WS(url);
+      this.ws = ws;
+      ws.onopen = () => { this.backoff = 1000; resolve(); };
+      ws.onerror = () => reject(new Error('Could not reach the WalletConnect relay.'));
+      ws.onmessage = (e) => this.onRelay(typeof e.data === 'string' ? e.data : td.decode(e.data));
+      ws.onclose = () => {
+        for (const p of this.pending.values()) p.reject(new Error('relay connection closed'));
+        this.pending.clear();
+        if (this.stopped) return;
+        this.log('WalletConnect relay disconnected; reconnecting...');
+        setTimeout(() => this.connect().catch(() => {}), this.backoff);
+        this.backoff = Math.min(this.backoff * 2, 30000);
+      };
+    });
+    for (const topic of this.keys.keys()) await this.subscribe(topic);
+  }
+
+  stop() { this.stopped = true; this.ws?.close(); }
+
+  relay(method, params) {
+    const id = payloadId();
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, jsonrpc: '2.0', method, params }));
+      setTimeout(() => { if (this.pending.delete(id)) reject(new Error(`relay: no answer to ${method}`)); }, 20000);
+    });
+  }
+
+  async subscribe(topic) {
+    this.subs.set(topic, await this.relay('irn_subscribe', { topic }));
+    // Messages sent before we subscribed (e.g. the proposal) wait at the relay.
+    try {
+      const r = await this.relay('irn_batchFetchMessages', { topics: [topic] });
+      for (const m of r?.messages ?? []) await this.onMessage(m.topic, m.message);
+    } catch { /* older relays deliver them on subscribe */ }
+  }
+
+  async publish(topic, payload, tag, ttl) {
+    const key = this.keys.get(topic);
+    if (!key) throw new Error('unknown topic');
+    await this.relay('irn_publish', { topic, message: encodeEnvelope(key, payload), ttl, tag, prompt: false });
+  }
+
+  async onRelay(text) {
+    let msg;
+    try { msg = JSON.parse(text); } catch { return; }
+    if (msg.method === 'irn_subscription') {
+      this.ws.send(JSON.stringify({ id: msg.id, jsonrpc: '2.0', result: true }));
+      const d = msg.params?.data ?? {};
+      await this.onMessage(d.topic, d.message);
+    } else if (msg.id !== undefined && this.pending.has(msg.id)) {
+      const p = this.pending.get(msg.id);
+      this.pending.delete(msg.id);
+      msg.error ? p.reject(new Error(msg.error.message)) : p.resolve(msg.result);
+    }
+  }
+
+  // ---- WalletConnect messages ----
+
+  async onMessage(topic, message) {
+    const key = this.keys.get(topic);
+    const p = key && decodeEnvelope(key, message);
+    if (!p) return;
+    if (p.method === undefined) return;  // a response (to our settle): nothing to do
+    const seenKey = `${topic}:${p.id}`;
+    if (this.seen.has(seenKey)) return;
+    this.seen.add(seenKey);
+    const reply = (result, error) => this.publish(topic, error ? { id: p.id, jsonrpc: '2.0', error } : { id: p.id, jsonrpc: '2.0', result },
+      TAGS[p.method]?.[1] ?? 1109, TTL.short).catch((e) => this.log(`WalletConnect: reply failed (${e.message})`));
+    switch (p.method) {
+      case 'wc_sessionPropose': {
+        if (!this.pairings.has(topic)) return;
+        this.proposals.set(p.id, { params: p.params, pairingTopic: topic });
+        const e = p.params?.optionalNamespaces?.eip155 ?? {}, r = p.params?.requiredNamespaces?.eip155 ?? {};
+        this.onProposal?.({ id: p.id, peer: p.params?.proposer?.metadata ?? {}, chains: [...(r.chains ?? []), ...(e.chains ?? [])] });
+        return;
+      }
+      case 'wc_sessionRequest': {
+        const s = this.sessions.get(topic);
+        if (!s) return reply(undefined, { code: 6100, message: 'Unknown session' });
+        // Request ids are time-based and increase. After a restart or reconnect a relay
+        // may hand us old requests again: never act on (or answer) one twice.
+        if (p.id <= (s.lastId ?? 0)) return;
+        s.lastId = p.id;
+        await this.save();
+        const { request, chainId } = p.params ?? {};
+        if (!s.namespaces.eip155.chains.includes(chainId)) return reply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
+        const out = await this.onRequest({ topic, peer: s.peer, method: request?.method, params: request?.params, chainId: Number(String(chainId).split(':')[1]) });
+        return reply(out.result, out.error);
+      }
+      case 'wc_sessionPing':
+      case 'wc_pairingPing':
+        return reply(true);
+      case 'wc_sessionDelete':
+        await reply(true);
+        return this.forget(topic);
+      case 'wc_pairingDelete':
+        await reply(true);
+        this.pairings.delete(topic);
+        this.keys.delete(topic);
+        return this.save();
+      default:
+        return reply(undefined, { code: -32601, message: `${p.method} is not supported` });
+    }
+  }
+
+  async pair(uri) {
+    const { topic, symKey, expiry } = parsePairingUri(uri);
+    this.pairings.set(topic, { symKey, expiry: expiry || Date.now() / 1000 + TTL.short });
+    this.keys.set(topic, symKey);
+    await this.save();
+    await this.subscribe(topic);
+  }
+
+  async approve(id, address, chainIds) {
+    const prop = this.proposals.get(id);
+    if (!prop) throw new Error('No such proposal');
+    this.proposals.delete(id);
+    let namespaces;
+    try {
+      namespaces = sessionNamespaces(prop.params, address, chainIds);
+    } catch (e) {
+      await this.publish(prop.pairingTopic, { id, jsonrpc: '2.0', error: { code: e.code ?? 5000, message: e.message } }, REJECT_TAG, TTL.short);
+      throw e;
+    }
+    const me = await x25519KeyPair();
+    const symKey = await deriveSymKey(me.privateKey, prop.params.proposer.publicKey);
+    const topic = await topicOf(symKey);
+    const expiry = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
+    this.keys.set(topic, symKey);
+    this.sessions.set(topic, { symKey, peer: prop.params.proposer.metadata ?? {}, namespaces, expiry, address });
+    await this.save();
+    await this.subscribe(topic);
+    await this.publish(topic, { id: payloadId(), jsonrpc: '2.0', method: 'wc_sessionSettle',
+      params: { relay: { protocol: 'irn' }, namespaces, controller: { publicKey: me.publicKey, metadata: this.metadata }, expiry } },
+    TAGS.wc_sessionSettle[0], TTL.short);
+    await this.publish(prop.pairingTopic, { id, jsonrpc: '2.0', result: { relay: { protocol: 'irn' }, responderPublicKey: me.publicKey } },
+      TAGS.wc_sessionPropose[1], TTL.short);
+    return { topic, namespaces };
+  }
+
+  async reject(id, message = 'Rejected in Clearsign') {
+    const prop = this.proposals.get(id);
+    if (!prop) return;
+    this.proposals.delete(id);
+    await this.publish(prop.pairingTopic, { id, jsonrpc: '2.0', error: { code: 5000, message } }, REJECT_TAG, TTL.short);
+  }
+
+  async disconnect(topic) {
+    if (!this.sessions.has(topic)) return;
+    await this.publish(topic, { id: payloadId(), jsonrpc: '2.0', method: 'wc_sessionDelete',
+      params: { code: 6000, message: 'Disconnected in Clearsign' } }, TAGS.wc_sessionDelete[0], TTL.day).catch(() => {});
+    await this.forget(topic);
+  }
+
+  async forget(topic) {
+    this.sessions.delete(topic);
+    this.keys.delete(topic);
+    if (this.subs.has(topic)) await this.relay('irn_unsubscribe', { topic, id: this.subs.get(topic) }).catch(() => {});
+    this.subs.delete(topic);
+    await this.save();
+  }
+}

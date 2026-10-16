@@ -9,6 +9,10 @@
     #status { margin: 1rem 0; color: #50e6c8; }
     #log { font: 13px ui-monospace, monospace; white-space: pre-wrap; color: #aaa; }
     #warning { margin: 1rem 0; padding: .75rem 1rem; border: 2px solid #ff4d4d; background: #3a0d0d; color: #ffd6d6; }
+    #wc { margin: 1.5rem 0; padding: 1rem; border: 1px solid #333; }
+    #wc input { font: 13px ui-monospace, monospace; width: 100%; box-sizing: border-box; padding: .4rem; background: #1b1b1b; color: #eee; border: 1px solid #444; }
+    #wc-proposal { margin: .75rem 0; padding: .75rem; border: 1px solid #50e6c8; }
+    .wc-session { margin: .3rem 0; }
   </style>
 </head>
 <body>
@@ -18,6 +22,14 @@
   <button id="sim" title="Development: the simulator via tools/sim_ws_bridge.mjs">Connect simulator (dev)</button>
   <div id="status">Not connected</div>
   <div id="warning" hidden></div>
+  <section id="wc">
+    <h2>Use with Rabby (WalletConnect)</h2>
+    <p>In Rabby: Add address → Wallet Connect, copy its link, paste it here. Rabby's requests then come to this device for review, like a website's.</p>
+    <label>WalletConnect project ID (free, from cloud.reown.com) <input id="wc-project" placeholder="project ID"></label>
+    <p><input id="wc-uri" placeholder="wc:…@2?relay-protocol=irn&amp;symKey=…"> <button id="wc-pair">Connect app</button></p>
+    <div id="wc-proposal" hidden></div>
+    <div id="wc-sessions"></div>
+  </section>
   <div id="log"></div>
   <script type="module" src="src/device.js"></script>
 </body>

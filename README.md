@@ -56,6 +56,7 @@ docs/plan.md       the plan
 docs/key-storage.md  PIN + three secure elements: unlock KDF, counters, flash format
 docs/secure-elements.md  SE library vetting and the three chip drivers' PIN schemes
 docs/ci.md         tools/ci.sh (every check) and CI on the Beelink: per push, nightly fuzzing
+docs/walletconnect.md  using the device from Rabby (WalletConnect bridge in the extension)
 docs/research/     first-principles hardware wallet research report
 archive/rev-a-pcb/ old KiCad design + docs (tag archive/rev-a-pcb)
 ```

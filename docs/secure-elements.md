@@ -92,7 +92,10 @@ nothing outside the chip can recompute it.
 `x < MACANDD_ROUNDS - 1`. That skips the last slot, so after one successful unlock with
 all attempts left, the **next correct PIN is rejected**. Checked against the model:
 three of our checks fail with that bound. The bug is still in v4.2.0. Our driver uses
-`x < max`. (Not reported upstream yet.)
+`x < max`. Reported upstream as
+[libtropic#577](https://github.com/tropicsquare/libtropic/issues/577), with the fix in
+[libtropic#578](https://github.com/tropicsquare/libtropic/pull/578) (verified with their
+own example against their model).
 
 ### Testing without hardware
 
@@ -236,7 +239,23 @@ speaks the real wire protocol and enforces the access rules we assume. The tests
 
 **The test can fail:** removing the "spend first" increment makes 8 checks fail.
 
-### Decision needed: lockout is permanent on the ATECC608
+### Postponed (2026-10-15): ATECC608 lockout, and chaining the PIN proofs
+
+Nothing is locked on any chip yet, so this can wait. To pick it up later:
+- **The PIN-guess limit is only as strong as the weakest chip in the PIN gate.** Each
+  chip's check tells an attacker whether a guess was right, so beating one chip's
+  counter yields the PIN, which then opens the other two.
+- **Chaining the proofs fixes that:** `pin₂ = H(PIN, s₁)`, `pin₃ = H(PIN, s₁, s₂)`.
+  - Only TROPIC01, whose Mac-and-Destroy has no counter to glitch, can confirm a guess.
+  - A forgotten PIN only ever reaches TROPIC01, so the ATECC could be made
+    MCU-resettable without weakening anything.
+- **The cost:** the keystore's key derivation changes, so existing setups need
+  re-provisioning.
+
+Until then the design below stands. Note that with unchained proofs, a forgotten PIN
+also strands the ATECC608: re-provisioning it needs the old proof.
+
+### ATECC608 lockout is permanent
 
 When counter 0 reaches the match value, the proof slot stops working, and nothing can
 ever raise the match again (that needs the PIN). So after 10 wrong PINs this chip is

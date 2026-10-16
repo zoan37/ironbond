@@ -53,7 +53,7 @@ export const freePort = () => new Promise((res) => { const s = net.createServer(
 // Simulator + bridge + Chromium with the extension, every chain's RPC pointed at
 // rpcUrl (must be http://127.0.0.1:<port>/), and a dapp page. Returns
 // { cdp, dev, dapp, call(method, params), close() }.
-export async function launch(rpcUrl) {
+export async function launch(rpcUrl, deviceQuery = '') {  // deviceQuery: extra device-tab parameters (e.g. &wcRelay=...)
   const [SIM, BRIDGE, WEB, CDP] = [await freePort(), await freePort(), await freePort(), await freePort()];
   const procs = [];
   const profile = mkdtempSync(path.join(os.tmpdir(), 'clearsign-browser-test-'));
@@ -96,7 +96,7 @@ export async function launch(rpcUrl) {
 
     // Right after startup the extension may not be registered yet, and the tab gets
     // Chromium's error page instead: navigate again until the extension page is up.
-    const devUrl = `chrome-extension://${extId}/device.html?sim=ws://127.0.0.1:${BRIDGE}`;
+    const devUrl = `chrome-extension://${extId}/device.html?sim=ws://127.0.0.1:${BRIDGE}${deviceQuery}`;
     const dev = await cdp.page(devUrl);
     const devReady = () => cdp.evaluate(dev, `location.protocol === 'chrome-extension:' && document.readyState === 'complete' && !!globalThis.chrome?.storage?.local`);
     for (let i = 0; i < 100 && !(await devReady()); i++) {

@@ -1,0 +1,1 @@
+{"name":"wc-oracle","private":true,"type":"module","dependencies":{"@walletconnect/sign-client":"2.25.0","ws":"8.18.3"}}

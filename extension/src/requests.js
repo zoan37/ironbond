@@ -146,11 +146,14 @@ const siweHost = (s) => {
 };
 // origin: the page asking (e.g. "https://app.example.com"). A sign-in message for another
 // site is refused here: that's the phishing case the device can't see on its own.
-export function personalSignToRequest(message, origin, path = DEFAULT_PATH) {
+// relayedBy: set for requests from an app connected over WalletConnect (Rabby).
+// Then we can't know which website asked, so the sign-in domain isn't checked
+// here (the device shows it, and Rabby checks it against the site it serves).
+export function personalSignToRequest(message, origin, path = DEFAULT_PATH, relayedBy = null) {
   const bytes = messageBytes(message);
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   const first = text.split('\n', 1)[0];
-  if (first.endsWith(SIWE_TAIL)) {
+  if (first.endsWith(SIWE_TAIL) && !relayedBy) {
     const domain = siweHost(first.slice(0, -SIWE_TAIL.length));
     if (!origin || domain !== siweHost(origin))
       throw new Refused(`This sign-in message is for ${domain}, but the page asking is ${origin}. Possible phishing.`);
