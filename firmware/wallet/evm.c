@@ -9,12 +9,16 @@
 
 // Banner colors are light enough for black text.
 const evm_chain_t evm_chains[] = {
-    {1, "ETHEREUM", 0x8C96FF, "ETH"},
-    {42161, "ARBITRUM", 0x6EC3F5, "ETH"},
-    {8453, "BASE", 0x6E9BFF, "ETH"},
-    {10, "OPTIMISM", 0xFF7A88, "ETH"},
-    {999, "HYPEREVM", 0x50E6C8, "HYPE"},
-    {11155111, "SEPOLIA TESTNET", 0xF0AA00, "ETH"},
+// Fee limits (wei, on the max fee): warn / danger / refuse. Mainnet ~0.005 / 0.02 /
+// 0.1 ETH; L2s are ~5x lower; HyperEVM in HYPE; Sepolia only warns.
+#define ETH_(x) ((uint64_t)((x) * 1e18))
+    {1, "ETHEREUM", 0x8C96FF, "ETH", {ETH_(0.005), ETH_(0.02), ETH_(0.1)}},
+    {42161, "ARBITRUM", 0x6EC3F5, "ETH", {ETH_(0.001), ETH_(0.005), ETH_(0.05)}},
+    {8453, "BASE", 0x6E9BFF, "ETH", {ETH_(0.001), ETH_(0.005), ETH_(0.05)}},
+    {10, "OPTIMISM", 0xFF7A88, "ETH", {ETH_(0.001), ETH_(0.005), ETH_(0.05)}},
+    {999, "HYPEREVM", 0x50E6C8, "HYPE", {ETH_(0.1), ETH_(1), ETH_(10)}},
+    {11155111, "SEPOLIA TESTNET", 0xF0AA00, "ETH", {ETH_(0.05), 0, 0}},
+#undef ETH_
 };
 const size_t evm_chain_count = sizeof(evm_chains) / sizeof(evm_chains[0]);
 
@@ -158,7 +162,7 @@ static void add_fee(intent_t *in, const evm_tx_t *tx, const evm_chain_t *ch)
     intent_add(in, "Max network fee", s, 0);
 }
 
-int evm_tx_intent(const evm_tx_t *tx, intent_t *in, const char **why)
+static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
 {
     char s[100];
     const evm_chain_t *ch = evm_chain(tx->chain_id);
@@ -274,4 +278,32 @@ int evm_tx_intent(const evm_tx_t *tx, intent_t *in, const char **why)
 
     *why = "Unknown contract call: refusing to blind-sign";
     return -1;
+}
+
+// Decode, then check the fee last, so it can only raise the risk a decoder chose.
+int evm_tx_intent(const evm_tx_t *tx, intent_t *in, const char **why)
+{
+    if (decode_intent(tx, in, why))
+        return -1;
+    const evm_chain_t *ch = evm_chain(tx->chain_id);
+    u256_t fee;
+    char s[100];
+    uint64_t fee64 = 0, sent = 0;
+    bool big = u256_mul_u64(&fee, &tx->max_fee, tx->gas_limit) != 0;
+    for (int i = 0; i < 24; i++)
+        big |= fee.b[i] != 0;  // more than 2^64 wei (18+ ETH): refused below
+    for (int i = 24; i < 32; i++)
+        fee64 = fee64 << 8 | fee.b[i];
+    bool value_fits = true;
+    for (int i = 0; i < 24; i++)
+        value_fits &= tx->value.b[i] == 0;
+    for (int i = 24; value_fits && i < 32; i++)
+        sent = sent << 8 | tx->value.b[i];
+    if (big) {
+        *why = "The network fee is far above normal: this device refuses to sign it.";
+        return -1;
+    }
+    fmt_amount(&fee, 18, ch->native, s, sizeof(s));
+    // Only a plain send can compare fee and value (token amounts are in another unit).
+    return fee_guard(in, fee64, tx->data_len == 0 && value_fits ? sent : 0, &ch->fee, s, why);
 }

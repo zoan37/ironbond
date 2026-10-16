@@ -12,6 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "feeguard.h"
 #include "intent.h"
 #include "u256.h"
 
@@ -30,6 +31,7 @@ typedef struct {
     const char *name;
     uint32_t rgb;
     const char *native;  // fee and value symbol
+    fee_limits_t fee;    // in wei, on the max fee (gas limit x max fee per gas)
 } evm_chain_t;
 
 typedef struct {

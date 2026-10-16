@@ -56,7 +56,11 @@ add("transfer_with_priority", Message.new_with_blockhash(
 add("two_transfers_v0", MessageV0.try_compile(pay, [send, transfer(TransferParams(
     from_pubkey=pay, to_pubkey=CAROL, lamports=1_000_000_000))], [], BH), "OK")
 add("huge_priority_fee", Message.new_with_blockhash(
-    [set_compute_unit_limit(200_000), set_compute_unit_price(100_000_000), send], pay, BH), "WARN")
+    [set_compute_unit_limit(200_000), set_compute_unit_price(100_000_000), send], pay, BH), "DANGER")  # fee > amount sent
+add("priority_fee_refused", Message.new_with_blockhash(
+    [set_compute_unit_limit(1_400_000), set_compute_unit_price(1_000_000_000), send], pay, BH), "REFUSE", "far above normal")
+add("priority_fee_overflow", Message.new_with_blockhash(
+    [set_compute_unit_limit(1_400_000), set_compute_unit_price(2**64 - 1), send], pay, BH), "REFUSE", "absurdly high")
 
 # Refusals.
 add("lookup_table", MessageV0.try_compile(pay, [transfer(TransferParams(from_pubkey=pay, to_pubkey=CAROL, lamports=5))],

@@ -149,6 +149,7 @@ The tests cover:
 - personal_sign / SIWE against eth-account
 - Solana: SLIP-10 vectors from the pinned spec, Phantom's address, messages and token transfers signed identically to solders (`docs/solana.md`)
 - Monero: Trezor's own device-test addresses and view keys (pinned), subaddresses against monero-python (`docs/monero.md`)
+- fee guard: every chain warns, escalates and refuses absurd fees (`docs/fees.md`)
 - firmware images: BIP340 vectors, an image signed by `tools/sign_firmware.py` verified by the C bootloader code, tampering (`docs/firmware-updates.md`)
 - risk levels and refusals
 - strict RLP and the protocol framing (log noise, corrupt frames, duplicate TLVs)

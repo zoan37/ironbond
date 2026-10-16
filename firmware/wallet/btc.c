@@ -6,6 +6,7 @@
 #include "base58.h"
 #include "bech32.h"
 #include "bip32.h"
+#include "feeguard.h"
 #include "hyperliquid.h"
 #include "sha2.h"
 #include "wallet.h"
@@ -768,12 +769,19 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
         intent_add(in, "Lock time", s, 0);
     }
 
-    if (sent && fee > sent) {
+    // Fee guard (feeguard.h): absolute limits per coin, relative to the amount sent,
+    // and the fee rate. Absurd fees are refused outright.
+    btc_format_amount(fee, tx->coin, s, sizeof(s));
+    if (fee_guard(in, fee, sent, doge ? &FEE_DOGE : testnet ? &FEE_BTC_TEST : &FEE_BTC, s, why))
+        return -1;
+    if (!doge && rate10 > 10000 && in->risk < RISK_DANGER) {  // > 1000 sat/vB
         in->risk = RISK_DANGER;
-        snprintf(in->warning, sizeof(in->warning), "The network fee is more than the amount you are sending.");
-    } else if (doge ? fee > 1000000000ULL /* 10 DOGE */ : (rate10 > 5000 || (!testnet && fee > 1000000))) {
+        snprintf(in->warning, sizeof(in->warning), "Extreme fee rate (%llu sat/vB): far above what the network needs.",
+                 (unsigned long long)(rate10 / 10));
+    } else if (!doge && rate10 > 3000 && in->risk < RISK_WARN) {  // > 300 sat/vB
         in->risk = RISK_WARN;
-        snprintf(in->warning, sizeof(in->warning), "Unusually high network fee: check the fee before you sign.");
+        snprintf(in->warning, sizeof(in->warning), "High fee rate (%llu sat/vB): check the fee before you sign.",
+                 (unsigned long long)(rate10 / 10));
     }
     return 0;
 }

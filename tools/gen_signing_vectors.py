@@ -80,6 +80,15 @@ data = bytes.fromhex("3593564c") + b"\x00" * 64  # Uniswap Universal Router exec
 raw, d, s = eip1559(1, 10, GWEI, 20 * GWEI, 300000, "0x3fC91A3afd70395Cd496C647d5a6CC9D4B2b7FAD", 0, data)
 evm.append(("unknown_contract_call", raw, d, s, "REFUSE"))
 
+# Fee guard: mainnet max fee 21000 x 10000 gwei = 0.21 ETH is refused; an L2 send with
+# a 0.0063 ETH max fee is DANGER; a fee larger than the value sent is DANGER.
+raw, d, s = eip1559(1, 11, GWEI, 10_000 * GWEI, 21000, VITALIK, 5 * 10**16, b"")
+evm.append(("fee_refused_mainnet", raw, d, s, "REFUSE"))
+raw, d, s = eip1559(8453, 13, GWEI, 300 * GWEI, 21000, VITALIK, 5 * 10**16, b"")
+evm.append(("fee_danger_l2", raw, d, s, "DANGER"))
+raw, d, s = eip1559(1, 12, GWEI, 100 * GWEI, 21000, VITALIK, 10**15, b"")
+evm.append(("fee_more_than_value", raw, d, s, "DANGER"))
+
 hl_actions = []
 
 

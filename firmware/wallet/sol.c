@@ -6,6 +6,7 @@
 
 #include "base58.h"
 #include "ed25519-donna.h"
+#include "feeguard.h"
 #include "sha2.h"
 
 static const uint8_t SYSTEM_PROGRAM[32] = {0};
@@ -204,7 +205,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
 
     // Pass 2: decode. Token accounts created in this transaction prove their owner.
     intent_init(in, "SOLANA", 0x9945FF, "Send");
-    uint64_t cu_limit = 0, cu_price = 0, rent = 0;
+    uint64_t cu_limit = 0, cu_price = 0, rent = 0, sol_total = 0;  // sol_total: SOL leaving (for the fee guard)
     int transfers = 0, non_budget = 0, created = 0;
     bool have_limit = false, have_price = false, unverified = false;
     char amt[40], label[sizeof(in->fields[0].label)], addr[64];
@@ -245,6 +246,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             snprintf(label, sizeof(label), "%.23s to", amt);
             base58_encode(KEY(x->acc[1]), 32, addr, sizeof(addr));
             intent_add(in, label, addr, 1);
+            sol_total += lamports;
             transfers++;
         } else if (!memcmp(pid, ATA_PROGRAM, 32) && (x->dlen == 0 || (x->dlen == 1 && x->data[0] <= 1)) && x->nacc == 6) {
             // Create / CreateIdempotent: [payer, ata, owner, mint, system, token program]
@@ -321,6 +323,12 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         cu_limit = 200000ULL * (uint64_t)non_budget;  // Solana's default per instruction
     if (cu_limit > 1400000)
         cu_limit = 1400000;
+    // units x price can overflow 64 bits for an absurd price; wrapping would make the
+    // fee look tiny, so treat that as over every limit.
+    if (cu_limit && cu_price > (UINT64_MAX - 999999) / cu_limit) {
+        *why = "The priority fee is absurdly high: this device refuses to sign it.";
+        return -1;
+    }
     uint64_t priority = (cu_limit * cu_price + 999999) / 1000000, fee = 5000 * (uint64_t)nsig + priority;
     sol_format_lamports(fee, amt, sizeof(amt));
     intent_add(in, priority ? "Network fee (max, incl. priority)" : "Network fee", amt, 0);
@@ -328,9 +336,9 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         in->risk = RISK_WARN;
         snprintf(in->warning, sizeof(in->warning),
                  "The recipient is shown as a token account: the device couldn't confirm which wallet owns it.");
-    } else if (priority > 10000000) {  // 0.01 SOL
-        in->risk = RISK_WARN;
-        snprintf(in->warning, sizeof(in->warning), "Unusually high priority fee: check the fee before you sign.");
     }
+    // Fee guard (feeguard.h): compute-unit prices can make the fee absurd; those are refused.
+    if (fee_guard(in, fee, sol_total, &FEE_SOL, amt, why))
+        return -1;
     return 0;
 }

@@ -211,12 +211,20 @@ add("doge_two_inputs", build_doge([("m/44h/3h/0h/0/1", 1_000_000_000), ("m/44h/3
 add("doge_segwit_output", build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)], [(EXT, 49_000_000_000, None)]),
     "REFUSE", "can't show as an address")
 ps = build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)], [(DOGE_EXT, 40_000_000_000, None)])
-add("doge_huge_fee", ps, "WARN")
+add("doge_huge_fee", ps, "DANGER")  # 100 DOGE fee: above the 20 DOGE danger limit
+ps = build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)], [(DOGE_EXT, 19_000_000_000, None)])
+add("doge_fee_refused", ps, "REFUSE", "far above normal")  # 310 DOGE fee
 ps = build([("m/84h/0h/0h/0/0", 1_000_000)], [(EXT, 990_000, None)])
 psd = build_doge([("m/44h/3h/0h/0/0", 50_000_000_000)], [(DOGE_EXT, 49_000_000_000, None)])
 mixed = PSBT(Transaction(version=2, vin=ps.tx.vin + psd.tx.vin, vout=ps.tx.vout))
 mixed.inputs[0], mixed.inputs[1] = ps.inputs[0], psd.inputs[0]
 add("btc_doge_mixed", mixed, "REFUSE", "mix coins")
+
+# Fee guard: 0.02 BTC fee is refused outright; 0.003 BTC is DANGER.
+add("btc_fee_refused", build([("m/84h/0h/0h/0/0", 5_000_000)], [(EXT, 2_000_000, None),
+    (p2wpkh(pub("m/84h/0h/0h/1/0")), 1_000_000, "m/84h/0h/0h/1/0")]), "REFUSE", "far above normal")
+add("btc_fee_danger", build([("m/84h/0h/0h/0/0", 5_000_000)], [(EXT, 4_000_000, None),
+    (p2wpkh(pub("m/84h/0h/0h/1/0")), 700_000, "m/84h/0h/0h/1/0")]), "DANGER")
 
 # Refusals: each breaks one rule.
 ps = build([("m/84h/0h/0h/0/0", 1_000_000)], [(EXT, 990_000, None)])

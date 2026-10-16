@@ -72,7 +72,8 @@ The device, in order:
    (decrypted with the view key). That catches a host lying about input amounts,
    Monero's version of the SegWit fee attack.
 4. Checks the balance: Σ input commitments = Σ output commitments + fee·H, using
-   commitment masks it generated.
+   commitment masks it generated. The fee goes through the same **fee guard** as
+   every other chain (`docs/fees.md`): shown, warned on, refused above a hard limit.
 5. Range proofs (Bulletproofs+): Trezor computes these on the device; Ledger lets
    the host compute them and the device verifies. Plan: **verify on the device**
    (cheaper than proving), and refuse on failure.

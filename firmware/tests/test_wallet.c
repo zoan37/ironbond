@@ -22,6 +22,7 @@
 #include "evm.h"
 #include "permit.h"
 #include "hyperliquid.h"
+#include "feeguard.h"
 #include "message.h"
 #include "monero_wallet.h"
 #include "xmr_vectors.h"
@@ -357,8 +358,8 @@ static void test_evm(void)
         int parsed = evm_parse_tx(raw, len, &tx, &why);
         int ok = parsed == 0 && evm_tx_intent(&tx, &in, &why) == 0;
         if (!strcmp(v->expect, "REFUSE")) {
-            CHECK(!ok && why && strstr(why, "Unknown contract call"), "%s: should be refused as unknown call (%s)",
-                  v->name, why ? why : "?");
+            const char *want = !strncmp(v->name, "fee_", 4) ? "far above normal" : "Unknown contract call";
+            CHECK(!ok && why && strstr(why, want), "%s: should be refused (want '%s'): %s", v->name, want, why ? why : "?");
             continue;
         }
         CHECK(ok, "%s: refused (%s)", v->name, why ? why : "?");
@@ -685,6 +686,32 @@ static void test_solana(void)
     hw_zeroize(priv, sizeof(priv));
 }
 
+static void test_feeguard(void)
+{
+    const fee_limits_t lim = {100, 1000, 10000};
+    intent_t in;
+    const char *why = NULL;
+    intent_init(&in, "X", 0, "Send");
+    CHECK(fee_guard(&in, 100, 0, &lim, "fee", &why) == 0 && in.risk == RISK_NONE, "fee at the warn limit: no warning");
+    CHECK(fee_guard(&in, 101, 0, &lim, "fee", &why) == 0 && in.risk == RISK_WARN, "just above warn: WARN");
+    intent_init(&in, "X", 0, "Send");
+    CHECK(fee_guard(&in, 1001, 0, &lim, "fee", &why) == 0 && in.risk == RISK_DANGER, "above danger: DANGER");
+    why = NULL;
+    CHECK(fee_guard(&in, 10001, 0, &lim, "fee", &why) == -1 && why, "above refuse: refused");
+    intent_init(&in, "X", 0, "Send");
+    CHECK(fee_guard(&in, 50, 400, &lim, "fee", &why) == 0 && in.risk == RISK_WARN, "fee > 10%% of the amount sent: WARN");
+    intent_init(&in, "X", 0, "Send");
+    CHECK(fee_guard(&in, 50, 40, &lim, "fee", &why) == 0 && in.risk == RISK_DANGER && strstr(in.warning, "MORE than"),
+          "fee > amount sent: DANGER");
+    intent_init(&in, "X", 0, "Approve");
+    in.risk = RISK_DANGER;
+    snprintf(in.warning, sizeof(in.warning), "UNLIMITED approval");
+    CHECK(fee_guard(&in, 101, 0, &lim, "fee", &why) == 0 && in.risk == RISK_DANGER && !strcmp(in.warning, "UNLIMITED approval"),
+          "a stronger warning is never replaced by a milder fee warning");
+    const fee_limits_t test = {100, 0, 0};
+    CHECK(fee_guard(&in, UINT64_MAX, 0, &test, "fee", &why) == 0, "testnet limits never refuse");
+}
+
 static void test_monero(void)
 {
     CHECK(wallet_set_mnemonic(xmr_mnemonic, "") == 0, "Trezor's test mnemonic loads");
@@ -960,6 +987,7 @@ int main(void)
     test_btc();
     test_solana();
     test_monero();
+    test_feeguard();
     test_seedgen();
     test_passphrase();
 
