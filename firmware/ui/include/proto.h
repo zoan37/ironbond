@@ -35,6 +35,9 @@ enum {
     MSG_GET_XPUB = 0x23,      // T_PATH m/84'/c'/a' -> T_XPUB, T_FINGERPRINT
     // Monero (m/44'/128'/a'): GET/SHOW_ADDRESS take an optional T_XMR_SUB.
     MSG_XMR_WATCH_KEY = 0x41,  // T_PATH -> T_XMR_VIEW, T_ADDRESS, after a hold-to-confirm on the device
+    // Key image sync (docs/monero.md 2a): one approval for N outputs, then N requests.
+    MSG_XMR_KI_SYNC = 0x42,    // T_PATH, T_LEN (u64, number of outputs) -> ok, after approval on the device
+    MSG_XMR_KEY_IMAGE = 0x43,  // T_XMR_TXPUB, T_XMR_INDEX, T_XMR_OUTKEY [, T_XMR_SUB] -> T_XMR_KI, T_SIG (c || r)
     MSG_SIGN_SOL = 0x30,      // T_PATH m/44'/501'/a'/0', T_RAW (message) [, T_SOL_OWNERS] -> T_SIG, T_PUBKEY (32)
     MSG_RESPONSE = 0x80,
 };
@@ -82,6 +85,10 @@ enum {
     T_SIG = 0x67,           // 64 bytes (Ed25519 / BIP340)
     T_XMR_SUB = 0x69,       // 8 bytes: subaddress major, minor (u32 LE each)
     T_XMR_VIEW = 0x6a,      // 32 bytes: private view key
+    T_XMR_TXPUB = 0x6b,     // 32 bytes: transaction public key R the output was paid with
+    T_XMR_OUTKEY = 0x6c,    // 32 bytes: the output's one-time public key P
+    T_XMR_KI = 0x6d,        // 32 bytes: key image
+    T_XMR_INDEX = 0x6e,     // u32 LE: the output's index in its transaction
     T_SOL_OWNERS = 0x68,    // n x 32 bytes: wallets that may own token-transfer destinations (re-derived, hints only)
 };
 

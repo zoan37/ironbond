@@ -48,6 +48,9 @@ static uint8_t upload[32768];     // MSG_UPLOAD buffer (a PSBT with its previous
 static size_t upload_len;
 static bool is_sol;               // Solana: sol_msg is signed with Ed25519
 static bool is_xmr_watch;         // Monero view-key export (approval, no signature)
+static bool is_xmr_ki;            // Monero key image sync (approval opens the session)
+static uint64_t xmr_ki_left;      // key images the approved sync may still return (0 = no session)
+static uint64_t xmr_ki_asked;     // outputs in the sync waiting for approval
 static uint32_t xmr_path[3];
 static uint8_t sol_msg[PROTO_MAX_PAYLOAD];
 static size_t sol_len;
@@ -195,6 +198,7 @@ static void handle_sign_evm(void)
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
+    is_xmr_ki = false;
     static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -221,6 +225,7 @@ static void handle_sign_hl(void)
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
+    is_xmr_ki = false;
     static const uint8_t allowed[] = {T_PATH, T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST,
                                       T_HL_AMOUNT, T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME,
                                       T_AE_COMMIT};
@@ -288,6 +293,7 @@ static void handle_sign_permit(void)
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
+    is_xmr_ki = false;
     static const uint8_t allowed[] = {T_PATH, T_P_KIND, T_P_CHAIN, T_P_TOKEN, T_P_NAME, T_P_VERSION,
                                       T_P_SPENDER, T_P_VALUE, T_P_NONCE, T_P_DEADLINE, T_P_EXPIRATION,
                                       T_AE_COMMIT};
@@ -334,6 +340,7 @@ static void handle_sign_message(void)
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
+    is_xmr_ki = false;
     static const uint8_t allowed[] = {T_PATH, T_MSG, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -503,6 +510,7 @@ static void handle_sign_psbt(void)
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
+    is_xmr_ki = false;
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
         !tlv_fixed(T_HASH, want, 32) || len != upload_len) {
         refuse("Malformed request");
@@ -582,6 +590,7 @@ static void handle_xmr_watch_key(void)
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
+    is_xmr_ki = false;
     ae = false;
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !xmr_path_from_req() ||
         xmr_address(xmr_path, 3, 0, 0, address, sizeof(address))) {
@@ -601,6 +610,71 @@ static void handle_xmr_watch_key(void)
     review_intent(0);
 }
 
+// Key image sync: the user approves once for N outputs of one account; then exactly
+// N MSG_XMR_KEY_IMAGE requests are answered. Key images reveal which outputs are
+// spent, so the host learns when you spend; they can't move funds.
+static void handle_xmr_ki_sync(void)
+{
+    static const uint8_t allowed[] = {T_PATH, T_LEN};
+    uint64_t count = 0;
+    is_psbt = false;
+    is_sol = false;
+    is_xmr_watch = false;
+    is_xmr_ki = false;
+    ae = false;
+    xmr_ki_left = 0;
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !xmr_path_from_req() ||
+        !proto_tlv_u64(&req, T_LEN, &count) || count == 0 || count > 100000 ||
+        xmr_address(xmr_path, 3, 0, 0, address, sizeof(address))) {
+        refuse("Malformed request (Monero accounts are m/44'/128'/a'; 1-100000 outputs)");
+        return;
+    }
+    char acct[16], n[24];
+    snprintf(acct, sizeof(acct), "%lu", (unsigned long)(xmr_path[2] & ~BIP32_HARDENED));
+    snprintf(n, sizeof(n), "%llu", (unsigned long long)count);
+    intent_init(&intent, "MONERO", 0xFF6600, "Sync key images");
+    intent_add(&intent, "Account", acct, 0);
+    intent_add(&intent, "Outputs", n, 0);
+    intent_add(&intent, "It can", "see which are spent, not spend", 0);
+    intent.risk = RISK_WARN;
+    snprintf(intent.warning, sizeof(intent.warning),
+             "Your computer will see when this account's funds are spent. It can't spend.");
+    xmr_ki_asked = count;  // armed only when the user approves (finish_signing)
+    is_xmr_ki = true;
+    review_intent(0);
+}
+
+static void handle_xmr_key_image(void)
+{
+    static const uint8_t allowed[] = {T_XMR_TXPUB, T_XMR_INDEX, T_XMR_OUTKEY, T_XMR_SUB};
+    uint8_t R[32], P[32], ki[32], sig[64], sub[8] = {0}, idx[4];
+    uint16_t len;
+    begin_response();
+    if (xmr_ki_left == 0) {
+        respond(ST_BAD_REQUEST, "No key image sync was approved");
+        return;
+    }
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !tlv_fixed(T_XMR_TXPUB, R, 32) ||
+        !tlv_fixed(T_XMR_INDEX, idx, 4) || !tlv_fixed(T_XMR_OUTKEY, P, 32) ||
+        (proto_tlv_get(&req, T_XMR_SUB, &len) && !tlv_fixed(T_XMR_SUB, sub, 8))) {
+        respond(ST_BAD_REQUEST, "Malformed request");
+        return;
+    }
+    xmr_ki_left--;  // every answered request counts, ours or not
+    uint32_t index = (uint32_t)idx[0] | (uint32_t)idx[1] << 8 | (uint32_t)idx[2] << 16 | (uint32_t)idx[3] << 24;
+    uint32_t major = (uint32_t)sub[0] | (uint32_t)sub[1] << 8 | (uint32_t)sub[2] << 16 | (uint32_t)sub[3] << 24;
+    uint32_t minor = (uint32_t)sub[4] | (uint32_t)sub[5] << 8 | (uint32_t)sub[6] << 16 | (uint32_t)sub[7] << 24;
+    if (xmr_key_image(xmr_path, 3, R, index, major, minor, P, ki, sig)) {
+        respond(ST_REFUSED, "Not an output of this account");
+    } else {
+        proto_tlv_add(&resp, T_XMR_KI, ki, 32);
+        proto_tlv_add(&resp, T_SIG, sig, 64);
+        respond(ST_OK, NULL);
+    }
+    if (xmr_ki_left == 0)
+        review_draw_result(disp, true, "Key images sent to your computer.");
+}
+
 // ---- Solana ----
 static void handle_sign_sol(void)
 {
@@ -613,6 +687,7 @@ static void handle_sign_sol(void)
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
+    is_xmr_ki = false;
     ae = false;
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !raw || !sol_path_from_req() || olen % 32 || olen > 8 * 32) {
         refuse("Malformed request (Solana paths are m/44'/501'/a'/0')");
@@ -632,6 +707,8 @@ static void handle_ae_reveal(void);
 
 static void handle(void)
 {
+    if (req.type != MSG_XMR_KEY_IMAGE)
+        xmr_ki_left = 0;  // anything else ends a key image sync
     switch (req.type) {
     case MSG_INFO: {
         char text[64];
@@ -653,6 +730,8 @@ static void handle(void)
     case MSG_GET_XPUB: handle_xpub(); break;
     case MSG_SIGN_SOL: handle_sign_sol(); break;
     case MSG_XMR_WATCH_KEY: handle_xmr_watch_key(); break;
+    case MSG_XMR_KI_SYNC: handle_xmr_ki_sync(); break;
+    case MSG_XMR_KEY_IMAGE: handle_xmr_key_image(); break;
     default:
         begin_response();
         respond(ST_BAD_REQUEST, "Unknown request type");
@@ -744,7 +823,12 @@ static void finish_signing(flow_result_t res)
         return;
     }
     begin_response();
-    if (res == FLOW_APPROVED && is_xmr_watch) {
+    if (res == FLOW_APPROVED && is_xmr_ki) {
+        REQUIRE_APPROVED(res);
+        xmr_ki_left = xmr_ki_asked;  // the session opens only here
+        respond(ST_OK, NULL);
+        snprintf(detail, sizeof(detail), "Sending key images...");
+    } else if (res == FLOW_APPROVED && is_xmr_watch) {
         REQUIRE_APPROVED(res);
         uint8_t view[32];
         if (xmr_view_key(xmr_path, 3, view) == 0 && xmr_address(xmr_path, 3, 0, 0, address, sizeof(address)) == 0) {

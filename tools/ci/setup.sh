@@ -3,8 +3,8 @@
 #   VECENV=... TVLENV=... tools/ci/setup.sh [HOST]        (HOST default: beelink)
 #
 # On HOST:
-#   - Arch packages: valgrind, arm-none-eabi-gcc/newlib, chromium, bitcoin-daemon (regtest),
-#     libslirp (for ESP-IDF's QEMU)
+#   - Arch packages: valgrind, arm-none-eabi-gcc/newlib, chromium, bitcoin-daemon and monero
+#     (regtest), libslirp (for ESP-IDF's QEMU)
 #     - all from the official repos;
 #   - this laptop's ESP-IDF and its tools, copied to the same paths (no new downloads);
 #   - anvil (Foundry v1.8.3, for the mainnet-fork test): tarball checked against a
@@ -22,7 +22,7 @@ ci=$root/tools/ci
 work=$(mktemp -d)
 
 echo "== packages and linger on $host"
-ssh "$host" 'sudo pacman -S --needed --noconfirm valgrind arm-none-eabi-gcc arm-none-eabi-newlib chromium bitcoin-daemon libslirp &&
+ssh "$host" 'sudo pacman -S --needed --noconfirm valgrind arm-none-eabi-gcc arm-none-eabi-newlib chromium bitcoin-daemon monero libslirp &&
              sudo loginctl enable-linger "$USER"'
 
 echo "== ESP-IDF and its tools (same paths as here)"

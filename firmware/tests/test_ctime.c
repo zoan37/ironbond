@@ -14,6 +14,7 @@
 #include "hkdf.h"
 #include "keystore.h"
 #include "monero_wallet.h"
+#include "ed25519-donna.h"
 #include "secp.h"
 #include "slip10.h"
 #include "wallet.h"
@@ -147,6 +148,26 @@ int main(void)
     xmr_view_key(xpath, 3, xview);
     xmr_address(xpath, 3, 0, 0, xaddr, sizeof(xaddr));
     xmr_address(xpath, 3, 1, 2, xaddr, sizeof(xaddr));
+
+    step("Monero: key image + proof for an output paid to the account");
+    {
+        uint8_t spub[32], vpub[32], rb[32] = {7}, R[32], deriv[32], sb[32], P[32], zero[32] = {0}, ki[32], ksig[64];
+        bignum256modm r, sc;
+        ge25519 ALIGN(16) Rp, B, sG, Pp;
+        xmr_public_keys(xpath, 3, 0, 0, spub, vpub);  // public
+        expand256_modm(r, rb, 32);  // the sender's r: public here
+        ge25519_scalarmult_base_wrapper(&Rp, r);
+        ge25519_pack(R, &Rp);
+        xmr_key_derivation(vpub, rb, deriv);
+        xmr_derive_secret_key(deriv, 5, zero, sb);
+        expand256_modm(sc, sb, 32);
+        ge25519_scalarmult_base_wrapper(&sG, sc);
+        ge25519_unpack_vartime(&B, spub);
+        ge25519_add(&Pp, &sG, &B, 0);
+        ge25519_pack(P, &Pp);
+        if (xmr_key_image(xpath, 3, R, 5, 0, 0, P, ki, ksig) != 0)
+            printf("  FAIL: key image not produced (signing path not covered)\n");
+    }
 
     step("keystore: setup + unlock with the right PIN and a wrong one");
     ks_secret_t sec = {.entropy_len = 32};

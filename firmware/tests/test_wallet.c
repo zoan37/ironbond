@@ -26,6 +26,8 @@
 #include "message.h"
 #include "monero_wallet.h"
 #include "xmr_vectors.h"
+#include "xmr_ki_vectors.h"
+#include "ed25519-donna.h"  // sender-side math for the end-to-end key-image check
 #include "rlp.h"
 #include "antiexfil_vectors.h"
 #include "secp.h"
@@ -51,9 +53,10 @@ static int failures, checks;
     } while (0)
 
 // The wallet only uses this for blinding the secp256k1 context.
+static uint8_t rng_byte = 0x5A;  // deterministic; a test may change it to show randomness is used
 void hw_rng_fill(void *buf, size_t len)
 {
-    memset(buf, 0x5A, len);
+    memset(buf, rng_byte, len);
 }
 
 bool hw_rng_is_hardware(void)
@@ -741,6 +744,99 @@ static void test_monero(void)
     wallet_use_test_seed();
 }
 
+#define NV(a) (sizeof(a) / sizeof((a)[0]))
+
+static void test_monero_key_images(void)
+{
+    // Every primitive against Monero's own tests/crypto/tests.txt (v0.18.5.1).
+    uint8_t out[32];
+    size_t ok = 0;
+    for (size_t i = 0; i < NV(xv_hash_to_scalar); i++) {
+        xmr_hash_to_scalar(xv_hash_to_scalar[i].data, xv_hash_to_scalar[i].len, out);
+        ok += !memcmp(out, xv_hash_to_scalar[i].out, 32);
+    }
+    CHECK(ok == NV(xv_hash_to_scalar), "Monero hash_to_scalar: %zu/%zu vectors", ok, NV(xv_hash_to_scalar));
+    ok = 0;
+    for (size_t i = 0; i < NV(xv_hash_to_point); i++)
+        ok += xmr_hash_to_point(xv_hash_to_point[i].in, out) == 0 && !memcmp(out, xv_hash_to_point[i].out, 32);
+    CHECK(ok == NV(xv_hash_to_point), "Monero hash_to_point: %zu/%zu vectors", ok, NV(xv_hash_to_point));
+    ok = 0;
+    for (size_t i = 0; i < NV(xv_hash_to_ec); i++) {
+        xmr_hash_to_ec(xv_hash_to_ec[i].in, out);
+        ok += !memcmp(out, xv_hash_to_ec[i].out, 32);
+    }
+    CHECK(ok == NV(xv_hash_to_ec), "Monero hash_to_ec (Hp): %zu/%zu vectors", ok, NV(xv_hash_to_ec));
+    ok = 0;
+    size_t bad = 0;
+    for (size_t i = 0; i < NV(xv_key_derivation); i++) {
+        int rc = xmr_key_derivation(xv_key_derivation[i].pub, xv_key_derivation[i].sec, out);
+        ok += xv_key_derivation[i].ok ? rc == 0 && !memcmp(out, xv_key_derivation[i].out, 32) : rc != 0;
+        bad += !xv_key_derivation[i].ok;
+    }
+    CHECK(ok == NV(xv_key_derivation), "Monero generate_key_derivation: %zu/%zu vectors (%zu invalid points refused)", ok,
+          NV(xv_key_derivation), bad);
+    ok = 0;
+    for (size_t i = 0; i < NV(xv_derive_secret_key); i++) {
+        xmr_derive_secret_key(xv_derive_secret_key[i].deriv, xv_derive_secret_key[i].index, xv_derive_secret_key[i].base, out);
+        ok += !memcmp(out, xv_derive_secret_key[i].out, 32);
+    }
+    CHECK(ok == NV(xv_derive_secret_key), "Monero derive_secret_key: %zu/%zu vectors", ok, NV(xv_derive_secret_key));
+    ok = 0;
+    for (size_t i = 0; i < NV(xv_key_image); i++)
+        ok += xmr_generate_key_image(xv_key_image[i].pub, xv_key_image[i].sec, out) == 0 && !memcmp(out, xv_key_image[i].image, 32);
+    CHECK(ok == NV(xv_key_image), "Monero generate_key_image: %zu/%zu vectors", ok, NV(xv_key_image));
+    ok = bad = 0;
+    for (size_t i = 0; i < NV(xv_ring1); i++) {
+        ok += xmr_ring1_check(xv_ring1[i].prefix, xv_ring1[i].image, xv_ring1[i].pub, xv_ring1[i].sig) == xv_ring1[i].ok;
+        bad += !xv_ring1[i].ok;
+    }
+    CHECK(ok == NV(xv_ring1), "Monero check_ring_signature (ring of 1): %zu/%zu vectors (%zu must fail)", ok, NV(xv_ring1), bad);
+
+    // End to end: outputs paid to the test seed's account 0, built the way a sender
+    // builds them, to the primary address and to two subaddresses.
+    const uint32_t H = BIP32_HARDENED, path[3] = {44 | H, 128 | H, 0 | H}, other[3] = {44 | H, 128 | H, 1 | H};
+    const uint32_t subs[3][2] = {{0, 0}, {0, 1}, {2, 7}};
+    for (int t = 0; t < 3; t++) {
+        uint32_t major = subs[t][0], minor = subs[t][1], index = 3 + (uint32_t)t * 200;  // 200+: 2-byte varint
+        uint8_t spend_pub[32], view_pub[32], rb[32], R[32], deriv[32], sb[32], P[32], zero[32] = {0};
+        uint8_t ki[32], sig[64], ki2[32], sig2[64];
+        bignum256modm r, sc;
+        ge25519 ALIGN(16) Rp, D, sG, Pp;
+        CHECK(xmr_public_keys(path, 3, major, minor, spend_pub, view_pub) == 0, "address public keys");
+        memset(rb, 0x11 + t, 32);
+        rb[31] = 0x05;  // a valid scalar < l
+        expand256_modm(r, rb, 32);
+        if (major == 0 && minor == 0)
+            ge25519_scalarmult_base_wrapper(&Rp, r);  // R = rG
+        else {
+            ge25519_unpack_vartime(&D, spend_pub);
+            ge25519_scalarmult(&Rp, &D, r);  // subaddress payment: R = rD
+        }
+        ge25519_pack(R, &Rp);
+        CHECK(xmr_key_derivation(view_pub, rb, deriv) == 0, "sender's derivation 8rA");
+        xmr_derive_secret_key(deriv, index, zero, sb);  // Hs(8rA || index)
+        expand256_modm(sc, sb, 32);
+        ge25519_scalarmult_base_wrapper(&sG, sc);
+        ge25519_unpack_vartime(&D, spend_pub);
+        ge25519_add(&Pp, &sG, &D, 0);  // P = Hs(8rA || i)G + B (or + D)
+        ge25519_pack(P, &Pp);
+
+        CHECK(xmr_key_image(path, 3, R, index, major, minor, P, ki, sig) == 0, "key image for an output to %u/%u (index %u)",
+              major, minor, index);
+        CHECK(xmr_ring1_check(ki, ki, P, sig), "  its proof verifies like a view-only wallet's import (prefix = key image)");
+        rng_byte = 0xA5;  // other hardware randomness: same key image, different proof (the nonce is hedged)
+        CHECK(xmr_key_image(path, 3, R, index, major, minor, P, ki2, sig2) == 0 && !memcmp(ki, ki2, 32) &&
+                  memcmp(sig, sig2, 64) && xmr_ring1_check(ki2, ki2, P, sig2),
+              "  same key image again, with a fresh proof (hedged nonce)");
+        rng_byte = 0x5A;
+        CHECK(xmr_key_image(path, 3, R, index + 1, major, minor, P, ki2, sig2) != 0, "  wrong output index refused");
+        CHECK(xmr_key_image(path, 3, R, index, major, minor + 1, P, ki2, sig2) != 0, "  wrong subaddress refused");
+        CHECK(xmr_key_image(other, 3, R, index, major, minor, P, ki2, sig2) != 0, "  another account's request refused");
+        R[0] ^= 1;
+        CHECK(xmr_key_image(path, 3, R, index, major, minor, P, ki2, sig2) != 0, "  wrong transaction key refused");
+    }
+}
+
 static int msg_check(const char *text, intent_t *in, const char **why)
 {
     return msg_intent((const uint8_t *)text, strlen(text), "0x9858effd232b4033e47d90003d41ec34ecaeda94", in, why);
@@ -987,6 +1083,7 @@ int main(void)
     test_btc();
     test_solana();
     test_monero();
+    test_monero_key_images();
     test_feeguard();
     test_seedgen();
     test_passphrase();

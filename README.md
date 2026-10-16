@@ -152,7 +152,8 @@ The tests cover:
 - Bitcoin: BIP350/84/143 vectors from the pinned BIP documents, PSBTs signed identically to embit, refusals (`docs/bitcoin.md`)
 - personal_sign / SIWE against eth-account
 - Solana: SLIP-10 vectors from the pinned spec, Phantom's address, messages and token transfers signed identically to solders (`docs/solana.md`)
-- Monero: Trezor's own device-test addresses and view keys (pinned), subaddresses against monero-python (`docs/monero.md`)
+- Monero: Trezor's own device-test addresses and view keys (pinned), subaddresses against monero-python, key-image primitives against Monero's own `tests/crypto` vectors (`docs/monero.md`)
+- secure-element drivers: TROPIC01 against Tropic Square's chip model, OPTIGA and ATECC608 without hardware (`docs/secure-elements.md`)
 - fee guard: every chain warns, escalates and refuses absurd fees (`docs/fees.md`)
 - firmware images: BIP340 vectors, an image signed by `tools/sign_firmware.py` verified by the C bootloader code, tampering (`docs/firmware-updates.md`)
 - risk levels and refusals
@@ -171,6 +172,16 @@ node extension/test/browser.test.mjs        # the real extension in headless Chr
 /tmp/vec/bin/python tools/faultsim.py       # glitch simulation: skip each instruction, nothing may get through
 python3 tools/xmr_sim_test.py               # Monero addresses, subaddresses, view key through the simulator
 ```
+
+**Against real chain software** (CI runs these on every push; see `docs/ci.md`):
+- `tools/btc_regtest_test.py`: Bitcoin Core builds, finalizes and mines the device's
+  signed PSBTs.
+- `extension/test/anvil.test.mjs`: a mainnet fork, where the real USDC and Permit2
+  contracts accept the device's transfers and permits.
+- `tools/xmr_regtest_test.py`: monerod plus a view-only `monero-wallet-rpc` wallet
+  import the device's key images.
+
+`tools/ci.sh` runs everything above.
 
 Try it by hand:
 

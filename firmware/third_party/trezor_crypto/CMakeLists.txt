@@ -17,7 +17,8 @@ set(srcs upstream/memzero.c upstream/sha2.c upstream/sha3.c upstream/ripemd160.c
          upstream/aes/aesgcm.c upstream/aes/aesccm.c upstream/aes/gf128mul.c
          fault_halt.c)
 set(defs random_buffer=clearsign_no_software_rng)
-set(pub_defs AES_128 AES_192 AES_VAR)  # as trezor-crypto's own Makefile
+set(pub_defs AES_128 AES_192 AES_VAR  # as trezor-crypto's own Makefile
+    USE_MONERO=1)  # only adds ge25519_double_scalarmult_vartime2 (Monero key-image proofs)
 # fault_halt.c (ours) halts on a detected glitch; trezor-crypto's fault_handler_noop.c is not used.
 if(ESP_PLATFORM)
     idf_component_register(SRCS ${srcs} INCLUDE_DIRS upstream upstream/chacha20poly1305 ${ed})

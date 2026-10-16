@@ -9,7 +9,7 @@ work=${1:-$(mktemp -d "${TMPDIR:-/tmp}/clearsign-repro.XXXXXX")}
 for d in a b; do
     cmake -S "$root/firmware/ports/stm32u585" -B "$work/$d" \
         -DCMAKE_TOOLCHAIN_FILE="$root/firmware/ports/stm32u585/toolchain-arm.cmake" >/dev/null
-    cmake --build "$work/$d" -j"$(nproc)" >/dev/null
+    cmake --build "$work/$d" -j"$(nproc)" --clean-first >/dev/null  # full rebuild even if WORKDIR is reused (CI)
 done
 fail=0
 for f in clearsign-u585.bin clearsign-u585.elf; do

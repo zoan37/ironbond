@@ -1,9 +1,13 @@
 # Monero
 
-> **Status (2026-10-15): stage 1 built.**
-> - **Built:** keys, primary addresses and subaddresses, verified on the device
->   screen; view-key export for a watch-only wallet (needs a hold-to-confirm).
-> - **Not built yet:** spending (stage 2). This document is the design for it.
+> **Status (2026-10-15): stage 1 and stage 2a built.**
+> - **Built:**
+>   - keys, primary addresses and subaddresses, verified on the device screen;
+>   - view-key export for a watch-only wallet (needs a hold-to-confirm);
+>   - **key images with proofs (2a).** Monero's own wallet (`monero-wallet-rpc`)
+>     accepts them in CI.
+> - **Not built yet:** signing a transfer (stage 2b). This document is the design
+>   for it.
 
 ## Keys (built): Trezor-compatible
 
@@ -16,8 +20,8 @@
 
 Monero's base58 (8-byte blocks → 11 characters) and the scalar/point math are
 written on the vendored trezor-crypto ed25519-donna; no new dependency.
-trezor-crypto's `monero/` folder is vendored for stage 2 but not compiled yet
-(it pulls in trezor's generic hasher).
+trezor-crypto's `monero/` folder is vendored but not compiled (it pulls in trezor's
+generic hasher and software RNG). Key images use ed25519-donna directly.
 
 Tests:
 - **Trezor's own device tests:** three accounts, addresses and view keys for its
@@ -31,7 +35,7 @@ Protocol: `GET_ADDRESS` / `SHOW_ADDRESS` with `m/44'/128'/a'` (plus `T_XMR_SUB` 
 subaddress), and `MSG_XMR_WATCH_KEY`. CLI: `cswallet.py … xmr-address --sub 0/1 --show`
 and `xmr-watch-key`. The view key plus the primary address make a **view-only
 wallet** in Monero GUI or Feather: it sees incoming funds but can't spend, and
-can't see what was spent without key images (stage 2a).
+can't see what was spent until it imports the device's key images (stage 2a, below).
 
 ## Spending (stage 2, designed, not built)
 
@@ -45,15 +49,56 @@ The device can't hold the blockchain, so a host builds the transaction. The devi
 must still be the one that **decides and shows** what is paid to whom. The design
 follows the Trezor/Ledger split, which has held up for years.
 
-### 2a. Key images (needed even for a view-only wallet's balance)
+### 2a. Key images (built)
 
-For each owned output (the host supplies `R`, the output index and the subaddress
-index), the device:
-1. derives the one-time key `x = Hs(aR ‖ i) + b (+ subaddress m)` itself
-2. returns `KI = x·Hp(P)` and a signature proving it
+A view-only wallet sees incoming outputs but not which are spent. Key images fix
+that, and they can't move funds.
 
-The host can't make the device sign arbitrary scalars: it only ever sees key images.
-Needs `hash_to_ec` (trezor `xmr.c` + a 10-line Keccak shim for its hasher).
+**Protocol:**
+- `MSG_XMR_KI_SYNC` (account, number of outputs): the device shows a warning-level
+  review ("your computer will see when this account's funds are spent").
+- Approval opens a session for exactly that many outputs. Any other request ends it.
+- Then one `MSG_XMR_KEY_IMAGE` per output. The host sends only public data: the
+  transaction key `R` (the main one or the output's additional key), the output index,
+  the subaddress, and the output key `P`.
+
+**What the device does for each output:**
+1. **Derives the one-time secret itself:** `x = Hs(8aR ‖ varint(i)) + b (+ m)`, where
+   `m` is the subaddress scalar.
+2. **Refuses unless `x·G == P`.** So the host can't get a key image or a proof for any
+   scalar it likes, only for this account's real outputs.
+3. **Returns `KI = x·Hp(P)` and its proof.** The proof is Monero's ring signature with
+   one member and prefix hash = the key image, exactly what `wallet2`'s
+   `export_key_images` makes and `import_key_images` checks.
+
+**Proof hardening:**
+- **Hedged nonce:** `k = Hs(domain ‖ x ‖ KI ‖ hardware randomness)`, so neither a weak
+  RNG nor a repeated request exposes `x`.
+- **Verified before release:** the device checks its own proof, so a fault can't leak
+  a bad `r`.
+
+**Built on ed25519-donna,** which is already vendored:
+- `Hp` is ed25519-donna's `ge25519_fromfe_frombytes_vartime` plus a cofactor
+  multiply. Hashing uses our Keccak.
+- `USE_MONERO=1` adds one function (a double scalar multiplication); trezor's
+  `monero/xmr.c` stays uncompiled.
+
+**Tests:**
+- **Every primitive against Monero's own `tests/crypto/tests.txt`** (v0.18.5.1,
+  hash-checked, sampled by `tools/gen_xmr_ki_vectors.py`):
+  - `hash_to_scalar`, `hash_to_point`, `hash_to_ec`, `generate_key_derivation`
+    (including invalid points), `derive_secret_key`, `generate_key_image`;
+  - all 218 ring signatures of size 1, including those that must fail.
+- **The constant-time check under valgrind** covers the key-image path.
+- **End to end with Monero itself** (`tools/xmr_regtest_test.py`, run by CI):
+  - `monerod` runs on regtest; a throwaway wallet pays the device's primary address
+    and two subaddresses (with additional transaction keys), and coinbase outputs
+    are mined to it.
+  - A view-only `monero-wallet-rpc` wallet built from the device's view key finds
+    all 7 outputs.
+  - The device signs 7 key images, and the wallet's `import_key_images` accepts every
+    proof and reports the exact balance as unspent.
+  - A tampered proof is rejected.
 
 ### 2b. Signing a transfer
 

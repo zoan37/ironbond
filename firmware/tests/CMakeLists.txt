@@ -54,7 +54,8 @@ if(VALGRIND)
     target_include_directories(ctime_tests PRIVATE ${FWD}/wallet/include ${FWD}/hw/include ${SECP}/include ${TC}
         ${TC}/chacha20poly1305 ${TC}/ed25519-donna)
     target_compile_definitions(ctime_tests PRIVATE CLEARSIGN_CTIME_TEST VALGRIND ENABLE_MODULE_RECOVERY=1
-        ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1 ECMULT_WINDOW_SIZE=2 random_buffer=clearsign_no_software_rng)
+        ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1 ECMULT_WINDOW_SIZE=2 random_buffer=clearsign_no_software_rng
+        USE_MONERO=1)
     target_compile_options(ctime_tests PRIVATE -O2 -g -Wno-error -Wno-unused-function -Wno-sign-compare)
     target_link_libraries(ctime_tests hw)
     # Static: valgrind then needs no debug symbols from the system's dynamic loader
