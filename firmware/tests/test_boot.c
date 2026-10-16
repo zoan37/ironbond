@@ -97,10 +97,10 @@ int main(int argc, char **argv)
     uint32_t ver = 0;
     const char *why = NULL;
     CHECK(img && len > FW_HEADER_SIZE, "load image");
-    CHECK(fw_verify(img, len, keys, 0, &ver, &why) == 0 && ver == 0x010203, "image from sign_firmware.py verifies (%s)",
+    CHECK(fw_verify(img, len, keys, 0, &ver, &why) == FW_VALID && ver == 0x010203, "image from sign_firmware.py verifies (%s)",
           why ? why : "ok");
-    CHECK(fw_verify(img, len, keys, 0x010203, &ver, &why) == 0, "same version allowed");
-    CHECK(fw_verify(img, len, keys, 0x010204, &ver, &why) != 0 && strstr(why, "downgrade"), "downgrade blocked");
+    CHECK(fw_verify(img, len, keys, 0x010203, &ver, &why) == FW_VALID, "same version allowed");
+    CHECK(fw_verify(img, len, keys, 0x010204, &ver, &why) != FW_VALID && strstr(why, "downgrade"), "downgrade blocked");
 
 #define TAMPER(desc, expect, stmt)                                                         \
     do {                                                                                   \
@@ -108,7 +108,7 @@ int main(int argc, char **argv)
         size_t tl = len;                                                                   \
         stmt;                                                                              \
         why = NULL;                                                                        \
-        CHECK(fw_verify(t, tl, keys, 0, &ver, &why) != 0 && strstr(why, expect), "%s: %s", \
+        CHECK(fw_verify(t, tl, keys, 0, &ver, &why) != FW_VALID && strstr(why, expect), "%s: %s", \
               desc, why ? why : "ACCEPTED");                                               \
     } while (0)
     fw_header_t *h = (fw_header_t *)t;
@@ -126,7 +126,7 @@ int main(int argc, char **argv)
     uint8_t other[FW_KEYS][32];
     memcpy(other, keys, sizeof(other));
     other[2][5] ^= 1;
-    CHECK(fw_verify(img, len, other, 0, &ver, &why) != 0, "different key set refuses the image");
+    CHECK(fw_verify(img, len, other, 0, &ver, &why) != FW_VALID, "different key set refuses the image");
     free(img);
     free(t);
     printf("%d checks, %d failures\n", checks, failures);

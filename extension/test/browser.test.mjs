@@ -6,6 +6,7 @@
 import { spawn } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
+import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { startBridge } from '../../tools/sim_ws_bridge.mjs';
@@ -78,7 +79,11 @@ const procs = [];
 const profile = mkdtempSync(path.join(os.tmpdir(), 'clearsign-browser-test-'));
 try {
   procs.push(spawn(path.join(ROOT, 'build/host/sim'), ['--serve', 'approve'], { env: { ...process.env, CLEARSIGN_SIM_PORT: String(SIM) }, stdio: 'ignore' }));
-  await sleep(300);
+  for (let i = 0; i < 100; i++) {  // wait until the simulator is listening
+    const up = await new Promise((res) => { const c = net.connect(SIM, '127.0.0.1', () => { c.destroy(); res(true); }); c.on('error', () => res(false)); });
+    if (up) break;
+    await sleep(50);
+  }
   const bridge = await startBridge(BRIDGE, SIM);
   await new Promise((r) => web.listen(WEB, '127.0.0.1', r));
   await new Promise((r) => rpcServer.listen(RPC, '127.0.0.1', r));
@@ -109,7 +114,7 @@ try {
   check((await cdp.evaluate(dev, `document.getElementById('status').textContent`)).startsWith('Connected to simulator'), 'device tab connected to the simulator through the bridge');
 
   const dapp = await cdp.page(`http://127.0.0.1:${WEB}/`);
-  await sleep(300);
+  for (let i = 0; i < 100 && !(await cdp.evaluate(dapp, '!!window.ethereum')); i++) await sleep(50);  // no fixed sleeps: CI machines are slow
   const call = (method, params = []) => cdp.evaluate(dapp, `window.ethereum.request(${JSON.stringify({ method, params })}).then((r) => ({ r }), (e) => ({ code: e.code, message: e.message }))`);
 
   check((await cdp.evaluate(dapp, `!!window.ethereum?.isClearsign`)), 'provider injected into the page (EIP-1193)');

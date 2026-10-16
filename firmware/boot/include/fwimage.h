@@ -37,7 +37,9 @@ _Static_assert(sizeof(fw_header_t) == FW_HEADER_SIZE, "header layout");
 // The 32-byte message every key signs (covers everything but sig_mask and sigs).
 void fw_signing_hash(const fw_header_t *h, uint8_t out[32]);
 
-// Checks an image. keys: the bootloader's x-only public keys. On success *version
-// is the image version. -1 + *why on any failure: nothing about a bad image is trusted.
-int fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
+// Checks an image. keys: the bootloader's x-only public keys. Returns FW_VALID
+// (and *version) only for a good image; anything else (with *why) means refuse.
+// Callers must compare against FW_VALID, never test for zero / non-zero.
+#define FW_VALID 0x6A95C33Cu
+uint32_t fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
               uint32_t *version, const char **why);

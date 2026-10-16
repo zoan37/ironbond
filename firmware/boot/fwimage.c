@@ -28,14 +28,22 @@ void fw_signing_hash(const fw_header_t *h, uint8_t out[32])
     sha256_Final(&c, out);
 }
 
-int fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
-              uint32_t *version, const char **why)
+
+static uint32_t fh(uint32_t x)
+{
+    volatile uint32_t v = x;
+    return v;
+}
+
+// One full check. Returns FW_VALID, or something else with *why set.
+static uint32_t fw_check(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
+                         uint32_t *version, const char **why)
 {
     fw_header_t h;
     uint8_t digest[32];
     if (len < sizeof(h)) {
         *why = "Image too short";
-        return -1;
+        return 0;
     }
     memcpy(&h, image, sizeof(h));
     uint32_t ver = le32((const uint8_t *)&h.version), size = le32((const uint8_t *)&h.payload_size);
@@ -44,16 +52,16 @@ int fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32],
         nz |= h.pad[i];
     if (memcmp(h.magic, FW_MAGIC, 4) || h.format != 1 || nz || (h.sig_mask & ~((1u << FW_KEYS) - 1))) {
         *why = "Not a clearsign firmware image";
-        return -1;
+        return 0;
     }
     if (size != len - sizeof(h)) {
         *why = "Image size doesn't match its header";
-        return -1;
+        return 0;
     }
     sha256_Raw(image + sizeof(h), size, digest);
     if (memcmp(digest, h.payload_hash, 32)) {
         *why = "Image is corrupted (hash mismatch)";
-        return -1;
+        return 0;
     }
     secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     int good = 0;
@@ -71,12 +79,37 @@ int fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32],
         secp256k1_context_destroy(ctx);
     if (good < FW_THRESHOLD) {
         *why = good < 0 ? "Image has an invalid signature" : "Image is not signed by 2 of the 3 firmware keys";
-        return -1;
+        return 0;
     }
     if (ver < min_version) {
         *why = "Image is older than the installed firmware (downgrade blocked)";
-        return -1;
+        return 0;
     }
     *version = ver;
-    return 0;
+    return FW_VALID;
+}
+
+// Glitch hardening: the whole check runs twice and both runs must independently
+// return FW_VALID. Each comparison loads its own constant from memory (one of
+// them inverted), so the compiler can't keep a single register that one skipped
+// instruction would corrupt for both. The result is FW_VALID only when both runs
+// agreed: it is computed from both, not set by a branch. tools/faultsim.py tests
+// this one skipped instruction at a time.
+static volatile const uint32_t k_valid = FW_VALID, k_valid_inv = ~FW_VALID;
+
+uint32_t fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
+                   uint32_t *version, const char **why)
+{
+    uint32_t v1 = 0, v2 = 0;
+    *version = 0;
+    volatile uint32_t r1 = fw_check(image, len, keys, min_version, &v1, why);
+    volatile uint32_t r2 = fw_check(image, len, keys, min_version, &v2, why);
+    if (r1 != k_valid)
+        return 0;
+    if (~r2 != k_valid_inv)
+        return 0;
+    if (fh(v1) != fh(v2) || fh(v1) < min_version)
+        return 0;
+    *version = v1;
+    return r1 ^ r2 ^ k_valid;  // FW_VALID only if r1 == r2 == FW_VALID
 }

@@ -10,6 +10,7 @@
 #include "ed25519.h"
 #include "eth.h"
 #include "evm.h"
+#include "fault.h"
 #include "hw/hw.h"
 #include "hyperliquid.h"
 #include "message.h"
@@ -563,6 +564,16 @@ static void handle(void)
     }
 }
 
+// Right before a key is used to sign: approval must be real twice over, the
+// returned value and signflow's latch, each re-read. One glitch can't fake both.
+#define REQUIRE_APPROVED(res)                                 \
+    do {                                                      \
+        if (fh(res) != FLOW_APPROVED)                         \
+            fault_detected();                                 \
+        if (fh(signflow_approval()) != FLOW_APPROVED)         \
+            fault_detected();                                 \
+    } while (0)
+
 static void send_signature(const uint8_t r[32], const uint8_t s[32], int recid)
 {
     uint8_t v = (uint8_t)(recid + v_offset);
@@ -603,6 +614,7 @@ static void handle_ae_reveal(void)
         state = H_RESULT;
         return;
     }
+    REQUIRE_APPROVED(FLOW_APPROVED);  // only the approval latch can fail here
     bool ok = true;
     for (int i = 0; ok && i < nsig; i++) {
         secp_ae_host_commit(data + 32 * i, commit);
@@ -638,6 +650,7 @@ static void finish_signing(flow_result_t res)
     }
     begin_response();
     if (res == FLOW_APPROVED && is_sol) {
+        REQUIRE_APPROVED(res);
         uint8_t priv[32], pub[32], sig[64];
         const char *why = NULL;
         if (wallet_derive_sol_key(sol_path, 4, priv, &why) == 0) {
@@ -653,6 +666,7 @@ static void finish_signing(flow_result_t res)
         }
         hw_zeroize(priv, sizeof(priv));
     } else if (res == FLOW_APPROVED && ae) {
+        REQUIRE_APPROVED(res);
         // Anti-exfil step 1: commit to our nonces, then wait for the host's data.
         static uint8_t r0s[MAX_SIGS][33];
         uint8_t priv[32];
@@ -672,6 +686,7 @@ static void finish_signing(flow_result_t res)
         respond(ST_REFUSED, why ? why : "Signing failed");
         res = FLOW_REJECTED;
     } else if (res == FLOW_APPROVED && is_psbt) {
+        REQUIRE_APPROVED(res);
         uint8_t priv[32];
         const char *why = NULL;
         bool ok = true;
@@ -689,6 +704,7 @@ static void finish_signing(flow_result_t res)
             res = FLOW_REJECTED;
         }
     } else if (res == FLOW_APPROVED) {
+        REQUIRE_APPROVED(res);
         uint8_t priv[32], r[32], s[32];
         int recid = 0;
         const char *why = NULL;

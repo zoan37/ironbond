@@ -162,6 +162,7 @@ node extension/test/protocol.test.mjs       # extension codec, HL/permit/SIWE ma
 node extension/test/browser.test.mjs        # the real extension in headless Chromium, against the simulator
 /tmp/vec/bin/python tools/btc_sim_test.py   # PSBTs through the simulator, checked with embit
 /tmp/vec/bin/python tools/sol_sim_test.py   # Solana messages through the simulator, checked with solders
+/tmp/vec/bin/python tools/faultsim.py       # glitch simulation: skip each instruction, nothing may get through
 ```
 
 Try it by hand:
