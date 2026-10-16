@@ -1,0 +1,93 @@
+// TROPIC01 driver against Tropic Square's official TROPIC01 model (ts-tvl),
+// through libtropic's POSIX TCP port. Exercises the real libtropic + secure
+// session + MAC-and-Destroy PIN scheme, with no hardware:
+//   model_server tcp -c firmware/third_party/libtropic/upstream/scripts/tropic01_model/model_cfg.yml
+//   build/tests/tropic01_tests [port]
+#include <arpa/inet.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "libtropic_port_posix_tcp.h"
+#include "libtropic_trezor_crypto.h"
+#include "se_tropic01.h"
+
+static int failures, checks;
+#define CHECK(cond, ...)                                \
+    do {                                                \
+        checks++;                                       \
+        if (!(cond)) {                                  \
+            failures++;                                 \
+            printf("FAIL %s:%d: ", __FILE__, __LINE__); \
+            printf(__VA_ARGS__);                        \
+            printf("\n");                               \
+        } else {                                        \
+            printf("ok    ");                           \
+            printf(__VA_ARGS__);                        \
+            printf("\n");                               \
+        }                                               \
+    } while (0)
+
+void hw_rng_fill(void *buf, size_t len)
+{
+    static uint32_t x = 0x2545F491;
+    for (size_t i = 0; i < len; i++) {
+        x ^= x << 13, x ^= x >> 17, x ^= x << 5;
+        ((uint8_t *)buf)[i] = (uint8_t)x;
+    }
+}
+
+static lt_dev_posix_tcp_t dev;
+static lt_ctx_trezor_crypto_t crypto;
+static lt_handle_t h;
+
+static void reset_handle(void)
+{
+    memset(&h, 0, sizeof(h));
+    h.l2.device = &dev;
+    h.l3.crypto_ctx = &crypto;
+}
+
+int main(int argc, char **argv)
+{
+    memset(&dev, 0, sizeof(dev));
+    dev.addr = inet_addr("127.0.0.1");
+    dev.port = (in_port_t)(argc > 1 ? atoi(argv[1]) : 28992);
+    uint8_t pin[32], wrong[32], s1[32], s2[32], left = 0;
+    memset(pin, 0x42, 32);
+    memset(wrong, 0x43, 32);
+
+    reset_handle();
+    CHECK(tr01_provision(&h, pin, 5, s1) == SE_OK, "provision with 5 attempts");
+    reset_handle();
+    CHECK(tr01_attempts_left(&h, &left) == SE_OK && left == 5, "5 attempts left (%u)", left);
+    reset_handle();
+    CHECK(tr01_release(&h, pin, s2, &left) == SE_OK && !memcmp(s1, s2, 32) && left == 5, "right PIN releases the secret");
+    reset_handle();
+    CHECK(tr01_release(&h, pin, s2, &left) == SE_OK && !memcmp(s1, s2, 32), "right PIN again (every used slot was re-initialized)");
+    reset_handle();
+    CHECK(tr01_release(&h, wrong, s2, &left) == SE_WRONG_PIN && left == 4, "wrong PIN: refused, 4 left (%u)", left);
+    reset_handle();
+    CHECK(tr01_release(&h, wrong, s2, &left) == SE_WRONG_PIN && left == 3, "wrong PIN again: 3 left");
+    reset_handle();
+    CHECK(tr01_release(&h, pin, s2, &left) == SE_OK && !memcmp(s1, s2, 32) && left == 5,
+          "right PIN after 2 wrong: secret back, counter refilled");
+    for (int i = 4; i >= 1; i--) {
+        reset_handle();
+        CHECK(tr01_release(&h, wrong, s2, &left) == SE_WRONG_PIN && left == i, "wrong PIN: %d left", i);
+    }
+    reset_handle();
+    CHECK(tr01_release(&h, wrong, s2, &left) == SE_LOCKED && left == 0, "5th wrong PIN: locked");
+    reset_handle();
+    CHECK(tr01_release(&h, pin, s2, &left) == SE_LOCKED, "locked: even the right PIN gets nothing");
+    reset_handle();
+    CHECK(tr01_provision(&h, wrong, 5, s2) == SE_OK && memcmp(s1, s2, 32), "re-provision: new PIN, new secret");
+    reset_handle();
+    CHECK(tr01_release(&h, wrong, s1, &left) == SE_OK && !memcmp(s1, s2, 32), "new PIN works");
+    reset_handle();
+    CHECK(tr01_wipe(&h) == SE_OK, "wipe");
+    reset_handle();
+    CHECK(tr01_release(&h, wrong, s1, &left) == SE_ERROR, "after wipe: nothing to release");
+    printf("%d checks, %d failures\n", checks, failures);
+    return failures ? 1 : 0;
+}

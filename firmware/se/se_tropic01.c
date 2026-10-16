@@ -1,0 +1,175 @@
+#include "se_tropic01.h"
+
+#include <string.h>
+
+#include "consteq.h"
+#include "hmac.h"
+#include "hw/rng.h"
+#include "hw/zeroize.h"
+#include "libtropic_common.h"
+#include "sha2.h"
+
+// What the scheme keeps in the chip's R-memory (not secret on its own).
+typedef struct __attribute__((packed)) {
+    uint8_t magic[4];  // "CST1"
+    uint8_t max;       // attempts when full
+    uint8_t i;         // attempts left
+    uint8_t c[TR01_MAX_ATTEMPTS][32];  // master secret, encrypted under each slot's key
+    uint8_t t[32];     // tag: HMAC(s, 0x00), checks a recovered secret
+} tr01_nvm_t;
+
+_Static_assert(sizeof(tr01_nvm_t) <= 444, "fits one R-memory slot (444 bytes on every TROPIC01 firmware)");
+
+static lt_ret_t open_session(lt_handle_t *h)
+{
+    lt_ret_t ret = lt_init(h);
+    if (ret != LT_OK)
+        return ret;
+    // Development: factory pairing key in slot 0 (libtropic's default SH0 key).
+    // Production: our own pairing key, provisioned once (docs/key-storage.md).
+    ret = lt_verify_chip_and_start_secure_session(h, lt_sh0priv_prod0, lt_sh0pub_prod0, TR01_PAIRING_KEY_SLOT_INDEX_0);
+    if (ret != LT_OK)
+        lt_deinit(h);
+    return ret;
+}
+
+static void close_session(lt_handle_t *h)
+{
+    lt_session_abort(h);
+    lt_deinit(h);
+}
+
+static void hmac(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mlen, uint8_t out[32])
+{
+    hmac_sha256(key, (uint32_t)klen, msg, (uint32_t)mlen, out);
+}
+
+static lt_ret_t store(lt_handle_t *h, const tr01_nvm_t *n)
+{
+    lt_ret_t ret = lt_r_mem_data_erase(h, TR01_RMEM_SLOT);
+    return ret != LT_OK ? ret : lt_r_mem_data_write(h, TR01_RMEM_SLOT, (const uint8_t *)n, sizeof(*n));
+}
+
+static lt_ret_t load(lt_handle_t *h, tr01_nvm_t *n)
+{
+    uint16_t got = 0;
+    lt_ret_t ret = lt_r_mem_data_read(h, TR01_RMEM_SLOT, (uint8_t *)n, sizeof(*n), &got);
+    if (ret == LT_OK && (got != sizeof(*n) || memcmp(n->magic, "CST1", 4) || n->max > TR01_MAX_ATTEMPTS || n->i > n->max))
+        ret = LT_FAIL;
+    return ret;
+}
+
+se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
+{
+    static const uint8_t zeros[32] = {0};
+    uint8_t s[32], mixed[64], u[32], v[32], w[32], k[32], ignore[32];
+    tr01_nvm_t n;
+    se_rc_t rc = SE_ERROR;
+    if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session(h) != LT_OK)
+        return SE_ERROR;
+    // Master secret s: the chip's TRNG and the MCU's, hashed together (either one
+    // being good is enough).
+    if (lt_random_value_get(h, mixed, 32) != LT_OK)
+        goto out;
+    hw_rng_fill(mixed + 32, 32);
+    sha256_Raw(mixed, sizeof(mixed), s);
+
+    memset(&n, 0, sizeof(n));
+    memcpy(n.magic, "CST1", 4);
+    n.max = n.i = max_attempts;
+    hmac(s, 32, (const uint8_t[]){0x00}, 1, n.t);
+    hmac(s, 32, (const uint8_t[]){0x01}, 1, u);  // initializes a slot
+    hmac(zeros, 32, proof, 32, v);               // from the PIN proof
+    for (uint8_t i = 0; i < max_attempts; i++) {
+        // init the slot with u; M&D with v gives w_i (and consumes it); init again.
+        if (lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)i, u, ignore) != LT_OK || lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)i, v, w) != LT_OK ||
+            lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)i, u, ignore) != LT_OK)
+            goto out;
+        hmac(w, 32, proof, 32, k);  // k_i: only the right proof AND an intact slot give it back
+        for (int b = 0; b < 32; b++)
+            n.c[i][b] = s[b] ^ k[b];
+    }
+    if (store(h, &n) != LT_OK)
+        goto out;
+    hmac(s, 32, (const uint8_t *)"2", 1, secret);
+    rc = SE_OK;
+out:
+    hw_zeroize(s, sizeof(s)), hw_zeroize(mixed, sizeof(mixed)), hw_zeroize(u, sizeof(u));
+    hw_zeroize(v, sizeof(v)), hw_zeroize(w, sizeof(w)), hw_zeroize(k, sizeof(k)), hw_zeroize(&n, sizeof(n));
+    close_session(h);
+    return rc;
+}
+
+se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left)
+{
+    static const uint8_t zeros[32] = {0};
+    uint8_t s[32], u[32], v[32], w[32], k[32], t[32], ignore[32];
+    tr01_nvm_t n;
+    se_rc_t rc = SE_ERROR;
+    *attempts_left = 0;
+    if (open_session(h) != LT_OK)
+        return SE_ERROR;
+    if (load(h, &n) != LT_OK)
+        goto out;
+    if (n.i == 0) {
+        rc = SE_LOCKED;
+        goto out;
+    }
+    // Spend the attempt first, and persist it, before anything depends on the PIN.
+    n.i--;
+    if (store(h, &n) != LT_OK)
+        goto out;
+    *attempts_left = n.i;
+    hmac(zeros, 32, proof, 32, v);
+    if (lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)n.i, v, w) != LT_OK)  // a wrong v destroys this slot
+        goto out;
+    hmac(w, 32, proof, 32, k);
+    for (int b = 0; b < 32; b++)
+        s[b] = n.c[n.i][b] ^ k[b];
+    hmac(s, 32, (const uint8_t[]){0x00}, 1, t);
+    if (!consteq(t, n.t, 32)) {
+        rc = n.i ? SE_WRONG_PIN : SE_LOCKED;
+        goto out;
+    }
+    // Right PIN: re-initialize every slot used since the last success (n.i .. max-1),
+    // then refill the counter.
+    hmac(s, 32, (const uint8_t[]){0x01}, 1, u);
+    for (uint8_t x = n.i; x < n.max; x++)
+        if (lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)x, u, ignore) != LT_OK)
+            goto out;
+    n.i = n.max;
+    if (store(h, &n) != LT_OK)
+        goto out;
+    *attempts_left = n.max;
+    hmac(s, 32, (const uint8_t *)"2", 1, secret);
+    rc = SE_OK;
+out:
+    hw_zeroize(s, sizeof(s)), hw_zeroize(u, sizeof(u)), hw_zeroize(v, sizeof(v)), hw_zeroize(w, sizeof(w));
+    hw_zeroize(k, sizeof(k)), hw_zeroize(t, sizeof(t)), hw_zeroize(&n, sizeof(n));
+    close_session(h);
+    return rc;
+}
+
+se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left)
+{
+    tr01_nvm_t n;
+    *left = 0;
+    if (open_session(h) != LT_OK)
+        return SE_ERROR;
+    se_rc_t rc = load(h, &n) == LT_OK ? SE_OK : SE_ERROR;
+    if (rc == SE_OK)
+        *left = n.i;
+    hw_zeroize(&n, sizeof(n));
+    close_session(h);
+    return rc;
+}
+
+se_rc_t tr01_wipe(lt_handle_t *h)
+{
+    // Erasing the ciphertexts is enough: without them no slot output helps.
+    if (open_session(h) != LT_OK)
+        return SE_ERROR;
+    se_rc_t rc = lt_r_mem_data_erase(h, TR01_RMEM_SLOT) == LT_OK ? SE_OK : SE_ERROR;
+    close_session(h);
+    return rc;
+}

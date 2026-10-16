@@ -62,6 +62,12 @@ if(VALGRIND)
     target_link_options(ctime_tests PRIVATE -static)
 endif()
 
+# TROPIC01 driver against Tropic Square's TROPIC01 model (needs ts-tvl's model_server;
+# set TVL_VENV to its virtualenv, e.g. -DTVL_VENV=/path/to/tvlenv).
+add_executable(tropic01_tests test_tropic01.c)
+target_link_libraries(tropic01_tests se_tr01 tropic tropic_tcp tropic)  # port and library need each other
+target_compile_options(tropic01_tests PRIVATE -Wno-unused-function)
+
 enable_testing()
 add_test(NAME boot COMMAND boot_tests ${ROOT}/firmware/third_party/bips/bip-0340/test-vectors.csv ${FW_IMG}
     7dcf1b263294f96d3e136d62d3af1a68a8cccea70461723a2aba84415f0614a5,83d337af4c88f509aa2469da017a77779cccc858949dab617ee111809c668ec2,97c41e45005dc310604fde5e72bbb640447213db810f58a16121e6bb16f547ba)
@@ -77,6 +83,10 @@ if(VALGRIND)
     add_test(NAME constant_time_canary COMMAND ${CMAKE_COMMAND} -E env CT_CANARY=1
         ${VALGRIND} --error-exitcode=42 $<TARGET_FILE:ctime_tests>)
     set_tests_properties(constant_time_canary PROPERTIES WILL_FAIL TRUE)
+endif()
+if(TVL_VENV)
+    add_test(NAME tropic01_model COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/run_with_tropic01_model.py ${TVL_VENV}
+        $<TARGET_FILE:tropic01_tests>)
 endif()
 find_program(NODE node)
 if(NODE)

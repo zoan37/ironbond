@@ -82,10 +82,10 @@ Why each piece is there:
 - **TROPIC01** (libtropic, SPI):
   - Encrypted session using the factory pairing key slot. **Never invalidate slot 0
     during development.**
-  - PIN gating via its MAC-and-Destroy feature: a counter-bound slot that is destroyed
-    after a configured number of failed attempts. This is what Trezor Safe 7 uses
-    (**VERIFY** API and slot limits).
-  - `s1` lives in R-memory data slots.
+  - PIN gating via MAC-and-Destroy. **Done and tested against the chip model:** see
+    `docs/secure-elements.md` (`firmware/se/se_tropic01.c`).
+  - The scheme's counter and ciphertexts live in R-memory slot 510; `s1` itself is never
+    stored.
   - Don't write the irreversible I-config bits.
 - **OPTIGA Trust M** (Infineon host library, I2C):
   - "Shielded connection" (encrypted I2C) with a platform binding secret.
