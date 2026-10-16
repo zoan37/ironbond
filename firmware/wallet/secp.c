@@ -5,6 +5,7 @@
 
 #include "hw/rng.h"
 #include "hw/zeroize.h"
+#include "ct.h"
 #include "secp256k1_recovery.h"
 #include "sha2.h"
 
@@ -14,7 +15,11 @@ const secp256k1_context *secp_ctx(void)
 {
     if (!ctx) {
         uint8_t seed[32];
+#ifdef CLEARSIGN_CTIME_TEST
+        ctx = secp256k1_context_create(SECP256K1_CONTEXT_DECLASSIFY);  // lets libsecp mark its public outputs
+#else
         ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+#endif
         hw_rng_fill(seed, sizeof(seed));
         if (!secp256k1_context_randomize(ctx, seed)) {
             secp256k1_context_destroy(ctx);
@@ -30,7 +35,9 @@ int secp_sign_recoverable(const uint8_t digest[32], const uint8_t priv[32], uint
     const secp256k1_context *c = secp_ctx();
     secp256k1_ecdsa_recoverable_signature sig;
     uint8_t rs[64];
-    if (!c || !secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, NULL, NULL))
+    int ok = c && secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, NULL, NULL);
+    ct_declassify(&ok, sizeof(ok));  // fails only for an invalid key: not a secret
+    if (!ok)
         return -1;
     secp256k1_ecdsa_recoverable_signature_serialize_compact(c, rs, recid, &sig);
     memcpy(r, rs, 32);
@@ -48,9 +55,12 @@ int secp_sign_low_r(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[
     int ret = -1;
     for (uint32_t counter = 0; c && counter < 256; counter++) {
         extra[0] = (uint8_t)counter, extra[1] = (uint8_t)(counter >> 8);
-        if (!secp256k1_ecdsa_sign(c, &sig, digest, priv, secp256k1_nonce_function_rfc6979, counter ? extra : NULL))
+        int ok = secp256k1_ecdsa_sign(c, &sig, digest, priv, secp256k1_nonce_function_rfc6979, counter ? extra : NULL);
+        ct_declassify(&ok, sizeof(ok));
+        if (!ok)
             break;
         secp256k1_ecdsa_signature_serialize_compact(c, rs, &sig);
+        ct_declassify(rs, sizeof(rs));  // the signature is public output
         if (rs[0] < 0x80) {
             memcpy(r, rs, 32);
             memcpy(s, rs + 32, 32);
@@ -67,8 +77,11 @@ int secp_pubkey33(const uint8_t priv[32], uint8_t out[33])
     const secp256k1_context *c = secp_ctx();
     secp256k1_pubkey pub;
     size_t len = 33;
-    if (!c || !secp256k1_ec_pubkey_create(c, &pub, priv))
+    int ok = c && secp256k1_ec_pubkey_create(c, &pub, priv);
+    ct_declassify(&ok, sizeof(ok));
+    if (!ok)
         return -1;
+    ct_declassify(&pub, sizeof(pub));  // a public key is public
     return secp256k1_ec_pubkey_serialize(c, out, &len, &pub, SECP256K1_EC_COMPRESSED) && len == 33 ? 0 : -1;
 }
 
@@ -103,7 +116,9 @@ static int ae_original_nonce(const uint8_t digest[32], const uint8_t priv[32], c
     for (unsigned count = 0; count < 8; count++) {
         if (!secp256k1_nonce_function_rfc6979(k0, digest, priv, NULL, (void *)commit, count))
             break;
-        if (secp256k1_ec_seckey_verify(c, k0))
+        int valid = secp256k1_ec_seckey_verify(c, k0);
+        ct_declassify(&valid, sizeof(valid));  // invalid with probability ~2^-128
+        if (valid)
             return secp_pubkey33(k0, r0);
     }
     hw_zeroize(k0, 32);
@@ -140,9 +155,13 @@ int secp_ae_sign(const uint8_t digest[32], const uint8_t priv[32], const uint8_t
     if (!c || ae_original_nonce(digest, priv, commit, k, r0))
         goto out;
     tagged_hash("s2c/ecdsa/point", r0, 33, host_data, 32, tweak);
-    if (!secp256k1_ec_seckey_tweak_add(c, k, tweak))  // k = k0 + tweak
+    int ok = secp256k1_ec_seckey_tweak_add(c, k, tweak);  // k = k0 + tweak
+    ct_declassify(&ok, sizeof(ok));
+    if (!ok)
         goto out;
-    if (!secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, fixed_nonce, k))
+    ok = secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, fixed_nonce, k);
+    ct_declassify(&ok, sizeof(ok));
+    if (!ok)
         goto out;
     secp256k1_ecdsa_recoverable_signature_serialize_compact(c, rs, recid, &sig);
     memcpy(r, rs, 32);

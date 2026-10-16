@@ -5,6 +5,8 @@
 
 #include "base58.h"
 #include "bip32.h"
+#include "consteq.h"
+#include "ct.h"
 #include "bip39.h"
 #include "eth.h"
 #include "hmac.h"
@@ -40,18 +42,22 @@ void wallet_use_test_seed(void)
 int wallet_set_mnemonic(const char *mnemonic, const char *passphrase)
 {
     uint8_t seed[BIP39_SEED_LEN];
-    if (strlen(mnemonic) >= sizeof(active_mnemonic) || strlen(passphrase) > WALLET_MAX_PASSPHRASE ||
-        bip39_check(mnemonic, NULL, NULL) || bip39_to_seed(mnemonic, passphrase, seed))
+    size_t mlen = ct_strlen_public(mnemonic), plen = ct_strlen_public(passphrase);  // lengths public, contents secret
+    if (mlen >= sizeof(active_mnemonic) || plen > WALLET_MAX_PASSPHRASE || bip39_check(mnemonic, NULL, NULL) ||
+        bip39_to_seed(mnemonic, passphrase, seed))
         return -1;
     memcpy(active_seed, seed, sizeof(seed));
     hw_zeroize(seed, sizeof(seed));
     hw_zeroize(active_mnemonic, sizeof(active_mnemonic));
-    strcpy(active_mnemonic, mnemonic);
+    memcpy(active_mnemonic, mnemonic, mlen + 1);
     hw_zeroize(active_passphrase, sizeof(active_passphrase));
-    strcpy(active_passphrase, passphrase);
+    memcpy(active_passphrase, passphrase, plen + 1);
     seed_set = true;
-    seed_is_test = !strcmp(mnemonic, TEST_MNEMONIC);
-    has_passphrase = passphrase[0] != 0;
+    // Constant time: strcmp would stop at the first differing character, telling
+    // a timing attacker how much of the user's phrase matches the public one.
+    seed_is_test = ct_strlen_public(mnemonic) == sizeof(TEST_MNEMONIC) - 1 &&
+                   consteq((const uint8_t *)mnemonic, (const uint8_t *)TEST_MNEMONIC, sizeof(TEST_MNEMONIC) - 1);
+    has_passphrase = plen != 0;
     return 0;
 }
 
@@ -188,10 +194,12 @@ static int pub33(const uint8_t priv[32], uint8_t out[33])
     secp256k1_pubkey pk;
     size_t len = 33;
     const secp256k1_context *c = secp_ctx();
-    return c && secp256k1_ec_pubkey_create(c, &pk, priv) &&
-                   secp256k1_ec_pubkey_serialize(c, out, &len, &pk, SECP256K1_EC_COMPRESSED)
-               ? 0
-               : -1;
+    int ok = c && secp256k1_ec_pubkey_create(c, &pk, priv);
+    ct_declassify(&ok, sizeof(ok));
+    if (!ok)
+        return -1;
+    ct_declassify(&pk, sizeof(pk));  // public key
+    return secp256k1_ec_pubkey_serialize(c, out, &len, &pk, SECP256K1_EC_COMPRESSED) ? 0 : -1;
 }
 
 int wallet_btc_pubkey(const uint32_t *path, size_t n, uint8_t pub[33], uint8_t h160[20])

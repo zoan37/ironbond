@@ -1,5 +1,7 @@
 #include "bip32.h"
 
+#include "ct.h"
+
 #include <string.h>
 
 #include "hmac.h"
@@ -20,6 +22,7 @@ int bip32_master(const uint8_t *seed, size_t len, bip32_node_t *out)
         return -1;
     hmac_sha512((const uint8_t *)"Bitcoin seed", 12, seed, len, I);
     int ok = secp256k1_ec_seckey_verify(secp_ctx(), I);  // 0 < IL < n
+    ct_declassify(&ok, sizeof(ok));                       // fails with probability ~2^-127
     if (ok)
         from_hmac(I, out);
     hw_zeroize(I, sizeof(I));
@@ -39,8 +42,11 @@ int bip32_child(const bip32_node_t *parent, uint32_t index, bip32_node_t *child)
     } else {
         secp256k1_pubkey pub;
         size_t plen = 33;
-        if (!secp256k1_ec_pubkey_create(ctx, &pub, parent->key))
+        int okp = secp256k1_ec_pubkey_create(ctx, &pub, parent->key);
+        ct_declassify(&okp, sizeof(okp));
+        if (!okp)
             return -1;
+        ct_declassify(&pub, sizeof(pub));  // the parent public key is public (it's in the xpub)
         secp256k1_ec_pubkey_serialize(ctx, data, &plen, &pub, SECP256K1_EC_COMPRESSED);
     }
     data[33] = index >> 24, data[34] = index >> 16, data[35] = index >> 8, data[36] = index;
@@ -51,6 +57,7 @@ int bip32_child(const bip32_node_t *parent, uint32_t index, bip32_node_t *child)
     uint8_t key[32];
     memcpy(key, parent->key, 32);
     int ok = secp256k1_ec_seckey_tweak_add(ctx, key, I);
+    ct_declassify(&ok, sizeof(ok));
     if (ok) {
         memcpy(child->key, key, 32);
         memcpy(child->chain, I + 32, 32);

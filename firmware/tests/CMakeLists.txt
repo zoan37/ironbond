@@ -36,6 +36,32 @@ add_custom_command(OUTPUT ${FW_IMG}
 add_executable(boot_tests test_boot.c ${FW_IMG})
 target_link_libraries(boot_tests boot secp256k1 trezor_crypto)
 
+# Constant-time test: the wallet, libsecp256k1 and trezor-crypto rebuilt with
+# their valgrind hooks on, then run under valgrind (see test_ctime.c).
+find_program(VALGRIND valgrind)
+if(VALGRIND)
+    set(FWD ${CMAKE_CURRENT_SOURCE_DIR}/..)
+    file(GLOB CT_WALLET ${FWD}/wallet/*.c)
+    set(SECP ${FWD}/third_party/secp256k1/upstream)
+    set(TC ${FWD}/third_party/trezor_crypto/upstream)
+    file(GLOB CT_TC ${TC}/sha2.c ${TC}/sha3.c ${TC}/ripemd160.c ${TC}/hmac.c ${TC}/pbkdf2.c ${TC}/memzero.c ${TC}/consteq.c
+         ${TC}/chacha20poly1305/*.c ${TC}/ed25519-donna/curve25519-donna-32bit.c ${TC}/ed25519-donna/curve25519-donna-helpers.c
+         ${TC}/ed25519-donna/curve25519-donna-scalarmult-base.c ${TC}/ed25519-donna/ed25519-donna-32bit-tables.c
+         ${TC}/ed25519-donna/ed25519-donna-basepoint-table.c ${TC}/ed25519-donna/ed25519-donna-impl-base.c
+         ${TC}/ed25519-donna/modm-donna-32bit.c ${TC}/ed25519-donna/ed25519.c)
+    add_executable(ctime_tests test_ctime.c ${CT_WALLET} ${CT_TC} ${SECP}/src/secp256k1.c ${SECP}/src/precomputed_ecmult.c
+        ${SECP}/src/precomputed_ecmult_gen.c ${FWD}/third_party/trezor_crypto/fault_halt.c)
+    target_include_directories(ctime_tests PRIVATE ${FWD}/wallet/include ${FWD}/hw/include ${SECP}/include ${TC}
+        ${TC}/chacha20poly1305 ${TC}/ed25519-donna)
+    target_compile_definitions(ctime_tests PRIVATE CLEARSIGN_CTIME_TEST VALGRIND ENABLE_MODULE_RECOVERY=1
+        ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1 ECMULT_WINDOW_SIZE=2 random_buffer=clearsign_no_software_rng)
+    target_compile_options(ctime_tests PRIVATE -O2 -g -Wno-error -Wno-unused-function -Wno-sign-compare)
+    target_link_libraries(ctime_tests hw)
+    # Static: valgrind then needs no debug symbols from the system's dynamic loader
+    # (Arch ships it stripped, which stops valgrind at startup).
+    target_link_options(ctime_tests PRIVATE -static)
+endif()
+
 enable_testing()
 add_test(NAME boot COMMAND boot_tests ${ROOT}/firmware/third_party/bips/bip-0340/test-vectors.csv ${FW_IMG}
     7dcf1b263294f96d3e136d62d3af1a68a8cccea70461723a2aba84415f0614a5,83d337af4c88f509aa2469da017a77779cccc858949dab617ee111809c668ec2,97c41e45005dc310604fde5e72bbb640447213db810f58a16121e6bb16f547ba)
@@ -44,6 +70,14 @@ add_test(NAME proto COMMAND proto_tests)
 add_test(NAME wallet COMMAND wallet_tests)
 add_test(NAME verify_seed_matches_firmware COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/verify_seed.py --selftest)
 add_test(NAME vendored_files_unchanged COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/vendor.py verify)
+if(VALGRIND)
+    add_test(NAME constant_time COMMAND ${VALGRIND} --error-exitcode=42 --track-origins=yes $<TARGET_FILE:ctime_tests>)
+    set_tests_properties(constant_time PROPERTIES SKIP_RETURN_CODE 77)
+    # Canary: a deliberate secret-dependent branch must make the test fail.
+    add_test(NAME constant_time_canary COMMAND ${CMAKE_COMMAND} -E env CT_CANARY=1
+        ${VALGRIND} --error-exitcode=42 $<TARGET_FILE:ctime_tests>)
+    set_tests_properties(constant_time_canary PROPERTIES WILL_FAIL TRUE)
+endif()
 find_program(NODE node)
 if(NODE)
   add_test(NAME extension_rpc COMMAND ${NODE} ${ROOT}/extension/test/rpc.test.mjs)

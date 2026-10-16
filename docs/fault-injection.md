@@ -94,3 +94,52 @@ doubled can compile to a single point of failure.
   doesn't build the whole request path for ARM.
 - Real hardware behaves less tidily. Glitch the real board too: Tang Nano 20K +
   MOSFET on the U585's core supply, once it's wired.
+
+# Constant time: no secret-dependent branches or memory addresses
+
+> **Status (2026-10-15):** `constant_time` runs in ctest (valgrind). 0 reports;
+> a canary test proves it catches a leak.
+
+## Method
+
+`firmware/tests/test_ctime.c` is the same method as libsecp256k1's ctime test:
+1. Run every operation that touches a secret under valgrind, with the secret
+   marked *uninitialized*. memcheck then reports any branch or memory address
+   that depends on it, which is exactly a timing or power side channel.
+2. Values that are **public by design** are declassified (`ct_declassify` in
+   `wallet/include/ct.h`) at the exact line where they become public:
+   - signatures and public keys
+   - "was the PIN right?", "is this a BIP39 word?", "is the checksum OK?"
+   - libsecp's "invalid key" results, which happen with probability ~2⁻¹²⁸
+3. **Lengths** of the PIN, the seed phrase and the passphrase are declared public.
+   The screen shows one dot per PIN digit, and BIP39 hashes the whole phrase, so
+   timing reveals length anyway.
+4. A canary (`constant_time_canary`) adds a deliberate secret-dependent branch;
+   the test must fail on it.
+
+Covered: ECDSA signing (plain, Bitcoin low-R, anti-exfil), public keys and
+addresses, BIP32 and SLIP-10 derivation, Ed25519, HKDF, setting a seed phrase +
+passphrase (restore), and keystore setup and unlock with right and wrong PINs.
+
+## What it found and what changed
+
+| Leak | Where | Fix |
+|---|---|---|
+| Restore: each word was found by **binary search**, whose comparisons depend on which word it is | `bip39_word_index` | compares against all 2048 words, same work every time (~33K byte ops per word) |
+| Building the seed bits **branched on each word's index bits** | `bip39_check` | branch-free bit packing |
+| Checking whether the seed is the public test seed with `strcmp`, which **stops at the first difference** | `wallet_set_mnemonic` | constant-time compare |
+| The remembered passphrase was copied with a **secret-length `memcpy`** (its length leaked) | keystore `pack` / `unpack` | always 64 bytes, masked |
+| PIN digit and passphrase character checks **stopped at the first bad character** | `keystore_pin_valid`, `bip39_to_seed` | checked without early exit; only yes/no revealed |
+
+**Accepted and documented:** word *boundaries* (word lengths) in a typed seed
+phrase are treated as public. Hiding them would need a much slower parser.
+Knowing every word's length leaves each word a few hundred candidates, so a
+12-word seed stays above 100 bits.
+
+## Limits
+
+- Valgrind sees the *x86* build. The U585 build uses the same C, so control flow
+  and addressing match, but timing on the real chip (flash wait states, its small
+  cache) has to be measured on hardware.
+- Power analysis (the *values* processed, not just the control flow) needs
+  measurement: see the ChipWhisperer notes in the project log.

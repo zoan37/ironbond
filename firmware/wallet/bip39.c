@@ -2,27 +2,36 @@
 
 #include <string.h>
 
+#include "ct.h"
 #include "hw/zeroize.h"
 #include "pbkdf2.h"
 #include "sha2.h"
 
+// Constant time: compares against all 2048 words and does the same work whatever
+// the word is. (A binary search's path would reveal which word it is to a timing
+// or power-analysis attacker during a restore.) The length is public.
 int bip39_word_index(const char *word, size_t len)
 {
-    int lo = 0, hi = BIP39_WORDLIST_LEN - 1;
-    while (lo <= hi) {
-        int mid = (lo + hi) / 2;
-        const char *w = bip39_wordlist[mid];
-        int c = strncmp(w, word, len);
-        if (c == 0)
-            c = w[len] ? 1 : 0;  // w is longer than word
-        if (c == 0)
-            return mid;
-        if (c < 0)
-            lo = mid + 1;
-        else
-            hi = mid - 1;
+    if (len == 0 || len > 8)
+        return -1;
+    uint8_t w[8] = {0};
+    memcpy(w, word, len);
+    uint32_t found = 0, idx = 0;
+    for (uint32_t i = 0; i < BIP39_WORDLIST_LEN; i++) {
+        const char *c = bip39_wordlist[i];  // public: branching on it is fine
+        uint8_t cand[8] = {0};
+        for (int j = 0; j < 8 && c[j]; j++)
+            cand[j] = (uint8_t)c[j];
+        uint32_t d = 0;
+        for (int j = 0; j < 8; j++)
+            d |= (uint32_t)(cand[j] ^ w[j]);
+        uint32_t eq = (uint32_t)(((uint64_t)d - 1) >> 63);  // 1 iff d == 0, no branch
+        idx |= i & (0u - eq);
+        found |= eq;
     }
-    return -1;
+    hw_zeroize(w, sizeof(w));
+    ct_declassify(&found, sizeof(found));  // only "is it a BIP39 word?" is revealed
+    return found ? (int)idx : -1;
 }
 
 static int bit(const uint8_t *buf, size_t i)
@@ -65,17 +74,31 @@ int bip39_check(const char *mnemonic, uint8_t *ent, size_t *ent_len)
     uint8_t bits[33] = {0}, hash[32];
     size_t nbits = 0;
     const char *p = mnemonic;
-    while (*p) {
-        const char *e = strchr(p, ' ');
-        size_t wl = e ? (size_t)(e - p) : strlen(p);
-        int idx = bip39_word_index(p, wl);
+    for (;;) {
+        // Word boundaries (word lengths) are treated as public: hiding them would
+        // need a much slower parser, and they narrow each word to a few hundred
+        // candidates at most. The words themselves stay secret.
+        size_t wl = 0;
+        for (;; wl++) {
+            unsigned char end = p[wl] == ' ' || p[wl] == 0;
+            ct_declassify(&end, 1);
+            if (end)
+                break;
+        }
+        char sep = p[wl];  // ' ' or the end: a boundary, public as above
+        ct_declassify(&sep, 1);
+        int idx = bip39_word_index(p, wl);  // wl == 0 (double or leading space) fails here
         if (idx < 0 || nbits + 11 > sizeof(bits) * 8)
             goto fail;
-        for (int b = 10; b >= 0; b--, nbits++)
-            if ((idx >> b) & 1)
-                bits[nbits / 8] |= 0x80 >> (nbits % 8);
+        for (int b = 10; b >= 0; b--, nbits++)  // no branch on the index bits
+            bits[nbits / 8] |= (uint8_t)((((uint32_t)idx >> b) & 1) << (7 - nbits % 8));
         p += wl;
-        if (*p == ' ' && *++p == 0)
+        if (sep == 0)
+            break;
+        p++;
+        char next = *p;
+        ct_declassify(&next, 1);
+        if (next == 0)
             goto fail;  // trailing space
     }
     size_t words = nbits / 11;
@@ -83,7 +106,9 @@ int bip39_check(const char *mnemonic, uint8_t *ent, size_t *ent_len)
         goto fail;
     size_t elen = words * 11 * 32 / 33 / 8, cs = words / 3;
     sha256_Raw(bits, elen, hash);
-    if ((hash[0] >> (8 - cs)) != (bits[elen] >> (8 - cs)))
+    uint32_t bad_checksum = (uint32_t)((hash[0] >> (8 - cs)) != (bits[elen] >> (8 - cs)));
+    ct_declassify(&bad_checksum, sizeof(bad_checksum));  // only "checksum ok?" is revealed
+    if (bad_checksum)
         goto fail;
     if (ent) {
         memcpy(ent, bits, elen);
@@ -101,15 +126,19 @@ fail:
 int bip39_to_seed(const char *mnemonic, const char *passphrase, uint8_t seed[BIP39_SEED_LEN])
 {
     uint8_t salt[8 + 256];
-    size_t plen = strlen(passphrase);
+    size_t plen = ct_strlen_public(passphrase);  // lengths are public; contents are not
     if (plen > 256)
         return -1;
+    uint32_t bad = 0;  // printable ASCII, checked without an early exit
     for (size_t i = 0; i < plen; i++)
-        if ((uint8_t)passphrase[i] > 0x7E || (uint8_t)passphrase[i] < 0x20)
-            return -1;
+        bad |= (uint32_t)((uint8_t)(passphrase[i] - 0x20) > 0x5E);
+    ct_declassify(&bad, sizeof(bad));
+    if (bad)
+        return -1;
     memcpy(salt, "mnemonic", 8);
     memcpy(salt + 8, passphrase, plen);
-    pbkdf2_hmac_sha512((const uint8_t *)mnemonic, strlen(mnemonic), salt, 8 + plen, 2048, seed, BIP39_SEED_LEN);
+    pbkdf2_hmac_sha512((const uint8_t *)mnemonic, (uint32_t)ct_strlen_public(mnemonic), salt, 8 + plen, 2048, seed,
+                       BIP39_SEED_LEN);
     hw_zeroize(salt, sizeof(salt));
     return 0;
 }

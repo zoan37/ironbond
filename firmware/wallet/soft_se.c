@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "consteq.h"
+#include "ct.h"
 #include "hw/rng.h"
 #include "hw/storage.h"
 #include "hw/zeroize.h"
@@ -72,7 +73,9 @@ se_rc_t se_release(int idx, const uint8_t proof[32], uint8_t secret[32], uint8_t
         rc = SE_ERROR;
         goto out;
     }
-    if (consteq(r.proof, proof, 32)) {
+    int match = consteq(r.proof, proof, 32);
+    ct_declassify(&match, sizeof(match));  // right/wrong PIN is visible anyway
+    if (match) {
         memcpy(secret, r.secret, 32);
         r.attempts_left = r.max_attempts;
         rc = store(idx, &r) == 0 ? SE_OK : SE_ERROR;

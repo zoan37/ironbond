@@ -1,5 +1,7 @@
 #include "eth.h"
 
+#include "ct.h"
+
 #include <stddef.h>
 #include <string.h>
 
@@ -31,8 +33,11 @@ int eth_address(const uint8_t priv[32], char out[ETH_ADDR_STR])
     secp256k1_pubkey pub;
     uint8_t ser[65], h[32];
     size_t len = sizeof(ser);
-    if (!ctx || !secp256k1_ec_pubkey_create(ctx, &pub, priv))
+    int ok = ctx && secp256k1_ec_pubkey_create(ctx, &pub, priv);
+    ct_declassify(&ok, sizeof(ok));
+    if (!ok)
         return -1;
+    ct_declassify(&pub, sizeof(pub));  // the address is public
     secp256k1_ec_pubkey_serialize(ctx, ser, &len, &pub, SECP256K1_EC_UNCOMPRESSED);
     keccak_256(ser + 1, 64, h);  // drop the 0x04 prefix
     eth_checksum_address(h + 12, out);
