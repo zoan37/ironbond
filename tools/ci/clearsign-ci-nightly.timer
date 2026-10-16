@@ -1,0 +1,9 @@
+[Unit]
+Description=clearsign-wallet CI nightly at 02:30
+
+[Timer]
+OnCalendar=*-*-* 02:30
+Persistent=true
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,6 @@
+[Unit]
+Description=clearsign-wallet CI: nightly long run (fuzzing)
+
+[Service]
+Type=oneshot
+ExecStart=%h/ci/run.sh nightly

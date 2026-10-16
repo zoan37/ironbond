@@ -1,0 +1,7 @@
+#!/bin/sh
+# Bare-repo hook on the build box: queue each pushed commit, start the runner.
+while read -r old new ref; do
+    case $new in 0000000000000000000000000000000000000000) continue ;; esac
+    echo "$ref" >"$HOME/ci/queue/$new"
+done
+systemctl --user start --no-block clearsign-ci.service

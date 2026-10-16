@@ -1,0 +1,21 @@
+#!/bin/sh
+# Laptop pre-push hook (installed by tools/ci/setup.sh as .git/hooks/pre-push):
+# also send what's being pushed to the CI box, then show a desktop notification
+# when its run finishes. Fully detached: a push never waits on, or fails because
+# of, CI.
+[ "$1" = ci ] && exit 0
+git remote get-url ci >/dev/null 2>&1 || exit 0
+host=$(git config ci.host || echo beelink)
+while read -r _ local_sha remote_ref _; do
+    case $local_sha in 0000000000000000000000000000000000000000) continue ;; esac
+    setsid sh -c '
+        sha=$1 ref=$2 host=$3
+        git push -q ci "+$sha:$ref" || { notify-send "CI: could not reach $host" "${sha%"${sha#???????}"} not tested"; exit; }
+        out=$(ssh -o BatchMode=yes "$host" "ci/wait.sh $sha")
+        rc=$?
+        failed=$(printf "%s\n" "$out" | awk "/^FAIL/ {print \$2}" | tr "\n" " ")
+        if [ $rc -eq 0 ]; then notify-send "CI passed: ${sha%"${sha#???????}"}" "$(printf "%s\n" "$out" | tail -1)"
+        else notify-send -u critical "CI FAILED: ${sha%"${sha#???????}"}" "failed: ${failed:-see ssh $host cat ci/latest/summary.txt}"; fi
+    ' _ "$local_sha" "$remote_ref" "$host" </dev/null >/dev/null 2>&1 &
+done
+exit 0
