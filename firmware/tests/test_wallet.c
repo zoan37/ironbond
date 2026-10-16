@@ -26,7 +26,9 @@
 #include "rlp.h"
 #include "antiexfil_vectors.h"
 #include "secp.h"
+#include "secp256k1_extrakeys.h"
 #include "secp256k1_recovery.h"
+#include "secp256k1_schnorrsig.h"
 #include "signing_vectors.h"
 #include "u256.h"
 #include "vectors.h"
@@ -483,7 +485,7 @@ static void test_btc(void)
     // BIP84: account xpub and addresses for the test seed.
     char xpub[120];
     const char *why = NULL;
-    CHECK(wallet_btc_xpub(0, 0, xpub, sizeof(xpub), &why) == 0 && !strcmp(xpub, bip84_account0_xpub), "bip84 account xpub: %s", xpub);
+    CHECK(wallet_btc_xpub(84, 0, 0, xpub, sizeof(xpub), &why) == 0 && !strcmp(xpub, bip84_account0_xpub), "bip84 account xpub: %s", xpub);
     for (size_t i = 0; i < sizeof(bip84_addresses) / sizeof(bip84_addresses[0]); i++) {
         uint32_t path[10];
         size_t n;
@@ -498,6 +500,30 @@ static void test_btc(void)
     CHECK(wallet_derive_btc_key(bad, 5, priv, &why) != 0, "BTC path with branch 2 refused");
     bad[3] = 0, bad[0] = 44 | BIP32_HARDENED;
     CHECK(wallet_derive_btc_key(bad, 5, priv, &why) != 0, "BTC legacy 44' path refused (only 84')");
+
+    // BIP86 (Taproot): account xpub, internal and output keys, bech32m addresses.
+    CHECK(wallet_btc_xpub(86, 0, 0, xpub, sizeof(xpub), &why) == 0 && !strcmp(xpub, bip86_account0_xpub), "bip86 account xpub");
+    for (size_t i = 0; i < sizeof(bip86_addresses) / sizeof(bip86_addresses[0]); i++) {
+        uint32_t path[10];
+        size_t n;
+        uint8_t ik[32], ok[32];
+        char ih[65], oh[65], addr[100];
+        CHECK(bip32_parse_path(bip86_addresses[i].path, path, 10, &n) == 0 &&
+                  wallet_btc_taproot_keys(path, n, ik, ok) == 0, "bip86 %s keys", bip86_addresses[i].path);
+        tohex(ik, 32, ih), tohex(ok, 32, oh);
+        CHECK(!strcmp(ih, bip86_addresses[i].internal) && !strcmp(oh, bip86_addresses[i].output) &&
+                  segwit_addr_encode(addr, sizeof(addr), "bc", 1, ok, 32) == 0 && !strcmp(addr, bip86_addresses[i].address),
+              "bip86 %s -> %s", bip86_addresses[i].path, bip86_addresses[i].address);
+    }
+    // BIP341 key-path vector without a script tree: the tweak gives the right keys.
+    {
+        uint8_t k[32], tk[32], ik[32], ok[32], tpub[33];
+        char ih[65];
+        unhex(bip341_tweaks[0].priv, k), unhex(bip341_tweaks[0].tweaked_priv, tk);
+        CHECK(secp_taproot_keys(k, ik, ok) == 0 && secp_pubkey33(tk, tpub) == 0, "bip341 tweak");
+        tohex(ik, 32, ih);
+        CHECK(!strcmp(ih, bip341_tweaks[0].internal) && !memcmp(ok, tpub + 1, 32), "bip341 internal key and tweaked output key");
+    }
 
     // BIP143 native P2WPKH sighash (input 1 of the BIP's example).
     static uint8_t raw[400];
@@ -536,6 +562,16 @@ static void test_btc(void)
         for (size_t k = 0; k < tx.nin && (int)k < v->nsigs; k++) {
             uint8_t r[32], s[32], rs[64], want_rs[64];
             btc_sighash(&tx, k, d);
+            if (tx.in[k].kind == BTC_P2TR) {  // BIP340 with fresh aux randomness: verify, don't compare
+                uint8_t sig[64], aux[32] = {1};
+                secp256k1_xonly_pubkey q;
+                CHECK(wallet_derive_btc_key(tx.in[k].path, 5, priv, &why) == 0 && secp_taproot_sign(priv, d, aux, sig) == 0,
+                      "%s input %zu taproot signs", v->name, k);
+                CHECK(secp256k1_xonly_pubkey_parse(secp_ctx(), &q, tx.in[k].spk + 2) &&
+                          secp256k1_schnorrsig_verify(secp_ctx(), sig, d, 32, &q),
+                      "%s input %zu: BIP340 signature verifies for the output key", v->name, k);
+                continue;
+            }
             CHECK(wallet_derive_btc_key(tx.in[k].path, 5, priv, &why) == 0 && secp_sign_low_r(d, priv, r, s) == 0,
                   "%s input %zu signs", v->name, k);
             memcpy(rs, r, 32), memcpy(rs + 32, s, 32);

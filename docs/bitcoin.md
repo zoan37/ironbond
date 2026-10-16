@@ -1,23 +1,27 @@
 # Bitcoin
 
-> **Status (2026-10-15):** native SegWit (BIP84) single-sig, mainnet and testnet, via
-> PSBT. Taproot inputs, multisig and DOGE come next.
+> **Status (2026-10-15):** native SegWit (BIP84) and Taproot key-path (BIP86) single-sig,
+> mainnet and testnet, via PSBT. Multisig, Taproot script paths and DOGE come next.
 
 ## What the device checks before you see anything
 
 | Rule | Why |
 |---|---|
 | Every input is ours: the device re-derives the key from its BIP84 path and checks it against the UTXO's script | the host can't get a foreign or mislabelled input signed |
-| Every input carries its **full previous transaction**, and its txid must match the outpoint | input amounts can't be faked: the 2020 SegWit fee attack, where a host lies about amounts across two signing sessions to burn funds as fee |
-| SIGHASH_ALL only; no finalized, P2SH/P2WSH (multisig) or Taproot inputs yet | refuse what isn't implemented rather than half-support it |
+| Every P2WPKH input carries its **full previous transaction**, and its txid must match the outpoint | input amounts can't be faked: the 2020 SegWit fee attack, where a host lies about amounts across two signing sessions to burn funds as fee |
+| Taproot inputs may come with just the UTXO (`WITNESS_UTXO`) | BIP341's signature hash commits to every input's amount and script, so a lie makes the signature invalid |
+| SIGHASH_ALL only (or DEFAULT for Taproot); no finalized, P2SH/P2WSH (multisig) or Taproot script-path inputs | refuse what isn't implemented rather than half-support it |
 | An output is "change" only if exactly one of our keys is claimed, the path is `m/84'/c'/a'/0\|1/i` with i < 1000 in the inputs' account, **and** the re-derived script matches | otherwise it's shown as a recipient with its full address. A change key that doesn't match its script is refused |
 | Every other output is shown in full as an address (bech32 / bech32m / base58) next to its amount, on one page | OP_RETURN and unknown scripts are refused, not shown as hex |
 | Fee = inputs − outputs, shown with its rate. DANGER if it's more than the amount sent; WARN above 500 sat/vB or 0.01 BTC | |
 | Nonzero lock time is shown | |
 
-Signatures are low-S, and low-R like Bitcoin Core (RFC 6979 with a counter) unless
-anti-exfil is used. With anti-exfil, the host's randomness goes into every input's
-nonce (one commitment per input; see `docs/anti-exfil.md`).
+- **ECDSA (P2WPKH):** low-S, and low-R like Bitcoin Core (RFC 6979 with a counter)
+  unless anti-exfil is used. With anti-exfil, the host's randomness goes into every
+  input's nonce (one commitment per input; see `docs/anti-exfil.md`).
+- **Taproot:** BIP340 Schnorr by the tweaked key, with fresh hardware randomness as
+  BIP340's auxiliary input. Anti-exfil is refused for Taproot inputs for now: there
+  is no vetted Schnorr sign-to-contract scheme yet.
 
 ## Protocol
 
@@ -27,7 +31,10 @@ PSBTs don't fit one 1 KB frame, so they go in chunks:
 3. After approval, `MSG_PSBT_SIG` once per input.
 
 `MSG_GET_XPUB` returns the account xpub and the master fingerprint, enough for a
-watch-only wallet. `GET_ADDRESS` / `SHOW_ADDRESS` take `m/84'/...` paths. Limits:
+watch-only wallet (`m/84'/...` → `wpkh(...)`, `m/86'/...` → `tr(...)` descriptor).
+`GET_ADDRESS` / `SHOW_ADDRESS` take `m/84'/...` and `m/86'/...` paths.
+`MSG_PSBT_SIG` returns `T_R`/`T_S` for ECDSA inputs, and `T_SIG` (64 bytes) + the
+sighash type for Taproot ones. The CLI writes them as `PARTIAL_SIG` / `TAP_KEY_SIG`. Limits:
 24 inputs and 16 outputs per transaction.
 
 ```sh
@@ -44,8 +51,12 @@ The signed PSBT can be finalized and broadcast by Sparrow or Bitcoin Core
   - BIP350 addresses (8 valid, 15 invalid)
   - the BIP84 account and its addresses
   - the BIP143 native P2WPKH sighash
+  - the BIP86 account, internal and output keys, and addresses
+  - the BIP341 key tweak
 - **PSBTs built and signed by embit 0.8.0:** signatures byte-identical, plus 7
   refusal cases (`tools/gen_btc_vectors.py`).
+- **Taproot PSBTs:** embit-built and refused correctly. Every Taproot signature
+  verifies under embit's own, independently implemented BIP341 sighash.
 - **End to end through the simulator** (`tools/btc_sim_test.py`):
   - chunked upload
   - signatures verified under embit's sighash

@@ -162,7 +162,7 @@ int wallet_derive_eth_key(const char *path, uint8_t priv[32], const char **why)
 bool wallet_btc_path_ok(const uint32_t *p, size_t n)
 {
     const uint32_t H = BIP32_HARDENED;
-    return n == WALLET_BTC_DEPTH && p[0] == (84 | H) && (p[1] == H || p[1] == (1 | H)) && p[2] >= H &&
+    return n == WALLET_BTC_DEPTH && (p[0] == (84 | H) || p[0] == (86 | H)) && (p[1] == H || p[1] == (1 | H)) && p[2] >= H &&
            p[2] < (100 | H) && p[3] <= 1 && p[4] < 1000000;
 }
 
@@ -173,7 +173,7 @@ int wallet_derive_btc_key(const uint32_t *path, size_t n, uint8_t priv[32], cons
     if (!seed_set)
         *why = "No seed on this device";
     else if (!wallet_btc_path_ok(path, n))
-        *why = "Only m/84'/0'/a'/0|1/i (or coin 1' for testnet) paths are allowed";
+        *why = "Only m/84'|86'/0'/a'/0|1/i (or coin 1' for testnet) paths are allowed";
     else if (bip32_derive(active_seed, sizeof(active_seed), path, n, &node))
         *why = "Key derivation failed";
     if (!*why)
@@ -213,18 +213,30 @@ int wallet_btc_pubkey(const uint32_t *path, size_t n, uint8_t pub[33], uint8_t h
     return rc;
 }
 
-int wallet_btc_xpub(uint32_t coin, uint32_t account, char *out, size_t cap, const char **why)
+int wallet_btc_taproot_keys(const uint32_t *path, size_t n, uint8_t internal[32], uint8_t output[32])
+{
+    uint8_t priv[32];
+    const char *why;
+    int rc = n == WALLET_BTC_DEPTH && path[0] == (86 | BIP32_HARDENED) && wallet_derive_btc_key(path, n, priv, &why) == 0 &&
+                     secp_taproot_keys(priv, internal, output) == 0
+                 ? 0
+                 : -1;
+    hw_zeroize(priv, sizeof(priv));
+    return rc;
+}
+
+int wallet_btc_xpub(uint32_t purpose, uint32_t coin, uint32_t account, char *out, size_t cap, const char **why)
 {
     const uint32_t H = BIP32_HARDENED;
-    uint32_t path[3] = {84 | H, coin | H, account | H};
+    uint32_t path[3] = {purpose | H, coin | H, account | H};
     bip32_node_t parent, node;
     uint8_t ser[78], ppub[33], fp[20];
     int rc = -1;
     *why = NULL;
     if (!seed_set)
         *why = "No seed on this device";
-    else if (coin > 1 || account >= 100)
-        *why = "Only m/84'/0'/a' or m/84'/1'/a' (a < 100)";
+    else if ((purpose != 84 && purpose != 86) || coin > 1 || account >= 100)
+        *why = "Only m/84'|86'/0'|1'/a' (a < 100)";
     else if (bip32_derive(active_seed, sizeof(active_seed), path, 2, &parent) || bip32_child(&parent, path[2], &node) ||
              pub33(parent.key, ppub) || pub33(node.key, ser + 45))
         *why = "Key derivation failed";

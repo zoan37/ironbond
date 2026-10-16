@@ -6,7 +6,9 @@
 #include "hw/rng.h"
 #include "hw/zeroize.h"
 #include "ct.h"
+#include "secp256k1_extrakeys.h"
 #include "secp256k1_recovery.h"
+#include "secp256k1_schnorrsig.h"
 #include "sha2.h"
 
 static secp256k1_context *ctx;
@@ -172,5 +174,55 @@ out:
     hw_zeroize(tweak, sizeof(tweak));
     hw_zeroize(rs, sizeof(rs));
     hw_zeroize(&sig, sizeof(sig));
+    return ret;
+}
+
+// Keypair for priv with the BIP86 tweak applied, plus the internal x-only key.
+static int taproot_keypair(const secp256k1_context *c, const uint8_t priv[32], secp256k1_keypair *kp,
+                           uint8_t internal[32])
+{
+    secp256k1_xonly_pubkey p;
+    uint8_t tweak[32];
+    int ok = secp256k1_keypair_create(c, kp, priv);
+    ct_declassify(&ok, sizeof(ok));
+    if (!ok)
+        return -1;
+    secp256k1_keypair_xonly_pub(c, &p, NULL, kp);
+    ct_declassify(&p, sizeof(p));  // public key
+    secp256k1_xonly_pubkey_serialize(c, internal, &p);
+    tagged_hash("TapTweak", internal, 32, NULL, 0, tweak);
+    ok = secp256k1_keypair_xonly_tweak_add(c, kp, tweak);
+    ct_declassify(&ok, sizeof(ok));
+    return ok ? 0 : -1;
+}
+
+int secp_taproot_keys(const uint8_t priv[32], uint8_t internal[32], uint8_t output[32])
+{
+    const secp256k1_context *c = secp_ctx();
+    secp256k1_keypair kp;
+    secp256k1_xonly_pubkey q;
+    int ret = -1;
+    if (c && taproot_keypair(c, priv, &kp, internal) == 0 && secp256k1_keypair_xonly_pub(c, &q, NULL, &kp)) {
+        ct_declassify(&q, sizeof(q));
+        secp256k1_xonly_pubkey_serialize(c, output, &q);
+        ret = 0;
+    }
+    hw_zeroize(&kp, sizeof(kp));
+    return ret;
+}
+
+int secp_taproot_sign(const uint8_t priv[32], const uint8_t msg[32], const uint8_t aux[32], uint8_t sig[64])
+{
+    const secp256k1_context *c = secp_ctx();
+    secp256k1_keypair kp;
+    uint8_t internal[32];
+    int ret = -1;
+    if (c && taproot_keypair(c, priv, &kp, internal) == 0) {
+        int ok = secp256k1_schnorrsig_sign32(c, sig, msg, &kp, aux);
+        ct_declassify(&ok, sizeof(ok));
+        ct_declassify(sig, 64);  // the signature is public output
+        ret = ok ? 0 : -1;
+    }
+    hw_zeroize(&kp, sizeof(kp));
     return ret;
 }

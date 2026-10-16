@@ -192,9 +192,14 @@ def add_partial_sigs(psbt, sigs):
     out, prev = bytearray(psbt[:i]), i
     for k in range(nin):
         end = _map_end(psbt, prev)
-        pub, r, s_ = sigs[k]
-        sig = _der(r, s_) + b"\x01"
-        out += psbt[prev:end - 1] + _enc_varint(34) + b"\x02" + pub + _enc_varint(len(sig)) + sig + b"\x00"
+        if sigs[k][0] == "tr":  # PSBT_IN_TAP_KEY_SIG: 64-byte BIP340 sig (+ sighash byte unless DEFAULT)
+            _, sig, sighash = sigs[k]
+            val = sig + (bytes([sighash]) if sighash else b"")
+            out += psbt[prev:end - 1] + _enc_varint(1) + b"\x13" + _enc_varint(len(val)) + val + b"\x00"
+        else:  # PSBT_IN_PARTIAL_SIG: pubkey -> DER || SIGHASH_ALL
+            _, pub, r, s_ = sigs[k]
+            sig = _der(r, s_) + b"\x01"
+            out += psbt[prev:end - 1] + _enc_varint(34) + b"\x02" + pub + _enc_varint(len(sig)) + sig + b"\x00"
         prev = end
     return bytes(out + psbt[prev:])
 
@@ -213,7 +218,10 @@ def sign_psbt(dev, psbt, chunk=900):
         resp = dev.request(MSG_PSBT_SIG, tlv(T_INDEX, bytes([k])))
         if result(resp)["status"] != "ok":
             break
-        sigs.append((resp[T_PUBKEY], resp[T_R], resp[T_S]))
+        if T_SIG in resp:
+            sigs.append(("tr", resp[T_SIG], resp[T_V][0]))
+        else:
+            sigs.append(("ecdsa", resp[T_PUBKEY], resp[T_R], resp[T_S]))
         k += 1
     r["inputs_signed"] = k
     return r, add_partial_sigs(psbt, sigs)
@@ -243,7 +251,7 @@ def main():
     m.add_argument("text", help="the message; \\n for newlines")
     m.add_argument("--path", default=DEFAULT_PATH)
     x = sub.add_parser("btc-xpub", help="account extended public key (BIP84) + master fingerprint")
-    x.add_argument("--path", default="m/84'/0'/0'")
+    x.add_argument("--path", default="m/84'/0'/0'", help="m/84'/0'/0' (native SegWit) or m/86'/0'/0' (Taproot)")
     b = sub.add_parser("sign-psbt", help="sign a Bitcoin PSBT (base64 or binary file)")
     b.add_argument("file")
     b.add_argument("--out", help="write the PSBT with signatures (base64)")
@@ -276,8 +284,9 @@ def main():
         out = result(resp)
         if out["status"] == "ok":
             fp = resp[T_FINGERPRINT].hex()
+            kind = "tr" if args.path.startswith("m/86") else "wpkh"
             out.update(xpub=resp[T_XPUB].decode(), fingerprint=fp,
-                       descriptor=f"wpkh([{fp}/{args.path[2:].replace(chr(39), 'h')}]{resp[T_XPUB].decode()}/<0;1>/*)")
+                       descriptor=f"{kind}([{fp}/{args.path[2:].replace(chr(39), 'h')}]{resp[T_XPUB].decode()}/<0;1>/*)")
     elif args.cmd == "sign-psbt":
         data = open(args.file, "rb").read()
         raw = data if data.startswith(b"psbt\xff") else base64.b64decode(data.strip())

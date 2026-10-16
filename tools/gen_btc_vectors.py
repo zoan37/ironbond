@@ -39,6 +39,23 @@ xpub = base58.encode_check(bytes.fromhex("0488b21e") + raw[4:])  # same key, "xp
 addrs = re.findall(r"// Account 0, (first receiving|second receiving|first change) address = (m/84'/0'/0'/[01]/[01])\n(?:.*\n){2}\s+address = (\w+)", b84)
 assert len(addrs) == 3, addrs
 
+# ---- BIP86 (Taproot keys and addresses) ----
+b86 = bip(86)
+assert "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about" in b86
+xpub86 = re.search(r"// Account 0, root = m/86'/0'/0'\n.*?\nxpub = (\w+)", b86, re.S).group(1)
+tr_addrs = re.findall(r"// Account 0, (?:first|second) (?:receiving|change) address = (m/86'/0'/0'/[01]/[01])\n(?:.*\n){2}"
+                      r"internal_key = (\w+)\noutput_key\s+= (\w+)\n.*\naddress\s+= (\w+)", b86)
+assert len(tr_addrs) == 3, tr_addrs
+
+# ---- BIP341 key-path sighash vectors (SIGHASH_DEFAULT / ALL, no script tree) ----
+import json
+w341 = json.load(open(os.path.join(BIPS, "bip-0341/wallet-test-vectors.json")))["keyPathSpending"][0]
+sig341 = [(x["given"]["txinIndex"], x["given"]["internalPrivkey"], x["given"]["hashType"], x["intermediary"]["internalPubkey"],
+           x["intermediary"]["tweakedPrivkey"], x["intermediary"]["sigHash"], x["expected"]["witness"][0])
+          for x in w341["inputSpending"] if x["given"]["merkleRoot"] is None]
+tweaks341 = [(x["given"]["internalPrivkey"], x["intermediary"]["internalPubkey"], x["intermediary"]["tweakedPrivkey"])
+             for x in w341["inputSpending"]]
+
 # ---- BIP143 native P2WPKH ----
 b143 = bip(143)
 B143 = dict(
@@ -86,6 +103,36 @@ def build(ins, outs, locktime=0, coin=0):
     return ps
 
 
+def build_tr(ins, outs, sighash=None):
+    """Taproot inputs (WITNESS_UTXO only) and optional P2WPKH ones (full prev tx)."""
+    from embit.script import p2tr as _p2tr
+    prevs, vin = [], []
+    for p, amt in ins:
+        spk = _p2tr(pub(p)) if p.startswith("m/86") else p2wpkh(pub(p))
+        pv = funding(spk, amt, p)
+        prevs.append(pv)
+        vin.append(TransactionInput(pv.txid(), 1, sequence=0xfffffffd))
+    tx = Transaction(version=2, vin=vin, vout=[TransactionOutput(amt, sc) for sc, amt, _ in outs])
+    ps = PSBT(tx)
+    for i, (p, _) in enumerate(ins):
+        ps.inputs[i].witness_utxo = prevs[i].vout[1]
+        if p.startswith("m/86"):
+            ps.inputs[i].taproot_bip32_derivations[pub(p)] = ([], DerivationPath(FP, path(p)))
+            ps.inputs[i].taproot_internal_key = pub(p)
+            if sighash is not None:
+                ps.inputs[i].sighash_type = sighash
+        else:
+            ps.inputs[i].non_witness_utxo = prevs[i]
+            ps.inputs[i].bip32_derivations[pub(p)] = DerivationPath(FP, path(p))
+    for i, (_, _, p) in enumerate(outs):
+        if p and p.startswith("m/86"):
+            ps.outputs[i].taproot_bip32_derivations[pub(p)] = ([], DerivationPath(FP, path(p)))
+            ps.outputs[i].taproot_internal_key = pub(p)
+        elif p:
+            ps.outputs[i].bip32_derivations[pub(p)] = DerivationPath(FP, path(p))
+    return ps
+
+
 EXT = p2wpkh(pub("m/84h/0h/7h/0/0"))  # someone else's (other account)
 TR = p2tr(pub("m/86h/0h/0h/0/0"))
 LEGACY = p2pkh(pub("m/44h/0h/0h/0/0"))
@@ -98,8 +145,11 @@ def add(name, ps, expect, why=""):
         signer = PSBT.parse(ps.serialize())
         assert signer.sign_with(root) == len(signer.inputs)
         for inp in signer.inputs:
-            (pub, der), = inp.partial_sigs.items()
-            sigs.append(_rs(der[:-1]))
+            if inp.partial_sigs:
+                (_pub, der), = inp.partial_sigs.items()
+                sigs.append(_rs(der[:-1]))
+            else:  # Taproot: BIP340 with random aux, so tests verify instead of comparing
+                sigs.append(b"")
     psbts.append((name, ps.serialize().hex(), expect, why, sigs))
 
 
@@ -124,6 +174,13 @@ add("consolidate_to_self", build([("m/84h/0h/0h/0/1", 200_000), ("m/84h/0h/0h/0/
 add("fee_more_than_sent", build([("m/84h/0h/0h/0/0", 1_000_000)],
                                 [(EXT, 10_000, None), (p2wpkh(pub("m/84h/0h/0h/1/0")), 900_000, "m/84h/0h/0h/1/0")]), "DANGER")
 
+from embit.script import p2tr as P2TR
+add("taproot_send", build_tr([("m/86h/0h/0h/0/0", 800_000)],
+                             [(EXT, 300_000, None), (P2TR(pub("m/86h/0h/0h/1/0")), 499_000, "m/86h/0h/0h/1/0")]), "OK")
+add("taproot_and_segwit_inputs", build_tr([("m/86h/0h/0h/0/1", 400_000), ("m/84h/0h/0h/0/3", 600_000)],
+                                          [(LEGACY, 250_000, None), (P2TR(pub("m/86h/0h/0h/1/1")), 748_000, "m/86h/0h/0h/1/1")]), "OK")
+add("taproot_sighash_all", build_tr([("m/86h/0h/0h/0/2", 500_000)], [(EXT, 499_000, None)], sighash=1), "OK")
+
 # Refusals: each breaks one rule.
 ps = build([("m/84h/0h/0h/0/0", 1_000_000)], [(EXT, 990_000, None)])
 ps.inputs[0].non_witness_utxo = None
@@ -143,6 +200,13 @@ ps.inputs[0].sighash_type = 2
 add("sighash_none", ps, "REFUSE", "SIGHASH_ALL")
 ps = build([("m/84h/0h/0h/0/0", 1_000_000)], [(Script(b"\x6a\x04test"), 0, None), (EXT, 990_000, None)])
 add("op_return", ps, "REFUSE", "OP_RETURN")
+ps = build_tr([("m/86h/0h/0h/0/0", 800_000)], [(EXT, 790_000, None)])
+ps.inputs[0].taproot_bip32_derivations = {pub("m/86h/0h/0h/0/0"): ([], DerivationPath(FP, path("m/86h/0h/0h/0/7")))}
+add("taproot_path_lie", ps, "REFUSE", "doesn't match")
+ps = build_tr([("m/86h/0h/0h/0/0", 800_000)], [(EXT, 790_000, None)], sighash=0x83)
+add("taproot_sighash_anyonecanpay", ps, "REFUSE", "SIGHASH")
+ps = build_tr([("m/86h/0h/0h/0/0", 800_000)], [(EXT, 400_000, None), (P2TR(pub("m/86h/0h/0h/1/0")), 390_000, "m/86h/0h/0h/1/5")])
+add("taproot_change_lie", ps, "REFUSE", "change output")
 ps = build([("m/84h/0h/0h/0/0", 1_000_000)], [(EXT, 990_000, None)])
 ps.inputs[0].bip32_derivations = {pub("m/84h/0h/0h/0/0"): DerivationPath(FP, path("m/84h/0h/0h/0/0"))}
 ps.inputs[0].bip32_derivations[pub("m/84h/0h/0h/0/0")] = DerivationPath(FP, path("m/84h/0h/0h/0/1"))
@@ -172,6 +236,24 @@ print(f"static const char bip143_tx[] = {c(B143['tx'])};")
 print(f"static const char bip143_pkh[] = {c(B143['pkh'])};")
 print(f"static const unsigned long long bip143_amount = {B143['amount']}ULL;")
 print(f"static const char bip143_sighash[] = {c(B143['sighash'])};\n")
+print(f"static const char bip86_account0_xpub[] = {c(xpub86)};")
+print("static const struct { const char *path, *internal, *output, *address; } bip86_addresses[] = {")
+for p_, ik, ok, a in tr_addrs:
+    print(f"    {{{c(p_)}, {c(ik)}, {c(ok)}, {c(a)}}},")
+print("};\n")
+print(f"static const char bip341_tx[] = {c(w341['given']['rawUnsignedTx'])};")
+print("static const struct { unsigned long long amount; const char *spk; } bip341_utxos[] = {")
+for u in w341["given"]["utxosSpent"]:
+    print(f"    {{{u['amountSats']}ULL, {c(u['scriptPubKey'])}}},")
+print("};")
+print("static const struct { int index; const char *priv; int hash_type; const char *internal, *tweaked_priv, *sighash, *sig; } bip341_spends[] = {")
+for idx, pk, ht, ip, tp, sh, sg in sig341:
+    print(f"    {{{idx}, {c(pk)}, {ht}, {c(ip)}, {c(tp)}, {c(sh)}, {c(sg)}}},")
+print("};")
+print("static const struct { const char *priv, *internal, *tweaked_priv; } bip341_tweaks[] = {")
+for pk, ip, tp in tweaks341:
+    print(f"    {{{c(pk)}, {c(ip)}, {c(tp)}}},")
+print("};\n")
 print("typedef struct { const char *name, *psbt, *expect, *why; int nsigs; const char *sigs[3]; } psbt_vector_t;")
 print("static const psbt_vector_t psbt_vectors[] = {")
 for name, hx, exp, why, sigs in psbts:

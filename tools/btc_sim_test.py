@@ -81,15 +81,25 @@ def vectors():
     out = []
     for m in re.finditer(r'\{"(\w+)", "([0-9a-f]+)", "(\w+)", "([^"]*)", (\d), \{([^}]*)\}\}', text):
         name, hx, expect, why, n, sigs = m.groups()
-        out.append((name, bytes.fromhex(hx), expect, why, re.findall(r'"([0-9a-f]{128})"', sigs)))
+        out.append((name, bytes.fromhex(hx), expect, why, re.findall(r'"([0-9a-f]*)"', sigs)[:int(n)]))
     return out
 
 
 def embit_verify(psbt_bytes, sigs):
-    """Every (pub, r, s) verifies under embit's own BIP143 sighash."""
+    """Every signature verifies under embit's own sighash (BIP143 / BIP341)."""
     ps = PSBT.parse(psbt_bytes)
-    for i, (pub, r, s) in enumerate(sigs):
+    for i, sg in enumerate(sigs):
         inp = ps.inputs[i]
+        if sg[0] == "tr":
+            _, sig, sighash = sg
+            utxos = [ps.utxo(k) for k in range(len(ps.inputs))]
+            h = ps.tx.sighash_taproot(i, script_pubkeys=[u.script_pubkey for u in utxos], values=[u.value for u in utxos],
+                                      sighash=sighash)
+            q = inp.witness_utxo.script_pubkey.data[2:]
+            if not ec.PublicKey.from_xonly(q).schnorr_verify(ec.SchnorrSig.parse(sig), h):
+                return False
+            continue
+        _, pub, r, s = sg
         utxo = inp.non_witness_utxo.vout[ps.tx.vin[i].vout]
         pkh_script = bytes.fromhex("76a914") + utxo.script_pubkey.data[2:] + bytes.fromhex("88ac")
         from embit.script import Script
@@ -129,19 +139,22 @@ try:
             check(False, f"{name}: {out}")
             continue
         # Read our signatures back out of the PSBT that cswallet wrote.
-        mine = []
+        found, rs_hex = [], []
         for inp in PSBT.parse(signed).inputs:
+            if b"\x13" in inp.unknown:  # PSBT_IN_TAP_KEY_SIG (embit 0.8 keeps it as an unknown field)
+                sig = inp.unknown[b"\x13"]
+                found.append(("tr", sig[:64], sig[64] if len(sig) == 65 else 0))
+                rs_hex.append("")  # BIP340 with fresh randomness: verified below, not compared
+                continue
             (pub, der), = inp.partial_sigs.items()
-            mine.append((pub.sec(), der[:-1]))
-        rs_hex = []
-        for pub, der in mine:
+            der = der[:-1]
             rl = der[3]
             r_ = int.from_bytes(der[4:4 + rl], "big")
             s_ = int.from_bytes(der[6 + rl:6 + rl + der[5 + rl]], "big")
             rs_hex.append(f"{r_:064x}{s_:064x}")
+            found.append(("ecdsa", pub.sec(), r_.to_bytes(32, "big"), s_.to_bytes(32, "big")))
         check(out["status"] == "ok" and rs_hex == want, f"{name} ({len(psbt)} bytes{', 7 chunks' if name == 'two_inputs_tr_and_legacy' else ''}, {len(want)} inputs): signatures match embit")
-        check(embit_verify(psbt, [(p, bytes.fromhex(h[:64]), bytes.fromhex(h[64:])) for (p, _), h in zip(mine, rs_hex)]),
-              f"{name}: signatures verify under embit's sighash")
+        check(embit_verify(psbt, found), f"{name}: signatures verify under embit's sighash")
 
     # Anti-exfil, one commitment per input.
     name, psbt, _, _, want = next(v for v in vectors() if v[0] == "two_inputs_tr_and_legacy")
@@ -158,15 +171,27 @@ try:
     sigs = []
     for k in range(len(want)):
         resp = dev.request(cw.MSG_PSBT_SIG, cw.tlv(cw.T_INDEX, bytes([k])))
-        sigs.append((resp[cw.T_PUBKEY], resp[cw.T_R], resp[cw.T_S]))
-    for k, (pub, r_, s_) in enumerate(sigs):
+        sigs.append(("ecdsa", resp[cw.T_PUBKEY], resp[cw.T_R], resp[cw.T_S]))
+    for k, (_, pub, r_, s_) in enumerate(sigs):
         R0 = parse33(r0s[33 * k:33 * k + 33])
         t = int.from_bytes(tagged("s2c/ecdsa/point", ser33(R0) + host[k]), "big")
         R = add(R0, mul(G, t))
         ok &= R[0] % N == int.from_bytes(r_, "big") and int.from_bytes(s_, "big") <= N // 2
     check(ok, "anti-exfil: every nonce includes the host's randomness, low-S")
     check(embit_verify(psbt, sigs), "anti-exfil: signatures verify under embit's sighash")
-    check([f"{int.from_bytes(r_, 'big'):064x}" for _, r_, _ in sigs] != [w[:64] for w in want], "anti-exfil signatures differ from deterministic ones")
+    check([f"{int.from_bytes(r_, 'big'):064x}" for _, _, r_, _ in sigs] != [w[:64] for w in want], "anti-exfil signatures differ from deterministic ones")
+
+    # Taproot: xpub, address, and anti-exfil refused (no vetted Schnorr scheme yet).
+    resp = dev.request(cw.MSG_GET_XPUB, cw.tlv(cw.T_PATH, "m/86'/0'/0'"))
+    b86 = re.search(r'bip86_account0_xpub\[\] = "(\w+)"', open(os.path.join(ROOT, "firmware/tests/btc_vectors.h")).read()).group(1)
+    check(resp[cw.T_XPUB].decode() == b86, "Taproot xpub = BIP86 account 0")
+    r = cw.result(dev.request(cw.MSG_GET_ADDRESS, cw.tlv(cw.T_PATH, "m/86'/0'/0'/0/0")))
+    check(r.get("address") == "bc1p5cyxnuxmeuwuvkwfem96lqzszd02n6xdcjrs20cac6yqjjwudpxqkedrcr", f"BIP86 first address {r.get('address')}")
+    name, psbt, _, _, _ = next(v for v in vectors() if v[0] == "taproot_send")
+    dev.request(cw.MSG_UPLOAD, cw.tlv(cw.T_OFFSET, struct.pack("<Q", 0)) + cw.tlv(cw.T_DATA, psbt))
+    resp = dev.request(cw.MSG_SIGN_PSBT, cw.tlv(cw.T_LEN, struct.pack("<Q", len(psbt))) +
+                       cw.tlv(cw.T_HASH, hashlib.sha256(psbt).digest()) + cw.tlv(T_AE_COMMIT, bytes(32)))
+    check(cw.result(resp)["status"] == "refused", f"anti-exfil on a Taproot input refused: {cw.result(resp).get('message')}")
 
     r = cw.result(dev.request(cw.MSG_UPLOAD, cw.tlv(cw.T_OFFSET, struct.pack("<Q", 5)) + cw.tlv(cw.T_DATA, b"x")))
     check(r["status"] == "bad request", "upload out of order refused")

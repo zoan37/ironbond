@@ -102,6 +102,11 @@ int main(void)
     secp_ae_host_commit(host, commit);
     secp_ae_signer_commit(digest, priv, commit, r0);
     secp_ae_sign(digest, priv, host, r, s, &recid);
+    step("Taproot: tweaked keys + BIP340 signing");
+    uint8_t ik[32], ok32[32], tsig[64], aux[32] = {0};
+    SECRET(aux, 32);
+    secp_taproot_keys(priv, ik, ok32);
+    secp_taproot_sign(priv, digest, aux, tsig);
     step("eth_address (key -> address)");
     char addr[ETH_ADDR_STR];
     eth_address(priv, addr);

@@ -32,3 +32,10 @@ void secp_ae_host_commit(const uint8_t host_data[32], uint8_t commit[32]);
 int secp_ae_signer_commit(const uint8_t digest[32], const uint8_t priv[32], const uint8_t commit[32], uint8_t r0[33]);
 int secp_ae_sign(const uint8_t digest[32], const uint8_t priv[32], const uint8_t host_data[32], uint8_t r[32], uint8_t s[32],
                  int *recid);
+
+// Taproot (BIP86 key path, no script tree). internal = x-only P of priv;
+// output = x-only Q = P + TaggedHash("TapTweak", P)*G, what the address encodes.
+int secp_taproot_keys(const uint8_t priv[32], uint8_t internal[32], uint8_t output[32]);
+// BIP340 signature by the tweaked key over msg (a BIP341 sighash). aux: fresh
+// randomness (BIP340 recommends it against side channels).
+int secp_taproot_sign(const uint8_t priv[32], const uint8_t msg[32], const uint8_t aux[32], uint8_t sig[64]);

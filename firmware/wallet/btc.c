@@ -211,9 +211,36 @@ static int our_derivation(const kv_t *kv, uint32_t fp, uint8_t pub[33], uint32_t
     return 1;
 }
 
+// A TAP_BIP32_DERIVATION entry (key: type || x-only key; value: leaf hashes,
+// fingerprint, path). Only key-path entries (no leaf hashes). 1 ours, 0 not, -1 bad.
+static int our_tap_derivation(const kv_t *kv, uint32_t fp, uint8_t xonly[32], uint32_t path[5])
+{
+    if (kv->klen != 33)
+        return -1;
+    rd_t v = {kv->val, kv->val + kv->vlen, false};
+    uint64_t leaves = rd_varint(&v);
+    const uint8_t *fpb = rd_bytes(&v, 4);
+    if (v.err)
+        return -1;
+    uint32_t got = (uint32_t)fpb[0] << 24 | (uint32_t)fpb[1] << 16 | (uint32_t)fpb[2] << 8 | fpb[3];
+    if (got != fp)
+        return 0;
+    if (leaves != 0 || (size_t)(v.end - v.p) != 4 * WALLET_BTC_DEPTH)
+        return -1;
+    memcpy(xonly, kv->key + 1, 32);
+    for (int i = 0; i < WALLET_BTC_DEPTH; i++)
+        path[i] = le32(v.p + 4 * i);
+    return 1;
+}
+
 static bool is_p2wpkh(const uint8_t *s, size_t n)
 {
     return n == 22 && s[0] == 0x00 && s[1] == 0x14;
+}
+
+static bool is_p2tr(const uint8_t *s, size_t n)
+{
+    return n == 34 && s[0] == 0x51 && s[1] == 0x20;
 }
 
 int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, const char **why)
@@ -248,7 +275,11 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         btc_input_t *in = &tx->in[i];
         const uint8_t *nwu = NULL, *wu = NULL;
         size_t nwu_len = 0, wu_len = 0;
-        int mine = 0;
+        int mine = 0, tap_mine = 0;
+        bool have_sighash = false, have_internal = false;
+        uint32_t sighash = 0;
+        uint8_t internal[32], tap_xonly[32];
+        uint32_t tap_path[5];
         while ((rc = next_kv(&r, &kv)) == 1) {
             switch (kv.key[0]) {
             case 0x00:  // NON_WITNESS_UTXO
@@ -262,10 +293,10 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
                 wu = kv.val, wu_len = kv.vlen;
                 break;
             case 0x03:  // SIGHASH_TYPE
-                if (kv.klen != 1 || kv.vlen != 4 || le32(kv.val) != 1) {
-                    *why = "Only SIGHASH_ALL is supported";
-                    return -1;
-                }
+                if (have_sighash || kv.klen != 1 || kv.vlen != 4)
+                    goto bad;
+                have_sighash = true;
+                sighash = le32(kv.val);
                 break;
             case 0x04:
             case 0x05:
@@ -275,88 +306,158 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             case 0x08:
                 *why = "An input is already finalized";
                 return -1;
+            case 0x14:  // TAP_SCRIPT_SIG
+            case 0x15:  // TAP_LEAF_SCRIPT
+            case 0x18:  // TAP_MERKLE_ROOT
+                *why = "Taproot script paths are not supported (key path only)";
+                return -1;
             case 0x06: {  // BIP32_DERIVATION
                 int ours = our_derivation(&kv, fp, in->pubkey, in->path);
                 if (ours < 0)
                     goto bad;
-                if (ours && mine++) {
-                    *why = "An input has two keys from this wallet";
-                    return -1;
-                }
+                mine += ours;
                 break;
             }
+            case 0x16: {  // TAP_BIP32_DERIVATION
+                int ours = our_tap_derivation(&kv, fp, tap_xonly, tap_path);
+                if (ours < 0)
+                    goto bad;
+                tap_mine += ours;
+                break;
+            }
+            case 0x17:  // TAP_INTERNAL_KEY
+                if (have_internal || kv.klen != 1 || kv.vlen != 32)
+                    goto bad;
+                memcpy(internal, kv.val, 32);
+                have_internal = true;
+                break;
             default:
-                break;  // partial sigs, proprietary, taproot fields: checked via the script below
+                break;  // partial sigs, proprietary: they don't change what is signed
             }
         }
         if (rc < 0)
             goto bad;
-        if (!mine) {
+        if (mine + tap_mine == 0) {
             *why = "An input is not from this wallet (no matching key)";
             return -1;
         }
-        if (!nwu) {
-            *why = "An input is missing its previous transaction (needed to verify the amount)";
+        if (mine + tap_mine > 1) {
+            *why = "An input has two keys from this wallet";
             return -1;
         }
-        uint8_t txid[32], h160[20], pub[33];
-        const uint8_t *script;
-        size_t script_len;
-        if (prev_output(nwu, nwu_len, le32(in->prevout + 32), txid, &in->amount, &script, &script_len) ||
-            memcmp(txid, in->prevout, 32)) {
-            *why = "An input's previous transaction doesn't match its txid";
-            return -1;
-        }
-        if (wu) {  // if both are given they must agree
+
+        // The UTXO being spent: from the full previous transaction (txid checked),
+        // or, for Taproot only, from WITNESS_UTXO (BIP341 commits to all amounts).
+        const uint8_t *script = NULL, *ws = NULL;
+        size_t script_len = 0, ws_len = 0;
+        uint64_t wu_amount = 0;
+        if (wu) {
             rd_t w = {wu, wu + wu_len, false};
-            uint64_t amt = rd_le(&w, 8), sl = rd_varint(&w);
-            const uint8_t *ws = rd_bytes(&w, (size_t)sl);
-            if (w.err || w.p != w.end || amt != in->amount || sl != script_len || memcmp(ws, script, script_len)) {
+            wu_amount = rd_le(&w, 8);
+            ws_len = (size_t)rd_varint(&w);
+            ws = rd_bytes(&w, ws_len);
+            if (w.err || w.p != w.end)
+                goto bad;
+        }
+        if (nwu) {
+            uint8_t txid[32];
+            if (prev_output(nwu, nwu_len, le32(in->prevout + 32), txid, &in->amount, &script, &script_len) ||
+                memcmp(txid, in->prevout, 32)) {
+                *why = "An input's previous transaction doesn't match its txid";
+                return -1;
+            }
+            if (wu && (wu_amount != in->amount || ws_len != script_len || memcmp(ws, script, script_len))) {
                 *why = "An input's UTXO fields disagree";
                 return -1;
             }
-        }
-        if (in->amount > BTC_MAX_MONEY || !is_p2wpkh(script, script_len)) {
-            *why = "Only native SegWit (P2WPKH) inputs are supported yet";
+        } else if (wu && is_p2tr(ws, ws_len)) {
+            in->amount = wu_amount, script = ws, script_len = ws_len;
+        } else {
+            *why = "An input is missing its previous transaction (needed to verify the amount)";
             return -1;
         }
-        if (!wallet_btc_path_ok(in->path, WALLET_BTC_DEPTH)) {
-            *why = "An input uses a key path outside this wallet's accounts";
+        if (in->amount > BTC_MAX_MONEY) {
+            *why = "Malformed PSBT";
             return -1;
         }
+
+        if (is_p2wpkh(script, script_len) && mine == 1) {
+            uint8_t h160[20], pub[33];
+            in->kind = BTC_P2WPKH;
+            if (have_sighash && sighash != 1) {
+                *why = "Only SIGHASH_ALL is supported";
+                return -1;
+            }
+            in->sighash = 1;
+            if (!wallet_btc_path_ok(in->path, WALLET_BTC_DEPTH) || in->path[0] != (84 | BIP32_HARDENED)) {
+                *why = "An input uses a key path outside this wallet's accounts";
+                return -1;
+            }
+            if (wallet_btc_pubkey(in->path, WALLET_BTC_DEPTH, pub, h160) || memcmp(pub, in->pubkey, 33) ||
+                memcmp(h160, script + 2, 20)) {
+                *why = "An input's key doesn't match this wallet";
+                return -1;
+            }
+            memcpy(in->pkh, h160, 20);
+        } else if (is_p2tr(script, script_len) && tap_mine == 1) {
+            uint8_t p[32], q[32];
+            memcpy(in->path, tap_path, sizeof(tap_path));
+            in->kind = BTC_P2TR;
+            if (have_sighash && sighash > 1) {
+                *why = "Only SIGHASH_DEFAULT / ALL are supported";
+                return -1;
+            }
+            in->sighash = (uint8_t)(have_sighash ? sighash : 0);
+            if (!wallet_btc_path_ok(in->path, WALLET_BTC_DEPTH) || in->path[0] != (86 | BIP32_HARDENED)) {
+                *why = "An input uses a key path outside this wallet's accounts";
+                return -1;
+            }
+            if (wallet_btc_taproot_keys(in->path, WALLET_BTC_DEPTH, p, q) || memcmp(p, tap_xonly, 32) ||
+                memcmp(q, script + 2, 32) || (have_internal && memcmp(internal, p, 32))) {
+                *why = "An input's key doesn't match this wallet";
+                return -1;
+            }
+            in->pubkey[0] = 0;
+            memcpy(in->pubkey + 1, p, 32);
+        } else {
+            *why = "Only native SegWit (P2WPKH) and Taproot (P2TR) inputs from this wallet are supported";
+            return -1;
+        }
+        memcpy(in->spk, script, script_len);
+        in->spk_len = (uint8_t)script_len;
         uint32_t coin = in->path[1] & ~BIP32_HARDENED;
         if (tx->coin != 0xffffffff && tx->coin != coin) {
             *why = "Inputs mix mainnet and testnet keys";
             return -1;
         }
         tx->coin = coin;
-        if (wallet_btc_pubkey(in->path, WALLET_BTC_DEPTH, pub, h160) || memcmp(pub, in->pubkey, 33) ||
-            memcmp(h160, script + 2, 20)) {
-            *why = "An input's key doesn't match this wallet";
-            return -1;
-        }
-        memcpy(in->pkh, h160, 20);
     }
 
     for (size_t i = 0; i < tx->nout; i++) {
         btc_output_t *o = &tx->out[i];
-        uint8_t pub[33], dpub[33], h160[20];
-        uint32_t path[5];
-        int mine = 0;
+        uint8_t pub[33], dpub[33], h160[20], xonly[32];
+        uint32_t path[5], tpath[5];
+        int mine = 0, tap_mine = 0;
         while ((rc = next_kv(&r, &kv)) == 1) {
             if (kv.key[0] == 0x02) {  // BIP32_DERIVATION
                 int ours = our_derivation(&kv, fp, pub, path);
                 if (ours < 0)
                     goto bad;
                 mine += ours;
+            } else if (kv.key[0] == 0x07) {  // TAP_BIP32_DERIVATION
+                int ours = our_tap_derivation(&kv, fp, xonly, tpath);
+                if (ours < 0)
+                    goto bad;
+                tap_mine += ours;
             }
         }
         if (rc < 0)
             goto bad;
         // Change only if exactly one of our keys is claimed, the path is a normal one in the
         // same account as the inputs, and the device gets the same script from it.
-        if (mine == 1 && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) && (path[1] & ~BIP32_HARDENED) == tx->coin &&
-            path[2] == tx->in[0].path[2] && path[4] < 1000 && is_p2wpkh(o->script, o->script_len)) {
+        if (mine == 1 && !tap_mine && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) && path[0] == (84 | BIP32_HARDENED) &&
+            (path[1] & ~BIP32_HARDENED) == tx->coin && path[2] == tx->in[0].path[2] && path[4] < 1000 &&
+            is_p2wpkh(o->script, o->script_len)) {
             if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
                 memcmp(h160, o->script + 2, 20)) {
                 *why = "A change output doesn't match the key it claims";
@@ -364,6 +465,17 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             }
             o->is_change = true;
             memcpy(o->path, path, sizeof(path));
+        } else if (tap_mine == 1 && !mine && wallet_btc_path_ok(tpath, WALLET_BTC_DEPTH) &&
+                   tpath[0] == (86 | BIP32_HARDENED) && (tpath[1] & ~BIP32_HARDENED) == tx->coin &&
+                   tpath[2] == tx->in[0].path[2] && tpath[4] < 1000 && is_p2tr(o->script, o->script_len)) {
+            uint8_t p[32], q[32];
+            if (wallet_btc_taproot_keys(tpath, WALLET_BTC_DEPTH, p, q) || memcmp(p, xonly, 32) ||
+                memcmp(q, o->script + 2, 32)) {
+                *why = "A change output doesn't match the key it claims";
+                return -1;
+            }
+            o->is_change = true;
+            memcpy(o->path, tpath, sizeof(tpath));
         }
     }
     if (r.p != r.end)
@@ -394,7 +506,7 @@ static void put_varint(SHA256_CTX *c, uint64_t v)
         put_le(c, 0xfe, 1), put_le(c, v, 4);
 }
 
-void btc_sighash(const btc_tx_t *tx, size_t i, uint8_t digest[32])
+static void sighash_bip143(const btc_tx_t *tx, size_t i, uint8_t digest[32])
 {
     uint8_t prevouts[32], sequences[32], outputs[32];
     SHA256_CTX c;
@@ -430,6 +542,63 @@ void btc_sighash(const btc_tx_t *tx, size_t i, uint8_t digest[32])
     put_le(&c, tx->locktime, 4);
     put_le(&c, 1, 4);  // SIGHASH_ALL
     dsha256_final(&c, digest);
+}
+
+// BIP341 key-path signature message, SIGHASH_DEFAULT (0) or ALL (1), no annex.
+static void sighash_bip341(const btc_tx_t *tx, size_t i, uint8_t digest[32])
+{
+    uint8_t sha_prevouts[32], sha_amounts[32], sha_spks[32], sha_seqs[32], sha_outputs[32], th[32];
+    SHA256_CTX c;
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nin; k++)
+        sha256_Update(&c, tx->in[k].prevout, 36);
+    sha256_Final(&c, sha_prevouts);
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nin; k++)
+        put_le(&c, tx->in[k].amount, 8);
+    sha256_Final(&c, sha_amounts);
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nin; k++) {
+        put_varint(&c, tx->in[k].spk_len);
+        sha256_Update(&c, tx->in[k].spk, tx->in[k].spk_len);
+    }
+    sha256_Final(&c, sha_spks);
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nin; k++)
+        put_le(&c, tx->in[k].sequence, 4);
+    sha256_Final(&c, sha_seqs);
+    sha256_Init(&c);
+    for (size_t k = 0; k < tx->nout; k++) {
+        put_le(&c, tx->out[k].amount, 8);
+        put_varint(&c, tx->out[k].script_len);
+        sha256_Update(&c, tx->out[k].script, tx->out[k].script_len);
+    }
+    sha256_Final(&c, sha_outputs);
+
+    sha256_Raw((const uint8_t *)"TapSighash", 10, th);
+    sha256_Init(&c);
+    sha256_Update(&c, th, 32);
+    sha256_Update(&c, th, 32);
+    put_le(&c, 0, 1);                  // epoch
+    put_le(&c, tx->in[i].sighash, 1);  // hash_type
+    put_le(&c, tx->version, 4);
+    put_le(&c, tx->locktime, 4);
+    sha256_Update(&c, sha_prevouts, 32);
+    sha256_Update(&c, sha_amounts, 32);
+    sha256_Update(&c, sha_spks, 32);
+    sha256_Update(&c, sha_seqs, 32);
+    sha256_Update(&c, sha_outputs, 32);
+    put_le(&c, 0, 1);  // spend_type: key path, no annex
+    put_le(&c, i, 4);
+    sha256_Final(&c, digest);
+}
+
+void btc_sighash(const btc_tx_t *tx, size_t i, uint8_t digest[32])
+{
+    if (tx->in[i].kind == BTC_P2TR)
+        sighash_bip341(tx, i, digest);
+    else
+        sighash_bip143(tx, i, digest);
 }
 
 // ---- display ----
@@ -492,7 +661,7 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
             return -1;
         }
         // One field per payment, so an amount is never on a different page than its address.
-        char label[sizeof(in->fields[0].label)], amt[24];  // <= "21000000.00000000 tBTC"
+        char label[sizeof(in->fields[0].label)], amt[40];  // fits "21000000.00000000 tBTC" (22 chars)
         btc_format_amount(o->amount, tx->coin, amt, sizeof(amt));
         snprintf(label, sizeof(label), "%.23s to", amt);
         intent_add(in, label, addr, 1);

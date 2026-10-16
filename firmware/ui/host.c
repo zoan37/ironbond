@@ -342,14 +342,17 @@ static bool btc_address(const char **why)
 {
     uint32_t p[BIP32_MAX_DEPTH];
     size_t n;
-    uint8_t pub[33], h160[20];
-    if (bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) || !wallet_btc_path_ok(p, n) ||
-        wallet_btc_pubkey(p, n, pub, h160) ||
-        segwit_addr_encode(address, sizeof(address), (p[1] & ~BIP32_HARDENED) ? "tb" : "bc", 0, h160, 20)) {
-        *why = "Only m/84'/0'/a'/0|1/i (or 1' for testnet) Bitcoin paths";
-        return false;
-    }
-    return true;
+    uint8_t pub[33], h160[20], internal[32], output[32];
+    bool ok = bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) == 0 && wallet_btc_path_ok(p, n);
+    const char *hrp = ok && (p[1] & ~BIP32_HARDENED) ? "tb" : "bc";
+    if (ok && p[0] == (86 | BIP32_HARDENED))  // Taproot: bech32m of the tweaked output key
+        ok = wallet_btc_taproot_keys(p, n, internal, output) == 0 &&
+             segwit_addr_encode(address, sizeof(address), hrp, 1, output, 32) == 0;
+    else if (ok)  // native SegWit: bech32 of HASH160(pubkey)
+        ok = wallet_btc_pubkey(p, n, pub, h160) == 0 && segwit_addr_encode(address, sizeof(address), hrp, 0, h160, 20) == 0;
+    if (!ok)
+        *why = "Only m/84'|86'/0'/a'/0|1/i (or 1' for testnet) Bitcoin paths";
+    return ok;
 }
 
 static void handle_address(bool show)
@@ -378,7 +381,7 @@ static void handle_address(bool show)
         state = H_SHOW_ADDRESS;
         return;
     }
-    bool btc = get_path() && !strncmp(path, "m/84", 4);
+    bool btc = get_path() && (!strncmp(path, "m/84", 4) || !strncmp(path, "m/86", 4));
     if (btc && proto_tlv_check(&req, allowed, 1) && btc_address(&why)) {
         if (!show) {
             proto_tlv_add_str(&resp, T_ADDRESS, address);
@@ -467,6 +470,11 @@ static void handle_sign_psbt(void)
         refuse("Malformed anti-exfil commitments");
         return;
     }
+    for (size_t i = 0; ae && i < btx.nin; i++)
+        if (btx.in[i].kind == BTC_P2TR) {  // no vetted Schnorr sign-to-contract scheme yet
+            refuse("Anti-exfil is not available for Taproot inputs yet");
+            return;
+        }
     is_psbt = true;
     nsig = (int)btx.nin;
     for (int i = 0; i < nsig; i++)
@@ -483,9 +491,15 @@ static void handle_psbt_sig(void)
         respond(ST_BAD_REQUEST, sigs_ready ? "Malformed request" : "No signed PSBT");
         return;
     }
-    proto_tlv_add(&resp, T_R, sigs[idx], 32);
-    proto_tlv_add(&resp, T_S, sigs[idx] + 32, 32);
-    proto_tlv_add(&resp, T_PUBKEY, btx.in[idx].pubkey, 33);
+    if (btx.in[idx].kind == BTC_P2TR) {  // BIP340: 64 bytes + the sighash type (0 = DEFAULT)
+        proto_tlv_add(&resp, T_SIG, sigs[idx], 64);
+        proto_tlv_add(&resp, T_V, &btx.in[idx].sighash, 1);
+        proto_tlv_add(&resp, T_PUBKEY, btx.in[idx].pubkey + 1, 32);
+    } else {
+        proto_tlv_add(&resp, T_R, sigs[idx], 32);
+        proto_tlv_add(&resp, T_S, sigs[idx] + 32, 32);
+        proto_tlv_add(&resp, T_PUBKEY, btx.in[idx].pubkey, 33);
+    }
     respond(ST_OK, NULL);
 }
 
@@ -498,8 +512,8 @@ static void handle_xpub(void)
     const char *why = "Only m/84'/0'/a' or m/84'/1'/a' accounts";
     begin_response();
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) ||
-        n != 3 || p[0] != (84 | BIP32_HARDENED) || p[1] < BIP32_HARDENED || p[2] < BIP32_HARDENED ||
-        wallet_btc_xpub(p[1] & ~BIP32_HARDENED, p[2] & ~BIP32_HARDENED, xpub, sizeof(xpub), &why) || wallet_fingerprint(&fp)) {
+        n != 3 || p[0] < BIP32_HARDENED || p[1] < BIP32_HARDENED || p[2] < BIP32_HARDENED ||
+        wallet_btc_xpub(p[0] & ~BIP32_HARDENED, p[1] & ~BIP32_HARDENED, p[2] & ~BIP32_HARDENED, xpub, sizeof(xpub), &why) || wallet_fingerprint(&fp)) {
         respond(ST_BAD_REQUEST, why);
         return;
     }
@@ -690,8 +704,16 @@ static void finish_signing(flow_result_t res)
         uint8_t priv[32];
         const char *why = NULL;
         bool ok = true;
-        for (int i = 0; ok && i < nsig; i++)
-            ok = sign_key(i, priv, &why) == 0 && secp_sign_low_r(digests[i], priv, sigs[i], sigs[i] + 32) == 0;
+        for (int i = 0; ok && i < nsig; i++) {
+            ok = sign_key(i, priv, &why) == 0;
+            if (ok && btx.in[i].kind == BTC_P2TR) {
+                uint8_t aux[32];
+                hw_rng_fill(aux, sizeof(aux));  // BIP340 aux randomness (side-channel hardening)
+                ok = secp_taproot_sign(priv, digests[i], aux, sigs[i]) == 0;
+            } else if (ok) {
+                ok = secp_sign_low_r(digests[i], priv, sigs[i], sigs[i] + 32) == 0;
+            }
+        }
         hw_zeroize(priv, sizeof(priv));
         if (ok) {
             sigs_ready = true;
