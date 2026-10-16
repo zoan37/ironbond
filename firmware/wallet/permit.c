@@ -112,10 +112,10 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
     intent_add(in, "Spender", a, 1);
 
     uint64_t until = p->kind == PERMIT2_SINGLE ? p->expiration : p->deadline;
-    hl_format_time(until * 1000, t, sizeof(t));
+    format_utc(until, t, sizeof(t));
     intent_add(in, p->kind == PERMIT2_SINGLE ? "Allowance expires" : "Permit valid until", t, 0);
     if (p->kind == PERMIT2_SINGLE) {
-        hl_format_time(p->deadline * 1000, t, sizeof(t));
+        format_utc(p->deadline, t, sizeof(t));
         intent_add(in, "Signature valid until", t, 0);
     }
 

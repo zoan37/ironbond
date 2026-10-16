@@ -50,19 +50,33 @@ int bip39_from_entropy(const uint8_t *ent, size_t len, char *out, size_t cap)
     hw_zeroize(hash, sizeof(hash));
     size_t words = (len * 8 + len / 4) / 11, o = 0;
     for (size_t w = 0; w < words; w++) {
-        int idx = 0;
+        uint32_t idx = 0;
         for (size_t b = 0; b < 11; b++)
-            idx = (idx << 1) | bit(buf, w * 11 + b);
-        const char *word = bip39_wordlist[idx];
-        size_t wl = strlen(word);
+            idx = (idx << 1) | (uint32_t)bit(buf, w * 11 + b);
+        // Constant time: read every word, keep the one at idx (an indexed load
+        // would put the secret index on the address bus). As in bip39_check, the
+        // word's length is treated as public.
+        uint8_t word[8] = {0};
+        uint32_t wl = 0;
+        for (uint32_t i = 0; i < BIP39_WORDLIST_LEN; i++) {
+            const char *c = bip39_wordlist[i];
+            uint32_t d = i ^ idx, m = 0u - (uint32_t)(((uint64_t)d - 1) >> 63);  // all ones iff i == idx
+            uint32_t n = 0;
+            for (int j = 0; j < 8 && c[j]; j++, n++)
+                word[j] |= (uint8_t)c[j] & (uint8_t)m;
+            wl |= n & m;
+        }
+        ct_declassify(&wl, sizeof(wl));
         if (o + wl + 2 > cap) {
             hw_zeroize(buf, sizeof(buf));
+            hw_zeroize(word, sizeof(word));
             return -1;
         }
         if (w)
             out[o++] = ' ';
         memcpy(out + o, word, wl);
         o += wl;
+        hw_zeroize(word, sizeof(word));
     }
     out[o] = 0;
     hw_zeroize(buf, sizeof(buf));

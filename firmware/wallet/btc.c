@@ -728,9 +728,9 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
             return -1;
         }
         // One field per payment, so an amount is never on a different page than its address.
-        char label[sizeof(in->fields[0].label)], amt[40];  // fits "21000000.00000000 tBTC" (22 chars)
+        char label[64], amt[40];  // too long for a label (only absurd DOGE amounts): intent_add refuses
         btc_format_amount(o->amount, tx->coin, amt, sizeof(amt));
-        snprintf(label, sizeof(label), "%.23s to", amt);
+        snprintf(label, sizeof(label), "%s to", amt);
         intent_add(in, label, addr, 1);
     }
     uint64_t change = total_out - sent;
@@ -758,12 +758,17 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
         snprintf(s + strlen(s), sizeof(s) - strlen(s), " (%llu.%llu sat/vB)", (unsigned long long)(rate10 / 10),
                  (unsigned long long)(rate10 % 10));
     intent_add(in, "Network fee", s, 0);
-    if (tx->locktime) {
+    bool lock_enforced = false;  // consensus ignores nLockTime when every input is final
+    for (size_t i = 0; i < tx->nin; i++)
+        lock_enforced |= tx->in[i].sequence != 0xffffffffu;
+    if (tx->locktime && !lock_enforced) {
+        intent_add(in, "Lock time", "none (every input is final)", 0);
+    } else if (tx->locktime) {
         if (tx->locktime < 500000000)
             snprintf(s, sizeof(s), "not before block %lu", (unsigned long)tx->locktime);
         else {
             char t[40];
-            hl_format_time((uint64_t)tx->locktime * 1000, t, sizeof(t));
+            format_utc(tx->locktime, t, sizeof(t));
             snprintf(s, sizeof(s), "not before %s", t);
         }
         intent_add(in, "Lock time", s, 0);

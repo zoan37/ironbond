@@ -37,11 +37,16 @@ def test_key(i):
     return hashlib.sha256(b"clearsign/test-fw-key/%d" % i).digest()
 
 
-def signing_hash(fields):
-    magic, fmt, _mask, version, size, phash, build, _sigs = fields
-    body = HEADER.pack(magic, fmt, 0, version, size, phash, build, bytes(192))
+MASK_AT, SIGS_AT, RESERVED, PAD = 5, 68, slice(6, 8), slice(260, 1024)  # offsets in the header (fwimage.h)
+
+
+def signing_hash(header):
+    """What each key signs: the header as it is, with sig_mask and sigs zeroed (fw_signing_hash)."""
+    body = bytearray(header[:1024])
+    body[MASK_AT] = 0
+    body[SIGS_AT:SIGS_AT + 192] = bytes(192)
     t = hashlib.sha256(TAG).digest()
-    return hashlib.sha256(t + t + body).digest()
+    return hashlib.sha256(t + t + bytes(body)).digest()
 
 
 def parse_version(s):
@@ -55,22 +60,35 @@ def create(payload, version, build_id):
     return HEADER.pack(*fields) + payload
 
 
+def check_header(image):
+    """The same structural checks as the C verifier (fwimage.c): None if fine, else why not."""
+    if len(image) < 1024:
+        return "image too short"
+    magic, fmt, mask, _version, size, phash, _build, _sigs = HEADER.unpack(image[:1024])
+    if magic != b"CSFW" or fmt != 1 or any(image[RESERVED]) or any(image[PAD]) or mask & ~0b111:
+        return "not a clearsign firmware image (magic, format, reserved bytes or signature mask)"
+    if size != len(image) - 1024 or hashlib.sha256(image[1024:]).digest() != phash:
+        return "bad header or payload"
+    return None
+
+
 def sign(image, seckey, index):
-    fields = list(HEADER.unpack(image[:1024]))
-    sig = bip340.schnorr_sign(signing_hash(fields), seckey, os.urandom(32))
-    sigs = bytearray(fields[7])
-    sigs[64 * index:64 * index + 64] = sig
-    fields[2] |= 1 << index
-    fields[7] = bytes(sigs)
-    return HEADER.pack(*fields) + image[1024:]
+    assert 0 <= index < 3
+    why = check_header(image)
+    if why:
+        raise ValueError(why)
+    header = bytearray(image[:1024])
+    header[SIGS_AT + 64 * index:SIGS_AT + 64 * index + 64] = bip340.schnorr_sign(signing_hash(header), seckey, os.urandom(32))
+    header[MASK_AT] |= 1 << index
+    return bytes(header) + image[1024:]
 
 
 def verify(image, pubkeys, min_version=0):
-    fields = HEADER.unpack(image[:1024])
-    magic, fmt, mask, version, size, phash, _build, sigs = fields
-    if magic != b"CSFW" or fmt != 1 or size != len(image) - 1024 or hashlib.sha256(image[1024:]).digest() != phash:
-        return False, "bad header or payload"
-    h = signing_hash(fields)
+    why = check_header(image)
+    if why:
+        return False, why
+    _magic, _fmt, mask, version, _size, _phash, _build, sigs = HEADER.unpack(image[:1024])
+    h = signing_hash(image)
     good = 0
     for i in range(3):
         if mask >> i & 1:
@@ -122,7 +140,14 @@ def main():
         open(args.out, "wb").write(create(open(args.payload, "rb").read(), parse_version(args.version), build))
     elif args.cmd == "sign":
         sk = test_key(args.index) if args.test_keys else bytes.fromhex(open(args.key).read().strip())
-        open(args.image, "wb").write(sign(open(args.image, "rb").read(), sk, args.index))
+        with open(args.image, "rb") as f:  # read (and sign) in full before anything is written
+            signed = sign(f.read(), sk, args.index)
+        tmp = args.image + ".signing"
+        with open(tmp, "wb") as f:
+            f.write(signed)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, args.image)  # atomic: the old image stays whole until the new one is
     elif args.cmd == "verify":
         pubs = [bip340.pubkey_gen(test_key(i)) for i in range(3)] if args.test_keys else [bytes.fromhex(x) for x in args.pubkeys.split(",")]
         ok, msg = verify(open(args.image, "rb").read(), pubs, parse_version(args.min_version))

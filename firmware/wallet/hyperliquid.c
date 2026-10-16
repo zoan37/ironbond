@@ -124,8 +124,16 @@ void hl_digest(const hl_action_t *a, uint8_t digest[32])
 
 void hl_format_time(uint64_t ms, char *out, int cap)
 {
+    format_utc(ms / 1000, out, cap);
+}
+
+void format_utc(uint64_t secs, char *out, int cap)
+{
+    if (secs > 253402300799ULL) {  // 9999-12-31 23:59:59
+        snprintf(out, cap, "never (year > 9999)");
+        return;
+    }
     // Days-from-civil inverse (H. Hinnant), valid for any date after 1970.
-    uint64_t secs = ms / 1000;
     int64_t z = (int64_t)(secs / 86400) + 719468;
     unsigned sod = (unsigned)(secs % 86400);
     int64_t era = z / 146097;

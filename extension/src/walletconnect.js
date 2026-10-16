@@ -275,7 +275,17 @@ export class WalletConnectWallet {
         s.lastId = p.id;
         await this.save();
         const { request, chainId } = p.params ?? {};
+        const now = Date.now() / 1000;
+        if (!(s.expiry > now)) {  // sessions are only pruned on load: a long-open tab must check here
+          await reply(undefined, { code: 6100, message: 'Session expired' });
+          return this.forget(topic);
+        }
+        // sign-client 2.x puts the request's deadline in request.expiryTimestamp (seconds).
+        const deadline = Number(request?.expiryTimestamp ?? p.params?.expiryTimestamp ?? 0);
+        if (deadline && deadline < now) return reply(undefined, { code: 8000, message: 'Request expired' });
         if (!s.namespaces.eip155.chains.includes(chainId)) return reply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
+        if (!(s.namespaces.eip155.methods ?? []).includes(request?.method))  // only what the session granted
+          return reply(undefined, { code: 5101, message: `${request?.method} is not in this session` });
         const out = await this.onRequest({ topic, peer: s.peer, method: request?.method, params: request?.params, chainId: Number(String(chainId).split(':')[1]) });
         return reply(out.result, out.error);
       }

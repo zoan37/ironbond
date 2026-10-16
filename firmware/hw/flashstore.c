@@ -1,0 +1,248 @@
+#include "hw/flashstore.h"
+
+#include <stdbool.h>
+#include <string.h>
+
+#define BANK_MAGIC 0x53465343u  // "CSFS"
+#define REC_MAGIC 0x5243u       // "CR"
+#define FLAG_DELETED 1
+
+static const flashstore_dev_t *dev;
+static int cur = -1;            // current bank
+static uint32_t gen;            // its generation
+static uint32_t tail;           // next free offset in it
+
+static uint32_t crc32(uint32_t c, const uint8_t *p, size_t n)
+{
+    c = ~c;
+    while (n--) {
+        c ^= *p++;
+        for (int k = 0; k < 8; k++)
+            c = c >> 1 ^ (0xEDB88320u & (0u - (c & 1)));
+    }
+    return ~c;
+}
+
+static uint32_t rd32(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24; }
+static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v >> 8), p[2] = (uint8_t)(v >> 16), p[3] = (uint8_t)(v >> 24); }
+static const uint8_t *bank(int b) { return dev->base + (uint32_t)b * dev->bank_size; }
+static uint32_t pad16(uint32_t n) { return (n + 15u) & ~15u; }
+
+static int bank_gen(int b, uint32_t *g)
+{
+    const uint8_t *h = bank(b);
+    if (rd32(h) != BANK_MAGIC || rd32(h + 8) != crc32(0, h, 8))
+        return -1;
+    *g = rd32(h + 4);
+    return 0;
+}
+
+// Record header: magic u16 | name_len u8 | flags u8 | data_len u32 | crc u32 | reserved u32
+typedef struct {
+    uint32_t off, data_len;
+    uint8_t name_len, flags;
+    bool valid;
+} rec_t;
+
+static bool is_erased(const uint8_t *p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (p[i] != 0xFF)
+            return false;
+    return true;
+}
+
+// Walks bank b from offset 16. Calls fn for each record (valid or torn) until the
+// end of the log; returns the end offset, or -1 if the log is damaged (then the
+// next write compacts into the other bank).
+typedef void (*rec_fn)(const rec_t *r, void *ctx);
+static int64_t walk(int b, rec_fn fn, void *ctx)
+{
+    const uint8_t *p = bank(b);
+    uint32_t off = 16;
+    while (off + 16 <= dev->bank_size) {
+        const uint8_t *h = p + off;
+        if (is_erased(h, 16))
+            return off;  // end of the log
+        rec_t r = {.off = off, .name_len = h[2], .flags = h[3], .data_len = rd32(h + 4)};
+        uint32_t span = 16 + pad16((uint32_t)r.name_len + r.data_len);
+        if ((uint16_t)(h[0] | h[1] << 8) != REC_MAGIC || r.name_len == 0 || r.name_len > FS_NAME_MAX ||
+            r.data_len > FS_DATA_MAX || off + span > dev->bank_size)
+            return -1;
+        uint32_t c = crc32(0, h, 8);
+        c = crc32(c, h + 16, (size_t)r.name_len + r.data_len);
+        r.valid = c == rd32(h + 8);
+        fn(&r, ctx);
+        off += span;
+    }
+    return off;
+}
+
+typedef struct {
+    const char *name;
+    size_t nlen;
+    rec_t last;
+    bool found;
+} find_t;
+
+static void find_fn(const rec_t *r, void *ctx)
+{
+    find_t *f = ctx;
+    if (r->valid && r->name_len == f->nlen && !memcmp(bank(cur) + r->off + 16, f->name, f->nlen)) {
+        f->last = *r;
+        f->found = true;
+    }
+}
+
+static int program_bytes(uint32_t off, const uint8_t *data, size_t len)  // off 16-aligned; pads with 0xFF
+{
+    uint8_t q[16];
+    for (size_t i = 0; i < len; i += 16) {
+        size_t n = len - i < 16 ? len - i : 16;
+        memset(q, 0xFF, 16);
+        memcpy(q, data + i, n);
+        if (dev->program(off + (uint32_t)i, q))
+            return -1;
+    }
+    return 0;
+}
+
+static int erase_bank(int b)
+{
+    for (uint32_t o = 0; o < dev->bank_size; o += dev->page_size)
+        if (dev->erase_page((uint32_t)b * dev->bank_size + o))
+            return -1;
+    return 0;
+}
+
+// Appends one record to bank b at *at. The header goes first (its CRC covers the
+// name and data), so a record cut short fails its CRC and is skipped by length.
+static int append(int b, uint32_t *at, const char *name, size_t nlen, uint8_t flags, const uint8_t *data, size_t len)
+{
+    static uint8_t body[FS_NAME_MAX + FS_DATA_MAX];
+    uint8_t h[16];
+    uint32_t span = 16 + pad16((uint32_t)(nlen + len));
+    if (*at + span > dev->bank_size)
+        return -1;
+    memcpy(body, name, nlen);
+    if (len)
+        memcpy(body + nlen, data, len);
+    memset(h, 0xFF, 16);
+    h[0] = (uint8_t)REC_MAGIC, h[1] = (uint8_t)(REC_MAGIC >> 8), h[2] = (uint8_t)nlen, h[3] = flags;
+    wr32(h + 4, (uint32_t)len);
+    wr32(h + 8, crc32(crc32(0, h, 8), body, nlen + len));
+    uint32_t base = (uint32_t)b * dev->bank_size;
+    if (dev->program(base + *at, h) || program_bytes(base + *at + 16, body, nlen + len))
+        return -1;
+    *at += span;
+    return 0;
+}
+
+static int write_header(int b, uint32_t g)
+{
+    uint8_t h[16];
+    memset(h, 0xFF, 16);
+    wr32(h, BANK_MAGIC);
+    wr32(h + 4, g);
+    wr32(h + 8, crc32(0, h, 8));
+    return dev->program((uint32_t)b * dev->bank_size, h);
+}
+
+typedef struct {
+    int to;
+    uint32_t at;
+    const char *skip;  // the name being rewritten (copied fresh, not from the old bank)
+    size_t skip_len;
+    int err;
+} copy_t;
+
+static void copy_fn(const rec_t *r, void *ctx)
+{
+    copy_t *c = ctx;
+    const uint8_t *name = bank(cur) + r->off + 16;
+    if (!r->valid || c->err || (c->skip && r->name_len == c->skip_len && !memcmp(name, c->skip, c->skip_len)))
+        return;
+    find_t f = {.name = (const char *)name, .nlen = r->name_len};
+    walk(cur, find_fn, &f);  // only the newest record of each name survives
+    if (!f.found || f.last.off != r->off || (r->flags & FLAG_DELETED))
+        return;
+    c->err = append(c->to, &c->at, (const char *)name, r->name_len, 0, name + r->name_len, r->data_len);
+}
+
+// Moves the live records (and the new one) into the other bank; its header makes it current.
+static int compact(const char *name, size_t nlen, uint8_t flags, const uint8_t *data, size_t len)
+{
+    int to = cur < 0 ? 0 : 1 - cur;
+    copy_t c = {.to = to, .at = 16, .skip = name, .skip_len = nlen};
+    if (erase_bank(to))
+        return -1;
+    if (cur >= 0)
+        walk(cur, copy_fn, &c);
+    if (c.err || (!(flags & FLAG_DELETED) && append(to, &c.at, name, nlen, flags, data, len)) || write_header(to, gen + 1))
+        return -1;
+    cur = to, gen++, tail = c.at;
+    return 0;
+}
+
+static void noop_fn(const rec_t *r, void *ctx) { (void)r, (void)ctx; }
+
+int fs_init(const flashstore_dev_t *d)
+{
+    uint32_t g0, g1;
+    dev = d;
+    int v0 = bank_gen(0, &g0) == 0, v1 = bank_gen(1, &g1) == 0;
+    cur = v0 && (!v1 || (int32_t)(g0 - g1) > 0) ? 0 : v1 ? 1 : -1;
+    if (cur < 0) {  // new device (or nothing valid): format bank 0
+        gen = 0;
+        if (erase_bank(0) || write_header(0, 1))
+            return -1;
+        cur = 0, gen = 1, tail = 16;
+        return 0;
+    }
+    gen = cur ? g1 : g0;
+    int64_t end = walk(cur, noop_fn, NULL);
+    tail = end < 0 ? dev->bank_size : (uint32_t)end;  // damaged log: the next write compacts
+    return 0;
+}
+
+int fs_read(const char *name, uint8_t *buf, size_t cap)
+{
+    find_t f = {.name = name, .nlen = strlen(name)};
+    if (cur < 0 || f.nlen == 0 || f.nlen > FS_NAME_MAX)
+        return -1;
+    walk(cur, find_fn, &f);
+    if (!f.found || (f.last.flags & FLAG_DELETED) || f.last.data_len > cap)
+        return -1;
+    memcpy(buf, bank(cur) + f.last.off + 16 + f.last.name_len, f.last.data_len);
+    return (int)f.last.data_len;
+}
+
+static int put(const char *name, uint8_t flags, const uint8_t *data, size_t len)
+{
+    size_t nlen = strlen(name);
+    if (cur < 0 || nlen == 0 || nlen > FS_NAME_MAX || len > FS_DATA_MAX)
+        return -1;
+    uint32_t at = tail;
+    if (append(cur, &at, name, nlen, flags, data, len) == 0) {
+        tail = at;
+        return 0;
+    }
+    tail = dev->bank_size;  // a failed program may have left words dirty: never append here again
+    return compact(name, nlen, flags, data, len);  // full (or damaged): move to the other bank
+}
+
+int fs_write(const char *name, const uint8_t *buf, size_t len)
+{
+    return put(name, 0, buf, len);
+}
+
+int fs_erase(const char *name)
+{
+    find_t f = {.name = name, .nlen = strlen(name)};
+    if (cur < 0)
+        return -1;
+    walk(cur, find_fn, &f);
+    if (!f.found || (f.last.flags & FLAG_DELETED))
+        return 0;
+    return put(name, FLAG_DELETED, NULL, 0);
+}

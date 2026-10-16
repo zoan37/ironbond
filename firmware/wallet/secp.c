@@ -32,6 +32,36 @@ const secp256k1_context *secp_ctx(void)
     return ctx;
 }
 
+// Every signature is verified before it leaves: a glitch during signing (a
+// skipped instruction in the nonce or scalar arithmetic) can produce a
+// signature that gives away the private key. The result is read twice through
+// volatile, so one more skipped instruction can't wave a bad one through.
+static int pass(int ok)
+{
+    volatile int a = ok, b = ok;
+    return a == 1 && b == 1 ? 0 : -1;
+}
+
+static int check_ecdsa(const secp256k1_context *c, const uint8_t digest[32], const uint8_t priv[32], const uint8_t rs[64],
+                       int recid)
+{
+    secp256k1_pubkey pub, rec;
+    secp256k1_ecdsa_signature sig;
+    secp256k1_ecdsa_recoverable_signature rsig;
+    uint8_t a[33], b[33];
+    size_t la = 33, lb = 33;
+    int ok = secp256k1_ec_pubkey_create(c, &pub, priv);
+    ct_declassify(&ok, sizeof(ok));
+    ct_declassify(&pub, sizeof(pub));  // public key
+    ok = ok && secp256k1_ecdsa_signature_parse_compact(c, &sig, rs) && secp256k1_ecdsa_verify(c, &sig, digest, &pub);
+    if (ok && recid >= 0)  // and the recovery id names this key
+        ok = secp256k1_ecdsa_recoverable_signature_parse_compact(c, &rsig, rs, recid) &&
+             secp256k1_ecdsa_recover(c, &rec, &rsig, digest) &&
+             secp256k1_ec_pubkey_serialize(c, a, &la, &pub, SECP256K1_EC_COMPRESSED) &&
+             secp256k1_ec_pubkey_serialize(c, b, &lb, &rec, SECP256K1_EC_COMPRESSED) && !memcmp(a, b, 33);
+    return pass(ok);
+}
+
 int secp_sign_recoverable(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[32], uint8_t s[32], int *recid)
 {
     const secp256k1_context *c = secp_ctx();
@@ -42,11 +72,16 @@ int secp_sign_recoverable(const uint8_t digest[32], const uint8_t priv[32], uint
     if (!ok)
         return -1;
     secp256k1_ecdsa_recoverable_signature_serialize_compact(c, rs, recid, &sig);
-    memcpy(r, rs, 32);
-    memcpy(s, rs + 32, 32);
+    ct_declassify(rs, sizeof(rs));  // the signature is public output
+    ct_declassify(recid, sizeof(*recid));
+    int ret = check_ecdsa(c, digest, priv, rs, *recid);
+    if (ret == 0) {
+        memcpy(r, rs, 32);
+        memcpy(s, rs + 32, 32);
+    }
     hw_zeroize(rs, sizeof(rs));
     hw_zeroize(&sig, sizeof(sig));
-    return 0;
+    return ret;
 }
 
 int secp_sign_low_r(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[32], uint8_t s[32])
@@ -64,9 +99,11 @@ int secp_sign_low_r(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[
         secp256k1_ecdsa_signature_serialize_compact(c, rs, &sig);
         ct_declassify(rs, sizeof(rs));  // the signature is public output
         if (rs[0] < 0x80) {
-            memcpy(r, rs, 32);
-            memcpy(s, rs + 32, 32);
-            ret = 0;
+            ret = check_ecdsa(c, digest, priv, rs, -1);
+            if (ret == 0) {
+                memcpy(r, rs, 32);
+                memcpy(s, rs + 32, 32);
+            }
             break;
         }
     }
@@ -166,9 +203,13 @@ int secp_ae_sign(const uint8_t digest[32], const uint8_t priv[32], const uint8_t
     if (!ok)
         goto out;
     secp256k1_ecdsa_recoverable_signature_serialize_compact(c, rs, recid, &sig);
-    memcpy(r, rs, 32);
-    memcpy(s, rs + 32, 32);
-    ret = 0;
+    ct_declassify(rs, sizeof(rs));
+    ct_declassify(recid, sizeof(*recid));
+    ret = check_ecdsa(c, digest, priv, rs, *recid);
+    if (ret == 0) {
+        memcpy(r, rs, 32);
+        memcpy(s, rs + 32, 32);
+    }
 out:
     hw_zeroize(k, sizeof(k));
     hw_zeroize(tweak, sizeof(tweak));
@@ -218,10 +259,15 @@ int secp_taproot_sign(const uint8_t priv[32], const uint8_t msg[32], const uint8
     uint8_t internal[32];
     int ret = -1;
     if (c && taproot_keypair(c, priv, &kp, internal) == 0) {
+        secp256k1_xonly_pubkey q;
         int ok = secp256k1_schnorrsig_sign32(c, sig, msg, &kp, aux);
         ct_declassify(&ok, sizeof(ok));
         ct_declassify(sig, 64);  // the signature is public output
-        ret = ok ? 0 : -1;
+        ok = ok && secp256k1_keypair_xonly_pub(c, &q, NULL, &kp);
+        ct_declassify(&q, sizeof(q));
+        ret = pass(ok && secp256k1_schnorrsig_verify(c, sig, msg, 32, &q));
+        if (ret)
+            memset(sig, 0, 64);
     }
     hw_zeroize(&kp, sizeof(kp));
     return ret;

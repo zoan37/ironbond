@@ -30,6 +30,7 @@ typedef struct {
     // Set by decoders so policy (policy.h) can check them against what this wallet has seen.
     uint8_t has_recipient, recipient[20];  // where funds go
     uint8_t has_agent, agent[20];          // Hyperliquid agent being approved
+    uint8_t overflow;  // a field didn't fit (too many, or too long): the request is refused, never shown cut
 } intent_t;
 
 // Helpers for decoders.

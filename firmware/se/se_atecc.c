@@ -6,11 +6,15 @@
 #include "hw/rng.h"
 #include "hw/storage.h"
 #include "hw/zeroize.h"
+#include "hmac.h"
 #include "sha2.h"
 
 #define PAIR_NAME "atecc_pair"
 
-static const uint8_t ZERO_KEY[32];  // slot 5 (reset key) on a freshly locked chip
+void atc_bootstrap_key(const uint8_t pair[32], uint8_t out[32])
+{
+    hmac_sha256(pair, 32, (const uint8_t *)"clearsign/atecc-bootstrap/v1", 28, out);
+}
 
 typedef struct {
     uint8_t sn[9];
@@ -98,9 +102,16 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     if (rc != SE_OK)
         return rc;
     // Bind (or confirm) the reset key: slot 5 is written with its current value,
-    // which is ours if we set this chip up before, or zeros if it's fresh.
-    if (atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key) != ATECC_OK &&
-        atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, ZERO_KEY, s.sn, reset_key) != ATECC_OK) {
+    // which is ours if we set this chip up before, or the bootstrap key if it's
+    // fresh. The bootstrap key comes from the pairing key (never on the bus), so
+    // someone recording the bus during this first write can't decrypt it; a
+    // public value here (zeros) would hand them the reset key.
+    uint8_t boot[32];
+    atc_bootstrap_key(s.pair, boot);
+    bool bound = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key) == ATECC_OK ||
+                 atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, boot, s.sn, reset_key) == ATECC_OK;
+    hw_zeroize(boot, sizeof(boot));
+    if (!bound) {
         rc = SE_BOUND;  // set up with other recovery words
         goto out;
     }

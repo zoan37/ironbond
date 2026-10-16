@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import nodeCrypto from 'node:crypto';
 import { open, seal } from '../src/chacha20poly1305.js';
-import { base58, decodeEnvelope, deriveSymKey, encodeEnvelope, hex, parsePairingUri, sessionNamespaces, topicOf, unhex, x25519KeyPair } from '../src/walletconnect.js';
+import { WalletConnectWallet, base58, decodeEnvelope, deriveSymKey, encodeEnvelope, hex, parsePairingUri, sessionNamespaces, topicOf, unhex, x25519KeyPair } from '../src/walletconnect.js';
 
 let n = 0;
 const ok = (m) => { n++; console.log('ok    ' + m); };
@@ -78,4 +78,46 @@ assert.throws(() => sessionNamespaces({ requiredNamespaces: { eip155: { chains: 
 assert.throws(() => sessionNamespaces({ requiredNamespaces: { eip155: { chains: ['eip155:1'], methods: ['eth_sign'] } } }, '0xabc', [1]), /Unsupported methods/);
 assert.throws(() => sessionNamespaces({ requiredNamespaces: { solana: { chains: ['solana:x'] } } }, '0xabc', [1]), /namespace/);
 ok('session namespaces: shared chains/methods offered; eth_sign never; unsupported required parts refused');
+// Incoming requests: only the session's own methods, only while it and the request are live.
+{
+  const mem = new Map();
+  const asked = [], replies = [];
+  const w = new WalletConnectWallet({ projectId: 'x', metadata: {}, store: { get: async (k) => mem.get(k), set: async (k, v) => mem.set(k, v) },
+    onRequest: async (r) => { asked.push(r.method); return { result: '0xok' }; } });
+  w.publish = async (topic, payload) => replies.push({ topic, ...payload });
+  const key = crypto.getRandomValues(new Uint8Array(32)), topic = await topicOf(key);
+  const now = Math.floor(Date.now() / 1000);
+  const addSession = (methods, expiry) => {
+    w.keys.set(topic, key);
+    w.sessions.set(topic, { symKey: key, peer: { name: 'Peer' }, expiry, address: '0xabc',
+      namespaces: { eip155: { chains: ['eip155:1'], methods, events: [], accounts: ['eip155:1:0xabc'] } } });
+  };
+  let id = Date.now() * 1000;
+  const send = (method, extra = {}) => w.onMessage(topic, encodeEnvelope(key, { id: ++id, jsonrpc: '2.0', method: 'wc_sessionRequest',
+    params: { chainId: 'eip155:1', request: { method, params: [], ...extra } } }));
+  const last = () => replies[replies.length - 1];
+
+  addSession(['eth_accounts', 'personal_sign'], now + 3600);
+  await send('personal_sign');
+  assert.deepEqual(asked, ['personal_sign']);
+  assert.equal(last().result, '0xok');
+  await send('eth_signTypedData_v4');
+  assert.equal(last().error?.code, 5101);
+  assert.deepEqual(asked, ['personal_sign'], 'a method the session did not grant never reaches the device');
+  ok('requests for methods outside the session are refused (5101) before the device sees them');
+
+  await send('personal_sign', { expiryTimestamp: now - 10 });
+  assert.equal(last().error?.code, 8000);
+  await send('personal_sign', { expiryTimestamp: now + 300 });
+  assert.equal(last().result, '0xok');
+  assert.equal(asked.length, 2);
+  ok('expired requests are refused (8000); live ones go through');
+
+  w.sessions.get(topic).expiry = now - 1;  // the tab stayed open past the session's end
+  await send('personal_sign');
+  assert.equal(last().error?.code, 6100);
+  assert.equal(asked.length, 2);
+  assert.ok(!w.sessions.has(topic) && !w.keys.has(topic), 'expired session and its key are dropped');
+  ok('an expired session is refused (6100) and forgotten, even with the tab still open');
+}
 console.log(`PASS (${n})`);

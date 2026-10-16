@@ -3,7 +3,7 @@
 //   node extension/test/antiexfil.test.mjs
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { AntiExfilError, hostCommit, verify } from '../src/antiexfil.js';
+import { AntiExfilError, canonicalSignature, hostCommit, signWithAntiExfil, verify } from '../src/antiexfil.js';
 import { hashTypedData } from '../src/eip712.js';
 import { keccak256 } from '../src/keccak.js';
 import { N } from '../src/secp256k1.js';
@@ -67,4 +67,24 @@ const mail = {
 };
 assert.equal(hex(hashTypedData(mail)), 'be609aee343fb3c4b28e1df9e632fca64fcfaede20f02e86244efddf30957bd2');
 ok('EIP-712 hash matches the spec example (nested structs)');
+// Encoding: r, s exactly 32 bytes, v one of two values. Zero-padding verifies as the same
+// number, so it must be refused before verify, or the padding length reaches the dapp.
+{
+  const r = '0x' + 'ab'.repeat(32), s = '0x' + '22'.repeat(32);
+  assert.deepEqual(canonicalSignature({ r, s, v: 28 }, 27), { r: BigInt(r), s: BigInt(s), recid: 1 });
+  for (const [bad, why] of [[{ r: '0x00' + r.slice(2), s, v: 27 }, 'zero-padded r'], [{ r, s: '0x' + '00'.repeat(173) + s.slice(2), v: 27 }, 'zero-padded s'],
+    [{ r: r.slice(0, 64), s, v: 27 }, 'short r'], [{ r, s, v: 29 }, 'v out of range'], [{ r, s, v: 0 }, 'v for the other offset'],
+    [{ r: r.toUpperCase().replace('0X', '0x'), s, v: 27 }, 'uppercase hex']])
+    assert.throws(() => canonicalSignature(bad, 27), AntiExfilError, why);
+  // Through the whole flow, with a device that pads r: refused before anything is returned.
+  const [, pub, msg, , , r0, sig] = ae[0];
+  let calls = 0;  // first answer: the nonce commitment; second: the signature, r zero-padded
+  const client = { request: async () => (++calls === 1 ? { status: 'ok', r0: bytes(r0) } : { status: 'ok', r: '0x00' + sig.slice(0, 64), s: '0x' + sig.slice(64), v: 27 }) };
+  await assert.rejects(signWithAntiExfil(client, { type: 1, payload: new Uint8Array(0) }, { digest: bytes(msg), pubkey: bytes(pub), vOffset: 27 }), AntiExfilError);
+  // A refusal comes back with status and the device's text only (for the local log), nothing else.
+  const refusing = { request: async () => ({ status: 'refused', message: 'why', r: '0x01', extra: 1 }) };
+  assert.deepEqual(await signWithAntiExfil(refusing, { type: 1, payload: new Uint8Array(0) }, { digest: bytes(msg), pubkey: bytes(pub), vOffset: 27 }),
+    { status: 'refused', message: 'why' });
+}
+ok('signature encoding: only 32-byte r/s and v in {off, off+1}; a zero-padded r is refused in the full flow');
 console.log(`PASS (${n})`);

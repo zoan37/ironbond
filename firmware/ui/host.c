@@ -67,9 +67,28 @@ static uint8_t ae_commits[MAX_SIGS][32];
 static uint32_t ae_since;
 #define AE_TIMEOUT_MS 30000
 
+static void ae_cancel(void);
+
+// The device is taking the screen (menus, PIN, passphrase): whatever the host had
+// approved ends here, so nothing approved for one wallet runs on another.
 void host_set_blocked(bool b)
 {
     blocked = b;
+    if (!b)
+        return;
+    xmr_ki_left = 0;
+    if (xmr_tx_ready) {
+        xmr_tx_ready = false;
+        xmr_tx_clear(&xtx);
+    }
+    if (sigs_ready) {
+        hw_zeroize(sigs, sizeof(sigs));
+        sigs_ready = false;
+    }
+    if (state == H_AE_WAIT) {
+        ae_cancel();
+        state = H_IDLE;
+    }
 }
 
 void host_init(hw_display_t *d)
@@ -170,6 +189,30 @@ static bool derive_address(const char **why)
     return ok;
 }
 
+// Which of this wallet's accounts pays or signs. The host picks the path, so
+// without this it could swap a burner account for the main one unseen.
+static void add_from(uint32_t index, const char *addr)
+{
+    char s[48];
+    size_t n = addr ? strlen(addr) : 0;
+    if (n > 10)
+        snprintf(s, sizeof(s), "Account %lu (%.6s...%s)", (unsigned long)index, addr, addr + n - 4);
+    else
+        snprintf(s, sizeof(s), "Account %lu", (unsigned long)index);
+    intent_add(&intent, "From", s, 0);
+}
+
+// Ethereum-style paths are m/44'/60'/0'/0/i: the account is i.
+static void add_eth_from(void)
+{
+    uint32_t p[BIP32_MAX_DEPTH];
+    size_t n;
+    if (bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) || n != 5)
+        intent.overflow = 1;  // can't say which account: refuse rather than guess
+    else
+        add_from(p[4], address);
+}
+
 // Show why a request is refused, answer the host immediately, and keep the
 // screen up until the user dismisses it.
 static void refuse(const char *why)
@@ -188,6 +231,10 @@ static void review_intent(int voff)
     const char *why = NULL;
     if (policy_apply(&intent, &why)) {
         refuse(why);
+        return;
+    }
+    if (intent.overflow) {  // something would have been cut or left off the screen
+        refuse("Too much to show on the screen in full");
         return;
     }
     v_offset = voff;
@@ -221,6 +268,7 @@ static void handle_sign_evm(void)
         refuse(why);
         return;
     }
+    add_eth_from();
     evm_tx_digest(raw, len, digest);
     review_intent(0);
 }
@@ -280,6 +328,7 @@ static void handle_sign_hl(void)
         refuse(why);
         return;
     }
+    add_eth_from();
     hl_digest(&a, digest);
     review_intent(27);
 }
@@ -338,6 +387,7 @@ static void handle_sign_permit(void)
         refuse(why);
         return;
     }
+    add_eth_from();
     permit_digest(&p, digest);
     review_intent(27);
 }
@@ -361,6 +411,7 @@ static void handle_sign_message(void)
         refuse(why);
         return;
     }
+    add_eth_from();
     msg_digest(msg, len, digest);
     review_intent(27);
 }
@@ -544,6 +595,16 @@ static void handle_sign_psbt(void)
             refuse("Anti-exfil is not available for Taproot inputs yet");
             return;
         }
+    uint32_t lo = btx.in[0].path[2], hi = lo;
+    for (size_t i = 1; i < btx.nin; i++)
+        lo = btx.in[i].path[2] < lo ? btx.in[i].path[2] : lo, hi = btx.in[i].path[2] > hi ? btx.in[i].path[2] : hi;
+    if (lo == hi) {
+        add_from(lo & ~BIP32_HARDENED, NULL);
+    } else {
+        char s[40];
+        snprintf(s, sizeof(s), "Accounts %lu to %lu", (unsigned long)(lo & ~BIP32_HARDENED), (unsigned long)(hi & ~BIP32_HARDENED));
+        intent_add(&intent, "From", s, 0);
+    }
     is_psbt = true;
     nsig = (int)btx.nin;
     for (int i = 0; i < nsig; i++)
@@ -714,6 +775,7 @@ static void handle_xmr_tx_sign(void)
         refuse(why ? why : "Malformed Monero transaction");
         return;
     }
+    add_from(xmr_path[2] & ~BIP32_HARDENED, NULL);
     is_xmr_tx = true;
     review_intent(0);
 }
@@ -819,6 +881,9 @@ static void handle_sign_sol(void)
         refuse(why ? why : "No seed on this device");
         return;
     }
+    char me[48];
+    base58_encode(pub, 32, me, sizeof(me));
+    add_from(sol_path[2] & ~BIP32_HARDENED, me);
     memcpy(sol_msg, raw, len);
     sol_len = len;
     is_sol = true;
@@ -991,6 +1056,11 @@ static void finish_signing(flow_result_t res)
         if (wallet_derive_sol_key(sol_path, 4, priv, &why) == 0) {
             ed25519_publickey(priv, pub);
             ed25519_sign(sol_msg, sol_len, priv, sig);
+            // Verified before release: one skipped instruction in signing can
+            // make S = h*a, which gives the key away (see secp.c).
+            volatile int bad1 = ed25519_sign_open(sol_msg, sol_len, pub, sig), bad2 = bad1;
+            if (bad1 != 0 || bad2 != 0)
+                fault_detected();
             proto_tlv_add(&resp, T_SIG, sig, 64);
             proto_tlv_add(&resp, T_PUBKEY, pub, 32);
             respond(ST_OK, NULL);

@@ -9,6 +9,7 @@
 #include <valgrind/memcheck.h>
 
 #include "bip32.h"
+#include "bip39.h"
 #include "ed25519.h"
 #include "eth.h"
 #include "hkdf.h"
@@ -126,6 +127,16 @@ int main(void)
     ed25519_sign(digest, 32, k, esig);
     step("hkdf_sha256");
     hkdf_sha256((const uint8_t *)"salt", 4, seed, 64, (const uint8_t *)"info", 4, out, 32);
+
+    step("bip39_from_entropy (stored entropy -> words, at every unlock)");
+    {
+        uint8_t ent[32];
+        char words[300];
+        for (int i = 0; i < 32; i++)
+            ent[i] = (uint8_t)(i * 11 + 5);
+        SECRET(ent, 32);
+        bip39_from_entropy(ent, 32, words, sizeof(words));
+    }
 
     step("wallet: set mnemonic + passphrase (restore, seed derivation) + derive keys");
     char mnemonic[] = "legal winner thank year wave sausage worth useful legal winner thank yellow";

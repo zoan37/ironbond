@@ -29,3 +29,6 @@ int hl_intent(const hl_action_t *a, intent_t *out, const char **why);
 
 // ms since epoch -> "2025-10-15 14:00:00 UTC".
 void hl_format_time(uint64_t ms, char *out, int cap);
+// Unix seconds as a UTC date; past year 9999 as "never (year > 9999)", so no
+// value can wrap around to a near date.
+void format_utc(uint64_t secs, char *out, int cap);

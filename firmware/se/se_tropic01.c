@@ -1,5 +1,6 @@
 #include "se_tropic01.h"
 
+#include <stddef.h>
 #include <string.h>
 
 #include "consteq.h"
@@ -16,6 +17,8 @@ typedef struct __attribute__((packed)) {
     uint8_t i;         // attempts left
     uint8_t c[TR01_MAX_ATTEMPTS][32];  // master secret, encrypted under each slot's key
     uint8_t t[32];     // tag: HMAC(s, 0x00), checks a recovered secret
+    uint32_t seq;      // records alternate between two slots; the higher seq is current
+    uint8_t check[8];  // SHA-256 of the above: a torn write is never loaded
 } tr01_nvm_t;
 
 _Static_assert(sizeof(tr01_nvm_t) <= 444, "fits one R-memory slot (444 bytes on every TROPIC01 firmware)");
@@ -44,19 +47,62 @@ static void hmac(const uint8_t *key, size_t klen, const uint8_t *msg, size_t mle
     hmac_sha256(key, (uint32_t)klen, msg, (uint32_t)mlen, out);
 }
 
-static lt_ret_t store(lt_handle_t *h, const tr01_nvm_t *n)
+static void record_check(const tr01_nvm_t *n, uint8_t out[8])
 {
-    lt_ret_t ret = lt_r_mem_data_erase(h, TR01_RMEM_SLOT);
-    return ret != LT_OK ? ret : lt_r_mem_data_write(h, TR01_RMEM_SLOT, (const uint8_t *)n, sizeof(*n));
+    uint8_t d[32];
+    sha256_Raw((const uint8_t *)n, offsetof(tr01_nvm_t, check), d);
+    memcpy(out, d, 8);
+}
+
+static int read_slot(lt_handle_t *h, uint16_t slot, tr01_nvm_t *n)
+{
+    uint16_t got = 0;
+    uint8_t c[8];
+    if (lt_r_mem_data_read(h, slot, (uint8_t *)n, sizeof(*n), &got) != LT_OK || got != sizeof(*n))
+        return -1;
+    record_check(n, c);
+    return memcmp(n->magic, "CST1", 4) || memcmp(c, n->check, 8) || n->max > TR01_MAX_ATTEMPTS || n->i > n->max ? -1 : 0;
+}
+
+// The current record: the valid one of the two slots with the higher seq.
+// *slot says where it is (the next store goes to the other one).
+static lt_ret_t load_at(lt_handle_t *h, tr01_nvm_t *n, uint16_t *slot)
+{
+    tr01_nvm_t b;
+    int va = read_slot(h, TR01_RMEM_SLOT, n) == 0, vb = read_slot(h, TR01_RMEM_SLOT + 1, &b) == 0;
+    if (vb && (!va || (int32_t)(b.seq - n->seq) > 0)) {
+        memcpy(n, &b, sizeof(b));
+        *slot = TR01_RMEM_SLOT + 1;
+    } else {
+        *slot = TR01_RMEM_SLOT;
+    }
+    hw_zeroize(&b, sizeof(b));
+    return va || vb ? LT_OK : LT_FAIL;
 }
 
 static lt_ret_t load(lt_handle_t *h, tr01_nvm_t *n)
 {
-    uint16_t got = 0;
-    lt_ret_t ret = lt_r_mem_data_read(h, TR01_RMEM_SLOT, (uint8_t *)n, sizeof(*n), &got);
-    if (ret == LT_OK && (got != sizeof(*n) || memcmp(n->magic, "CST1", 4) || n->max > TR01_MAX_ATTEMPTS || n->i > n->max))
-        ret = LT_FAIL;
-    return ret;
+    uint16_t slot;
+    return load_at(h, n, &slot);
+}
+
+// Writes n (seq + 1) into the slot not holding the current record, so a power
+// cut at any point leaves either the old record or the new one.
+static lt_ret_t store(lt_handle_t *h, tr01_nvm_t *n)
+{
+    tr01_nvm_t cur;
+    uint16_t slot;
+    if (load_at(h, &cur, &slot) == LT_OK) {
+        n->seq = cur.seq + 1;
+        slot = slot == TR01_RMEM_SLOT ? TR01_RMEM_SLOT + 1 : TR01_RMEM_SLOT;
+    } else {
+        n->seq = 1;
+        slot = TR01_RMEM_SLOT;
+    }
+    hw_zeroize(&cur, sizeof(cur));
+    record_check(n, n->check);
+    lt_ret_t ret = lt_r_mem_data_erase(h, slot);
+    return ret != LT_OK ? ret : lt_r_mem_data_write(h, slot, (const uint8_t *)n, sizeof(*n));
 }
 
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
@@ -169,7 +215,9 @@ se_rc_t tr01_wipe(lt_handle_t *h)
     // Erasing the ciphertexts is enough: without them no slot output helps.
     if (open_session(h) != LT_OK)
         return SE_ERROR;
-    se_rc_t rc = lt_r_mem_data_erase(h, TR01_RMEM_SLOT) == LT_OK ? SE_OK : SE_ERROR;
+    se_rc_t rc = lt_r_mem_data_erase(h, TR01_RMEM_SLOT) == LT_OK && lt_r_mem_data_erase(h, TR01_RMEM_SLOT + 1) == LT_OK
+                     ? SE_OK
+                     : SE_ERROR;
     close_session(h);
     return rc;
 }

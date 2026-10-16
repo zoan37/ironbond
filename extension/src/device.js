@@ -57,12 +57,15 @@ const simParam = new URLSearchParams(location.search).get('sim');
 if (simParam && /^ws:\/\/127\.0\.0\.1:\d+$/.test(simParam)) openSim(simParam);
 navigator.serial?.getPorts().then((ports) => ports[0] && open(ports[0]));
 
-// The device's account, with its public key checked against the address.
+// The device's account, with its public key checked against the address. The address
+// handed on is the one computed here (lowercase), not the device's string, so its
+// letter case can't carry anything either.
 async function account() {
   const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
-  if (me.status !== 'ok' || !me.pubkey || addressOf(me.pubkey) !== me.address?.toLowerCase())
-    throw new AntiExfilError('public key does not match the address');
-  return me;
+  if (me.status !== 'ok') throw new Error(`device answered ${me.status}`);
+  const address = me.pubkey && addressOf(me.pubkey);
+  if (!address || address !== me.address?.toLowerCase()) throw new AntiExfilError('public key does not match the address');
+  return { address, pubkey: me.pubkey };
 }
 
 // Every signature goes through anti-exfil and is verified against a digest
@@ -74,11 +77,20 @@ async function deviceSign(req, check, format) {
     out = await signWithAntiExfil(client, req, check);
   } catch (e) {
     log(`STOP: ${e.message}`);
-    return { error: { code: 4100, message: e.message } };
+    return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'The Clearsign device connection failed.' } };
   }
   log(`device: ${out.status}${out.message ? ' (' + out.message + ')' : ''}`);
   if (out.status === 'ok') return { result: format(out) };
-  return { error: { code: out.status === 'refused' ? 4200 : 4001, message: out.message || `Device ${out.status}` } };
+  return deviceError(out);
+}
+
+// Errors for dapps are written here, never copied from the device: its text would be
+// a channel a malicious device could fill with anything (the seed, say). The device's
+// own reason stays in this tab's log.
+function deviceError(out) {
+  if (out.status === 'refused') return { error: { code: 4200, message: 'The Clearsign device refused this request (reason shown on the device).' } };
+  if (out.status === 'rejected') return { error: { code: 4001, message: 'Rejected on the Clearsign device.' } };
+  return { error: { code: 4001, message: 'The Clearsign device did not sign.' } };
 }
 
 async function serve(method, params) {
@@ -91,8 +103,12 @@ async function serve(method, params) {
   }
   if (!client) return { error: { code: 4900, message: 'Clearsign device is not connected.' } };
   if (method === 'address') {
-    const out = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
-    return out.status === 'ok' ? { result: out.address } : { error: { code: 4100, message: out.message } };
+    try {
+      return { result: (await account()).address };  // checked against its public key: only a real address gets out
+    } catch (e) {
+      log(`address: ${e.message}`);
+      return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Clearsign device.' } };
+    }
   }
   if (method === 'signTypedData') {
     let req, me, td;
@@ -128,7 +144,8 @@ async function serve(method, params) {
     try {
       me = await account();
     } catch (e) {
-      return { error: { code: 4100, message: e.message } };
+      log(`signTransaction: ${e.message}`);
+      return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Clearsign device.' } };
     }
     const unsigned = unsignedTx(tx);
     const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, unsigned)) };

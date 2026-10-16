@@ -175,7 +175,7 @@ int review_draw_page(hw_display_t *d, const intent_t *in, const char *hint, int 
     for (int i = 0; i < in->nfields; i++) {
         const intent_field_t *f = &in->fields[i];
         if (f->is_address) {
-            char grouped[128];
+            char grouped[sizeof(f->value) + sizeof(f->value) / 4 + 2];  // a space per 4 characters
             group4(grouped, sizeof(grouped), f->value);
             lay_wrapped(&L, grouped, cols, C_AMBER, f->label);
         } else {

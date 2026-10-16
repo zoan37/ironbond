@@ -12,6 +12,7 @@
 #include "eth.h"
 #include "keystore.h"
 #include "policy.h"
+#include "sha2.h"
 #include "wallet.h"
 #include "se.h"
 
@@ -54,8 +55,11 @@ int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
     memcpy(buf, rec[i].data, rec[i].len);
     return rec[i].len;
 }
+static int storage_fails;  // simulate a flash/bus fault: writes fail
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
 {
+    if (storage_fails)
+        return -1;
     int i = find(name);
     for (int j = 0; i < 0 && j < 16; j++)
         if (!rec[j].name[0])
@@ -169,6 +173,12 @@ static void test_keystore(void)
     blob[n - 20] ^= 1;
     hw_storage_write("seed", blob, (size_t)n);
     CHECK(keystore_unlock("246810", &out, &left) == KS_OK, "restored blob opens again");
+
+    // A chip that errors (here: its counter can't be saved) is not a lockout: nothing is wiped.
+    storage_fails = 1;
+    CHECK(keystore_unlock("246810", &out, &left) == KS_ERROR && keystore_exists(), "SE error: unlock fails, nothing wiped");
+    storage_fails = 0;
+    CHECK(keystore_unlock("246810", &out, &left) == KS_OK, "and the right PIN works once the fault is gone");
 
     // Ten wrong PINs wipe everything.
     ks_rc_t rc = KS_OK;
@@ -339,6 +349,24 @@ static void test_policy(void)
     CHECK(policy_apply(&in, &why) == 0, "first agent approval allowed");
     policy_record(&in);
     CHECK(policy_apply(&in, &why) != 0 && why, "re-approving the same agent refused");
+    // 100 more agents push the first out of the 64-entry list; it must stay refused.
+    for (int k = 0; k < 100; k++) {
+        intent_t more = in;
+        uint8_t h[32];
+        sha256_Raw((const uint8_t *)&k, sizeof(k), h);  // agent addresses look like hashes
+        memcpy(more.agent, h, 20);
+        policy_record(&more);
+    }
+    CHECK(policy_apply(&in, &why) != 0, "an agent dropped from the full list is still refused");
+    int fresh_ok = 0;
+    for (int k = 1000; k < 1100; k++) {
+        intent_t more = in;
+        uint8_t h[32];
+        sha256_Raw((const uint8_t *)&k, sizeof(k), h);
+        memcpy(more.agent, h, 20);
+        fresh_ok += policy_apply(&more, &why) == 0;
+    }
+    CHECK(fresh_ok >= 98, "fresh agents still allowed (%d/100; false positives are rare)", fresh_ok);
 
     // A different wallet (passphrase) has its own lists.
     wallet_set_passphrase("TREZOR");

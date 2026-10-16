@@ -8,8 +8,8 @@
 //   - slots 1 and 3 never readable; slot 4 readable only encrypted (GenDig with
 //     slot 1) after a successful CheckMac on slot 3; slot 6 readable in clear;
 //   - writes (GenDig with the WriteKey slot, then MAC): slot 4 with slot 1 (the
-//     pairing key); slots 3, 5 and 6 with slot 5 (the reset key, itself zeros on a
-//     fresh chip);
+//     pairing key); slots 3, 5 and 6 with slot 5 (the reset key, the bootstrap key
+//     on a fresh chip);
 //   - slot 3 (LimitedUse) refuses once counter 0 >= the match value in slot 6;
 //   - sleep clears TempKey and authorization; CheckMac never advances the counter.
 // Those rules are this test's model of the datasheet, not the datasheet: they are
@@ -239,6 +239,7 @@ static void fresh_chip(void)
     memcpy(chip.sn, sn, 9);
     hw_rng_fill(pair_key, 32);
     memcpy(chip.slot[ATC_SLOT_PAIR], pair_key, 32);
+    atc_bootstrap_key(pair_key, chip.slot[ATC_SLOT_RESET]);
     atecc_calc_match(32, chip.slot[ATC_SLOT_MATCH]);
     chip.slot[ATC_SLOT_MATCH][8] = 10;
     chip.counter = 22;  // 10 tries for the bring-up zero proof
@@ -281,6 +282,9 @@ int main(void)
     uint8_t A[32], B[32], W[32], R[32], R2[32], s1[32], s2[32], s[32], left = 0;
     memset(A, 0xA1, 32), memset(B, 0xB2, 32), memset(W, 0x77, 32), memset(R, 0x5E, 32), memset(R2, 0x6F, 32);
 
+    fresh_chip();
+    memset(chip.slot[ATC_SLOT_RESET], 0, 32);  // a public bootstrap value would leak the first reset key
+    CHECK(atc_provision(A, 10, R, s1) == SE_BOUND, "a chip whose slot 5 is zeros is refused, not set up");
     fresh_chip();
     CHECK(atc_attempts_left(&left) == SE_OK && left == 10, "fresh chip: 10 attempts (got %u)", left);
     CHECK(atc_provision(A, 10, R, s1) == SE_OK, "provision PIN A on a fresh chip (binds reset key R)");

@@ -683,11 +683,30 @@ static void test_solana(void)
                 CHECK(!strcmp(in.fields[0].value, want) && strstr(in.fields[0].label, " to") && !strstr(in.fields[0].label, "acct"),
                       "%s: shows the recipient's wallet (%s: %s)", v->name, in.fields[0].label, in.fields[0].value);
             else
-                CHECK(strstr(in.fields[0].label, "token acct") && in.risk == RISK_WARN, "%s: unproven owner warns (%s)", v->name,
+                CHECK(strstr(in.fields[0].label, " to acct") && in.risk == RISK_WARN, "%s: unproven owner warns (%s)", v->name,
                       in.fields[0].label);
         }
     }
     hw_zeroize(priv, sizeof(priv));
+}
+
+static void test_intent_limits(void)
+{
+    intent_t in;
+    char v[200];
+    intent_init(&in, "X", 0, "Send");
+    intent_add(&in, "100000.123456 USDC to token acct", "addr", 1);
+    CHECK(in.overflow && in.nfields == 0, "a label that doesn't fit is refused, not cut");
+    intent_init(&in, "X", 0, "Send");
+    memset(v, 'a', sizeof(v) - 1), v[sizeof(v) - 1] = 0;
+    intent_add(&in, "Data", v, 0);
+    CHECK(in.overflow, "a value that doesn't fit is refused, not cut");
+    intent_init(&in, "X", 0, "Send");
+    for (int i = 0; i < INTENT_MAX_FIELDS; i++)
+        intent_add(&in, "f", "v", 0);
+    CHECK(!in.overflow, "a full screen of fields is fine");
+    intent_add(&in, "one more", "v", 0);
+    CHECK(in.overflow && in.nfields == INTENT_MAX_FIELDS, "one field too many is refused, not dropped");
 }
 
 static void test_feeguard(void)
@@ -1091,6 +1110,10 @@ static void test_hyperliquid(void)
     CHECK(!strcmp(t, "2025-10-15 14:00:00 UTC"), "time -> %s", t);
     hl_format_time(951782400000ULL, t, sizeof(t));  // leap day
     CHECK(!strcmp(t, "2000-02-29 00:00:00 UTC"), "leap day -> %s", t);
+    format_utc(2305843011005975552ULL, t, sizeof(t));  // * 1000 would wrap to 2026-10-18
+    CHECK(!strcmp(t, "never (year > 9999)"), "huge deadline -> %s", t);
+    format_utc(253402300799ULL, t, sizeof(t));
+    CHECK(!strcmp(t, "9999-12-31 23:59:59 UTC"), "last representable second -> %s", t);
 
     hl_action_t bad = {.kind = HL_WITHDRAW, .mainnet = true, .signature_chain_id = 0x66eee, .time_or_nonce = 1};
     const char *why;
@@ -1186,6 +1209,7 @@ int main(void)
     test_monero();
     test_monero_key_images();
     test_monero_spend_primitives();
+    test_intent_limits();
     test_feeguard();
     test_seedgen();
     test_passphrase();

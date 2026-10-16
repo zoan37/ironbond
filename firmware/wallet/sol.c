@@ -208,7 +208,9 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
     uint64_t cu_limit = 0, cu_price = 0, rent = 0, sol_total = 0;  // sol_total: SOL leaving (for the fee guard)
     int transfers = 0, non_budget = 0, created = 0;
     bool have_limit = false, have_price = false, unverified = false;
-    char amt[40], label[sizeof(in->fields[0].label)], addr[64];
+    // Amount in the label, so it's never on a different page than its address.
+    // Built full size: a label that doesn't fit makes intent_add refuse, never cut.
+    char amt[40], label[64], addr[64];
     for (uint16_t i = 0; i < ninstr; i++) {
         const sol_ix_t *x = &ix[i];
         const uint8_t *pid = KEY(x->prog);
@@ -243,7 +245,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
                 return -1;
             }
             sol_format_lamports(lamports, amt, sizeof(amt));
-            snprintf(label, sizeof(label), "%.23s to", amt);
+            snprintf(label, sizeof(label), "%s to", amt);
             base58_encode(KEY(x->acc[1]), 32, addr, sizeof(addr));
             intent_add(in, label, addr, 1);
             sol_total += lamports;
@@ -295,7 +297,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
                 return -1;
             }
             fmt_units(amount, tok->decimals, tok->symbol, amt, sizeof(amt));
-            snprintf(label, sizeof(label), owner ? "%.23s to" : "%.12s to token acct", amt);
+            snprintf(label, sizeof(label), owner ? "%s to" : "%s to acct", amt);  // acct: unproven owner, warned below
             base58_encode(owner ? owner : dest, 32, addr, sizeof(addr));
             intent_add(in, label, addr, 1);
             unverified |= !owner;
@@ -331,7 +333,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
     }
     uint64_t priority = (cu_limit * cu_price + 999999) / 1000000, fee = 5000 * (uint64_t)nsig + priority;
     sol_format_lamports(fee, amt, sizeof(amt));
-    intent_add(in, priority ? "Network fee (max, incl. priority)" : "Network fee", amt, 0);
+    intent_add(in, priority ? "Network fee (max, priority)" : "Network fee", amt, 0);
     if (unverified) {
         in->risk = RISK_WARN;
         snprintf(in->warning, sizeof(in->warning),

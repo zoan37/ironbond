@@ -10,8 +10,10 @@
 //   slot 4  the secret. Encrypted read (ReadKey = 1), and only after CheckMac on
 //           slot 3 succeeded (ReqAuth, AuthKey = 3). Written with the pairing key.
 //   slot 5  reset key, derived from the recovery words (se.h). Never readable;
-//           written with its own current value (zeros on a fresh chip), so only
-//           the words the chip was set up with can set it up again.
+//           written with its own current value, so only the words the chip was
+//           set up with can set it up again. A fresh chip holds the bootstrap key
+//           (atc_bootstrap_key: from the pairing key, written at bring-up with it),
+//           not zeros: the first encrypted write must not be readable off the bus.
 //   slot 6  counter-match value (multiple of 32), followed by our max attempts.
 //           Written with the reset key: refilled after each unlock (the keystore
 //           has the seed then), and raised again when re-provisioning after a lockout.
@@ -29,11 +31,13 @@
 #define ATC_SLOT_RESET 5
 #define ATC_SLOT_MATCH 6
 
-// Works on a fresh chip (reset key zeros) or one set up with the same reset_key,
-// including after a lockout; otherwise SE_BOUND.
+// Works on a fresh chip (slot 5 = bootstrap key) or one set up with the same
+// reset_key, including after a lockout; otherwise SE_BOUND.
 se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32]);
 // Spends an attempt; doesn't refill (that needs the reset key): call atc_refill.
 se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left);
 se_rc_t atc_refill(const uint8_t reset_key[32]);
 se_rc_t atc_attempts_left(uint8_t *left);
 se_rc_t atc_wipe(void);
+// What bring-up writes to slot 5 (with the pairing key, before the data zone is locked).
+void atc_bootstrap_key(const uint8_t pair[32], uint8_t out[32]);

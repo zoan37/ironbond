@@ -260,7 +260,7 @@ The ATECC608 no longer bricks. With the keystore's chained PIN proofs and reset 
 2. **Does ReqAuth leave writes alone?** Wipe (pairing key) and re-provisioning (reset
    key) rely on that.
 3. **Is a slot whose WriteKey is itself (slot 5) writable with a MAC over its current
-   value, including when that value is zeros?** Re-binding the reset key relies on it.
+   value?** Binding and re-binding the reset key rely on it.
 4. **Does a CheckMac on a LimitedUse slot advance counter 0 by itself?**
 5. **Does the authorization survive the Nonce + GenDig that follow it?**
 6. **Is the bus at 100 kHz?** The wake pulse needs SDA low for more than 60 µs.
@@ -271,6 +271,9 @@ The ATECC608 no longer bricks. With the keystore's chained PIN proofs and reset 
 
    Read them back, compare, and only then lock (config zone, then data zone).
 8. **The bring-up state:**
-   - slot 1 = pairing key, slots 3, 4 and 5 = zeros;
+   - slot 1 = pairing key; slots 3 and 4 = zeros;
+   - slot 5 = the bootstrap key, `HMAC(pairing key, "clearsign/atecc-bootstrap/v1")`
+     (`atc_bootstrap_key`). Not zeros: the first reset-key write is encrypted under
+     slot 5's value, and a public value would let anyone recording the bus decrypt it;
    - slot 6 = match 32 followed by max 10;
    - counter 0 advanced to 22.

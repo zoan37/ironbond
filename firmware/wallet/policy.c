@@ -18,12 +18,34 @@ typedef struct {
     uint16_t uses;
 } entry_t;
 
+#define BLOOM_BITS 4096
+#define BLOOM_K 7
+
 typedef struct {
     uint8_t magic[4];  // "CSAB"
     uint8_t version, kind, count, pad;
     entry_t e[MAX_ENTRIES];
+    // Agents: every address ever approved, also after it leaves e[] (full lists
+    // drop their least-used entry). No false negatives; a false positive only
+    // asks for a fresh agent (~2% after 500 agents).
+    uint8_t bloom[BLOOM_BITS / 8];
     uint8_t mac[32];
 } book_t;
+
+static uint32_t bloom_bit(const uint8_t a[20], int k)  // addresses are hashes: their bits are uniform
+{
+    return (uint32_t)(a[2 * k] | a[2 * k + 1] << 8) % BLOOM_BITS;
+}
+
+static bool bloom_has(const book_t *b, const uint8_t a[20])
+{
+    for (int k = 0; k < BLOOM_K; k++) {
+        uint32_t i = bloom_bit(a, k);
+        if (!(b->bloom[i / 8] >> (i % 8) & 1))
+            return false;
+    }
+    return true;
+}
 
 enum { BOOK_RECIPIENTS = 1, BOOK_AGENTS = 2 };
 
@@ -51,14 +73,14 @@ static void load(int kind, book_t *b)
     uint8_t mac[32];
     memset(b, 0, sizeof(*b));
     if (book_name(kind, name) == 0 && hw_storage_read(name, (uint8_t *)b, sizeof(*b)) == (int)sizeof(*b) &&
-        !memcmp(b->magic, "CSAB", 4) && b->kind == kind && b->count <= MAX_ENTRIES) {
+        !memcmp(b->magic, "CSAB", 4) && b->version == 2 && b->kind == kind && b->count <= MAX_ENTRIES) {
         book_mac(b, mac);
         if (consteq(mac, b->mac, 32))
             return;
     }
     memset(b, 0, sizeof(*b));
     memcpy(b->magic, "CSAB", 4);
-    b->version = 1;
+    b->version = 2;
     b->kind = (uint8_t)kind;
 }
 
@@ -110,7 +132,7 @@ int policy_apply(intent_t *in, const char **why)
     if (in->has_agent) {
         static book_t ag;
         load(BOOK_AGENTS, &ag);
-        if (find(&ag, in->agent) >= 0) {
+        if (find(&ag, in->agent) >= 0 || bloom_has(&ag, in->agent)) {
             *why = "This agent was approved before. Re-approving an old agent can replay old orders: create a new one.";
             return -1;
         }
@@ -166,6 +188,11 @@ static void remember(int kind, const uint8_t a[20])
         b.e[b.count].uses = 1;
         b.count++;
     }
+    if (kind == BOOK_AGENTS)
+        for (int k = 0; k < BLOOM_K; k++) {
+            uint32_t i = bloom_bit(a, k);
+            b.bloom[i / 8] |= (uint8_t)(1u << (i % 8));
+        }
     save(&b);
 }
 

@@ -85,7 +85,9 @@ words, not the passphrase, and is never stored in the MCU.
 **What only its holder can do:**
 - set that chip up again (a new PIN, or after a lockout or wipe);
 - reset its attempt counter;
-- change the key itself, which starts as zeros on a fresh chip.
+- change the key itself. A fresh chip starts with a value only this MCU knows
+  (OPTIGA: zeros, written over the encrypted session; ATECC608: a bootstrap key
+  derived from the pairing key), so the first write is unreadable on the bus too.
 
 **What this gives:**
 - **Forgotten PIN:** 10 wrong guesses wipe TROPIC01. Restoring the same 24 words

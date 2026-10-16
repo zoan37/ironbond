@@ -241,10 +241,14 @@ static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], 
             rc = KS_WRONG_PIN;
             goto out;
         }
-        if (r != SE_OK) {
+        if (r == SE_LOCKED) {
             keystore_erase();  // a chip has destroyed its secret: the blob can never open again
             *attempts_left = 0;
             rc = KS_WIPED;
+            goto out;
+        }
+        if (r != SE_OK) {
+            rc = KS_ERROR;  // bus, session or storage trouble: keep everything, try again later
             goto out;
         }
     }
@@ -273,7 +277,11 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     if (!tag_ok || unpack(payload, out))
         rc = KS_ERROR;  // corrupted blob, or a chip returned the wrong secret
     else if (blob[4] < 2)
-        keystore_setup(pin, out);  // v1 (unchained): set the chips up again, chained; on failure v1 still opens
+        // v1 (unchained): set the chips up again, chained. Not atomic: the chips
+        // get new secrets before the new blob is written, so a power cut in
+        // between means restoring from the recovery words (which re-binds the
+        // chips: same words, same reset keys). The unlock itself has succeeded.
+        keystore_setup(pin, out);
     else
         refill(out);
 out:

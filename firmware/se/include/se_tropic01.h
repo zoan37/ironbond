@@ -19,7 +19,7 @@
 #include "se.h"
 
 #define TR01_MAX_ATTEMPTS 10     // M&D slots used (the chip has 128)
-#define TR01_RMEM_SLOT 510       // R-memory slot holding the scheme's counter and ciphertexts
+#define TR01_RMEM_SLOT 510       // R-memory slots 510 and 511: the scheme's counter and ciphertexts, alternating
 
 // The caller sets up h (h->l2.device = port device, h->l3.crypto_ctx = crypto context).
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32]);

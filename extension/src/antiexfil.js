@@ -41,15 +41,29 @@ export async function verify({ r0, hostData, digest, pubkey, r, s, recid }) {
   if (!rec || rec[0] !== Q[0] || rec[1] !== Q[1]) throw new AntiExfilError('signature is not for this key and request');
 }
 
+// The device's (r, s, v) in exactly one encoding: r and s 32 bytes each, v one of
+// vOffset, vOffset + 1. Anything else (e.g. zero bytes prepended to r) could carry
+// hidden data through to the dapp even when the numbers verify.
+export function canonicalSignature(out, vOffset) {
+  const word = /^0x[0-9a-f]{64}$/;
+  if (typeof out.r !== 'string' || typeof out.s !== 'string' || !word.test(out.r) || !word.test(out.s))
+    throw new AntiExfilError('r or s is not exactly 32 bytes');
+  if (out.v !== vOffset && out.v !== vOffset + 1) throw new AntiExfilError('bad recovery id');
+  return { r: BigInt(out.r), s: BigInt(out.s), recid: out.v - vOffset };
+}
+const word = (x) => '0x' + x.toString(16).padStart(64, '0');
+
 // Run one signing request with anti-exfil. vOffset: 0 for transactions, 27 for typed data.
-// Returns the device's answer ({status, r, s, v, ...}); throws AntiExfilError on a bad signature.
+// Returns {status: 'ok', r, s, v} rebuilt from the verified values only, or the device's
+// non-ok answer ({status, message}); throws AntiExfilError on a bad signature.
 export async function signWithAntiExfil(client, req, { digest, pubkey, vOffset }) {
   const hostData = crypto.getRandomValues(new Uint8Array(32));
   const first = await client.request(req.type, concat(req.payload, tlv(T.AE_COMMIT, await hostCommit(hostData))));
-  if (first.status !== 'ok') return first;
+  if (first.status !== 'ok') return { status: first.status, message: first.message };
   if (!first.r0) throw new AntiExfilError('device skipped the anti-exfil step');
   const out = await client.request(MSG.AE_REVEAL, tlv(T.AE_DATA, hostData));
-  if (out.status !== 'ok') return out;
-  await verify({ r0: first.r0, hostData, digest, pubkey, r: BigInt(out.r), s: BigInt(out.s), recid: out.v - vOffset });
-  return out;
+  if (out.status !== 'ok') return { status: out.status, message: out.message };
+  const { r, s, recid } = canonicalSignature(out, vOffset);
+  await verify({ r0: first.r0, hostData, digest, pubkey, r, s, recid });
+  return { status: 'ok', r: word(r), s: word(s), v: vOffset + recid };
 }
