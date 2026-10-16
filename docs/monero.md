@@ -8,8 +8,10 @@
 >     accepts them in CI.
 >   - **sending XMR (2b).** Monero's own daemon accepts and mines the device-signed
 >     transactions in CI.
-> - **Not built yet:** a user-facing wallet flow (today it runs through
->   `tools/xmr_tx.py`), and a privacy review of decoy selection before mainnet.
+> - **Not built yet:** a privacy review of decoy selection before mainnet.
+>
+> To use it: `tools/xmr_wallet.py init | sync | balance | send ADDRESS AMOUNT`. It needs
+> your own `monerod` and a `monero-wallet-rpc`.
 
 ## Keys (built): Trezor-compatible
 
@@ -176,8 +178,10 @@ way.
 **Before mainnet with real money:**
 - **Decoy selection** needs a privacy review. It's a port of wallet2's gamma picker, not
   wallet2 itself, and a fingerprintable ring reveals the real input.
-- **There's no user-facing wallet flow yet.** Today it's driven by the test and
-  `tools/xmr_tx.py`.
+- **The wallet flow is a CLI** (`tools/xmr_wallet.py`): `init` makes a view-only wallet
+  from the device's view key, `sync` imports the device's key images so the balance is
+  exact, and `send` has the device review and sign. CI runs that whole flow too. A
+  Rabby-like GUI would come later.
 
 ### Host side
 

@@ -221,5 +221,21 @@ def run(dev, d_rpc, w_rpc, log):
         check("fee" in str(e).lower(), f"0.2 XMR fee: device refuses ({e})")
 
 
+    # 4. The user-facing flow (tools/xmr_wallet.py): view-only wallet + device.
+    import xmr_wallet as xw
+    rpc(d_rpc, "generateblocks", {"amount_of_blocks": 11, "wallet_address": funder})  # unlock the change
+    w = xw.XmrWallet(dev, xw.WalletRpc(f"http://127.0.0.1:{w_rpc}"), f"http://127.0.0.1:{d_rpc}")
+    msg = w.init()
+    synced = w.sync()
+    bal, unlocked = w.balance()
+    check(synced["outputs"] >= 3 and synced["spent"] > 0 and bal == synced["unspent"],
+          f"xmr_wallet init + sync: {synced['outputs']} outputs, spent {synced['spent'] / 1e12} / unspent {synced['unspent'] / 1e12} XMR; balance {bal / 1e12}")
+    txid, fee = w.send(funder, 50_000_000_000)
+    rpc(d_rpc, "generateblocks", {"amount_of_blocks": 1, "wallet_address": funder})
+    got = daemon.other("get_transactions", {"txs_hashes": [txid]})
+    check(got.get("txs") and not got["txs"][0].get("in_pool"), f"xmr_wallet send 0.05 XMR: mined ({txid[:16]}..., fee {fee / 1e12} XMR)")
+    del msg
+
+
 if __name__ == "__main__":
     sys.exit(main())

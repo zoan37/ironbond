@@ -522,3 +522,107 @@ def txid(tx, prefix_len, n_out, fee):
     base_len = 1 + len(varint(fee)) + 40 * n_out
     pre, base, prun = tx[:prefix_len], tx[prefix_len:prefix_len + base_len], tx[prefix_len + base_len:]
     return keccak(keccak(pre) + keccak(base) + keccak(prun)).hex()
+
+
+# ---- a view-only wallet's knowledge: which outputs are ours, and how to spend them -------------
+
+B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+
+
+def b58decode_monero(s):
+    """Monero base58: 11-character blocks -> 8 bytes (the last block shorter)."""
+    sizes = {2: 1, 3: 2, 5: 3, 6: 4, 7: 5, 9: 6, 10: 7, 11: 8}
+    out = b""
+    for i in range(0, len(s), 11):
+        block = s[i:i + 11]
+        n = 0
+        for ch in block:
+            n = n * 58 + B58.index(ch)
+        out += n.to_bytes(sizes[len(block)], "big")
+    return out
+
+
+def parse_extra(extra):
+    """tx extra -> (main tx pubkey, additional pubkeys)."""
+    main, extra_keys, i = None, [], 0
+    while i < len(extra):
+        tag = extra[i]
+        i += 1
+        if tag == 0x01:
+            main, i = bytes(extra[i:i + 32]), i + 32
+        elif tag == 0x04:
+            n, i = extra[i], i + 1
+            extra_keys = [bytes(extra[i + 32 * k:i + 32 * k + 32]) for k in range(n)]
+            i += 32 * n
+        elif tag == 0x02:
+            i += 1 + extra[i]
+        else:
+            break
+    return main, extra_keys
+
+
+def onetime_pub(view, R, index, spend_pub):  # Hs(8aR || i) G + B
+    d = nb.crypto_scalarmult_ed25519_noclamp(sc(8), nb.crypto_scalarmult_ed25519_noclamp(view, R))
+    return add(mulG(hs(d + varint(index))), spend_pub)
+
+
+def owned_outputs(daemon, transfers, view, spend_pub_for):
+    """For each transfer a view-only wallet found (incoming_transfers, verbose), what
+    the device needs to spend it: the tx key it was paid with, its index in the tx,
+    the subaddress, coinbase or not. spend_pub_for((major, minor)) -> 32 bytes."""
+    out = []
+    for t in transfers:
+        tx = json.loads(daemon.other("get_transactions", {"txs_hashes": [t["tx_hash"]], "decode_as_json": True})["txs"][0]["as_json"])
+        P = bytes.fromhex(t["pubkey"])
+        keys = [o["target"].get("tagged_key", {}).get("key") or o["target"].get("key") for o in tx["vout"]]
+        index = keys.index(P.hex())
+        main_R, extra_Rs = parse_extra(tx["extra"])
+        sub = (t["subaddr_index"]["major"], t["subaddr_index"]["minor"])
+        cands = ([extra_Rs[index]] if index < len(extra_Rs) else []) + [main_R]
+        R = next((c for c in cands if onetime_pub(view, c, index, spend_pub_for(sub)) == P), None)
+        if R is None:
+            continue
+        out.append({"global": t["global_index"], "amount": t["amount"], "tx_pub": R, "out_index": index, "major": sub[0],
+                    "minor": sub[1], "coinbase": "gen" in tx["vin"][0], "P": P, "spent": t.get("spent", False),
+                    "unlocked": t.get("unlocked", True), "key_image": bytes.fromhex(t["key_image"]) if t.get("key_image") else None})
+    return out
+
+
+def make_srcs(daemon, outs):
+    """Rings for the outputs being spent, sorted by key image (decreasing), as consensus requires."""
+    srcs = []
+    for o in outs:
+        idx, P, C = ring_for(daemon, o["global"])
+        real = idx.index(o["global"])
+        if P[real] != o["P"]:
+            raise RuntimeError("daemon's output key doesn't match the wallet's")
+        srcs.append({**o, "ring_idx": idx, "ring_P": P, "ring_C": C, "real": real})
+    return sorted(srcs, key=lambda s: s["key_image"], reverse=True)
+
+
+def plan_transfer(daemon, available, pay, change_sub=(0, 0), fee_per_byte=None):
+    """Pick inputs (largest first) for payments [(address, piconero)], with change.
+    Returns (srcs, dests, fee)."""
+    if fee_per_byte is None:
+        fee_per_byte = daemon.rpc("get_fee_estimate")["fee"]
+    want = sum(a for _, a in pay)
+    pool = sorted((o for o in available if not o["spent"] and o["unlocked"] and o["key_image"]), key=lambda o: -o["amount"])
+    n_sub = sum(1 for a, _ in pay if b58decode_monero(a)[0] == 42)
+    n_std = len({a for a, _ in pay}) - n_sub
+    n_out = len(pay) + 1
+    n_add = n_out if n_sub > 0 and (n_std > 0 or n_sub > 1) else 0
+    with_pid = len(pay) == 1
+    chosen = []
+    for o in pool:
+        chosen.append(o)
+        if len(chosen) > 16:
+            raise RuntimeError("would need more than 16 inputs; sweep small outputs first")
+        srcs = make_srcs(daemon, chosen)
+        fee = 0
+        for _ in range(3):
+            fee = tx_weight([s["ring_idx"] for s in srcs], n_out, extra_len(n_out, n_add, with_pid), fee) * fee_per_byte
+        if sum(o["amount"] for o in chosen) >= want + fee:
+            change = sum(o["amount"] for o in chosen) - want - fee
+            dests = [(a, amt, None) for a, amt in pay] + [(None, change, change_sub)]
+            return srcs, dests, fee
+    raise RuntimeError(f"not enough unlocked funds: have {sum(o['amount'] for o in pool) / 1e12} XMR")
