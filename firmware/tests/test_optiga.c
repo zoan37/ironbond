@@ -107,7 +107,7 @@ int main(void)
     for (int j = 0; j < 32; j++)
         zero &= secret[j] == 0;
     CHECK(zero, "release with no chip: secret buffer wiped");
-    CHECK(opt_provision(proof, 10, secret) == SE_ERROR, "provision with no chip: error");
+    CHECK(opt_provision(proof, 10, proof, secret) == SE_ERROR, "provision with no chip: error");
     CHECK(opt_attempts_left(&left) == SE_ERROR, "attempts_left with no chip: error");
     CHECK(opt_wipe() == SE_ERROR, "wipe with no chip: error");
     CHECK(opt_pair() == SE_ERROR, "pair with no chip: error");

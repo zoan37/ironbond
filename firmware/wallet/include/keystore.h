@@ -21,10 +21,13 @@ typedef enum {
     KS_WIPED,      // out of attempts: secrets destroyed, restore from the 24 words
     KS_NO_SEED,    // nothing stored
     KS_ERROR,
+    KS_BOUND,      // setup: the secure elements were set up with other recovery words
 } ks_rc_t;
 
 bool keystore_exists(void);
 // PIN: KS_PIN_MIN..KS_PIN_MAX digits. Provisions all three SEs and writes the blob.
+// After a forgotten PIN (wipe), restoring the same words sets the chips up again;
+// other words get KS_BOUND (the chips keep the reset key of the words they had).
 ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s);
 ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left);
 // Minimum across the secure elements (what the screen shows before PIN entry).

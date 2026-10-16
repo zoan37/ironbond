@@ -160,8 +160,9 @@ mechanism Trezor Safe 3/5 build on.
 
 | Object | Holds | Access |
 |---|---|---|
-| F1D0 (AUTOREF) | PIN proof | Execute: Luc(E120) AND Conf(E140). Change: Auto(F1D0) AND Conf(E140). Read: never |
-| E120 (counter) | attempts used / max | Change: Auto(F1D0) AND Conf(E140) |
+| F1D0 (AUTOREF) | PIN proof | Execute: Luc(E120) AND Conf(E140). Change: Auto(F1D2) AND Conf(E140). Read: never |
+| E120 (counter) | attempts used / max | Change: (Auto(F1D0) AND Conf) OR (Auto(F1D2) AND Conf) |
+| F1D2 (AUTOREF) | reset key (from the recovery words) | Execute: Conf(E140). Change: Auto(F1D2) AND Conf(E140). Read: never |
 | F1D1 | the secret | Read: Auto(F1D0) AND Conf(E140). Change: Conf(E140) |
 | E140 | platform binding secret | pairs the MCU with this chip |
 
@@ -185,6 +186,11 @@ Every call runs with full shielded-connection protection.
 3. **E140's default access:** does it allow the first, unprotected pairing write?
 4. **The exact error code for a wrong HMAC.** The driver treats any device error as a
    spent attempt, which is safe either way.
+5. **AND/OR precedence in access conditions.** E120's Change condition is
+   `Auto(F1D0) AND Conf OR Auto(F1D2) AND Conf`. Check that AND binds tighter, and that
+   either the PIN's or the reset key's auto state can reset the counter.
+6. **Production bring-up:** write F1D2 (reset key) as zeros with its final metadata
+   *before* setting LcsO = operational.
 
 ## ATECC608: our own driver, cryptoauthlib only as a test oracle
 
@@ -239,47 +245,32 @@ speaks the real wire protocol and enforces the access rules we assume. The tests
 
 **The test can fail:** removing the "spend first" increment makes 8 checks fail.
 
-### Postponed (2026-10-15): ATECC608 lockout, and chaining the PIN proofs
+### Built (2026-10-15): chained proofs and reset keys
 
-Nothing is locked on any chip yet, so this can wait. To pick it up later:
-- **The PIN-guess limit is only as strong as the weakest chip in the PIN gate.** Each
-  chip's check tells an attacker whether a guess was right, so beating one chip's
-  counter yields the PIN, which then opens the other two.
-- **Chaining the proofs fixes that:** `pin₂ = H(PIN, s₁)`, `pin₃ = H(PIN, s₁, s₂)`.
-  - Only TROPIC01, whose Mac-and-Destroy has no counter to glitch, can confirm a guess.
-  - A forgotten PIN only ever reaches TROPIC01, so the ATECC could be made
-    MCU-resettable without weakening anything.
-- **The cost:** the keystore's key derivation changes, so existing setups need
-  re-provisioning.
-
-Until then the design below stands. Note that with unchained proofs, a forgotten PIN
-also strands the ATECC608: re-provisioning it needs the old proof.
-
-### ATECC608 lockout is permanent
-
-When counter 0 reaches the match value, the proof slot stops working, and nothing can
-ever raise the match again (that needs the PIN). So after 10 wrong PINs this chip is
-finished: the device can't be re-provisioned without replacing the ATECC608. This is
-how commercial hardware wallet bricks. The two options:
-- **Keep it:** the chip is cheap and socketed on the dev board.
-- **Make the MCU's pairing key able to reset it:** recoverable, but then this chip's
-  limit holds only while the pairing key stays secret.
-
-TROPIC01 and OPTIGA can be re-provisioned after a lockout. ATECC608 cannot.
+The ATECC608 no longer bricks. With the keystore's chained PIN proofs and reset keys
+(`docs/key-storage.md`):
+- **A wrong PIN never reaches this chip.**
+- **Re-provisioning,** including after a lockout, needs the reset key derived from the
+  recovery words. That key sits in slot 5, which only its current value can rewrite.
+- **A thief can't reset anything** without the words.
 
 ### ATECC608: check on a spare chip (the config lock is permanent)
 
 1. **Does ReqAuth (AuthKey = 3) on slot 4 gate encrypted reads?**
-2. **Does ReqAuth leave writes alone?** Wipe relies on that.
-3. **Does a CheckMac on a LimitedUse slot advance counter 0 by itself?**
-4. **Does the authorization survive the Nonce + GenDig that follow it?**
-5. **Is the bus at 100 kHz?** The wake pulse needs SDA low for more than 60 µs.
-6. **Write `docs/atecc608-config.md`** with the exact config bytes:
-   - SlotConfig and KeyConfig for slots 1, 3, 4 and 6;
+2. **Does ReqAuth leave writes alone?** Wipe (pairing key) and re-provisioning (reset
+   key) rely on that.
+3. **Is a slot whose WriteKey is itself (slot 5) writable with a MAC over its current
+   value, including when that value is zeros?** Re-binding the reset key relies on it.
+4. **Does a CheckMac on a LimitedUse slot advance counter 0 by itself?**
+5. **Does the authorization survive the Nonce + GenDig that follow it?**
+6. **Is the bus at 100 kHz?** The wake pulse needs SDA low for more than 60 µs.
+7. **Write `docs/atecc608-config.md`** with the exact config bytes:
+   - SlotConfig and KeyConfig for slots 1, 3, 4, 5 and 6, with the WriteKeys from
+     `se_atecc.h` (3, 5 and 6 → slot 5; 4 → slot 1);
    - CountMatch = slot 6, enabled.
 
    Read them back, compare, and only then lock (config zone, then data zone).
-7. **The bring-up state:**
-   - slot 1 = pairing key, slot 3 = zeros, slot 4 = zeros;
+8. **The bring-up state:**
+   - slot 1 = pairing key, slots 3, 4 and 5 = zeros;
    - slot 6 = match 32 followed by max 10;
    - counter 0 advanced to 22.

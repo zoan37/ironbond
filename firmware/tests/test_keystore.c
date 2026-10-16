@@ -5,6 +5,8 @@
 
 #include "chacha20poly1305/rfc7539.h"
 #include "hkdf.h"
+#include "hmac.h"
+#include "pbkdf2.h"
 #include "hw/rng.h"
 #include "hw/storage.h"
 #include "eth.h"
@@ -188,6 +190,117 @@ static void test_keystore(void)
     CHECK(keystore_unlock("13572468", &out, &left) == KS_WIPED, "right PIN can't open after a chip is destroyed");
 }
 
+// The keystore's PIN stretch, written out here so a test can act as an attacker.
+static void stretch(const char *pin, const uint8_t salt[16], uint8_t P[32])
+{
+    uint8_t s[32];
+    memcpy(s, "clearsign/pin/v1................", 16);
+    memcpy(s + 16, salt, 16);
+    pbkdf2_hmac_sha256((const uint8_t *)pin, (uint32_t)strlen(pin), s, 32, 10000, P, 32);
+}
+
+static uint8_t chip_left(int i)
+{
+    uint8_t l = 0xff;
+    se_attempts_left(i, &l);
+    return l;
+}
+
+// Chained PIN proofs and reset keys from the recovery words (docs/key-storage.md).
+static void test_chained(void)
+{
+    ks_secret_t in = sample(""), out, other = sample("");
+    other.entropy[0] ^= 1;  // different recovery words
+    int left;
+    keystore_erase();
+    for (int i = 0; i < SE_COUNT; i++)  // fresh chips: no reset key yet
+        hw_storage_erase(i == 0 ? "se1" : i == 1 ? "se2" : "se3");
+    CHECK(keystore_setup("2468024680", &in) == KS_OK, "setup (chained)");
+    uint8_t blob[256];
+    hw_storage_read("seed", blob, sizeof(blob));
+    CHECK(blob[4] == 2, "blob version 2 (chained proofs)");
+
+    CHECK(keystore_unlock("1111111111", &out, &left) == KS_WRONG_PIN && chip_left(0) == 9 && chip_left(1) == 10 &&
+              chip_left(2) == 10,
+          "a wrong PIN costs an attempt on TROPIC01 only (left %u/%u/%u)", chip_left(0), chip_left(1), chip_left(2));
+    CHECK(keystore_unlock("2468024680", &out, &left) == KS_OK && chip_left(0) == 10 && chip_left(1) == 10 && chip_left(2) == 10,
+          "right PIN: all three full again, incl. the ATECC608 refilled with the reset key (left %u/%u/%u)", chip_left(0),
+          chip_left(1), chip_left(2));
+
+    // An attacker who skips TROPIC01 can't test PIN guesses on SE2: even the right
+    // PIN gives the wrong proof without s1.
+    uint8_t P[32], proof[32], secret[32], l;
+    stretch("2468024680", blob + 6, P);
+    hmac_sha256(P, 32, (const uint8_t *)"clearsign/se-pin/v2/2", 21, proof);
+    CHECK(se_release(1, proof, secret, &l) == SE_WRONG_PIN, "SE2 refuses the right PIN without TROPIC01's secret");
+    hmac_sha256(P, 32, (const uint8_t *)"clearsign/se-pin/2", 18, proof);
+    CHECK(se_release(1, proof, secret, &l) == SE_WRONG_PIN, "...and the old unchained proof");
+    CHECK(keystore_unlock("2468024680", &out, &left) == KS_OK, "still opens (SE2 refilled itself)");
+
+    // Forgotten PIN: 10 wrong ones wipe everything...
+    ks_rc_t rc = KS_OK;
+    for (int i = 0; i < KS_ATTEMPTS; i++)
+        rc = keystore_unlock("1111111111", &out, &left);
+    CHECK(rc == KS_WIPED && !keystore_exists(), "forgotten PIN: wiped after 10");
+    // ...other words can't take the chips over (they keep the old words' reset key)...
+    CHECK(keystore_setup("1357913579", &other) == KS_BOUND, "restoring other words: refused (chips bound to the old words)");
+    // ...but the same words set everything up again: nothing bricked.
+    CHECK(keystore_setup("1357913579", &in) == KS_OK, "restoring the same words: chips set up again with a new PIN");
+    CHECK(keystore_unlock("1357913579", &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32), "new PIN opens the seed");
+    // Same for an explicit wipe (destroys secrets, keeps the binding).
+    keystore_erase();
+    CHECK(keystore_setup("1357913579", &other) == KS_BOUND && keystore_setup("1357913579", &in) == KS_OK,
+          "after erase: other words refused, same words fine");
+}
+
+// A seed stored before 2026-10-15 (blob v1, unchained proofs, v1 chip records)
+// still opens, and is moved to the chained scheme on that unlock.
+static void test_migration(void)
+{
+    ks_secret_t in = sample("kept"), out;
+    const char *pin = "86420864";
+    uint8_t salt[16], P[32], secrets[3][32], ikm[3 * 32 + 32], k[32];
+    keystore_erase();
+    for (int i = 0; i < 3; i++)
+        hw_storage_erase(i == 0 ? "se1" : i == 1 ? "se2" : "se3");
+    hw_rng_fill(salt, 16);
+    stretch(pin, salt, P);
+    for (int i = 0; i < 3; i++) {  // v1 records: magic, version 1, max, left, pad, proof, secret (72 bytes)
+        uint8_t r[72] = {'C', 'S', 'S', 'E', 1, KS_ATTEMPTS, KS_ATTEMPTS, 0};
+        char label[24];
+        int n = snprintf(label, sizeof(label), "clearsign/se-pin/%d", i + 1);
+        hmac_sha256(P, 32, (const uint8_t *)label, (uint32_t)n, r + 8);
+        hw_rng_fill(secrets[i], 32);
+        memcpy(r + 40, secrets[i], 32);
+        hw_storage_write(i == 0 ? "se1" : i == 1 ? "se2" : "se3", r, sizeof(r));
+        memcpy(ikm + 32 * i, secrets[i], 32);
+    }
+    hw_device_bind(P, ikm + 96);
+    hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)"clearsign/seed-key/v1", 21, k, 32);
+    uint8_t blob[34 + 98 + 16] = {'C', 'S', 'K', 'S', 1, 1}, payload[98] = {32};
+    memcpy(blob + 6, salt, 16);
+    hw_rng_fill(blob + 22, 12);
+    memcpy(payload + 1, in.entropy, 32);
+    payload[33] = 4;
+    memcpy(payload + 34, "kept", 4);
+    chacha20poly1305_ctx c;
+    rfc7539_init(&c, k, blob + 22);
+    rfc7539_auth(&c, blob, 34);
+    chacha20poly1305_encrypt(&c, payload, blob + 34, 98);
+    rfc7539_finish(&c, 34, 98, blob + 34 + 98);
+    hw_storage_write("seed", blob, sizeof(blob));
+
+    int left;
+    CHECK(keystore_unlock(pin, &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32) && !strcmp(out.passphrase, "kept"),
+          "v1 seed opens with its PIN");
+    uint8_t now[256];
+    hw_storage_read("seed", now, sizeof(now));
+    CHECK(now[4] == 2, "...and was moved to blob v2 (chained)");
+    CHECK(keystore_unlock(pin, &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32), "opens again after the move");
+    CHECK(keystore_unlock("11111111", &out, &left) == KS_WRONG_PIN && chip_left(1) == 10 && chip_left(2) == 10,
+          "after the move a wrong PIN only reaches TROPIC01");
+}
+
 static void addr(const char *s, uint8_t out[20])
 {
     eth_parse_address(s, out);
@@ -249,6 +362,8 @@ int main(void)
 {
     test_primitives();
     test_keystore();
+    test_chained();
+    test_migration();
     test_policy();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

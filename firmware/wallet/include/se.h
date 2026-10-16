@@ -15,14 +15,26 @@ typedef enum {
     SE_WRONG_PIN = -1,  // attempt spent
     SE_LOCKED = -2,     // no attempts left: the secret is gone
     SE_ERROR = -3,
+    SE_BOUND = -4,      // set up with other recovery words: their reset key is needed
 } se_rc_t;
+
+// Reset key: derived from the recovery words (keystore.c), stored only inside the
+// chips that need one (OPTIGA, ATECC608), never in the MCU. Re-provisioning such a
+// chip - a new PIN, or after a forgotten PIN wiped it - needs the key it was set up
+// with, so the words restore everything but a thief without them can't reset any
+// chip's attempt counter. A fresh chip accepts any key, and is then bound to it.
 
 const char *se_name(int idx);
 bool se_is_simulated(int idx);
 // Generate and store a fresh secret, guarded by proof, with max_attempts tries.
-se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32]);
-// The counter is spent before checking (a power cut can't buy a free guess),
-// and restored on success.
+se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32],
+                     uint8_t secret[32]);
+// The counter is spent before checking (a power cut can't buy a free guess).
+// TROPIC01 and OPTIGA refill it here on success; the ATECC608 can only with the
+// reset key, so the keystore calls se_refill once it has the seed.
 se_rc_t se_release(int idx, const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left);
+se_rc_t se_refill(int idx, const uint8_t reset_key[32]);
 se_rc_t se_attempts_left(int idx, uint8_t *left);
+// Destroys the secret (no key needed: it can only destroy). The chip stays bound
+// to its reset key.
 void se_wipe(int idx);

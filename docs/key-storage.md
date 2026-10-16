@@ -45,18 +45,30 @@ the datasheets and SDKs before use.
 
 ```
 P      = stretch(PIN, salt)                    salt stored with the blob; stretch tuned to ~0.5 s on the U585
-pin_i  = HMAC-SHA256(P, "clearsign/se-pin/" || i)       a different PIN proof for each chip
-s_i    = SE_i.release(pin_i)                   over the encrypted session; a wrong pin_i spends an attempt on that chip
+pin_1  = HMAC-SHA256(P, "clearsign/se-pin/v2/1")
+s_1    = SE1.release(pin_1)                    TROPIC01; a wrong PIN spends an attempt here, and only here
+pin_2  = HMAC-SHA256(P, "clearsign/se-pin/v2/2" || s_1)
+s_2    = SE2.release(pin_2)                    OPTIGA
+pin_3  = HMAC-SHA256(P, "clearsign/se-pin/v2/3" || s_1 || s_2)
+s_3    = SE3.release(pin_3)                    ATECC608
 k_seed = HKDF-SHA256(ikm = s1 || s2 || s3 || SAES_wrap(dhuk, P), info = "clearsign/seed-key/v1")
-entropy = AES-256-GCM-decrypt(k_seed, blob)    tag failure = corrupted blob or a wrong secret
+entropy = ChaCha20-Poly1305-decrypt(k_seed, blob)    tag failure = corrupted blob or a wrong secret
+then SE_i.refill(R_i) where needed (ATECC608), R_i = reset key from the entropy (below)
 ```
 
 Then zeroize `P`, `pin_i`, `s_i` and `k_seed` immediately. Keep `entropy` only for the
 signing session, then zeroize it too.
 
 Why each piece is there:
-- **A per-chip PIN proof (`pin_i`):** no chip ever sees what another chip checks, so a
-  compromised chip can't help brute-force the others.
+- **Chained PIN proofs.** Each chip's proof needs the secrets of the chips before it.
+  So **only SE1 (TROPIC01) can tell whether a PIN guess is right.** Without chaining,
+  every chip could confirm a guess on its own; beating the weakest chip's counter would
+  reveal the PIN, which then opens the others. TROPIC01 is the right gatekeeper: a wrong
+  guess physically destroys a Mac-and-Destroy slot, with no counter to glitch.
+  - The later chips still enforce their own limits against an attacker who somehow
+    has `s_1` and is guessing PINs.
+  - Built 2026-10-15 (blob v2). A v1 blob, with unchained proofs, still opens, and is
+    moved to v2 on that unlock.
 - **All three secrets in the KDF:** breaking any one or two chips yields nothing.
 - **`SAES_wrap(dhuk, P)`:** moving the flash (blob, salt) and the three SEs to another
   STM32 still fails, because the key needs this exact MCU.
@@ -64,18 +76,41 @@ Why each piece is there:
   offline attack on its own (research report, rank 8); the SE retry counters are what
   make a short PIN safe. The stretch only slows online guessing a little.
 
+## Reset keys: a forgotten PIN never bricks a chip
+
+The OPTIGA and the ATECC608 each hold a **reset key**:
+`R_i = HKDF(entropy, "clearsign/se-reset/v1", "se<i>")`. It comes from the recovery
+words, not the passphrase, and is never stored in the MCU.
+
+**What only its holder can do:**
+- set that chip up again (a new PIN, or after a lockout or wipe);
+- reset its attempt counter;
+- change the key itself, which starts as zeros on a fresh chip.
+
+**What this gives:**
+- **Forgotten PIN:** 10 wrong guesses wipe TROPIC01. Restoring the same 24 words
+  re-derives the keys, and all three chips are set up again. Nothing needs replacing.
+- **A thief without the words can't reset anything,** not even with the MCU broken
+  open. Every chip's limit holds, just as if the chips bricked.
+- **The cost:** setting the device up with different words needs the old words first.
+  Until then the chips refuse with "OTHER WORDS" (`KS_BOUND`). Anyone holding the old
+  words already controls those funds.
+
+TROPIC01 needs no reset key. Setting it up again always creates a new secret, so it
+can never be used to recover the old one.
+
 ## Retry counters
 
-- **A budget of 10 wrong PINs,** enforced by **each** SE independently: every chip counts
-  its own failures and destroys its secret at the limit.
-- **Order and timing:** the MCU asks SE1, then SE2, then SE3, and stops at the first
-  failure, so a wrong PIN normally burns an attempt only on SE1. An attacker who skips
-  the MCU and goes straight at SE2 or SE3 meets their own counters.
-- **On success,** every chip's counter resets.
+- **A budget of 10 wrong PINs,** enforced by TROPIC01. Thanks to chaining, a wrong PIN
+  never reaches the other two.
+- **Each SE still keeps its own counter** for anyone who goes around the MCU: an attacker
+  with `s_1` guessing PINs at SE2 or SE3 meets those chips' own limits.
+- **On success,** TROPIC01 and OPTIGA refill themselves. The ATECC608 is refilled with
+  its reset key once the seed is open.
 - **The screen shows the attempts left** (the minimum across the chips) before each
   entry, and warns hard at 3 left.
-- **When the budget runs out,** the chips destroy their secrets, the blob becomes useless,
-  and the user restores from the 24 words. This is by design.
+- **When the budget runs out,** the secrets are destroyed and the user restores from the
+  24 words (see Reset keys).
 
 ## Per-chip mechanism (VERIFY all of this before configuring anything)
 

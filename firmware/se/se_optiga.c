@@ -17,6 +17,7 @@
 // Access-condition bytes (OPTIGA Trust M Solution Reference Manual, "Access conditions").
 #define AC_NEV 0xFF
 #define AC_AND 0xFE
+#define AC_OR 0xFD
 #define AC_CONF 0x20  // + OID: command/response must use the shielded connection keyed by OID
 #define AC_AUTO 0x23  // + OID: only while the auto state for OID is set (after hmac_verify)
 #define AC_LUC 0x40   // + OID: only while the counter OID is below its threshold
@@ -29,25 +30,40 @@
 #define OID(o) (uint8_t)((o) >> 8), (uint8_t)(o)
 #define CONF_BINDING AC_CONF, OID(OPT_OID_BINDING)
 #define AUTO_PROOF AC_AUTO, OID(OPT_OID_PROOF)
+#define AUTO_RESET AC_AUTO, OID(OPT_OID_RESET)
 
-// Written before data during provisioning: only the paired MCU can change anything.
-static const uint8_t md_open_proof[] = {0x20, 0x08, TAG_TYPE, 0x01, TYPE_AUTOREF, TAG_CHANGE, 0x03, CONF_BINDING};
+// Development boards: while an object's lifecycle state is "creation", its
+// metadata can be rewritten (VERIFY), so provisioning opens everything to the
+// paired MCU, writes, then sets the final access conditions. Nothing is enforced
+// on such a board; production sets LcsO = operational (irreversible, not done here)
+// after writing the reset-key object as zeros.
+static const uint8_t md_open_autoref[] = {0x20, 0x08, TAG_TYPE, 0x01, TYPE_AUTOREF, TAG_CHANGE, 0x03, CONF_BINDING};
 static const uint8_t md_open[] = {0x20, 0x05, TAG_CHANGE, 0x03, CONF_BINDING};
-// Final state. VERIFY: metadata stays rewritable while the object's lifecycle state
-// is "creation"; production adds LcsO = operational (irreversible, not done here).
+// Final state:
+//   F1D2 reset key  Execute: Conf. Change: Auto(F1D2) AND Conf (only its holder changes it).
+//   F1D0 PIN proof  Execute: Luc(E120) AND Conf. Change: Auto(F1D2) AND Conf.
+//   F1D1 secret     Read: Auto(F1D0) AND Conf. Change: Conf (can only destroy it).
+//   E120 counter    Change: (Auto(F1D0) AND Conf) OR (Auto(F1D2) AND Conf): refilled by
+//                   the right PIN, or reset by the recovery words after a lockout.
+// VERIFY the operator precedence on hardware (AND binds tighter in the SRM's examples).
+static const uint8_t md_reset[] = {0x20, 0x14, TAG_TYPE, 0x01, TYPE_AUTOREF, TAG_EXECUTE, 0x03, CONF_BINDING,
+                                   TAG_CHANGE, 0x07, AUTO_RESET, AC_AND, CONF_BINDING, TAG_READ, 0x01, AC_NEV};
 static const uint8_t md_proof[] = {0x20, 0x18, TAG_TYPE, 0x01, TYPE_AUTOREF,
                                    TAG_EXECUTE, 0x07, AC_LUC, OID(OPT_OID_COUNTER), AC_AND, CONF_BINDING,
-                                   TAG_CHANGE, 0x07, AUTO_PROOF, AC_AND, CONF_BINDING,
+                                   TAG_CHANGE, 0x07, AUTO_RESET, AC_AND, CONF_BINDING,
                                    TAG_READ, 0x01, AC_NEV};
 static const uint8_t md_secret[] = {0x20, 0x0e, TAG_READ, 0x07, AUTO_PROOF, AC_AND, CONF_BINDING,
                                     TAG_CHANGE, 0x03, CONF_BINDING};
-static const uint8_t md_counter[] = {0x20, 0x09, TAG_CHANGE, 0x07, AUTO_PROOF, AC_AND, CONF_BINDING};
+static const uint8_t md_counter[] = {0x20, 0x11, TAG_CHANGE, 0x0f, AUTO_PROOF, AC_AND, CONF_BINDING, AC_OR,
+                                     AUTO_RESET, AC_AND, CONF_BINDING};
 
-_Static_assert(sizeof(md_proof) == 2 + 0x18 && sizeof(md_secret) == 2 + 0x0e && sizeof(md_counter) == 2 + 0x09 &&
-                   sizeof(md_open_proof) == 2 + 0x08 && sizeof(md_open) == 2 + 0x05,
+_Static_assert(sizeof(md_reset) == 2 + 0x14 && sizeof(md_proof) == 2 + 0x18 && sizeof(md_secret) == 2 + 0x0e &&
+                   sizeof(md_counter) == 2 + 0x11 && sizeof(md_open_autoref) == 2 + 0x08 && sizeof(md_open) == 2 + 0x05,
                "metadata length bytes");
 
+static const uint8_t ZERO_KEY[32];  // the reset-key object on a fresh chip
 static const uint8_t AUTH_LABEL[] = "clearsign/optiga-pin/v1";
+static const uint8_t RESET_LABEL[] = "clearsign/optiga-reset/v1";
 
 // ---- running one library operation to completion -----------------------------------------
 
@@ -147,6 +163,23 @@ static bool reset_counter(uint8_t max)
     return write_obj(OPT_OID_COUNTER, c, sizeof(c));
 }
 
+// Challenge-response against an AUTOREF object: the chip's random r, then
+// HMAC(key, r || label); success sets the chip's auto state for that object.
+static optiga_lib_status_t prove(uint16_t oid, const uint8_t key[32], const uint8_t *label, size_t label_len)
+{
+    uint8_t input[32 + 32], mac[32];
+    if (label_len > 32)
+        return OPTIGA_COMMS_ERROR;
+    optiga_lib_status_t v = CRYPT(optiga_crypt_generate_auth_code(crypt, OPTIGA_RNG_TYPE_TRNG, NULL, 0, input, 32));
+    if (v == OPTIGA_LIB_SUCCESS) {
+        memcpy(input + 32, label, label_len);
+        hmac_sha256(key, 32, input, (uint32_t)(32 + label_len), mac);
+        v = CRYPT(optiga_crypt_hmac_verify(crypt, OPTIGA_HMAC_SHA_256, oid, input, (uint32_t)(32 + label_len), mac, sizeof(mac)));
+    }
+    hw_zeroize(mac, sizeof(mac));
+    return v;
+}
+
 // ---- the PIN scheme ------------------------------------------------------------------------
 
 se_rc_t opt_pair(void)
@@ -175,10 +208,11 @@ se_rc_t opt_pair(void)
     return rc;
 }
 
-se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
+se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32])
 {
     uint8_t chip[32], mix[64];
     se_rc_t rc = SE_ERROR;
+    bool dev_board = false;
     hw_zeroize(secret, 32);
     if (max_attempts == 0 || !open_app())
         return SE_ERROR;
@@ -188,12 +222,28 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, uint8_t sec
     memcpy(mix + 32, chip, 32);
     sha256_Raw(mix, sizeof(mix), secret);
 
-    if (write_md(OPT_OID_PROOF, md_open_proof, sizeof(md_open_proof)) && write_md(OPT_OID_SECRET, md_open, sizeof(md_open)) &&
-        write_md(OPT_OID_COUNTER, md_open, sizeof(md_open)) && write_obj(OPT_OID_PROOF, proof, 32) &&
-        write_obj(OPT_OID_SECRET, secret, 32) && reset_counter(max_attempts) &&
-        write_md(OPT_OID_PROOF, md_proof, sizeof(md_proof)) && write_md(OPT_OID_SECRET, md_secret, sizeof(md_secret)) &&
-        write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)))
+    // Who may set this chip up: the holder of its reset key - ours if we set it up
+    // before, zeros on a fresh chip. Proving it unlocks the proof, counter and key.
+    if (prove(OPT_OID_RESET, reset_key, RESET_LABEL, sizeof(RESET_LABEL) - 1) != OPTIGA_LIB_SUCCESS &&
+        prove(OPT_OID_RESET, ZERO_KEY, RESET_LABEL, sizeof(RESET_LABEL) - 1) != OPTIGA_LIB_SUCCESS) {
+        // A development board (metadata still open) can be set up regardless; a
+        // production chip set up with other words can't.
+        dev_board = write_md(OPT_OID_RESET, md_open_autoref, sizeof(md_open_autoref)) &&
+                    write_md(OPT_OID_PROOF, md_open_autoref, sizeof(md_open_autoref)) &&
+                    write_md(OPT_OID_SECRET, md_open, sizeof(md_open)) && write_md(OPT_OID_COUNTER, md_open, sizeof(md_open));
+        if (!dev_board) {
+            rc = SE_BOUND;
+            goto out;
+        }
+    }
+    if (write_obj(OPT_OID_RESET, reset_key, 32) && write_obj(OPT_OID_PROOF, proof, 32) &&
+        write_obj(OPT_OID_SECRET, secret, 32) && reset_counter(max_attempts))
         rc = SE_OK;
+    if (rc == SE_OK && dev_board &&
+        !(write_md(OPT_OID_RESET, md_reset, sizeof(md_reset)) && write_md(OPT_OID_PROOF, md_proof, sizeof(md_proof)) &&
+          write_md(OPT_OID_SECRET, md_secret, sizeof(md_secret)) && write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter))))
+        rc = SE_ERROR;
+    CRYPT(optiga_crypt_clear_auto_state(crypt, OPT_OID_RESET));
 out:
     if (rc != SE_OK)
         hw_zeroize(secret, 32);
@@ -203,9 +253,16 @@ out:
     return rc;
 }
 
+// The OPTIGA refills its own counter on a correct PIN (opt_release).
+se_rc_t opt_refill(const uint8_t reset_key[32])
+{
+    (void)reset_key;
+    return SE_OK;
+}
+
 se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left)
 {
-    uint8_t left = 0, max = 0, input[32 + sizeof(AUTH_LABEL) - 1], mac[32];
+    uint8_t left = 0, max = 0;
     se_rc_t rc = SE_ERROR;
     hw_zeroize(secret, 32);  // on every failure path the caller gets zeros, never stale bytes
     if (!open_app())
@@ -222,12 +279,7 @@ se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
         goto out;
     left--;
 
-    // Challenge-response: the chip's random r, then HMAC(proof, r || label).
-    if (CRYPT(optiga_crypt_generate_auth_code(crypt, OPTIGA_RNG_TYPE_TRNG, NULL, 0, input, 32)) != OPTIGA_LIB_SUCCESS)
-        goto out;
-    memcpy(input + 32, AUTH_LABEL, sizeof(AUTH_LABEL) - 1);
-    hmac_sha256(proof, 32, input, sizeof(input), mac);
-    optiga_lib_status_t v = CRYPT(optiga_crypt_hmac_verify(crypt, OPTIGA_HMAC_SHA_256, OPT_OID_PROOF, input, sizeof(input), mac, sizeof(mac)));
+    optiga_lib_status_t v = prove(OPT_OID_PROOF, proof, AUTH_LABEL, sizeof(AUTH_LABEL) - 1);
     if (v != OPTIGA_LIB_SUCCESS) {
         // VERIFY the exact device error for a wrong HMAC; any other failure is
         // still a spent attempt, so reporting it as a wrong PIN is safe.
@@ -246,7 +298,6 @@ se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
 out:
     if (rc != SE_OK)
         hw_zeroize(secret, 32);
-    hw_zeroize(mac, sizeof(mac));
     if (attempts_left)
         *attempts_left = left;
     close_app();

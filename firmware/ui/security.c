@@ -110,6 +110,9 @@ static void save(bool remember_passphrase)
     if (rc == KS_OK)
         message("PIN SET", C_GREEN, "Your seed is stored encrypted.", "Needs this PIN and all three secure chips.",
                 "The device starts locked from now on.", S_IDLE);
+    else if (rc == KS_BOUND)
+        message("OTHER WORDS", C_RED, "The secure chips belong to another seed.", "Restore the words they were set up with",
+                "to use them again. Nothing was changed.", S_IDLE);
     else
         message("ERROR", C_RED, "Could not store the seed.", "Nothing was changed.", NULL, S_IDLE);
 }

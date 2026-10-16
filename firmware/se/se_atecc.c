@@ -10,7 +10,7 @@
 
 #define PAIR_NAME "atecc_pair"
 
-static const uint8_t ZERO_PROOF[32];  // slot 3 on a freshly locked chip
+static const uint8_t ZERO_KEY[32];  // slot 5 (reset key) on a freshly locked chip
 
 typedef struct {
     uint8_t sn[9];
@@ -66,19 +66,19 @@ static se_rc_t authorize(session_t *s, const uint8_t proof[32])
     return left_of(s) ? SE_WRONG_PIN : SE_LOCKED;  // miscompare, or refused (limit reached)
 }
 
-// After a correct PIN: raise the match to the next multiple of 32 with room for
-// max tries, then advance counter 0 to (match - max). Writing the match first only
-// ever adds tries, and only after a correct PIN, so a power cut between the two
-// steps gives an attacker nothing.
-static se_rc_t refill(session_t *s, uint8_t max)
+// Raise the match to the next multiple of 32 with room for max tries, then advance
+// counter 0 to (match - max). Needs the reset key, so only the holder of the
+// recovery words can give tries back; writing the match first only ever adds
+// tries, so a power cut between the two steps gives an attacker nothing.
+static se_rc_t refill(session_t *s, uint8_t max, const uint8_t reset_key[32])
 {
     uint32_t match = (s->count + max + 31u) / 32u * 32u;
     uint8_t v[32] = {0};
     if (!atecc_calc_match(match, v))
         return SE_ERROR;
     v[8] = max;
-    if (atecc_write_enc(ATC_SLOT_MATCH, ATC_SLOT_PAIR, s->pair, s->sn, v) != ATECC_OK)
-        return SE_ERROR;
+    if (atecc_write_enc(ATC_SLOT_MATCH, ATC_SLOT_RESET, reset_key, s->sn, v) != ATECC_OK)
+        return SE_BOUND;
     s->match = match;
     s->max = max;
     while (s->count < match - max)
@@ -87,31 +87,36 @@ static se_rc_t refill(session_t *s, uint8_t max)
     return SE_OK;
 }
 
-se_rc_t atc_provision(const uint8_t *old_proof, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
+se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32])
 {
     session_t s;
     uint8_t mix[64];
-    const uint8_t *old = old_proof ? old_proof : ZERO_PROOF;
     hw_zeroize(secret, 32);
     if (max_attempts == 0 || max_attempts > 100)
         return SE_ERROR;
     se_rc_t rc = begin(&s);
     if (rc != SE_OK)
         return rc;
-    rc = authorize(&s, old);
-    if (rc == SE_OK) {
-        // Secret: SHA-256(MCU TRNG || chip TRNG); either one being good is enough.
-        hw_rng_fill(mix, 32);
-        if (atecc_random(mix + 32) != ATECC_OK)
-            rc = SE_ERROR;
-        else {
-            sha256_Raw(mix, sizeof(mix), secret);
-            if (atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK ||
-                atecc_write_enc(ATC_SLOT_PROOF, ATC_SLOT_PROOF, old, s.sn, proof) != ATECC_OK ||
-                refill(&s, max_attempts) != SE_OK)
-                rc = SE_ERROR;
-        }
+    // Bind (or confirm) the reset key: slot 5 is written with its current value,
+    // which is ours if we set this chip up before, or zeros if it's fresh.
+    if (atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key) != ATECC_OK &&
+        atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, ZERO_KEY, s.sn, reset_key) != ATECC_OK) {
+        rc = SE_BOUND;  // set up with other recovery words
+        goto out;
     }
+    // Secret: SHA-256(MCU TRNG || chip TRNG); either one being good is enough.
+    hw_rng_fill(mix, 32);
+    if (atecc_random(mix + 32) != ATECC_OK) {
+        rc = SE_ERROR;
+        goto out;
+    }
+    sha256_Raw(mix, sizeof(mix), secret);
+    if (atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK ||
+        atecc_write_enc(ATC_SLOT_PROOF, ATC_SLOT_RESET, reset_key, s.sn, proof) != ATECC_OK)
+        rc = SE_ERROR;
+    else
+        rc = refill(&s, max_attempts, reset_key);  // also lifts a lockout
+out:
     end(&s);
     hw_zeroize(mix, sizeof(mix));
     if (rc != SE_OK)
@@ -127,8 +132,7 @@ se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
     se_rc_t rc = begin(&s);
     if (rc == SE_OK) {
         rc = authorize(&s, proof);
-        if (rc == SE_OK && (atecc_read_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK ||
-                            refill(&s, s.max) != SE_OK))
+        if (rc == SE_OK && atecc_read_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK)
             rc = SE_ERROR;
         uint8_t any = 0;
         for (int i = 0; i < 32; i++)
@@ -142,6 +146,17 @@ se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
         hw_zeroize(secret, 32);
     if (attempts_left)
         *attempts_left = left;
+    return rc;
+}
+
+se_rc_t atc_refill(const uint8_t reset_key[32])
+{
+    session_t s;
+    se_rc_t rc = begin(&s);
+    if (rc != SE_OK)
+        return rc;
+    rc = refill(&s, s.max, reset_key);
+    end(&s);
     return rc;
 }
 

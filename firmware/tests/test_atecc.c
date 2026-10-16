@@ -7,8 +7,9 @@
 // and enforces the access rules se_atecc.h assumes:
 //   - slots 1 and 3 never readable; slot 4 readable only encrypted (GenDig with
 //     slot 1) after a successful CheckMac on slot 3; slot 6 readable in clear;
-//   - writes: slot 4 with GenDig(slot 1) + MAC; slot 3 with GenDig(slot 3) + MAC;
-//     slot 6 with GenDig(slot 1) + MAC and only after CheckMac on slot 3;
+//   - writes (GenDig with the WriteKey slot, then MAC): slot 4 with slot 1 (the
+//     pairing key); slots 3, 5 and 6 with slot 5 (the reset key, itself zeros on a
+//     fresh chip);
 //   - slot 3 (LimitedUse) refuses once counter 0 >= the match value in slot 6;
 //   - sleep clears TempKey and authorization; CheckMac never advances the counter.
 // Those rules are this test's model of the datasheet, not the datasheet: they are
@@ -163,8 +164,8 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
     }
     case ATECC_OP_WRITE: {
         int slot = (p2 >> 3) & 0xF;
-        int key = slot == ATC_SLOT_PROOF ? ATC_SLOT_PROOF : ATC_SLOT_PAIR;
-        bool allowed = (slot == ATC_SLOT_SECRET || slot == ATC_SLOT_PROOF || (slot == ATC_SLOT_MATCH && chip.auth3));
+        int key = slot == ATC_SLOT_SECRET ? ATC_SLOT_PAIR : ATC_SLOT_RESET;
+        bool allowed = slot == ATC_SLOT_SECRET || slot == ATC_SLOT_PROOF || slot == ATC_SLOT_RESET || slot == ATC_SLOT_MATCH;
         if (!allowed || !tk_ok || chip.tk_gendig != key || p1 != (ATECC_ZONE_DATA | ATECC_ZONE_32) || dn != 64)
             return status(0x0F);
         uint8_t plain[32], enc[32], mac[32];
@@ -277,16 +278,19 @@ int main(void)
     CHECK(!atecc_calc_match(33, e) && !atecc_calc_match(2097152, e), "counter-match rejects unaligned / too large");
 
     // ---- 2. the PIN scheme against the fake chip -------------------------------------------
-    uint8_t A[32], B[32], W[32], s1[32], s2[32], s[32], left = 0;
-    memset(A, 0xA1, 32), memset(B, 0xB2, 32), memset(W, 0x77, 32);
+    uint8_t A[32], B[32], W[32], R[32], R2[32], s1[32], s2[32], s[32], left = 0;
+    memset(A, 0xA1, 32), memset(B, 0xB2, 32), memset(W, 0x77, 32), memset(R, 0x5E, 32), memset(R2, 0x6F, 32);
 
     fresh_chip();
     CHECK(atc_attempts_left(&left) == SE_OK && left == 10, "fresh chip: 10 attempts (got %u)", left);
-    CHECK(atc_provision(NULL, A, 10, s1) == SE_OK, "provision PIN A on a fresh chip");
-    CHECK(atc_attempts_left(&left) == SE_OK && left == 10, "after provision: 10 attempts (got %u)", left);
-    CHECK(atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32) && left == 10, "right PIN: secret, 10 left");
-    CHECK(atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32) && left == 10,
+    CHECK(atc_provision(A, 10, R, s1) == SE_OK, "provision PIN A on a fresh chip (binds reset key R)");
+    CHECK(!memcmp(chip.slot[ATC_SLOT_RESET], R, 32), "slot 5 now holds R");
+    CHECK(atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32) && left == 9, "right PIN: secret (9 left until refilled)");
+    CHECK(atc_refill(R) == SE_OK && atc_attempts_left(&left) == SE_OK && left == 10, "refill with R: 10 again");
+    CHECK(atc_refill(R2) == SE_BOUND, "refill with another key refused");
+    CHECK(atc_release(A, s, &left) == SE_OK && atc_refill(R) == SE_OK && atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32),
           "right PIN twice in a row (libtropic example's off-by-one class)");
+    atc_refill(R);
     uint32_t c0 = chip.counter;
     CHECK(atc_release(W, s, &left) == SE_WRONG_PIN && left == 9, "wrong PIN: 9 left (got %u)", left);
     int zero = 1;
@@ -294,25 +298,24 @@ int main(void)
         zero &= s[i] == 0;
     CHECK(zero, "wrong PIN: secret buffer zeroed");
     CHECK(chip.counter == c0 + 1, "wrong PIN spent exactly one count");
-    CHECK(atc_release(W, s, &left) == SE_WRONG_PIN && left == 8, "second wrong PIN: 8 left");
-    CHECK(atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32) && left == 10, "right PIN refills to 10");
 
-    CHECK(atc_provision(W, B, 10, s2) == SE_WRONG_PIN, "PIN change with the wrong old PIN is refused");
+    CHECK(atc_provision(B, 10, R2, s2) == SE_BOUND, "set up with other words' key: refused");
     CHECK(atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32), "...and PIN A still works");
-    CHECK(atc_provision(A, B, 10, s2) == SE_OK && memcmp(s1, s2, 32), "PIN change A -> B: new secret");
+    CHECK(atc_provision(B, 10, R, s2) == SE_OK && memcmp(s1, s2, 32), "new PIN with the same key (no old PIN needed): new secret");
     CHECK(atc_release(A, s, &left) == SE_WRONG_PIN, "old PIN A no longer works");
-    CHECK(atc_release(B, s, &left) == SE_OK && !memcmp(s, s2, 32), "PIN B releases the new secret");
+    CHECK(atc_release(B, s, &left) == SE_OK && !memcmp(s, s2, 32) && atc_refill(R) == SE_OK, "PIN B releases the new secret");
 
     // Counter use per unlock is bounded (it has ~2M counts for the chip's life).
     uint32_t before = chip.counter;
     for (int i = 0; i < 50; i++)
-        atc_release(B, s, &left);
+        atc_release(B, s, &left), atc_refill(R);
     CHECK((chip.counter - before) <= 50u * (10 + 31), "50 unlocks used %u counts (<= 41 each)", chip.counter - before);
 
     // Secrets never cross the bus in clear.
     CHECK(!contains(chip.bus, chip.bus_len, s2, 32) && !contains(chip.bus, chip.bus_len, B, 32) &&
-              !contains(chip.bus, chip.bus_len, A, 32) && !contains(chip.bus, chip.bus_len, pair_key, 32),
-          "no PIN proof, secret or pairing key on the bus in clear (%zu bytes seen)", chip.bus_len);
+              !contains(chip.bus, chip.bus_len, A, 32) && !contains(chip.bus, chip.bus_len, pair_key, 32) &&
+              !contains(chip.bus, chip.bus_len, R, 32),
+          "no PIN proof, secret, pairing key or reset key on the bus in clear (%zu bytes seen)", chip.bus_len);
 
     // Power cut at every step of a wrong-PIN attempt: never a free CheckMac.
     int free_guesses = 0;
@@ -326,23 +329,26 @@ int main(void)
         if (chip.checkmacs > cm && chip.counter == cnt)
             free_guesses++;
         atc_release(B, s, &left);  // refill
+        atc_refill(R);
     }
     CHECK(free_guesses == 0, "power cut at each of 12 steps: no CheckMac without a spent count");
 
-    // Lockout: 10 wrong PINs and the chip is done, even for the right PIN.
+    // Lockout: 10 wrong PINs and the chip refuses even the right PIN...
     se_rc_t rc = SE_OK;
     for (int i = 0; i < 10; i++)
         rc = atc_release(W, s, &left);
     CHECK(rc == SE_LOCKED && left == 0, "10th wrong PIN: locked");
     CHECK(atc_release(B, s, &left) == SE_LOCKED, "locked: right PIN refused too");
-    CHECK(atc_provision(B, A, 10, s) == SE_LOCKED, "locked: can't re-provision (standalone-SE-style)");
     CHECK(chip.counter >= match_of(), "locked: counter reached the match value");
+    CHECK(atc_provision(A, 10, R2, s1) == SE_BOUND, "locked: other words can't reset it");
+    // ...but it isn't bricked: the recovery words' key sets it up again.
+    CHECK(atc_provision(A, 10, R, s1) == SE_OK && atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32),
+          "locked: re-provisioned with the reset key, new PIN works (not bricked)");
 
-    // Wipe: destroys the secret without the PIN.
-    fresh_chip();
-    CHECK(atc_provision(NULL, A, 10, s1) == SE_OK, "provision on a second fresh chip");
+    // Wipe: destroys the secret without the PIN; the reset key still sets it up again.
     CHECK(atc_wipe() == SE_OK, "wipe");
     CHECK(atc_release(A, s, &left) == SE_LOCKED, "after wipe: right PIN reports the secret gone");
+    CHECK(atc_provision(B, 10, R, s2) == SE_OK && atc_release(B, s, &left) == SE_OK, "after wipe: set up again with the reset key");
 
     // No chip at all.
     memset(&chip, 0, sizeof(chip));

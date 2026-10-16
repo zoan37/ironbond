@@ -1,5 +1,8 @@
 // Software model of a PIN-gated secure element (dev only). Same behaviour as
-// the real chips will have; none of their physical protection.
+// the real chips will have; none of their physical protection:
+// - a chip is bound to the reset key it was first set up with (se.h);
+// - SE3 models the ATECC608: a successful release doesn't refill its counter,
+//   only se_refill with the reset key does.
 #include <string.h>
 
 #include "consteq.h"
@@ -11,13 +14,17 @@
 
 typedef struct {
     uint8_t magic[4];  // "CSSE"
-    uint8_t version, max_attempts, attempts_left, pad;
+    uint8_t version, max_attempts, attempts_left, has_secret;
     uint8_t proof[32];
     uint8_t secret[32];
+    uint8_t reset_key[32];  // version 2
 } record_t;
+#define RECORD_V1_LEN (8 + 32 + 32)  // before reset keys: still read, bound on first re-provision
 
 static const char *const names[SE_COUNT] = {"TROPIC01", "OPTIGA Trust M", "ATECC608"};
 static const char *const keys[SE_COUNT] = {"se1", "se2", "se3"};
+static const bool refills_itself[SE_COUNT] = {true, true, false};
+static const bool uses_reset_key[SE_COUNT] = {false, true, true};  // TROPIC01 needs none (se_tropic01.c)
 
 const char *se_name(int idx)
 {
@@ -32,9 +39,15 @@ bool se_is_simulated(int idx)
 
 static int load(int idx, record_t *r)
 {
-    return hw_storage_read(keys[idx], (uint8_t *)r, sizeof(*r)) == (int)sizeof(*r) && !memcmp(r->magic, "CSSE", 4)
-               ? 0
-               : -1;
+    memset(r, 0, sizeof(*r));
+    int n = hw_storage_read(keys[idx], (uint8_t *)r, sizeof(*r));
+    if ((n != (int)sizeof(*r) && n != RECORD_V1_LEN) || memcmp(r->magic, "CSSE", 4))
+        return -1;
+    if (n == RECORD_V1_LEN) {  // v1: the byte after the counter was padding; the secret was always there
+        r->has_secret = 1;
+        r->version = 1;
+    }
+    return 0;
 }
 
 static int store(int idx, const record_t *r)
@@ -42,13 +55,32 @@ static int store(int idx, const record_t *r)
     return hw_storage_write(keys[idx], (const uint8_t *)r, sizeof(*r));
 }
 
-se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
+static bool key_ok(const record_t *r, const uint8_t reset_key[32])
 {
+    static const uint8_t zero[32];
+    if (r->version < 2 || consteq(r->reset_key, zero, 32))
+        return true;  // not bound yet
+    int ok = consteq(r->reset_key, reset_key, 32);
+    ct_declassify(&ok, sizeof(ok));
+    return ok;
+}
+
+se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32],
+                     uint8_t secret[32])
+{
+    record_t r;
     if (idx < 0 || idx >= SE_COUNT || !max_attempts)
         return SE_ERROR;
-    record_t r = {.magic = {'C', 'S', 'S', 'E'}, .version = 1, .max_attempts = max_attempts,
-                  .attempts_left = max_attempts};
+    if (uses_reset_key[idx] && load(idx, &r) == 0 && !key_ok(&r, reset_key)) {
+        hw_zeroize(&r, sizeof(r));
+        return SE_BOUND;
+    }
+    memset(&r, 0, sizeof(r));
+    memcpy(r.magic, "CSSE", 4);
+    r.version = 2, r.max_attempts = max_attempts, r.attempts_left = max_attempts, r.has_secret = 1;
     memcpy(r.proof, proof, 32);
+    if (uses_reset_key[idx])
+        memcpy(r.reset_key, reset_key, 32);
     hw_rng_fill(r.secret, 32);  // the real chips use their own TRNG
     se_rc_t rc = store(idx, &r) == 0 ? SE_OK : SE_ERROR;
     if (rc == SE_OK)
@@ -63,7 +95,7 @@ se_rc_t se_release(int idx, const uint8_t proof[32], uint8_t secret[32], uint8_t
     se_rc_t rc;
     if (idx < 0 || idx >= SE_COUNT || load(idx, &r))
         return SE_ERROR;
-    if (r.attempts_left == 0) {
+    if (r.attempts_left == 0 || !r.has_secret) {
         rc = SE_LOCKED;
         goto out;
     }
@@ -77,10 +109,12 @@ se_rc_t se_release(int idx, const uint8_t proof[32], uint8_t secret[32], uint8_t
     ct_declassify(&match, sizeof(match));  // right/wrong PIN is visible anyway
     if (match) {
         memcpy(secret, r.secret, 32);
-        r.attempts_left = r.max_attempts;
+        if (refills_itself[idx])
+            r.attempts_left = r.max_attempts;
         rc = store(idx, &r) == 0 ? SE_OK : SE_ERROR;
     } else if (r.attempts_left == 0) {
         hw_zeroize(r.secret, sizeof(r.secret));  // out of attempts: the secret is destroyed
+        r.has_secret = 0;
         store(idx, &r);
         rc = SE_LOCKED;
     } else {
@@ -93,18 +127,45 @@ out:
     return rc;
 }
 
+se_rc_t se_refill(int idx, const uint8_t reset_key[32])
+{
+    record_t r;
+    if (idx < 0 || idx >= SE_COUNT || load(idx, &r))
+        return SE_ERROR;
+    se_rc_t rc = SE_OK;
+    if (!refills_itself[idx] && r.has_secret) {
+        if (!key_ok(&r, reset_key))
+            rc = SE_BOUND;
+        else {
+            r.attempts_left = r.max_attempts;
+            rc = store(idx, &r) == 0 ? SE_OK : SE_ERROR;
+        }
+    }
+    hw_zeroize(&r, sizeof(r));
+    return rc;
+}
+
 se_rc_t se_attempts_left(int idx, uint8_t *left)
 {
     record_t r;
     if (idx < 0 || idx >= SE_COUNT || load(idx, &r))
         return SE_ERROR;
-    *left = r.attempts_left;
+    *left = r.has_secret ? r.attempts_left : 0;
     hw_zeroize(&r, sizeof(r));
     return SE_OK;
 }
 
 void se_wipe(int idx)
 {
-    if (idx >= 0 && idx < SE_COUNT)
+    record_t r;
+    if (idx < 0 || idx >= SE_COUNT || load(idx, &r))
+        return;
+    hw_zeroize(r.secret, sizeof(r.secret));
+    hw_zeroize(r.proof, sizeof(r.proof));
+    r.has_secret = 0, r.attempts_left = 0;
+    if (r.version < 2) {  // a v1 chip has no reset key: it's simply erased
         hw_storage_erase(keys[idx]);
+    } else
+        store(idx, &r);  // keeps the reset key, like the real chips
+    hw_zeroize(&r, sizeof(r));
 }
