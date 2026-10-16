@@ -1,6 +1,7 @@
 // Routes page requests. Chain and account state live here; anything that needs
 // the device goes to the device tab, which owns the Web Serial connection.
 import { READ_ONLY, RPC_URLS, RpcError, fillTx, httpRpc } from './rpc.js';
+import { codeWarning } from './requests.js';
 
 const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 999: 'HyperEVM', 8453: 'Base', 42161: 'Arbitrum', 11155111: 'Sepolia' };
 let chainId = 1;
@@ -13,10 +14,31 @@ chrome.storage?.local.get('rpcOverride').then((v) => { rpcOverride = v.rpcOverri
 chrome.storage?.onChanged.addListener((c) => { if (c.rpcOverride) { rpcOverride = c.rpcOverride.newValue || null; Object.keys(rpcs).forEach((k) => delete rpcs[k]); } });
 const rpc = (id) => (rpcs[id] ??= httpRpc(rpcOverride && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(rpcOverride) ? rpcOverride : RPC_URLS[id]));
 
+// EIP-7702: a delegation designator (0xef0100 || address) as the code of the user's
+// own account means that contract's code now runs for the account, so whoever it
+// lets in can move its funds; permits are then checked by that contract (EIP-1271),
+// not by ecrecover. Phishing sites ask for such delegations. Checked on connect and
+// before every signature; shown in the device tab, not blocking (some people
+// delegate on purpose to a smart-account contract).
+const codeChecks = new Map();  // `${chain}:${address}` -> { at, warning }
+async function checkAccount(id, address) {
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(address))) return;
+  const key = `${id}:${address.toLowerCase()}`;
+  const seen = codeChecks.get(key);
+  if (seen && Date.now() - seen.at < 15000) return;
+  let warning = null;
+  try {
+    warning = codeWarning(await rpc(id)('eth_getCode', [address, 'latest']), address, CHAINS[id]);
+  } catch { return; }  // RPC trouble: no verdict either way
+  codeChecks.set(key, { at: Date.now(), warning });
+  toDevice('warn', [warning]);  // shows or clears the banner; not awaited
+}
+
 async function sendTransaction(tx) {
   const acct = await toDevice('address', []);
   if (acct.error) return acct;
   const id = chainId;  // fixed for the whole request, even if the dapp switches chains meanwhile
+  await checkAccount(id, acct.result);
   let full;
   try {
     full = await fillTx(rpc(id), tx, acct.result, id);
@@ -60,13 +82,16 @@ async function handle({ method, params }, origin) {
     case 'eth_accounts':
     case 'eth_requestAccounts': {
       const r = await toDevice('address', []);
+      if (!r.error) await checkAccount(chainId, r.result);
       return r.error ? r : { result: [r.result] };
     }
     case 'eth_signTypedData_v4':
+      await checkAccount(chainId, params?.[0]);
       return toDevice('signTypedData', params);
     case 'eth_sendTransaction':
       return sendTransaction(params?.[0]);
     case 'personal_sign':
+      await checkAccount(chainId, params?.[1]);
       return toDevice('personalSign', [params?.[0], params?.[1], origin]);
     case 'eth_sign':
       return err(4200, 'Clearsign never supports eth_sign: it signs a raw hash it can\'t show you.');

@@ -2,7 +2,7 @@
 //   node extension/test/rpc.test.mjs
 import assert from 'node:assert/strict';
 import { RpcError, fillTx, httpRpc } from '../src/rpc.js';
-import { unsignedTx } from '../src/requests.js';
+import { codeWarning, unsignedTx } from '../src/requests.js';
 
 const ME = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
 const TO = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
@@ -44,4 +44,15 @@ const http = httpRpc('https://rpc.invalid', async (_url, init) => ({ json: async
 assert.equal(await http('eth_blockNumber'), '0x1');
 await assert.rejects(http('boom'), (e) => e instanceof RpcError && e.code === -32000);
 ok('JSON-RPC errors become RpcError with the node\'s code');
+// Account code warning (EIP-7702 delegation, as on the public test account on mainnet).
+const A = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
+const w = codeWarning('0xef01008a67b5020ee254ef48e3b6a04927f39baf7e408a', A, 'Ethereum');
+assert.ok(w.includes('EIP-7702') && w.includes('0x8a67b5020ee254ef48e3b6a04927f39baf7e408a') && w.includes(A));
+ok('EIP-7702 delegation: warning names the delegate contract');
+assert.equal(codeWarning('0x', A, 'Ethereum'), null);
+assert.equal(codeWarning(undefined, A, 'Ethereum'), null);
+ok('plain account: no warning');
+assert.ok(codeWarning('0x6080604052', A, 'Base').includes('contract code'));
+assert.ok(codeWarning('0xEF01008A67B5020EE254EF48E3B6A04927F39BAF7E408A', A, 'Ethereum').includes('EIP-7702'));
+ok('other contract code warned too; hex case does not matter');
 console.log(`PASS (${n})`);

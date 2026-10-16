@@ -94,4 +94,8 @@ VECENV=<oracle venv> TVLENV=<ts-tvl venv> tools/ci/setup.sh beelink
 - A delegation on a user's own account would take over that account.
 - The device refuses type-4 (EIP-7702) transactions by policy (`evm.c`), so it can't
   attach one.
-- The extension could also warn when the connected account has code.
+- **The extension now warns when the account has code.** It checks `eth_getCode` on
+  connect and before every signature, and shows a red banner in the device tab naming
+  the delegate contract (`codeWarning` in `requests.js`). It doesn't block, since some
+  people delegate on purpose. The mainnet-fork test checks the banner against this
+  real delegation.

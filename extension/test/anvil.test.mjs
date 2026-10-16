@@ -68,13 +68,7 @@ try {
   console.log(`mainnet fork at block ${BigInt(block.number)} via ${FORK}`);
   const now = BigInt(block.timestamp);
   await rpc('anvil_setBalance', [ACCOUNT, '0x8ac7230489e80000']);  // 10 ETH
-  // The test seed's key is public, and on mainnet someone has attached an EIP-7702
-  // delegation to this account (code 0xef0100...). USDC and Permit2 then verify
-  // signatures through that contract (EIP-1271) instead of ecrecover. Make it a plain
-  // account again on the fork, like a real user's.
   const code = await rpc('eth_getCode', [ACCOUNT, 'latest']);
-  if (code !== '0x') console.log(`note: test account has code on mainnet (${code.slice(0, 10)}..., EIP-7702); cleared on the fork`);
-  await rpc('anvil_setCode', [ACCOUNT, '0x']);
   // USDC (FiatTokenV2_2) keeps balances in the mapping at slot 9.
   await rpc('anvil_setStorageAt', [USDC, hex(keccak256(hexb(word(ACCOUNT) + word(9n)))), '0x' + word(1000_000000n)]);
   check(await usdc(ACCOUNT) === 1000_000000n, 'test account starts with 10 ETH and 1000 USDC on the fork');
@@ -84,6 +78,20 @@ try {
   const acct = await wallet('eth_requestAccounts');
   check(acct.r?.[0]?.toLowerCase() === ACCOUNT, `eth_requestAccounts -> ${acct.r?.[0] ?? acct.message}`);
   check((await wallet('eth_chainId')).r === '0x1', 'chain: Ethereum mainnet (fork)');
+
+  // The test seed's key is public, and on mainnet someone has attached an EIP-7702
+  // delegation to this account (code 0xef0100...). The extension must warn about it.
+  // Then make it a plain account again on the fork, like a real user's: with code,
+  // USDC and Permit2 check signatures through that contract (EIP-1271), not ecrecover.
+  const banner = () => h.cdp.evaluate(h.dev, `(w => w.hidden ? '' : w.textContent)(document.getElementById('warning'))`);
+  if (code !== '0x') {
+    console.log(`note: test account has code on mainnet (${code.slice(0, 10)}..., EIP-7702)`);
+    const text = await banner();
+    check(/EIP-7702/.test(text) && text.includes('0x' + code.slice(8)), `device tab warns about the delegation: "${text.slice(0, 90)}..."`);
+  } else {
+    console.log('note: test account has no code on mainnet any more; delegation warning not exercised');
+  }
+  await rpc('anvil_setCode', [ACCOUNT, '0x']);
 
   // ETH transfer: the extension fills nonce/gas/fees from the fork and broadcasts.
   const bob = addr('bob');

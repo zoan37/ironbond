@@ -81,6 +81,13 @@ async function deviceSign(req, check, format) {
 }
 
 async function serve(method, params) {
+  if (method === 'warn') {  // from the background's account check: text, or null to clear
+    const w = document.getElementById('warning');
+    if (params[0] && w.textContent !== params[0]) log(`WARNING: ${params[0]}`);
+    w.textContent = params[0] || '';
+    w.hidden = !params[0];
+    return { result: null };
+  }
   if (!client) return { error: { code: 4900, message: 'Clearsign device is not connected.' } };
   if (method === 'address') {
     const out = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));

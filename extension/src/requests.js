@@ -157,3 +157,15 @@ export function personalSignToRequest(message, origin, path = DEFAULT_PATH) {
   }
   return { type: MSG.SIGN_MESSAGE, payload: concat(tlv(T.PATH, path), tlv(T.MSG, bytes)), bytes };
 }
+
+// The device tab's warning for an account with code (see checkAccount in background.js).
+export function codeWarning(code, address, chainName) {
+  code = String(code ?? '0x').toLowerCase();
+  if (/^0xef0100[0-9a-f]{40}$/.test(code))
+    return `Your account ${address} is delegated (EIP-7702) on ${chainName} to contract 0x${code.slice(8)}. ` +
+      'That contract now controls the account and decides which signatures count. ' +
+      "If you didn't set this up on purpose, treat the account as compromised and move funds to a fresh one.";
+  if (code !== '0x' && code !== '')
+    return `Your account ${address} has contract code on ${chainName}. Signatures for it may be judged by that code, not by your key.`;
+  return null;
+}
