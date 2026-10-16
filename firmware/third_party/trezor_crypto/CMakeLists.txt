@@ -14,7 +14,7 @@ set(srcs upstream/memzero.c upstream/sha2.c upstream/sha3.c upstream/ripemd160.c
          ${ed}/ed25519-donna-32bit-tables.c ${ed}/ed25519-donna-basepoint-table.c ${ed}/ed25519-donna-impl-base.c
          ${ed}/modm-donna-32bit.c ${ed}/ed25519.c
          upstream/aes/aescrypt.c upstream/aes/aeskey.c upstream/aes/aestab.c upstream/aes/aes_modes.c
-         upstream/aes/aesgcm.c upstream/aes/gf128mul.c
+         upstream/aes/aesgcm.c upstream/aes/aesccm.c upstream/aes/gf128mul.c
          fault_halt.c)
 set(defs random_buffer=clearsign_no_software_rng)
 set(pub_defs AES_128 AES_192 AES_VAR)  # as trezor-crypto's own Makefile

@@ -1,0 +1,33 @@
+// OPTIGA Trust M driver: one of the three secrets behind the PIN (docs/key-storage.md).
+//
+// PIN gating uses the chip's HMAC-verify authorization (Infineon's
+// "hmac_verify_with_authorization_reference" use case, as Trezor Safe 3/5 do):
+//   F1D0  AUTOREF object holding the PIN proof. Execute: Luc(E120) AND Conf(E140),
+//         so every try needs the paired MCU and is limited by the counter.
+//   E120  monotonic counter: value = attempts used, threshold = max attempts.
+//   F1D1  the secret. Read: Auto(F1D0) AND Conf(E140): only after a correct proof,
+//         only over the encrypted connection.
+//   E140  platform binding secret shared with this MCU (keys the shielded connection).
+// The attempt is counted before the proof is checked, so cutting power mid-check
+// doesn't buy a free guess.
+//
+// Compile-only until the chip arrives (no simulator exists): every VERIFY note in
+// se_optiga.c and docs/secure-elements.md must be checked on a spare board first.
+#pragma once
+
+#include <stdint.h>
+
+#include "se.h"
+
+#define OPT_OID_PROOF 0xF1D0
+#define OPT_OID_SECRET 0xF1D1
+#define OPT_OID_COUNTER 0xE120
+#define OPT_OID_BINDING 0xE140
+
+// One-time pairing: a fresh 64-byte binding secret, written to the chip and to MCU
+// storage. Do this in a trusted setting (the first write is unencrypted).
+se_rc_t opt_pair(void);
+se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32]);
+se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left);
+se_rc_t opt_attempts_left(uint8_t *left);
+se_rc_t opt_wipe(void);

@@ -68,12 +68,22 @@ add_executable(tropic01_tests test_tropic01.c)
 target_link_libraries(tropic01_tests se_tr01 tropic tropic_tcp tropic)  # port and library need each other
 target_compile_options(tropic01_tests PRIVATE -Wno-unused-function)
 
+# OPTIGA Trust M driver: PAL crypto vs references, and no-chip behavior (no simulator exists).
+add_executable(optiga_tests test_optiga.c)
+target_link_libraries(optiga_tests se_optiga)
+
+# ATECC608 driver: host arithmetic vs cryptoauthlib vectors, PIN scheme vs a fake chip.
+add_executable(atecc_tests test_atecc.c)
+target_link_libraries(atecc_tests se_atecc)
+
 enable_testing()
 add_test(NAME boot COMMAND boot_tests ${ROOT}/firmware/third_party/bips/bip-0340/test-vectors.csv ${FW_IMG}
     7dcf1b263294f96d3e136d62d3af1a68a8cccea70461723a2aba84415f0614a5,83d337af4c88f509aa2469da017a77779cccc858949dab617ee111809c668ec2,97c41e45005dc310604fde5e72bbb640447213db810f58a16121e6bb16f547ba)
 add_test(NAME keystore COMMAND keystore_tests)
 add_test(NAME proto COMMAND proto_tests)
 add_test(NAME wallet COMMAND wallet_tests)
+add_test(NAME optiga COMMAND optiga_tests)
+add_test(NAME atecc COMMAND atecc_tests)
 add_test(NAME verify_seed_matches_firmware COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/verify_seed.py --selftest)
 add_test(NAME vendored_files_unchanged COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/vendor.py verify)
 if(VALGRIND)

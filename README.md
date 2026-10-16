@@ -20,8 +20,9 @@ parts, phases and security rules.
   boots locked, wipes after 10 wrong PINs, and can optionally remember the passphrase.
 
 The secure elements are simulated in software (`firmware/wallet/soft_se.c`) until the real
-chips arrive; see `docs/key-storage.md`. The TROPIC01 driver (`firmware/se/`) already runs
-against Tropic Square's official chip model; see `docs/secure-elements.md`.
+chips arrive; see `docs/key-storage.md`. Drivers for all three chips are in `firmware/se/`:
+TROPIC01 runs against Tropic Square's official chip model, and OPTIGA and ATECC608 are tested
+without hardware (reference vectors, a fake chip); see `docs/secure-elements.md`.
 
 > **The ESP32-S3 build is for development only.** The S3 has radios on-die and a
 > history of secure-boot fault-injection bypasses. Use throwaway seeds only, and
@@ -53,7 +54,7 @@ tools/
 extension/         Chrome extension skeleton (EIP-1193/6963 provider, Web Serial device tab)
 docs/plan.md       the plan
 docs/key-storage.md  PIN + three secure elements: unlock KDF, counters, flash format
-docs/secure-elements.md  SE library vetting, TROPIC01 MAC-and-Destroy PIN scheme
+docs/secure-elements.md  SE library vetting and the three chip drivers' PIN schemes
 docs/research/     first-principles hardware wallet research report
 archive/rev-a-pcb/ old KiCad design + docs (tag archive/rev-a-pcb)
 ```

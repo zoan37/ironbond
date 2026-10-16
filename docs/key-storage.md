@@ -87,14 +87,17 @@ Why each piece is there:
   - The scheme's counter and ciphertexts live in R-memory slot 510; `s1` itself is never
     stored.
   - Don't write the irreversible I-config bits.
-- **OPTIGA Trust M** (Infineon host library, I2C):
+- **OPTIGA Trust M** (Infineon host library, I2C). **Driver written** (`se_optiga.c`); see
+  `docs/secure-elements.md` for what to check on a spare chip:
   - "Shielded connection" (encrypted I2C) with a platform binding secret.
   - `s2` lives in a data object whose read access is gated by an authorization
     reference (HMAC-based) tied to `pin_2`, plus a monotonic counter object that limits
     failures.
   - Use the HMAC/AES paths, not ECDSA (EUCLEAK).
   - Lock lifecycle states only when final (**VERIFY**).
-- **ATECC608B** (cryptoauthlib, I2C):
+- **ATECC608B** (our own driver, `atecc.c` + `se_atecc.c`; cryptoauthlib only as a test
+  oracle). **Driver written;** lockout is permanent on this chip (decision in
+  `docs/secure-elements.md`):
   - Encrypted reads with the IO protection key.
   - `s3` lives in a slot readable only after a CheckMac with `pin_3` (multi-SE hardware wallet
     pattern), with a monotonic counter limiting attempts.

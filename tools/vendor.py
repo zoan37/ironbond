@@ -69,6 +69,18 @@ SOURCES = [
         "skip": ["cal/trezor_crypto/CMakeLists.txt"],
     },
     {
+        "name": "optiga-trust-m (OPTIGA Trust M host library: core only, no PALs/examples/docs)",
+        "repo": "https://github.com/Infineon/optiga-trust-m.git",
+        "tag": "release-v5.8.3",
+        "commit": "03a3ebe8e87216cb60b8572eafa1e46c13fb87fb",
+        "dest": "optiga/upstream",
+        "strip": "",
+        "files": ["LICENSE", "include/*.h", "include/cmd/*", "include/common/*", "include/comms/*",
+                  "include/ifx_i2c/*", "include/pal/*", "src/cmd/*", "src/common/*", "src/comms/*.c",
+                  "src/comms/ifx_i2c/*", "src/crypt/*", "src/util/*"],
+        "skip": ["include/pal/pal_linux.h"],
+    },
+    {
         "name": "trezor-firmware Monero device tests (test vectors only)",
         "repo": "https://github.com/trezor/trezor-firmware.git",
         "tag": "core/v2.12.5",

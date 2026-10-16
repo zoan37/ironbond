@@ -1,0 +1,171 @@
+#include "se_atecc.h"
+
+#include <string.h>
+
+#include "atecc.h"
+#include "hw/rng.h"
+#include "hw/storage.h"
+#include "hw/zeroize.h"
+#include "sha2.h"
+
+#define PAIR_NAME "atecc_pair"
+
+static const uint8_t ZERO_PROOF[32];  // slot 3 on a freshly locked chip
+
+typedef struct {
+    uint8_t sn[9];
+    uint8_t pair[32];
+    uint32_t count, match;  // counter 0 and the counter-match limit
+    uint8_t max;            // our attempts budget, kept after the match value in slot 6
+} session_t;
+
+static void end(session_t *s)
+{
+    atecc_sleep();  // also drops the chip's authorization and TempKey
+    hw_zeroize(s, sizeof(*s));
+}
+
+// Wake the chip, identify it, and read where the counter stands.
+static se_rc_t begin(session_t *s)
+{
+    uint8_t m[32];
+    memset(s, 0, sizeof(*s));
+    if (hw_storage_read(PAIR_NAME, s->pair, sizeof(s->pair)) != (int)sizeof(s->pair))
+        return SE_ERROR;
+    if (atecc_wake() != ATECC_OK || atecc_read_sn(s->sn) != ATECC_OK || atecc_counter(0, 0, &s->count) != ATECC_OK ||
+        atecc_read32(ATECC_ZONE_DATA, atecc_slot_addr(ATC_SLOT_MATCH, 0), m) != ATECC_OK || memcmp(m, m + 4, 4) != 0 ||
+        m[8] == 0) {
+        end(s);
+        return SE_ERROR;
+    }
+    s->match = (uint32_t)m[0] | (uint32_t)m[1] << 8 | (uint32_t)m[2] << 16 | (uint32_t)m[3] << 24;
+    s->max = m[8];
+    return SE_OK;
+}
+
+static uint8_t left_of(const session_t *s)
+{
+    uint32_t left = s->match > s->count ? s->match - s->count : 0;
+    return (uint8_t)(left > s->max ? s->max : left);
+}
+
+// Spend an attempt (counter 0 + 1), then CheckMac the proof against slot 3.
+// VERIFY on hardware: if CheckMac on a LimitedUse key also advances counter 0 by
+// itself, one wrong PIN costs two and the explicit increment goes.
+static se_rc_t authorize(session_t *s, const uint8_t proof[32])
+{
+    if (left_of(s) == 0)
+        return SE_LOCKED;
+    if (atecc_counter(1, 0, &s->count) != ATECC_OK)
+        return SE_ERROR;
+    atecc_rc_t rc = atecc_checkmac(ATC_SLOT_PROOF, proof, s->sn);
+    if (rc == ATECC_OK)
+        return SE_OK;
+    if (rc == ATECC_BUS_ERROR)
+        return SE_ERROR;
+    return left_of(s) ? SE_WRONG_PIN : SE_LOCKED;  // miscompare, or refused (limit reached)
+}
+
+// After a correct PIN: raise the match to the next multiple of 32 with room for
+// max tries, then advance counter 0 to (match - max). Writing the match first only
+// ever adds tries, and only after a correct PIN, so a power cut between the two
+// steps gives an attacker nothing.
+static se_rc_t refill(session_t *s, uint8_t max)
+{
+    uint32_t match = (s->count + max + 31u) / 32u * 32u;
+    uint8_t v[32] = {0};
+    if (!atecc_calc_match(match, v))
+        return SE_ERROR;
+    v[8] = max;
+    if (atecc_write_enc(ATC_SLOT_MATCH, ATC_SLOT_PAIR, s->pair, s->sn, v) != ATECC_OK)
+        return SE_ERROR;
+    s->match = match;
+    s->max = max;
+    while (s->count < match - max)
+        if (atecc_counter(1, 0, &s->count) != ATECC_OK)
+            return SE_ERROR;
+    return SE_OK;
+}
+
+se_rc_t atc_provision(const uint8_t *old_proof, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
+{
+    session_t s;
+    uint8_t mix[64];
+    const uint8_t *old = old_proof ? old_proof : ZERO_PROOF;
+    hw_zeroize(secret, 32);
+    if (max_attempts == 0 || max_attempts > 100)
+        return SE_ERROR;
+    se_rc_t rc = begin(&s);
+    if (rc != SE_OK)
+        return rc;
+    rc = authorize(&s, old);
+    if (rc == SE_OK) {
+        // Secret: SHA-256(MCU TRNG || chip TRNG); either one being good is enough.
+        hw_rng_fill(mix, 32);
+        if (atecc_random(mix + 32) != ATECC_OK)
+            rc = SE_ERROR;
+        else {
+            sha256_Raw(mix, sizeof(mix), secret);
+            if (atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK ||
+                atecc_write_enc(ATC_SLOT_PROOF, ATC_SLOT_PROOF, old, s.sn, proof) != ATECC_OK ||
+                refill(&s, max_attempts) != SE_OK)
+                rc = SE_ERROR;
+        }
+    }
+    end(&s);
+    hw_zeroize(mix, sizeof(mix));
+    if (rc != SE_OK)
+        hw_zeroize(secret, 32);
+    return rc;
+}
+
+se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left)
+{
+    session_t s;
+    uint8_t left = 0;
+    hw_zeroize(secret, 32);
+    se_rc_t rc = begin(&s);
+    if (rc == SE_OK) {
+        rc = authorize(&s, proof);
+        if (rc == SE_OK && (atecc_read_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK ||
+                            refill(&s, s.max) != SE_OK))
+            rc = SE_ERROR;
+        uint8_t any = 0;
+        for (int i = 0; i < 32; i++)
+            any |= secret[i];
+        if (rc == SE_OK && !any)
+            rc = SE_LOCKED;  // wiped (atc_wipe zeroes the slot)
+        left = left_of(&s);
+        end(&s);
+    }
+    if (rc != SE_OK)
+        hw_zeroize(secret, 32);
+    if (attempts_left)
+        *attempts_left = left;
+    return rc;
+}
+
+se_rc_t atc_attempts_left(uint8_t *left)
+{
+    session_t s;
+    se_rc_t rc = begin(&s);
+    if (rc == SE_OK) {
+        *left = left_of(&s);
+        end(&s);
+    }
+    return rc;
+}
+
+se_rc_t atc_wipe(void)
+{
+    // Overwrite the secret with the pairing key (no PIN needed: it can only destroy).
+    // VERIFY that ReqAuth on slot 4 gates reads but not this write.
+    static const uint8_t zero[32];
+    session_t s;
+    se_rc_t rc = begin(&s);
+    if (rc != SE_OK)
+        return rc;
+    rc = atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, zero) == ATECC_OK ? SE_OK : SE_ERROR;
+    end(&s);
+    return rc;
+}

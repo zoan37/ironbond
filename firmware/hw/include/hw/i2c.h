@@ -5,7 +5,7 @@
 #include <stdint.h>
 
 typedef enum {
-    HW_I2C_SE2,  // ATECC608 secure element (Adafruit 4314 is at 0x60)
+    HW_I2C_SE2,  // SE bus, 100 kHz: ATECC608 at 0x60 (Adafruit 4314), OPTIGA Trust M at 0x30 (Adafruit 4351)
 } hw_i2c_t;
 
 // addr is the 7-bit address. Return 0 on ACK/success, negative on error.
