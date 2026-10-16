@@ -1,0 +1,100 @@
+// The keystore's three secure elements on the real chips (se.h): TROPIC01 on SPI,
+// OPTIGA Trust M and ATECC608 on I2C. Linked instead of the software model
+// (wallet/soft_se.c) when CLEARSIGN_REAL_SE is set (the STM32U585 port).
+#include <string.h>
+
+#include "libtropic_trezor_crypto.h"
+#include "se.h"
+#include "se_atecc.h"
+#include "se_optiga.h"
+#include "se_tropic01.h"
+
+static const char *const names[SE_COUNT] = {"TROPIC01", "OPTIGA Trust M", "ATECC608"};
+
+static lt_ctx_trezor_crypto_t tr_crypto;
+static lt_handle_t tr;
+
+static lt_handle_t *tr01(void)  // a fresh handle per call: the driver opens and closes its own session
+{
+    memset(&tr, 0, sizeof(tr));
+    tr.l3.crypto_ctx = &tr_crypto;
+    return &tr;
+}
+
+const char *se_name(int idx)
+{
+    return idx >= 0 && idx < SE_COUNT ? names[idx] : "?";
+}
+
+bool se_is_simulated(int idx)
+{
+    (void)idx;
+    return false;
+}
+
+se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32],
+                     uint8_t secret[32])
+{
+    switch (idx) {
+    case 0:
+        return tr01_provision(tr01(), proof, max_attempts, secret);  // TROPIC01 needs no reset key (se.h)
+    case 1:
+        return opt_provision(proof, max_attempts, reset_key, secret);
+    case 2:
+        return atc_provision(proof, max_attempts, reset_key, secret);
+    default:
+        return SE_ERROR;
+    }
+}
+
+se_rc_t se_release(int idx, const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left)
+{
+    switch (idx) {
+    case 0:
+        return tr01_release(tr01(), proof, secret, attempts_left);
+    case 1:
+        return opt_release(proof, secret, attempts_left);
+    case 2:
+        return atc_release(proof, secret, attempts_left);
+    default:
+        return SE_ERROR;
+    }
+}
+
+se_rc_t se_refill(int idx, const uint8_t reset_key[32])
+{
+    switch (idx) {
+    case 0:
+        return SE_OK;  // refills itself on a successful release
+    case 1:
+        return opt_refill(reset_key);
+    case 2:
+        return atc_refill(reset_key);
+    default:
+        return SE_ERROR;
+    }
+}
+
+se_rc_t se_attempts_left(int idx, uint8_t *left)
+{
+    switch (idx) {
+    case 0:
+        return tr01_attempts_left(tr01(), left);
+    case 1:
+        return opt_attempts_left(left);
+    case 2:
+        return atc_attempts_left(left);
+    default:
+        return SE_ERROR;
+    }
+}
+
+void se_wipe(int idx)
+{
+    if (idx == 0)
+        tr01_wipe(tr01());
+    else if (idx == 1)
+        opt_wipe();
+    else if (idx == 2)
+        atc_wipe();
+}

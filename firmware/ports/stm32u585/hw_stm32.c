@@ -1,16 +1,19 @@
 // STM32U585 (WeAct core board) implementation of hw/. Register-level on the
 // CMSIS device header; no ST HAL. Status per block:
-//   done (compile-tested, verify on hardware): GPIO, SysTick, RNG, USART1 transport
-//   TODO before use: SPI (display, TROPIC01), I2C (OPTIGA, ATECC608), flash
-//   storage, SAES device binding, USB. TODOs fail closed: storage/binding errors
+//   done (compile-tested, verify on hardware): GPIO, SysTick, RNG, USART1 transport,
+//   flash storage (flashstore.c; host-tested with power cuts), SPI1/SPI2, I2C1
+//   SAES device binding (DHUK)
+//   TODO before use: USB, clock tree (runs on the 4 MHz reset clock). TODOs fail closed: storage/binding errors
 //   mean no PIN can be set, never a weaker one.
 // Pins: docs/wiring.md. Every pin choice is VERIFY against the WeAct pinout and
 // the STM32U585 datasheet alternate-function table before wiring.
 #include <stdbool.h>
 #include <string.h>
 
+#include "hw/flashstore.h"
 #include "hw/hw.h"
 #include "lcd.h"
+#include "sha2.h"
 #include "stm32u585xx.h"
 
 // ---- pins ----
@@ -168,45 +171,318 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
     return (int)n;
 }
 
-// ---- TODO blocks (fail closed) ----
+// ---- SPI: SPI1 (PA5 SCK, PA6 MISO, PA7 MOSI, AF5) for the LCD, SPI2 (PB13/14/15,
+// AF5) for TROPIC01. Master, mode 0, 8-bit, software chip select (hw_gpio_write).
+// Polled. VERIFY on hardware: the U5 SPI sequence (TSIZE, CSTART, EOT) and the clock.
+static SPI_TypeDef *spi_of(hw_spi_t bus)
+{
+    return bus == HW_SPI_LCD ? SPI1 : bus == HW_SPI_SE1 ? SPI2 : NULL;
+}
+
+static void spi_setup(SPI_TypeDef *s, uint32_t max_hz)
+{
+    uint32_t mbr = 0;  // SCK = kernel clock (PCLK, = SystemCoreClock at reset) / 2^(mbr + 1)
+    while (mbr < 7 && SystemCoreClock >> (mbr + 1) > max_hz)
+        mbr++;
+    s->CR1 = SPI_CR1_SSI;  // disabled while configuring
+    s->CFG1 = mbr << SPI_CFG1_MBR_Pos | 7u << SPI_CFG1_DSIZE_Pos;  // 8-bit frames
+    s->CFG2 = SPI_CFG2_MASTER | SPI_CFG2_SSM | SPI_CFG2_AFCNTR;    // keeps driving the pins when idle
+}
+
+static void spi_init(void)
+{
+    RCC->APB2ENR |= RCC_APB2ENR_SPI1EN;
+    RCC->APB1ENR1 |= RCC_APB1ENR1_SPI2EN;
+    for (uint8_t n = 5; n <= 7; n++)
+        gpio_af(GPIOA, n, 5);
+    for (uint8_t n = 13; n <= 15; n++)
+        gpio_af(GPIOB, n, 5);
+    GPIOA->OSPEEDR |= 3u << (2 * 5) | 3u << (2 * 7);  // fast edges for the LCD clock and data
+    spi_setup(SPI1, 20000000);  // ST7789: 62.5 ns write cycle
+    spi_setup(SPI2, 5000000);   // TROPIC01: up to 10 MHz; start conservative
+}
+
 int hw_spi_xfer(hw_spi_t bus, const uint8_t *tx, uint8_t *rx, size_t len)
 {
-    return -1;  // TODO: SPI1 (PA5/PA6/PA7, AF5) for the LCD, SPI2 (PB13/14/15, AF5) for TROPIC01
+    SPI_TypeDef *s = spi_of(bus);
+    if (!s)
+        return -1;
+    while (len) {
+        size_t n = len > 0xFFFF ? 0xFFFF : len, sent = 0, got = 0;
+        uint32_t start = ms;
+        s->CR2 = (uint32_t)n << SPI_CR2_TSIZE_Pos;
+        s->CR1 |= SPI_CR1_SPE;
+        s->CR1 |= SPI_CR1_CSTART;
+        while (got < n) {
+            if (sent < n && (s->SR & SPI_SR_TXP))
+                *(volatile uint8_t *)&s->TXDR = tx ? tx[sent] : 0xFF, sent++;
+            if (s->SR & SPI_SR_RXP) {
+                uint8_t b = *(volatile uint8_t *)&s->RXDR;
+                if (rx)
+                    rx[got] = b;
+                got++;
+            }
+            if (ms - start > 100)
+                break;  // stuck: give up (the caller fails closed)
+        }
+        while (!(s->SR & SPI_SR_EOT) && ms - start <= 100)
+            ;
+        s->IFCR = SPI_IFCR_EOTC | SPI_IFCR_TXTFC;
+        s->CR1 &= ~SPI_CR1_SPE;
+        if (got < n)
+            return -1;
+        len -= n;
+        if (tx)
+            tx += n;
+        if (rx)
+            rx += n;
+    }
+    return 0;
+}
+
+// ---- I2C1 (PB6 SCL, PB7 SDA, AF4, open drain), 100 kHz: OPTIGA (0x30) and
+// ATECC608 (0x60). Polled, with RELOAD for frames over 255 bytes (OPTIGA's go up
+// to 277). VERIFY on hardware: TIMINGR at the real I2C clock (here: PCLK1 =
+// SystemCoreClock, timing from RM0456's 4 MHz-based table scaled by PRESC).
+static void i2c_init(void)
+{
+    RCC->APB1ENR1 |= RCC_APB1ENR1_I2C1EN;
+    for (uint8_t n = 6; n <= 7; n++) {
+        GPIOB->OTYPER |= 1u << n;  // open drain
+        gpio_af(GPIOB, n, 4);
+        GPIOB->PUPDR = (GPIOB->PUPDR & ~(3u << (2 * n))) | (1u << (2 * n));  // weak pull-up (boards have their own)
+    }
+    uint32_t presc = SystemCoreClock / 4000000u;  // tPRESC = 250 ns
+    I2C1->CR1 = 0;
+    I2C1->TIMINGR = (presc ? presc - 1 : 0) << 28 | 0x00420F13u;  // SCLL 5 us, SCLH 4 us: 100 kHz
+    I2C1->CR1 = I2C_CR1_PE;
+}
+
+static void i2c_reset(void)
+{
+    I2C1->CR1 &= ~I2C_CR1_PE;  // clears the state machine and flags
+    for (volatile int i = 0; i < 16; i++)
+        ;
+    I2C1->CR1 |= I2C_CR1_PE;
+}
+
+static int i2c_xfer(uint8_t addr, bool read, uint8_t *buf, size_t len)
+{
+    uint32_t start = ms;
+    size_t done = 0, chunk = len > 255 ? 255 : len;
+    I2C1->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+    I2C1->CR2 = (uint32_t)addr << 1 << I2C_CR2_SADD_Pos | (read ? I2C_CR2_RD_WRN : 0) |
+                (uint32_t)chunk << I2C_CR2_NBYTES_Pos | (len > 255 ? I2C_CR2_RELOAD : I2C_CR2_AUTOEND) | I2C_CR2_START;
+    for (;;) {
+        uint32_t isr = I2C1->ISR;
+        if (isr & I2C_ISR_NACKF) {  // address or data not acknowledged (ATECC: busy)
+            while (!(I2C1->ISR & I2C_ISR_STOPF) && ms - start < 20)
+                ;
+            I2C1->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+            return -1;
+        }
+        if (!read && (isr & I2C_ISR_TXIS) && done < len)
+            I2C1->TXDR = buf[done++];
+        if (read && (isr & I2C_ISR_RXNE) && done < len)
+            buf[done++] = (uint8_t)I2C1->RXDR;
+        if (isr & I2C_ISR_TCR) {  // 255 more bytes went through: the next chunk
+            size_t left = len - done;
+            chunk = left > 255 ? 255 : left;
+            I2C1->CR2 = (I2C1->CR2 & ~(I2C_CR2_NBYTES_Msk | I2C_CR2_RELOAD | I2C_CR2_AUTOEND)) |
+                        (uint32_t)chunk << I2C_CR2_NBYTES_Pos | (left > 255 ? I2C_CR2_RELOAD : I2C_CR2_AUTOEND);
+        }
+        if (isr & I2C_ISR_STOPF) {
+            I2C1->ICR = I2C_ICR_STOPCF;
+            return done == len ? 0 : -1;
+        }
+        if (ms - start > 50) {
+            i2c_reset();
+            return -1;
+        }
+    }
 }
 
 int hw_i2c_write(hw_i2c_t bus, uint8_t addr, const uint8_t *buf, size_t len)
 {
-    return -1;  // TODO: I2C1 (PB6 SCL, PB7 SDA, AF4) shared by OPTIGA (0x30) and ATECC608 (0x60)
+    return bus == HW_I2C_SE2 ? i2c_xfer(addr, false, (uint8_t *)buf, len) : -1;
 }
 
 int hw_i2c_read(hw_i2c_t bus, uint8_t addr, uint8_t *buf, size_t len)
 {
-    return -1;
+    return bus == HW_I2C_SE2 && len ? i2c_xfer(addr, true, buf, len) : -1;
 }
 
 bool hw_i2c_probe(hw_i2c_t bus, uint8_t addr)
 {
-    return false;
+    return bus == HW_I2C_SE2 && i2c_xfer(addr, false, NULL, 0) == 0;  // address only: ACK?
+}
+
+// ---- storage: flashstore.c (power-cut safe, host-tested) on the last 64 KB of
+// flash: pages 120-127 of bank 2, 0x081F0000-0x081FFFFF (the linker script keeps the
+// image out). Two store banks of four 8 KB pages.
+// VERIFY on hardware (RM0456 sec. 7): default option bytes (SWAP_BANK = 0, so this is
+// bank 2 and BKER = 1 erases it); the erase/program sequences below; that a torn
+// quad-word reads back as an ECC double error (NMI, handled below) and nothing worse.
+#define STORE_BASE 0x081F0000u
+#define STORE_PAGE FLASH_PAGE_SIZE
+#define STORE_FIRST_PAGE 120u  // page number within bank 2
+#define STORE_BANK (4u * STORE_PAGE)
+#define FLASH_ERRORS (FLASH_NSSR_OPERR | FLASH_NSSR_PROGERR | FLASH_NSSR_WRPERR | FLASH_NSSR_PGAERR | \
+                      FLASH_NSSR_SIZERR | FLASH_NSSR_PGSERR)
+
+static int flash_wait(void)
+{
+    while (FLASH->NSSR & FLASH_NSSR_BSY)
+        ;
+    uint32_t err = FLASH->NSSR & FLASH_ERRORS;
+    FLASH->NSSR = err | FLASH_NSSR_EOP;  // write 1 to clear
+    return err ? -1 : 0;
+}
+
+static int flash_begin(void)
+{
+    if (FLASH->NSCR & FLASH_NSCR_LOCK) {
+        FLASH->NSKEYR = 0x45670123u;
+        FLASH->NSKEYR = 0xCDEF89ABu;
+    }
+    return flash_wait();  // also clears errors left from before
+}
+
+static void flash_end(void)
+{
+    FLASH->NSCR &= ~(FLASH_NSCR_PG | FLASH_NSCR_PER | FLASH_NSCR_BKER | FLASH_NSCR_PNB_Msk);
+    FLASH->NSCR |= FLASH_NSCR_LOCK;
+    if (ICACHE->CR & ICACHE_CR_EN) {  // code-bus reads of the store may be cached
+        ICACHE->CR |= ICACHE_CR_CACHEINV;
+        while (ICACHE->SR & ICACHE_SR_BUSYF)
+            ;
+    }
+}
+
+static int store_erase(uint32_t off)
+{
+    if (off % STORE_PAGE || off >= 2 * STORE_BANK || flash_begin())
+        return -1;
+    uint32_t page = STORE_FIRST_PAGE + off / STORE_PAGE;
+    FLASH->NSCR = (FLASH->NSCR & ~FLASH_NSCR_PNB_Msk) | FLASH_NSCR_PER | FLASH_NSCR_BKER | (page << FLASH_NSCR_PNB_Pos);
+    FLASH->NSCR |= FLASH_NSCR_STRT;
+    int rc = flash_wait();
+    flash_end();
+    return rc;
+}
+
+static int store_program(uint32_t off, const uint8_t data[16])
+{
+    if (off % 16 || off + 16 > 2 * STORE_BANK || flash_begin())
+        return -1;
+    uint32_t w[4];
+    memcpy(w, data, 16);
+    volatile uint32_t *dst = (volatile uint32_t *)(STORE_BASE + off);
+    FLASH->NSCR |= FLASH_NSCR_PG;
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();  // the four words of a quad-word go in back to back
+    for (int i = 0; i < 4; i++)
+        dst[i] = w[i];
+    __set_PRIMASK(primask);
+    int rc = flash_wait();
+    flash_end();
+    return rc;
+}
+
+static const flashstore_dev_t store_dev = {
+    (const uint8_t *)STORE_BASE, STORE_BANK, STORE_PAGE, store_erase, store_program,
+};
+static bool store_ok;
+
+static bool store_ready(void)
+{
+    if (!store_ok)
+        store_ok = fs_init(&store_dev) == 0;
+    return store_ok;
+}
+
+// A double ECC error while reading flash raises NMI. In the store it means a word
+// torn by a power cut: flashstore's checks reject what was read, so clear and go
+// on. Anywhere else (the firmware itself) it's fatal.
+void NMI_Handler(void)
+{
+    uint32_t e = FLASH->ECCR;
+    uint32_t addr = e & FLASH_ECCR_ADDR_ECC_Msk;  // offset within the bank -- VERIFY its granularity
+    if ((e & FLASH_ECCR_ECCD) && (e & FLASH_ECCR_BK_ECC) && addr >= STORE_FIRST_PAGE * STORE_PAGE) {
+        FLASH->ECCR = FLASH_ECCR_ECCD;  // write 1 to clear
+        return;
+    }
+    for (;;)
+        ;
 }
 
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 {
-    return -1;  // TODO: records in a reserved flash region (two-copy atomic writes)
+    return store_ready() ? fs_read(name, buf, cap) : -1;
 }
 
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
 {
-    return -1;
+    return store_ready() ? fs_write(name, buf, len) : -1;
 }
 
 int hw_storage_erase(const char *name)
 {
-    return -1;
+    return store_ready() ? fs_erase(name) : -1;
+}
+
+// ---- device binding: SAES keyed with the DHUK (derived hardware-unique key) ----
+// out = SHA-256(AES-256_DHUK(in[0..15]) || AES-256_DHUK(in[16..31])). The DHUK is
+// derived inside the chip from its unique key and never readable by software, so
+// a flash dump can't be opened on another chip (docs/key-storage.md).
+// VERIFY on hardware (RM0456, SAES): KEYSEL = 1 selects the DHUK; KEYVALID after
+// selection; SAES needs the RNG clocked (it draws masking randomness).
+// The DHUK depends on the security state (secure/non-secure, privileged): moving
+// this code into the TrustZone secure world changes it, and devices set up
+// before then must be restored from their words.
+static bool saes_wait(uint32_t mask, bool in_isr, uint32_t start)
+{
+    for (;;) {
+        if ((in_isr ? SAES->ISR : SAES->SR) & mask)
+            return true;
+        if (SAES->ISR & (AES_ISR_KEIF | AES_ISR_RNGEIF | AES_ISR_RWEIF) || ms - start > 50)
+            return false;
+    }
 }
 
 int hw_device_bind(const uint8_t in[32], uint8_t out[32])
 {
-    return -1;  // TODO: SAES with the derived hardware-unique key (DHUK)
+    uint32_t w[8], start = ms;
+    int rc = -1;
+    RCC->AHB2ENR1 |= RCC_AHB2ENR1_SAESEN;
+    while ((SAES->SR & AES_SR_BUSY) && ms - start <= 50)  // initializing after reset
+        ;
+    SAES->CR = 0;
+    SAES->CR = 1u << AES_CR_KEYSEL_Pos | AES_CR_KEYSIZE;  // DHUK, 256-bit; ECB, encrypt (CHMOD = MODE = 0)
+    if (!saes_wait(AES_SR_KEYVALID, false, start))
+        goto out;
+    SAES->CR |= AES_CR_EN;
+    for (int b = 0; b < 2; b++) {
+        for (int i = 0; i < 4; i++) {
+            uint32_t v;
+            memcpy(&v, in + 16 * b + 4 * i, 4);
+            SAES->DINR = v;
+        }
+        if (!saes_wait(AES_ISR_CCF, true, start))
+            goto out;
+        for (int i = 0; i < 4; i++)
+            w[4 * b + i] = SAES->DOUTR;
+        SAES->ICR = AES_ICR_CCF;
+    }
+    sha256_Raw((const uint8_t *)w, sizeof(w), out);
+    rc = 0;
+out:
+    SAES->CR |= AES_CR_IPRST;  // reset: drops the key and any state
+    SAES->CR &= ~AES_CR_IPRST;
+    SAES->ICR = 0xFFFFFFFFu;
+    for (int i = 0; i < 8; i++)
+        ((volatile uint32_t *)w)[i] = 0;
+    return rc;
 }
 
 bool hw_device_bind_is_hardware(void)
@@ -232,6 +508,8 @@ int hw_init(void)
     gpio_init();
     rng_init();
     usart_init();
+    spi_init();
+    i2c_init();
     lcd_config_t lcd = {.controller = LCD_ST7789, .width = 240, .height = 320, .invert = true};
     display = lcd_init(&lcd);  // draws nothing until hw_spi_xfer is implemented
     return 0;

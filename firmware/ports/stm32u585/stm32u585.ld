@@ -4,7 +4,7 @@ ENTRY(Reset_Handler)
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 2048K
+  FLASH (rx)  : ORIGIN = 0x08000000, LENGTH = 1984K   /* the last 64K: hw_storage (hw_stm32.c) */
   RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 768K
 }
 

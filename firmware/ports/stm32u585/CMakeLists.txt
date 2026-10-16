@@ -12,6 +12,7 @@ add_compile_definitions(STM32U585xx)
 
 set(TP ${CMAKE_CURRENT_SOURCE_DIR}/../../third_party)
 include_directories(${TP}/cmsis_u5/upstream/Include ${TP}/cmsis_core/upstream)
+set(CLEARSIGN_REAL_SE ON)  # the keystore talks to TROPIC01, OPTIGA and ATECC608 (firmware/se/hw_se.c)
 include(../../portable.cmake)
 
 add_executable(clearsign-u585.elf
