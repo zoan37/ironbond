@@ -31,7 +31,7 @@ MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01
 T_PATH, T_RAW = 0x01, 0x02
 MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
 MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB = 0x20, 0x21, 0x22, 0x23
-MSG_SIGN_SOL, T_SIG = 0x30, 0x67
+MSG_SIGN_SOL, T_SIG, T_SOL_OWNERS = 0x30, 0x67, 0x68
 SOL_PATH = "m/44'/501'/0'/0'"
 T_OFFSET, T_DATA, T_LEN, T_HASH, T_INDEX, T_XPUB, T_FINGERPRINT, T_PUBKEY = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x26
 T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST, T_HL_AMOUNT = 0x10, 0x11, 0x12, 0x13, 0x14
@@ -227,8 +227,10 @@ def sign_psbt(dev, psbt, chunk=900):
     return r, add_partial_sigs(psbt, sigs)
 
 
-def sign_sol(dev, message, path=SOL_PATH):
-    resp = dev.request(MSG_SIGN_SOL, tlv(T_PATH, path) + tlv(T_RAW, message))
+def sign_sol(dev, message, path=SOL_PATH, owners=b""):
+    """owners: 32-byte wallets that may own token-transfer destinations (hints; the device re-derives)."""
+    payload = tlv(T_PATH, path) + tlv(T_RAW, message) + (tlv(T_SOL_OWNERS, owners) if owners else b"")
+    resp = dev.request(MSG_SIGN_SOL, payload)
     out = result(resp)
     if T_SIG in resp:
         out["signature"] = resp[T_SIG].hex()
@@ -258,6 +260,7 @@ def main():
     so = sub.add_parser("sign-sol", help="sign a serialized Solana message (hex)")
     so.add_argument("message")
     so.add_argument("--path", default=SOL_PATH)
+    so.add_argument("--owner", action="append", default=[], help="recipient wallet (hex, 32 bytes) for token transfers")
     h = sub.add_parser("sign-hl", help="sign a Hyperliquid user action")
     h.add_argument("kind", choices=sorted(HL_KINDS))
     h.add_argument("--path", default=DEFAULT_PATH)
@@ -298,7 +301,7 @@ def main():
             else:
                 out["psbt"] = text
     elif args.cmd == "sign-sol":
-        out, _ = sign_sol(dev, bytes.fromhex(args.message), args.path)
+        out, _ = sign_sol(dev, bytes.fromhex(args.message), args.path, b"".join(bytes.fromhex(o) for o in args.owner))
     elif args.cmd == "sign-message":
         text = args.text.replace("\\n", "\n").encode()
         out = result(dev.request(MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text)))

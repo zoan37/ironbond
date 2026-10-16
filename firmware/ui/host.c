@@ -533,19 +533,20 @@ static void handle_xpub(void)
 // ---- Solana ----
 static void handle_sign_sol(void)
 {
-    static const uint8_t allowed[] = {T_PATH, T_RAW};
+    static const uint8_t allowed[] = {T_PATH, T_RAW, T_SOL_OWNERS};
     uint8_t pub[32];
-    uint16_t len;
+    uint16_t len, olen = 0;
     const char *why = NULL;
     const uint8_t *raw = proto_tlv_get(&req, T_RAW, &len);
+    const uint8_t *owners = proto_tlv_get(&req, T_SOL_OWNERS, &olen);
     is_psbt = false;
     is_sol = false;
     ae = false;
-    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !raw || !sol_path_from_req()) {
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !raw || !sol_path_from_req() || olen % 32 || olen > 8 * 32) {
         refuse("Malformed request (Solana paths are m/44'/501'/a'/0')");
         return;
     }
-    if (wallet_sol_pubkey(sol_path, 4, pub) || sol_message_intent(raw, len, pub, &intent, &why)) {
+    if (wallet_sol_pubkey(sol_path, 4, pub) || sol_message_intent(raw, len, pub, owners, olen / 32, &intent, &why)) {
         refuse(why ? why : "No seed on this device");
         return;
     }

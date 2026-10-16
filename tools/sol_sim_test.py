@@ -30,7 +30,7 @@ def check(cond, msg):
 
 
 text = open(os.path.join(ROOT, "firmware/tests/sol_vectors.h")).read()
-vectors = re.findall(r'\{"(\w+)", "([0-9a-f]+)", "(\w+)", "([^"]*)", "([0-9a-f]*)"\}', text)
+vectors = re.findall(r'\{"(\w+)", "([0-9a-f]+)", "(\w+)", "([^"]*)", "([0-9a-f]*)", "([0-9a-f]*)"\}', text)
 addr0 = re.search(r'sol_address0\[\] = "(\w+)"', text).group(1)
 
 port = random.randint(19000, 19900)
@@ -51,9 +51,9 @@ try:
     check(r["status"] == "bad request", "non-standard Solana path refused")
     me = Pubkey.from_string(addr0)
 
-    for name, mhex, expect, why, want in vectors:
+    for name, mhex, expect, why, want, owners in vectors:
         msg = bytes.fromhex(mhex)
-        out, sig = cw.sign_sol(dev, msg)
+        out, sig = cw.sign_sol(dev, msg, owners=bytes.fromhex(owners))
         if expect == "REFUSE":
             check(out["status"] == "refused" and why in out.get("message", ""), f"{name} refused: {out.get('message')}")
             continue

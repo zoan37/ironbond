@@ -635,7 +635,9 @@ static void test_solana(void)
         size_t len = unhex(v->msg, msg);
         intent_t in;
         why = NULL;
-        int rc = sol_message_intent(msg, len, pub0, &in, &why);
+        static uint8_t owners[8 * 32];
+        size_t nown = unhex(v->owners, owners) / 32;
+        int rc = sol_message_intent(msg, len, pub0, owners, nown, &in, &why);
         if (!strcmp(v->expect, "REFUSE")) {
             CHECK(rc != 0 && why && strstr(why, v->why), "%s refused (want '%s'): %s", v->name, v->why, why ? why : "accepted!");
             continue;
@@ -653,12 +655,31 @@ static void test_solana(void)
     size_t len;
     static uint8_t msg[1300];
     len = unhex(sol_vectors[1].msg, msg);
-    sol_message_intent(msg, len, pub0, &in, &why);
+    sol_message_intent(msg, len, pub0, NULL, 0, &in, &why);
     CHECK(in.nfields == 2 && !strcmp(in.fields[0].label, "0.012345678 SOL to") &&
               !strcmp(in.fields[0].value, "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM") &&
               !strcmp(in.fields[1].value, "0.000005023 SOL"),
           "priority transfer shows amount, recipient and fee (5000 + ceil(450 x 50000 / 1e6) lamports): %s / %s",
           in.fields[0].label, in.nfields > 1 ? in.fields[1].value : "");
+    // Token transfers show the recipient's wallet when the device can prove it.
+    for (size_t i = 0; i < sizeof(sol_vectors) / sizeof(sol_vectors[0]); i++) {
+        const sol_vector_t *v = &sol_vectors[i];
+        static uint8_t owners[8 * 32];
+        size_t nown = unhex(v->owners, owners) / 32;
+        if (!strcmp(v->name, "usdc_with_create") || !strcmp(v->name, "usdt_owner_hint") || !strcmp(v->name, "usdt_no_hint")) {
+            len = unhex(v->msg, msg);
+            CHECK(sol_message_intent(msg, len, pub0, owners, nown, &in, &why) == 0, "%s decodes", v->name);
+            const char *want = !strcmp(v->name, "usdc_with_create") ? "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+                               : !strcmp(v->name, "usdt_owner_hint") ? "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
+                                                                     : NULL;
+            if (want)
+                CHECK(!strcmp(in.fields[0].value, want) && strstr(in.fields[0].label, " to") && !strstr(in.fields[0].label, "acct"),
+                      "%s: shows the recipient's wallet (%s: %s)", v->name, in.fields[0].label, in.fields[0].value);
+            else
+                CHECK(strstr(in.fields[0].label, "token acct") && in.risk == RISK_WARN, "%s: unproven owner warns (%s)", v->name,
+                      in.fields[0].label);
+        }
+    }
     hw_zeroize(priv, sizeof(priv));
 }
 

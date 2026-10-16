@@ -33,7 +33,7 @@ enum {
     MSG_SIGN_PSBT = 0x21,     // T_LEN (u64), T_HASH -> ok (then MSG_PSBT_SIG per input)
     MSG_PSBT_SIG = 0x22,      // T_INDEX (u8) -> T_R, T_S, T_PUBKEY (SIGHASH_ALL, low-S; low-R without anti-exfil)
     MSG_GET_XPUB = 0x23,      // T_PATH m/84'/c'/a' -> T_XPUB, T_FINGERPRINT
-    MSG_SIGN_SOL = 0x30,      // T_PATH m/44'/501'/a'/0', T_RAW (message) -> T_SIG, T_PUBKEY (32). No anti-exfil (Ed25519)
+    MSG_SIGN_SOL = 0x30,      // T_PATH m/44'/501'/a'/0', T_RAW (message) [, T_SOL_OWNERS] -> T_SIG, T_PUBKEY (32)
     MSG_RESPONSE = 0x80,
 };
 
@@ -77,7 +77,8 @@ enum {
     T_INDEX = 0x64,         // u8
     T_XPUB = 0x65,          // string
     T_FINGERPRINT = 0x66,   // 4 bytes, BIP32 master fingerprint (big-endian, as in PSBTs)
-    T_SIG = 0x67,           // 64 bytes (Ed25519)
+    T_SIG = 0x67,           // 64 bytes (Ed25519 / BIP340)
+    T_SOL_OWNERS = 0x68,    // n x 32 bytes: wallets that may own token-transfer destinations (re-derived, hints only)
 };
 
 enum {

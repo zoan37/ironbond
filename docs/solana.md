@@ -1,7 +1,7 @@
 # Solana
 
-> **Status (2026-10-15):** SOL transfers with priority fees. Legacy and v0
-> messages. SPL tokens, lookup tables and durable nonces come next.
+> **Status (2026-10-15):** SOL transfers and SPL token transfers (USDC, USDT, wSOL),
+> with priority fees. Legacy and v0 messages. Lookup tables and durable nonces come next.
 
 ## What the device signs (v1)
 
@@ -10,7 +10,16 @@
 | One signer: this wallet, as fee payer (`m/44'/501'/a'/0'`, the Phantom/Solflare path) | multi-signer transactions can make the device co-sign something it doesn't fully see |
 | Only System `Transfer` from this wallet, to a writable account other than itself | each one is shown as "X SOL to <address>", the full base58 address on one page |
 | Compute Budget `SetComputeUnitLimit` / `SetComputeUnitPrice` (once each) | so the device can show the maximum fee: 5000 lamports per signature + ceil(units × price / 10⁶). Above 0.01 SOL priority, WARN |
-| Refused: any other program (SPL tokens, swaps, …), durable nonces, v0 address-table lookups, extra signers | the device can't show what they do. Lookup tables hide accounts the device can't see |
+| SPL Token `TransferChecked` (Token and Token-2022) of a **compiled-in** token (USDC, USDT, wSOL), decimals must match | token names and decimals never come from the host |
+| The source must be **this wallet's own associated token account**, re-derived on the device | no spending from accounts the screen doesn't explain |
+| The recipient is shown as a **wallet address only when proven**: either a `CreateAssociatedTokenAccount` in the same transaction names the owner, or the host's owner hint (`T_SOL_OWNERS`) re-derives to exactly the destination. Otherwise the token account is shown and the review **warns** | people compare wallet addresses, not token accounts; the device never trusts the host's claim, it re-derives it |
+| `CreateAssociatedTokenAccount` paid by this wallet, re-derived (a wrong account is refused); the rent (~0.00204 SOL each) is shown | |
+| Refused: any other program (swaps, …), durable nonces, v0 address-table lookups, extra signers | the device can't show what they do. Lookup tables hide accounts the device can't see |
+
+Associated token accounts are program-derived addresses: SHA-256 over owner, token
+program, mint, bump and the ATA program, taking the first bump whose hash is *not* a
+valid Ed25519 point. The point check is ed25519-donna's decompression from the
+vendored trezor-crypto. Results match solders' `get_associated_token_address`.
 
 Ed25519 signatures are deterministic (RFC 8032), so the anti-exfil scheme used
 for ECDSA doesn't apply. A host can check a signature but can't tell whether the
@@ -56,9 +65,6 @@ ed25519-donna, Monocypher, libsodium, TweetNaCl, or writing our own.
 
 ## Next
 
-- **SPL token transfers:** show the recipient's wallet, not just the token
-  account. The device can check that the associated token account is derived
-  from that wallet.
 - **Lookup tables:** the host would have to supply table contents the device can
   check against an on-chain hash. Hard.
 - **Monero:** reuses this Ed25519 code and trezor-crypto's `monero/`.
