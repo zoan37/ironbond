@@ -25,6 +25,10 @@ static int len;
 static uint32_t held_since, last_repeat;
 static uint8_t repeat_btn;
 static char shown_fp[12], shown_addr[ETH_ADDR_STR];
+// The passphrase in use before this flow: the preview applies a candidate, and
+// anything but "OK use it" puts this one back.
+static char orig[WALLET_MAX_PASSPHRASE + 1];
+static bool have_orig;
 
 static const char *group_name(char c)
 {
@@ -130,10 +134,25 @@ static void finish(void)
     len = 0;
 }
 
+static void restore_orig(void)
+{
+    if (have_orig)
+        wallet_set_passphrase(orig);
+}
+
+static void forget_orig(void)
+{
+    hw_zeroize(orig, sizeof(orig));
+    have_orig = false;
+}
+
 void passflow_start(hw_display_t *d)
 {
     disp = d;
     finish();
+    uint8_t ent[32], n;
+    have_orig = wallet_export(ent, &n, orig) == 0;
+    hw_zeroize(ent, sizeof(ent));
     pos = 1;
     stage = P_ENTRY;
     repeat_btn = 0;
@@ -151,10 +170,11 @@ passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
     if (stage == P_CONFIRM) {
         if (pressed & BTN_MASK(BTN_APPROVE)) {
             finish();
+            forget_orig();
             return PASSFLOW_DONE;
         }
         if (pressed & BTN_MASK(BTN_REJECT)) {
-            // Back to editing; the wallet keeps the applied passphrase until a new one is confirmed.
+            restore_orig();  // not accepted: the previous passphrase is back in use
             stage = P_ENTRY;
             draw_entry();
         }
@@ -181,6 +201,8 @@ passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
     else if (pressed & BTN_MASK(BTN_REJECT)) {
         if (!len) {
             finish();
+            restore_orig();
+            forget_orig();
             return PASSFLOW_CANCELLED;
         }
         text[--len] = 0;

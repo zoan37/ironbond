@@ -45,11 +45,12 @@ the datasheets and SDKs before use.
 
 ```
 P      = stretch(PIN, salt)                    salt stored with the blob; stretch tuned to ~0.5 s on the U585
-pin_1  = HMAC-SHA256(P, "clearsign/se-pin/v2/1")
+K      = SAES_wrap(dhuk, P)                    this MCU's hardware key (blob v3)
+pin_1  = HMAC-SHA256(K, "clearsign/se-pin/v3/1")
 s_1    = SE1.release(pin_1)                    TROPIC01; a wrong PIN spends an attempt here, and only here
-pin_2  = HMAC-SHA256(P, "clearsign/se-pin/v2/2" || s_1)
+pin_2  = HMAC-SHA256(K, "clearsign/se-pin/v3/2" || s_1)
 s_2    = SE2.release(pin_2)                    OPTIGA
-pin_3  = HMAC-SHA256(P, "clearsign/se-pin/v2/3" || s_1 || s_2)
+pin_3  = HMAC-SHA256(K, "clearsign/se-pin/v3/3" || s_1 || s_2)
 s_3    = SE3.release(pin_3)                    ATECC608
 k_seed = HKDF-SHA256(ikm = s1 || s2 || s3 || SAES_wrap(dhuk, P), info = "clearsign/seed-key/v1")
 entropy = ChaCha20-Poly1305-decrypt(k_seed, blob)    tag failure = corrupted blob or a wrong secret
@@ -68,7 +69,18 @@ Why each piece is there:
   - The later chips still enforce their own limits against an attacker who somehow
     has `s_1` and is guessing PINs.
   - Built 2026-10-15 (blob v2). A v1 blob, with unchained proofs, still opens, and is
-    moved to v2 on that unlock.
+    moved to v3 on that unlock.
+- **Proofs keyed through the MCU (`K`, blob v3, 2026-10-17).** In v2 the proofs were
+  keyed with `P`, from the PIN and the salt alone: whoever saw `pin_1` (a backdoored
+  TROPIC01, or something posing as it on the SPI bus) and had the salt could test PIN
+  guesses offline, without spending any chip's attempts. With `K`, testing a guess
+  needs this MCU's DHUK. v2 blobs keep opening as v2 and move to v3 at the next PIN
+  change. Found in an external review (`docs/review-2026-10-codex.md`).
+- **TROPIC01's identity key is pinned.** libtropic takes the chip's session key from
+  certificates the chip sends, unchecked. The driver stores that key when the chip is
+  first set up and refuses any other later, so nothing on the bus can stand in for the
+  chip. (Checking the certificate chain against Tropic Square's root is a bring-up
+  VERIFY item.)
 - **All three secrets in the KDF:** breaking any one or two chips yields nothing.
 - **`SAES_wrap(dhuk, P)`:** moving the flash (blob, salt) and the three SEs to another
   STM32 still fails, because the key needs this exact MCU.

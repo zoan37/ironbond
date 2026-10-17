@@ -98,6 +98,7 @@ static void crypt_level(uint8_t level) { OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL
 #define UTIL(call) (util_level(OPTIGA_COMMS_FULL_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
 #define CRYPT(call) (crypt_level(OPTIGA_COMMS_FULL_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
 #define UTIL_PLAIN(call) (util_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
+#define CRYPT_PLAIN(call) (crypt_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
 
 static void close_app(void)
 {
@@ -189,8 +190,11 @@ se_rc_t opt_pair(void)
     if (!open_app())
         return SE_ERROR;
     // Binding secret: SHA-512(MCU TRNG || chip TRNG) - either one being good is enough.
+    // Unprotected: there is no binding secret yet to protect anything with (a
+    // shielded request would start a handshake that needs it). Pairing happens
+    // once, at bring-up, in a trusted setting.
     hw_rng_fill(pbs, sizeof(pbs));
-    if (CRYPT(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, chip, sizeof(chip))) == OPTIGA_LIB_SUCCESS) {
+    if (CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, chip, sizeof(chip))) == OPTIGA_LIB_SUCCESS) {
         SHA512_CTX h;
         sha512_Init(&h);
         sha512_Update(&h, pbs, sizeof(pbs));

@@ -18,6 +18,7 @@
 #include "passflow.h"
 #include "policy.h"
 #include "restoreflow.h"
+#include "keystore.h"
 #include "security.h"
 #include "seedflow.h"
 #include "signflow.h"
@@ -187,6 +188,14 @@ static const char *derive_test_address(void)
 
 static void draw_address(void)
 {
+    if (!wallet_has_seed()) {
+        intent_t in;
+        intent_init(&in, "WALLET", 0xF0AA00, "No seed");
+        intent_add(&in, "Create", "NEW SEED page: dice + device randomness", 0);
+        intent_add(&in, "Or restore", "RESTORE page: your 12, 18 or 24 words", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
     if (!test_address[0]) {
         gfx_clear(disp, C_BLACK);
         gfx_text_centered(disp, disp->height / 2 - 8, "Deriving...", 1, C_GREY, C_BLACK);
@@ -202,11 +211,10 @@ static void draw_address(void)
         snprintf(fps, sizeof(fps), "on (fingerprint %08lx)", (unsigned long)fp);
         intent_add(&in, "Passphrase", fps, 0);
     }
-    if (wallet_is_test_seed()) {
+    if (wallet_is_test_seed())
         intent_add(&in, "Seed (PUBLIC test seed)", "abandon x11 about: never send funds", 0);
-    } else {
-        intent_add(&in, "Seed", "created on this device (RAM only)", 0);
-    }
+    else
+        intent_add(&in, "Seed", security_seed_stored() ? "stored under your PIN" : "RAM only: gone at power-off", 0);
     review_draw(disp, &in, "< > pages");
 }
 
@@ -239,7 +247,7 @@ static void finish_demo(flow_result_t res)
         uint8_t priv[32], r[32], s[32];
         int recid;
         if (derive_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0) {
-            snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (test seed)", r[0], r[1], r[2], r[3],
+            snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (demo, not sent)", r[0], r[1], r[2], r[3],
                      recid + demo_recid_offset);
             policy_record(&demo_intent);
         }
@@ -253,6 +261,12 @@ static void draw_new_seed_intro(void)
 {
     intent_t in;
     intent_init(&in, "NEW SEED", 0x28B45A, "Create a seed");
+    if (keystore_exists()) {
+        intent_add(&in, "Not now", "a seed is stored under a PIN, and the secure chips stay bound to its words", 0);
+        intent_add(&in, "A new seed", "couldn't be stored here. Dev board: erase its flash to start over", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
     intent_add(&in, "Step 1", "Roll a die at least 99 times and enter each roll", 0);
     intent_add(&in, "Step 2", "Device mixes in its own randomness (shown as words)", 0);
     intent_add(&in, "Step 3", "Write down 24 words, then pass a backup check", 0);
@@ -316,7 +330,8 @@ void app_init(void)
         host_set_blocked(true);
         return;
     }
-    wallet_use_test_seed();  // dev build: no stored seed, use the public test seed
+    if (hw_test_seed_allowed())
+        wallet_use_test_seed();  // simulator/QEMU: no stored seed, use the public test seed
     draw_page();
 }
 
@@ -352,6 +367,7 @@ void app_tick(void)
         seed_active = false;
         host_set_blocked(false);
         if (r == SEEDFLOW_DONE) {
+            security_seed_replaced();
             test_address[0] = 0;  // new seed: re-derive the address
             page = PAGE_ADDRESS;
         }
@@ -376,6 +392,8 @@ void app_tick(void)
         restore_active = false;
         host_set_blocked(false);
         test_address[0] = 0;
+        if (r == RESTORE_DONE)
+            security_seed_replaced();
         page = r == RESTORE_DONE ? PAGE_ADDRESS : PAGE_RESTORE;
         draw_page();
         return;
@@ -397,6 +415,8 @@ void app_tick(void)
         return;
     }
     if (page == PAGE_NEW_SEED && (pressed & BTN_MASK(BTN_APPROVE))) {
+        if (keystore_exists())
+            return;  // the intro explains: the chips belong to the stored seed's words
         seed_active = true;
         host_set_blocked(true);
         seedflow_start(disp);

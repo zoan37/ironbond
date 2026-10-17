@@ -15,3 +15,7 @@ void security_draw_page(void);
 void security_page_ok(void);
 // True while a security flow owns the screen and buttons.
 bool security_tick(uint8_t pressed, uint8_t held);
+// The wallet in RAM was just created or restored, so it isn't (yet) the stored one.
+void security_seed_replaced(void);
+// True when the wallet in RAM is the one stored under the PIN.
+bool security_seed_stored(void);

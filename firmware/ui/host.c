@@ -233,6 +233,11 @@ static void review_intent(int voff)
         refuse(why);
         return;
     }
+    if (wallet_is_test_seed()) {  // simulator/QEMU only (hw_test_seed_allowed): say so on every review
+        intent.risk = RISK_DANGER;
+        snprintf(intent.warning, sizeof(intent.warning),
+                 "PUBLIC TEST SEED (abandon x11 about): anyone can spend from this wallet. Never send real funds to it.");
+    }
     if (intent.overflow) {  // something would have been cut or left off the screen
         refuse("Too much to show on the screen in full");
         return;
@@ -439,6 +444,14 @@ static bool btc_address(const char **why)
     return ok;
 }
 
+// Address checks for every chain: the public test seed is called out on all of them.
+static void show_address_screen(void)
+{
+    if (wallet_is_test_seed())
+        intent_add(&intent, "Seed (PUBLIC test seed)", "anyone can spend from it: never send funds", 0);
+    review_draw(disp, &intent, "X no match   OK match");
+}
+
 static void handle_address(bool show)
 {
     static const uint8_t allowed[] = {T_PATH};
@@ -471,7 +484,7 @@ static void handle_address(bool show)
         intent_add(&intent, "Does your computer show", "exactly this address?", 0);
         intent_add(&intent, "Address", address, 1);
         intent_add(&intent, path, idx, 0);
-        review_draw(disp, &intent, "X no match   OK match");
+        show_address_screen();
         state = H_SHOW_ADDRESS;
         return;
     }
@@ -492,7 +505,7 @@ static void handle_address(bool show)
         intent_add(&intent, "Does your computer show", "exactly this address?", 0);
         intent_add(&intent, "Address", address, 1);
         intent_add(&intent, "Path", path, 0);
-        review_draw(disp, &intent, "X no match   OK match");
+        show_address_screen();
         state = H_SHOW_ADDRESS;
         return;
     }
@@ -510,7 +523,7 @@ static void handle_address(bool show)
         intent_add(&intent, "Does your computer show", "exactly this address?", 0);
         intent_add(&intent, "Address", address, 1);
         intent_add(&intent, "Path", path, 0);
-        review_draw(disp, &intent, "X no match   OK match");
+        show_address_screen();
         state = H_SHOW_ADDRESS;
         return;
     }
@@ -531,7 +544,7 @@ static void handle_address(bool show)
     intent_add(&intent, "Does your computer show", "exactly this address?", 0);
     intent_add(&intent, "Address", address, 1);
     intent_add(&intent, "Path", path, 0);
-    review_draw(disp, &intent, "X no match   OK match");
+    show_address_screen();
     state = H_SHOW_ADDRESS;
 }
 

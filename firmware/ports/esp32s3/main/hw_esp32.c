@@ -303,6 +303,15 @@ hw_display_t *hw_display(void)
     return display;
 }
 
+bool hw_test_seed_allowed(void)
+{
+#if CONFIG_CW_QEMU
+    return true;
+#else
+    return false;  // a real dev board starts with no wallet until one is created or restored
+#endif
+}
+
 const char *hw_port_name(void)
 {
 #if CONFIG_CW_QEMU

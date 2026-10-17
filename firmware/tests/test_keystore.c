@@ -228,7 +228,7 @@ static void test_chained(void)
     CHECK(keystore_setup("2468024680", &in) == KS_OK, "setup (chained)");
     uint8_t blob[256];
     hw_storage_read("seed", blob, sizeof(blob));
-    CHECK(blob[4] == 2, "blob version 2 (chained proofs)");
+    CHECK(blob[4] == 3, "blob version 3 (chained proofs, keyed through the MCU's device key)");
 
     CHECK(keystore_unlock("1111111111", &out, &left) == KS_WRONG_PIN && chip_left(0) == 9 && chip_left(1) == 10 &&
               chip_left(2) == 10,
@@ -239,10 +239,16 @@ static void test_chained(void)
 
     // An attacker who skips TROPIC01 can't test PIN guesses on SE2: even the right
     // PIN gives the wrong proof without s1.
-    uint8_t P[32], proof[32], secret[32], l;
+    uint8_t P[32], K[32], proof[32], secret[32], l;
     stretch("2468024680", blob + 6, P);
-    hmac_sha256(P, 32, (const uint8_t *)"clearsign/se-pin/v2/2", 21, proof);
+    hw_device_bind(P, K);
+    hmac_sha256(K, 32, (const uint8_t *)"clearsign/se-pin/v3/2", 21, proof);
     CHECK(se_release(1, proof, secret, &l) == SE_WRONG_PIN, "SE2 refuses the right PIN without TROPIC01's secret");
+    // TROPIC01's input needs the MCU's device key: the PIN and salt alone don't make it.
+    hmac_sha256(P, 32, (const uint8_t *)"clearsign/se-pin/v3/1", 21, proof);
+    CHECK(se_release(0, proof, secret, &l) == SE_WRONG_PIN, "SE1 refuses the right PIN without the MCU's device key");
+    hmac_sha256(K, 32, (const uint8_t *)"clearsign/se-pin/v3/1", 21, proof);
+    CHECK(se_release(0, proof, secret, &l) == SE_OK, "...and accepts it through the device key");
     hmac_sha256(P, 32, (const uint8_t *)"clearsign/se-pin/2", 18, proof);
     CHECK(se_release(1, proof, secret, &l) == SE_WRONG_PIN, "...and the old unchained proof");
     CHECK(keystore_unlock("2468024680", &out, &left) == KS_OK, "still opens (SE2 refilled itself)");
@@ -305,10 +311,63 @@ static void test_migration(void)
           "v1 seed opens with its PIN");
     uint8_t now[256];
     hw_storage_read("seed", now, sizeof(now));
-    CHECK(now[4] == 2, "...and was moved to blob v2 (chained)");
+    CHECK(now[4] == 3, "...and was moved to blob v3 (chained, device-keyed)");
     CHECK(keystore_unlock(pin, &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32), "opens again after the move");
     CHECK(keystore_unlock("11111111", &out, &left) == KS_WRONG_PIN && chip_left(1) == 10 && chip_left(2) == 10,
           "after the move a wrong PIN only reaches TROPIC01");
+}
+
+// A seed stored as blob v2 (chained proofs keyed with P, before 2026-10-17) keeps
+// opening as v2: it isn't re-provisioned at unlock.
+static void test_v2(void)
+{
+    ks_secret_t in = sample("v2"), out;
+    const char *pin = "97531975";
+    uint8_t salt[16], P[32], secrets[3][32], ikm[3 * 32 + 32], k[32];
+    keystore_erase();
+    for (int i = 0; i < 3; i++)
+        hw_storage_erase(i == 0 ? "se1" : i == 1 ? "se2" : "se3");
+    hw_rng_fill(salt, 16);
+    stretch(pin, salt, P);
+    for (int i = 0; i < 3; i++) {
+        uint8_t proof[32], R[32], rk_ikm[33] = {in.entropy_len};
+        char label[32], info[8];
+        int n = snprintf(label, sizeof(label), "clearsign/se-pin/v2/%d", i + 1);
+        HMAC_SHA256_CTX h;
+        hmac_sha256_Init(&h, P, 32);
+        hmac_sha256_Update(&h, (const uint8_t *)label, (uint32_t)n);
+        for (int j = 0; j < i; j++)
+            hmac_sha256_Update(&h, secrets[j], 32);
+        hmac_sha256_Final(&h, proof);
+        memcpy(rk_ikm + 1, in.entropy, in.entropy_len);
+        n = snprintf(info, sizeof(info), "se%d", i + 1);
+        hkdf_sha256((const uint8_t *)"clearsign/se-reset/v1", 21, rk_ikm, sizeof(rk_ikm), (const uint8_t *)info, (size_t)n, R, 32);
+        se_provision(i, proof, KS_ATTEMPTS, R, secrets[i]);
+        memcpy(ikm + 32 * i, secrets[i], 32);
+    }
+    hw_device_bind(P, ikm + 96);
+    hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)"clearsign/seed-key/v1", 21, k, 32);
+    uint8_t blob[34 + 98 + 16] = {'C', 'S', 'K', 'S', 2, 1}, payload[98] = {32};
+    memcpy(blob + 6, salt, 16);
+    hw_rng_fill(blob + 22, 12);
+    memcpy(payload + 1, in.entropy, 32);
+    payload[33] = 2;
+    memcpy(payload + 34, "v2", 2);
+    chacha20poly1305_ctx c;
+    rfc7539_init(&c, k, blob + 22);
+    rfc7539_auth(&c, blob, 34);
+    chacha20poly1305_encrypt(&c, payload, blob + 34, 98);
+    rfc7539_finish(&c, 34, 98, blob + 34 + 98);
+    hw_storage_write("seed", blob, sizeof(blob));
+
+    int left;
+    uint8_t now[256];
+    CHECK(keystore_unlock(pin, &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32) && !strcmp(out.passphrase, "v2"),
+          "v2 seed opens with its PIN");
+    hw_storage_read("seed", now, sizeof(now));
+    CHECK(now[4] == 2 && keystore_unlock(pin, &out, &left) == KS_OK, "...stays v2 and opens again");
+    CHECK(keystore_unlock("11111111", &out, &left) == KS_WRONG_PIN && keystore_unlock(pin, &out, &left) == KS_OK,
+          "v2: wrong PIN refused, right one still works");
 }
 
 static void addr(const char *s, uint8_t out[20])
@@ -392,6 +451,7 @@ int main(void)
     test_keystore();
     test_chained();
     test_migration();
+    test_v2();
     test_policy();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;

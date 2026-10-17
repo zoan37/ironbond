@@ -36,6 +36,18 @@ static void message(const char *title, hw_color_t color, const char *l1, const c
     after_message = next;
 }
 
+static bool stored_active;  // the RAM wallet came from (or was just saved to) the keystore
+
+void security_seed_replaced(void)
+{
+    stored_active = false;
+}
+
+bool security_seed_stored(void)
+{
+    return stored_active && keystore_exists();
+}
+
 static void start_unlock(void)
 {
     snprintf(note, sizeof(note), "%d attempts left", keystore_attempts_left());
@@ -68,8 +80,17 @@ void security_draw_page(void)
     if (!keystore_exists()) {
         intent_init(&in, "SECURITY", 0x8C96FF, "No PIN set");
         intent_add(&in, "Now", "Seed lives in RAM only: gone at power-off", 0);
-        intent_add(&in, "With a PIN", "Seed stored encrypted; needs PIN + all 3 secure chips", 0);
+        intent_add(&in, "With a PIN", sim ? "Seed stored, but chips are SIMULATED: a flash copy allows offline PIN guessing"
+                                         : "Seed stored encrypted; needs PIN + all 3 secure chips", 0);
         intent_add(&in, "Secure chips", sim ? "SIMULATED (dev)" : "TROPIC01 + OPTIGA + ATECC608", 0);
+        review_draw(disp, &in, "OK set PIN   < > pages");
+        return;
+    }
+    if (wallet_has_seed() && !stored_active) {  // created or restored since: not the stored seed
+        intent_init(&in, "SECURITY", 0x8C96FF, "Not stored yet");
+        intent_add(&in, "This seed", "lives in RAM only; another seed is stored under a PIN", 0);
+        intent_add(&in, "OK", "stores this one with a new PIN, replacing the stored seed", 0);
+        intent_add(&in, "Only works", "for the words the chips were set up with (same words, e.g. a forgotten PIN)", 0);
         review_draw(disp, &in, "OK set PIN   < > pages");
         return;
     }
@@ -83,11 +104,12 @@ void security_draw_page(void)
 
 void security_page_ok(void)
 {
-    if (keystore_exists()) {
+    if (keystore_exists() && (stored_active || !wallet_has_seed())) {
         wallet_clear();  // forget everything in RAM; the stored seed needs the PIN again
+        stored_active = false;
         start_unlock();
     } else if (wallet_has_seed()) {
-        start_new();
+        start_new();  // keystore_setup refuses (OTHER WORDS) if the chips belong to another seed
     }
 }
 
@@ -107,7 +129,14 @@ static void save(bool remember_passphrase)
     hw_zeroize(&s, sizeof(s));
     hw_zeroize(pass, sizeof(pass));
     hw_zeroize(first, sizeof(first));
+    bool sim = se_is_simulated(0) || !hw_device_bind_is_hardware();
     if (rc == KS_OK)
+        stored_active = true;
+    if (rc == KS_OK && sim)  // no secure chips: the PIN only stops someone pressing buttons
+        message("PIN SET (DEV)", C_AMBER, "Stored, but the secure chips are SIMULATED:",
+                "a copy of this board's flash lets anyone try every PIN in minutes.",
+                "Small test amounts only. The device starts locked.", S_IDLE);
+    else if (rc == KS_OK)
         message("PIN SET", C_GREEN, "Your seed is stored encrypted.", "Needs this PIN and all three secure chips.",
                 "The device starts locked from now on.", S_IDLE);
     else if (rc == KS_BOUND)
@@ -146,6 +175,7 @@ bool security_tick(uint8_t pressed, uint8_t held)
         if (rc == KS_OK) {
             wallet_set_entropy(s.entropy, s.entropy_len, s.passphrase);
             hw_zeroize(&s, sizeof(s));
+            stored_active = true;
             state = S_IDLE;
             return false;
         }
@@ -156,9 +186,11 @@ bool security_tick(uint8_t pressed, uint8_t held)
             message("WRONG PIN", left <= 3 ? C_RED : C_AMBER, l,
                     left <= 3 ? "At 0 the device erases its keys." : NULL, NULL, S_UNLOCK);
         } else if (rc == KS_WIPED || rc == KS_NO_SEED) {
-            wallet_use_test_seed();  // dev build: fall back to the public test seed
-            message("ERASED", C_RED, "Too many wrong PINs: the secure chips destroyed their secrets.",
-                    "Restore from your 24-word backup.", "(Dev build: test seed loaded.)", S_IDLE);
+            if (hw_test_seed_allowed())
+                wallet_use_test_seed();  // simulator: fall back to the public test seed
+            message("ERASED", C_RED, rc == KS_WIPED ? "Too many wrong PINs: the secure chips destroyed their secrets."
+                                                    : "No stored seed was found.",
+                    "Restore from your 24-word backup.", NULL, S_IDLE);
         } else {
             message("ERROR", C_RED, "Unlock failed (storage or chip error).", "Try again.", NULL, S_UNLOCK);
         }

@@ -53,7 +53,23 @@ static void stretch(const char *pin, const uint8_t salt[16], uint8_t P[32])
     hw_zeroize(s, sizeof(s));
 }
 
-// The PIN proof for chip i (0-based).
+#define KS_VERSION 3  // what setup writes; 1 and 2 still open (v1 is moved up at unlock)
+
+// The key the PIN proofs are made with. v3: K = bind(P), through this MCU's
+// hardware key (SAES/DHUK on the U585), so what TROPIC01 sees - pin_1 - can't be
+// checked against PIN guesses by anyone without this MCU: not a backdoored chip,
+// not something on the SPI bus. v1/v2: K = P (PIN + salt only).
+static int pin_key(int version, const uint8_t P[32], uint8_t K[32])
+{
+    if (version < 3) {
+        memcpy(K, P, 32);
+        return 0;
+    }
+    return hw_device_bind(P, K);
+}
+
+// The PIN proof for chip i (0-based), keyed with K = pin_key(P).
+// Blob v3: pin_i = HMAC(K, "clearsign/se-pin/v3/<i+1>" || s_1 || ... || s_i).
 // Blob v2, chained: pin_i = HMAC(P, "clearsign/se-pin/v2/<i+1>" || s_1 || ... || s_i),
 // so only SE1 (TROPIC01) can ever tell whether a PIN guess is right: the others'
 // proofs need the earlier chips' secrets. PIN-guess resistance is then TROPIC01's
@@ -63,7 +79,9 @@ static void stretch(const char *pin, const uint8_t salt[16], uint8_t P[32])
 static void proof_for(int version, int i, const uint8_t P[32], const uint8_t secrets[SE_COUNT][32], uint8_t out[32])
 {
     char label[32];
-    int n = snprintf(label, sizeof(label), version >= 2 ? "clearsign/se-pin/v2/%d" : "clearsign/se-pin/%d", i + 1);
+    int n = snprintf(label, sizeof(label),
+                     version >= 3 ? "clearsign/se-pin/v3/%d" : version == 2 ? "clearsign/se-pin/v2/%d" : "clearsign/se-pin/%d",
+                     i + 1);
     HMAC_SHA256_CTX h;
     hmac_sha256_Init(&h, P, 32);
     hmac_sha256_Update(&h, (const uint8_t *)label, (uint32_t)n);
@@ -137,12 +155,12 @@ static int unpack(const uint8_t p[PAYLOAD_LEN], ks_secret_t *s)
     return 0;
 }
 
-static int write_blob(const uint8_t k[32], const uint8_t salt[16], const ks_secret_t *s)
+static int write_blob(int version, const uint8_t k[32], const uint8_t salt[16], const ks_secret_t *s)
 {
     uint8_t blob[BLOB_LEN], payload[PAYLOAD_LEN];
     chacha20poly1305_ctx c;
     memcpy(blob, "CSKS", 4);
-    blob[4] = 2, blob[5] = s->passphrase[0] ? 1 : 0;
+    blob[4] = (uint8_t)version, blob[5] = s->passphrase[0] ? 1 : 0;
     memcpy(blob + 6, salt, 16);
     hw_rng_fill(blob + 22, 12);  // fresh nonce for every write
     pack(s, payload);
@@ -158,14 +176,16 @@ static int write_blob(const uint8_t k[32], const uint8_t salt[16], const ks_secr
 
 ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s)
 {
-    uint8_t salt[16], P[32], proof[32], R[32], secrets[SE_COUNT][32], k[32];
+    uint8_t salt[16], P[32], K[32], proof[32], R[32], secrets[SE_COUNT][32], k[32];
     ks_rc_t rc = KS_ERROR;
     if (!keystore_pin_valid(pin) || s->entropy_len < 16 || s->entropy_len > 32)
         return KS_ERROR;
     hw_rng_fill(salt, sizeof(salt));
     stretch(pin, salt, P);
+    if (pin_key(KS_VERSION, P, K))
+        goto out;
     for (int i = 0; i < SE_COUNT; i++) {  // in order: each proof needs the earlier secrets
-        proof_for(2, i, P, secrets, proof);
+        proof_for(KS_VERSION, i, K, secrets, proof);
         reset_key(i, s, R);
         se_rc_t r = se_provision(i, proof, KS_ATTEMPTS, R, secrets[i]);
         if (r != SE_OK) {
@@ -173,10 +193,11 @@ ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s)
             goto out;
         }
     }
-    if (derive_key(secrets, P, salt, k) == 0 && write_blob(k, salt, s) == 0)
+    if (derive_key(secrets, P, salt, k) == 0 && write_blob(KS_VERSION, k, salt, s) == 0)
         rc = KS_OK;
 out:
     hw_zeroize(P, sizeof(P));
+    hw_zeroize(K, sizeof(K));
     hw_zeroize(proof, sizeof(proof));
     hw_zeroize(R, sizeof(R));
     hw_zeroize(secrets, sizeof(secrets));
@@ -218,19 +239,21 @@ void keystore_erase(void)
 // Unlocks and returns the key (and salt) so callers can decrypt or re-encrypt.
 static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], int *attempts_left)
 {
-    uint8_t P[32], proof[32], secrets[SE_COUNT][32];
+    uint8_t P[32], K[32], proof[32], secrets[SE_COUNT][32];
     ks_rc_t rc = KS_ERROR;
     *attempts_left = keystore_attempts_left();
-    if (hw_storage_read(BLOB_KEY, blob, BLOB_LEN) != BLOB_LEN || memcmp(blob, "CSKS", 4) || blob[4] < 1 || blob[4] > 2)
+    if (hw_storage_read(BLOB_KEY, blob, BLOB_LEN) != BLOB_LEN || memcmp(blob, "CSKS", 4) || blob[4] < 1 || blob[4] > KS_VERSION)
         return KS_NO_SEED;
     if (!keystore_pin_valid(pin))
         return KS_WRONG_PIN;  // malformed input never reaches a chip or costs an attempt
     stretch(pin, blob + 6, P);
+    if (pin_key(blob[4], P, K))
+        goto out;
     // SE1 first; stop at the first refusal. Chained (v2), a wrong PIN can only
     // ever be refused by SE1: the later proofs need its secret.
     for (int i = 0; i < SE_COUNT; i++) {
         uint8_t left = 0;
-        proof_for(blob[4], i, P, secrets, proof);
+        proof_for(blob[4], i, K, secrets, proof);
         se_rc_t r = se_release(i, proof, secrets[i], &left);
         if (r == SE_WRONG_PIN && i > 0 && blob[4] >= 2) {
             rc = KS_ERROR;  // SE1 accepted the PIN, so a later chip is out of step (or under attack)
@@ -256,6 +279,7 @@ static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], 
     *attempts_left = KS_ATTEMPTS;
 out:
     hw_zeroize(P, sizeof(P));
+    hw_zeroize(K, sizeof(K));
     hw_zeroize(proof, sizeof(proof));
     hw_zeroize(secrets, sizeof(secrets));
     return rc;
@@ -277,7 +301,8 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     if (!tag_ok || unpack(payload, out))
         rc = KS_ERROR;  // corrupted blob, or a chip returned the wrong secret
     else if (blob[4] < 2)
-        // v1 (unchained): set the chips up again, chained. Not atomic: the chips
+        // v1 (unchained): set the chips up again (chained, v3). v2 blobs stay v2
+        // until the next PIN change: they need no fix, and re-provisioning is not atomic: the chips
         // get new secrets before the new blob is written, so a power cut in
         // between means restoring from the recovery words (which re-binds the
         // chips: same words, same reset keys). The unlock itself has succeeded.
@@ -297,7 +322,7 @@ ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_lef
     ks_rc_t rc = open_key(pin, blob, k, attempts_left);
     if (rc == KS_OK && blob[4] < 2)
         rc = keystore_setup(pin, s);  // v1: move to the chained scheme while we have the PIN
-    else if (rc == KS_OK && write_blob(k, blob + 6, s))
+    else if (rc == KS_OK && write_blob(blob[4], k, blob + 6, s))
         rc = KS_ERROR;
     else if (rc == KS_OK)
         refill(s);

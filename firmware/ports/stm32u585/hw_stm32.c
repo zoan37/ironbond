@@ -112,17 +112,32 @@ static void rng_init(void)
     RNG->CR |= RNG_CR_RNGEN;
 }
 
+#define RNG_ERRORS (RNG_SR_SECS | RNG_SR_CECS | RNG_SR_SEIS | RNG_SR_CEIS)
+
+static void rng_failed(uint8_t *start, size_t n)
+{
+    for (size_t i = 0; i < n; i++)  // nothing from this request may be used
+        ((volatile uint8_t *)start)[i] = 0;
+    for (;;) {  // seed or clock error: halt, never hand out bytes
+    }
+}
+
 void hw_rng_fill(void *buf, size_t len)
 {
-    uint8_t *p = buf;
+    uint8_t *p = buf, *start = buf;
+    size_t total = len;
     while (len) {
+        // Current (SECS/CECS) and latched (SEIS/CEIS) errors, checked whether or
+        // not data is ready, and again after reading (as ST's HAL does).
         uint32_t sr;
-        while (!((sr = RNG->SR) & RNG_SR_DRDY)) {
-            if (sr & (RNG_SR_SECS | RNG_SR_CECS))
-                for (;;) {  // seed or clock error: never hand out bytes
-                }
-        }
+        while (!((sr = RNG->SR) & RNG_SR_DRDY))
+            if (sr & RNG_ERRORS)
+                rng_failed(start, total);
+        if (sr & RNG_ERRORS)
+            rng_failed(start, total);
         uint32_t v = RNG->DR;
+        if (RNG->SR & RNG_ERRORS)
+            rng_failed(start, total);
         if (v == 0)  // RM0456: a zero word after an error must be discarded
             continue;
         size_t n = len < 4 ? len : 4;
@@ -496,6 +511,11 @@ static hw_display_t *display;
 hw_display_t *hw_display(void)
 {
     return display;
+}
+
+bool hw_test_seed_allowed(void)
+{
+    return false;
 }
 
 const char *hw_port_name(void)

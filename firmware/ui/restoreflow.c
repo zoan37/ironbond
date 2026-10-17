@@ -313,8 +313,8 @@ restore_result_t restore_tick(uint8_t pressed, uint8_t held)
         if (x) {
             return cancel();
         } else if (ok) {
-            if (keystore_exists())
-                keystore_erase();  // the old stored seed is replaced; set a new PIN for this one
+            // The stored seed (if any) stays until this one is stored with a new PIN
+            // (SECURITY page), which only works if the chips belong to these words.
             wipe();
             wipe_prev();
             return RESTORE_DONE;

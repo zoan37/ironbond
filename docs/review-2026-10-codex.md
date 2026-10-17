@@ -43,3 +43,26 @@ checked against the code before acting on it.
 - **v1 → v2 keystore migration is not atomic.** True: a power cut mid-migration
   means restoring from the words, which works (same words, same reset keys). The
   misleading comment is fixed. The same holds for setting a new PIN.
+
+# Second pass, 2026-10-17: seed, dice, PIN, passphrase
+
+Two focused reviews before small mainnet tests on the ESP32. Verified correct by
+independent computation: all 24 official BIP39 vectors (with passphrase "TREZOR"),
+the 17 BIP32 vector paths, the ETH/BTC/SOL/XMR addresses of the test mnemonic,
+dice handling (every roll hashed, 99 rolls = 255.9 bits, fewer refused), and the
+keystore's round trips.
+
+| Finding | Fix |
+|---|---|
+| A missing or unreadable stored seed silently activated the public test seed (`abandon x11 about`) | Only the simulator and QEMU may use it (`hw_test_seed_allowed`); a real board shows "No seed". When it is active, every review and address check says PUBLIC TEST SEED |
+| Creating a new seed left the old PIN-protected one stored; Security said "PIN set" and the next unlock brought the old one back | A new seed can't be created while one is stored (the chips stay bound to its words); the Security page tells a stored seed from a RAM-only one |
+| Restoring other words erased the stored seed first, then couldn't store the new one (chips bound to the old words) | Nothing is erased at restore; storing the restored seed replaces the old one only if the chips accept it |
+| Rejecting or cancelling the passphrase preview left the rejected passphrase active | The previous passphrase is restored on anything but "OK use it" |
+| U585 RNG: latched seed/clock errors (SEIS/CEIS) weren't checked once data was ready | Checked before and after every read; any error halts with the request zeroed |
+| TROPIC01 session trusted whatever key the chip (or a bus interposer) presented | The chip key is pinned at setup and checked on every session |
+| `pin_1` depended only on the PIN and the salt, so a backdoored TROPIC01 could check PIN guesses offline | Blob v3: proofs keyed through the MCU's hardware key |
+| OPTIGA pairing asked for its first random number over the shielded connection that pairing sets up | That one request is unprotected |
+| ESP32: a flash dump allows offline PIN guessing (minutes for 6 digits) while the screen promised "needs all three secure chips" | The ESP32 says so when setting a PIN: simulated chips, small test amounts only |
+
+Not changed: v1 → v3 migration is still not atomic (restoring from the words recovers);
+there is no idle auto-lock yet.

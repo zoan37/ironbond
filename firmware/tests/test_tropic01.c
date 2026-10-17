@@ -28,6 +28,31 @@ static int failures, checks;
         }                                               \
     } while (0)
 
+// MCU storage (the pinned chip key lives here).
+static uint8_t pin_store[32];
+static int pin_len = -1;
+int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
+{
+    if (strcmp(name, "tr01_stpub") || pin_len < 0 || (size_t)pin_len > cap)
+        return -1;
+    memcpy(buf, pin_store, (size_t)pin_len);
+    return pin_len;
+}
+int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
+{
+    if (strcmp(name, "tr01_stpub") || len > sizeof(pin_store))
+        return -1;
+    memcpy(pin_store, buf, len);
+    pin_len = (int)len;
+    return 0;
+}
+int hw_storage_erase(const char *name)
+{
+    (void)name;
+    pin_len = -1;
+    return 0;
+}
+
 void hw_rng_fill(void *buf, size_t len)
 {
     static uint32_t x = 0x2545F491;
@@ -59,6 +84,11 @@ int main(int argc, char **argv)
 
     reset_handle();
     CHECK(tr01_provision(&h, pin, 5, s1) == SE_OK, "provision with 5 attempts");
+    CHECK(pin_len == 32, "provisioning pinned the chip's identity key (STPUB)");
+    pin_store[0] ^= 1;  // as if another chip (or something on the bus) answered
+    reset_handle();
+    CHECK(tr01_release(&h, pin, s2, &left) == SE_ERROR, "a different chip key: no session, nothing sent");
+    pin_store[0] ^= 1;
     reset_handle();
     CHECK(tr01_attempts_left(&h, &left) == SE_OK && left == 5, "5 attempts left (%u)", left);
     reset_handle();

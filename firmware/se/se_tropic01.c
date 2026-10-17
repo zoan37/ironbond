@@ -6,6 +6,7 @@
 #include "consteq.h"
 #include "hmac.h"
 #include "hw/rng.h"
+#include "hw/storage.h"
 #include "hw/zeroize.h"
 #include "libtropic_common.h"
 #include "sha2.h"
@@ -23,14 +24,42 @@ typedef struct __attribute__((packed)) {
 
 _Static_assert(sizeof(tr01_nvm_t) <= 444, "fits one R-memory slot (444 bytes on every TROPIC01 firmware)");
 
-static lt_ret_t open_session(lt_handle_t *h)
+#define STPUB_NAME "tr01_stpub"
+
+// The chip's identity key (STPUB) is pinned in MCU storage when the chip is first
+// set up, and every later session must present the same key. libtropic's
+// lt_verify_chip_and_start_secure_session takes STPUB from certificates the chip
+// sends without checking them, so without the pin anything on the SPI bus could
+// stand in for the chip and see the PIN-derived input of an unlock.
+// VERIFY: also check the certificate chain against Tropic Square's root at bring-up.
+static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
 {
+    static uint8_t c0[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE], c1[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE],
+        c2[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE], c3[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE];
+    struct lt_cert_store_t store = {
+        .certs = {c0, c1, c2, c3},
+        .buf_len = {sizeof(c0), sizeof(c1), sizeof(c2), sizeof(c3)},
+    };
+    uint8_t stpub[TR01_STPUB_LEN], pinned[TR01_STPUB_LEN];
     lt_ret_t ret = lt_init(h);
     if (ret != LT_OK)
         return ret;
+    ret = lt_get_info_cert_store(h, &store);
+    if (ret == LT_OK)
+        ret = lt_get_st_pub(&store, stpub);
+    if (ret == LT_OK) {
+        int n = hw_storage_read(STPUB_NAME, pinned, sizeof(pinned));
+        if (n == (int)sizeof(pinned))
+            ret = memcmp(pinned, stpub, sizeof(stpub)) ? LT_FAIL : LT_OK;  // not the chip we set up with
+        else if (may_pin)
+            ret = hw_storage_write(STPUB_NAME, stpub, sizeof(stpub)) == 0 ? LT_OK : LT_FAIL;  // first setup
+        else
+            ret = LT_FAIL;  // never set up: nothing to talk to
+    }
     // Development: factory pairing key in slot 0 (libtropic's default SH0 key).
     // Production: our own pairing key, provisioned once (docs/key-storage.md).
-    ret = lt_verify_chip_and_start_secure_session(h, lt_sh0priv_prod0, lt_sh0pub_prod0, TR01_PAIRING_KEY_SLOT_INDEX_0);
+    if (ret == LT_OK)
+        ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);
     if (ret != LT_OK)
         lt_deinit(h);
     return ret;
@@ -111,7 +140,7 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
     uint8_t s[32], mixed[64], u[32], v[32], w[32], k[32], ignore[32];
     tr01_nvm_t n;
     se_rc_t rc = SE_ERROR;
-    if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session(h) != LT_OK)
+    if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session(h, true) != LT_OK)
         return SE_ERROR;
     // Master secret s: the chip's TRNG and the MCU's, hashed together (either one
     // being good is enough).
@@ -153,7 +182,7 @@ se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32]
     tr01_nvm_t n;
     se_rc_t rc = SE_ERROR;
     *attempts_left = 0;
-    if (open_session(h) != LT_OK)
+    if (open_session(h, false) != LT_OK)
         return SE_ERROR;
     if (load(h, &n) != LT_OK)
         goto out;
@@ -200,7 +229,7 @@ se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left)
 {
     tr01_nvm_t n;
     *left = 0;
-    if (open_session(h) != LT_OK)
+    if (open_session(h, false) != LT_OK)
         return SE_ERROR;
     se_rc_t rc = load(h, &n) == LT_OK ? SE_OK : SE_ERROR;
     if (rc == SE_OK)
@@ -213,7 +242,7 @@ se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left)
 se_rc_t tr01_wipe(lt_handle_t *h)
 {
     // Erasing the ciphertexts is enough: without them no slot output helps.
-    if (open_session(h) != LT_OK)
+    if (open_session(h, false) != LT_OK)
         return SE_ERROR;
     se_rc_t rc = lt_r_mem_data_erase(h, TR01_RMEM_SLOT) == LT_OK && lt_r_mem_data_erase(h, TR01_RMEM_SLOT + 1) == LT_OK
                      ? SE_OK

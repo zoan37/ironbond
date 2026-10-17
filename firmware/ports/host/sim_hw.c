@@ -38,6 +38,7 @@ static hw_display_t disp = {.fill_rect = fb_fill, .blit = fb_blit};
 
 hw_display_t *hw_display(void) { return &disp; }
 const char *hw_port_name(void) { return "host (sim)"; }
+bool hw_test_seed_allowed(void) { return true; }
 
 int hw_init(void)
 {
