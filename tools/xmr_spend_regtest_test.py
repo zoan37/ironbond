@@ -134,6 +134,18 @@ def run(dev, d_rpc, w_rpc, log):
 
     fee_per_byte = rpc(d_rpc, "get_fee_estimate")["fee"]
 
+    def mine_until(txid, seconds=90):
+        # A transaction sent over RPC can sit in Dandelion++'s stem phase (not yet
+        # eligible for a block) for a random while, so mine until it's in one.
+        end = time.time() + seconds
+        while time.time() < end:
+            rpc(d_rpc, "generateblocks", {"amount_of_blocks": 1, "wallet_address": funder})
+            got = daemon.other("get_transactions", {"txs_hashes": [txid]})
+            if got.get("txs") and not got["txs"][0].get("in_pool"):
+                return True
+            time.sleep(2)
+        return False
+
     def make_srcs(outs):
         srcs = []
         for o in outs:
@@ -156,11 +168,8 @@ def run(dev, d_rpc, w_rpc, log):
         if not ok:
             os.system(f"grep -iE 'verif|fail|invalid|reject' {log} | tail -15")
         check(ok, f"{name}: monerod accepted the device's transaction ({len(tx)} bytes, fee {fee / 1e12:.6f} XMR)" + ("" if ok else f": {res}"))
-        rpc(d_rpc, "generateblocks", {"amount_of_blocks": 1, "wallet_address": funder})
         txid = info["txid"]
-        got = daemon.other("get_transactions", {"txs_hashes": [txid]})
-        mined = got.get("txs") and not got["txs"][0].get("in_pool")
-        check(bool(mined), f"{name}: mined (txid {txid[:16]}...)")
+        check(mine_until(txid), f"{name}: mined (txid {txid[:16]}...)")
         return txid, tx, srcs, dests, fee
 
     # 1. One input, standard destination + change to the primary address.
@@ -231,9 +240,7 @@ def run(dev, d_rpc, w_rpc, log):
     check(synced["outputs"] >= 3 and synced["spent"] > 0 and bal == synced["unspent"],
           f"xmr_wallet init + sync: {synced['outputs']} outputs, spent {synced['spent'] / 1e12} / unspent {synced['unspent'] / 1e12} XMR; balance {bal / 1e12}")
     txid, fee = w.send(funder, 50_000_000_000)
-    rpc(d_rpc, "generateblocks", {"amount_of_blocks": 1, "wallet_address": funder})
-    got = daemon.other("get_transactions", {"txs_hashes": [txid]})
-    check(got.get("txs") and not got["txs"][0].get("in_pool"), f"xmr_wallet send 0.05 XMR: mined ({txid[:16]}..., fee {fee / 1e12} XMR)")
+    check(mine_until(txid), f"xmr_wallet send 0.05 XMR: mined ({txid[:16]}..., fee {fee / 1e12} XMR)")
     del msg
 
 
