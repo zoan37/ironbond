@@ -16,7 +16,7 @@ set(IRONBOND_REAL_SE ON)  # the keystore talks to TROPIC01, OPTIGA and ATECC608 
 include(../../portable.cmake)
 
 add_executable(ironbond-u585.elf
-    main.c hw_stm32.c syscalls.c
+    main.c hw_stm32.c usb_cdc.c syscalls.c
     ${TP}/cmsis_u5/upstream/Source/Templates/system_stm32u5xx.c
     ${TP}/cmsis_u5/upstream/Source/Templates/gcc/startup_stm32u585xx.s)
 target_link_libraries(ironbond-u585.elf ui lcd wallet hw secp256k1 trezor_crypto)

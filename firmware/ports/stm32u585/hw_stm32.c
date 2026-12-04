@@ -15,6 +15,7 @@
 #include "lcd.h"
 #include "sha2.h"
 #include "stm32u585xx.h"
+#include "usb_cdc.h"
 
 // ---- pins ----
 typedef struct {
@@ -253,6 +254,7 @@ static void usart_init(void)
     RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
     gpio_af(GPIOA, 9, 7);
     gpio_af(GPIOA, 10, 7);
+    GPIOA->PUPDR = (GPIOA->PUPDR & ~(3u << (2u * 10u))) | (1u << (2u * 10u));  // pull-up: idle high when unwired
     uart_rx_head = 0;
     uart_rx_tail = 0;
     uart_rx_overflow = 0;
@@ -264,6 +266,8 @@ static void usart_init(void)
 
 int hw_transport_write(const uint8_t *buf, size_t len)
 {
+    if (usb_cdc_is_configured())
+        return usb_cdc_write(buf, len);
     for (size_t i = 0; i < len; i++) {
         while (!(USART1->ISR & USART_ISR_TXE_TXFNF)) {
         }
@@ -287,6 +291,8 @@ static bool uart_take_overflow(void)
 
 int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 {
+    if (usb_cdc_is_configured())
+        return usb_cdc_read(buf, max, timeout_ms);
     if (uart_take_overflow())
         return -1;  // out-of-band signal: caller resets protocol parser
     size_t n = 0;
@@ -719,7 +725,7 @@ bool hw_test_seed_allowed(void)
 
 const char *hw_port_name(void)
 {
-    return "stm32u585 (bring-up)";
+    return "stm32u585 (usb-cdc)";
 }
 
 int hw_init(void)
@@ -727,6 +733,7 @@ int hw_init(void)
     gpio_init();
     flash_ecc_init();
     rng_init();
+    usb_cdc_init();
     usart_init();
     spi_init();
     i2c_init();
