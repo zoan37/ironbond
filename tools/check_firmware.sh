@@ -2,8 +2,8 @@
 # Checks a built device firmware ELF for the silent-PRNG-2026 class of bug: the
 # wrong RNG (or any simulator/test code) linked into a device image. Also
 # checks nothing in the build can burn eFuses (the one real way to brick an S3).
-#   tools/check_firmware.sh firmware/ports/esp32s3/build/clearsign-dev.elf
-#   tools/check_firmware.sh build/u585/clearsign-u585.elf
+#   tools/check_firmware.sh firmware/ports/esp32s3/build/ironbond-dev.elf
+#   tools/check_firmware.sh build/u585/ironbond-u585.elf
 set -eu
 elf=${1:?usage: check_firmware.sh FIRMWARE.elf}
 if arm-none-eabi-readelf -h "$elf" 2>/dev/null | grep -q 'Machine:.*ARM'; then

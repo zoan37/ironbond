@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """End-to-end protocol test against the simulator (standard library only).
 
-Starts `sim --serve`, sends requests through tools/cswallet.py, and checks the
+Starts `sim --serve`, sends requests through tools/ironbond.py, and checks the
 returned signatures against firmware/tests/signing_vectors.h (eth-account and
 Hyperliquid SDK output). Build the simulator first:
     cmake -S firmware/ports/host -B build/host && cmake --build build/host
@@ -15,7 +15,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 
 SIM = os.path.join(ROOT, "build", "host", "sim")
 VEC = open(os.path.join(ROOT, "firmware", "tests", "signing_vectors.h")).read()
@@ -43,7 +43,7 @@ def free_port():
 
 def start(mode):
     port = free_port()
-    env = dict(os.environ, CLEARSIGN_SIM_PORT=str(port))
+    env = dict(os.environ, IRONBOND_SIM_PORT=str(port))
     proc = subprocess.Popen([SIM, "--serve", mode], env=env, stderr=subprocess.DEVNULL)
     for _ in range(100):
         try:
@@ -62,7 +62,7 @@ def main():
     proc, dev = start("approve")
     try:
         info = cw.result(dev.request(cw.MSG_INFO))
-        check(info["status"] == "ok" and "clearsign" in info.get("message", ""), "info: %s" % info.get("message"))
+        check(info["status"] == "ok" and "ironbond" in info.get("message", ""), "info: %s" % info.get("message"))
         addr = cw.result(dev.request(cw.MSG_GET_ADDRESS, cw.tlv(cw.T_PATH, cw.DEFAULT_PATH)))
         check(addr.get("address") == "0x9858EfFD232B4033E47d90003D41EC34EcaEda94", "address %s" % addr.get("address"))
         shown = cw.result(dev.request(cw.MSG_SHOW_ADDRESS, cw.tlv(cw.T_PATH, cw.DEFAULT_PATH)))
@@ -86,7 +86,7 @@ def main():
                   "HL %s signed, matches the Hyperliquid SDK" % name)
 
         out = cw.sign_hl(dev, "withdraw", to="0x7A16FF8270133F063AAB6C9977183D9E72835428", amount="1", time_ms=1)
-        # cswallet lowercases addresses; send a mixed-case one raw to check the device's own validation
+        # ironbond lowercases addresses; send a mixed-case one raw to check the device's own validation
         p = cw.tlv(cw.T_PATH, cw.DEFAULT_PATH) + cw.tlv(cw.T_HL_KIND, b"\x00") + cw.tlv(cw.T_HL_MAINNET, b"\x01")
         p += cw.tlv(cw.T_HL_SIG_CHAIN, (0x66eee).to_bytes(8, "little")) + cw.tlv(cw.T_HL_TIME, (1).to_bytes(8, "little"))
         p += cw.tlv(cw.T_HL_DEST, "0x7a16fF8270133F063aAb6C9977183D9e72835428") + cw.tlv(cw.T_HL_AMOUNT, "1")

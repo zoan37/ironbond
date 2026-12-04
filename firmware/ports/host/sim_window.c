@@ -116,7 +116,7 @@ int main(int argc, char **argv)
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
         return 1;
     }
-    if (!SDL_CreateWindowAndRenderer("clearsign sim", sim_w * scale, (sim_h + STRIP) * scale, SDL_WINDOW_RESIZABLE,
+    if (!SDL_CreateWindowAndRenderer("ironbond sim", sim_w * scale, (sim_h + STRIP) * scale, SDL_WINDOW_RESIZABLE,
                                      &win, &ren)) {
         fprintf(stderr, "SDL window: %s\n", SDL_GetError());
         return 1;

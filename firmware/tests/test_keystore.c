@@ -204,7 +204,7 @@ static void test_keystore(void)
 static void stretch(const char *pin, const uint8_t salt[16], uint8_t P[32])
 {
     uint8_t s[32];
-    memcpy(s, "clearsign/pin/v1................", 16);
+    memcpy(s, "ironbond/pin/v1.................", 16);
     memcpy(s + 16, salt, 16);
     pbkdf2_hmac_sha256((const uint8_t *)pin, (uint32_t)strlen(pin), s, 32, 10000, P, 32);
 }
@@ -242,14 +242,14 @@ static void test_chained(void)
     uint8_t P[32], K[32], proof[32], secret[32], l;
     stretch("2468024680", blob + 6, P);
     hw_device_bind(P, K);
-    hmac_sha256(K, 32, (const uint8_t *)"clearsign/se-pin/v3/2", 21, proof);
+    hmac_sha256(K, 32, (const uint8_t *)"ironbond/se-pin/v3/2", 20, proof);
     CHECK(se_release(1, proof, secret, &l) == SE_WRONG_PIN, "SE2 refuses the right PIN without TROPIC01's secret");
     // TROPIC01's input needs the MCU's device key: the PIN and salt alone don't make it.
-    hmac_sha256(P, 32, (const uint8_t *)"clearsign/se-pin/v3/1", 21, proof);
+    hmac_sha256(P, 32, (const uint8_t *)"ironbond/se-pin/v3/1", 20, proof);
     CHECK(se_release(0, proof, secret, &l) == SE_WRONG_PIN, "SE1 refuses the right PIN without the MCU's device key");
-    hmac_sha256(K, 32, (const uint8_t *)"clearsign/se-pin/v3/1", 21, proof);
+    hmac_sha256(K, 32, (const uint8_t *)"ironbond/se-pin/v3/1", 20, proof);
     CHECK(se_release(0, proof, secret, &l) == SE_OK, "...and accepts it through the device key");
-    hmac_sha256(P, 32, (const uint8_t *)"clearsign/se-pin/2", 18, proof);
+    hmac_sha256(P, 32, (const uint8_t *)"ironbond/se-pin/2", 17, proof);
     CHECK(se_release(1, proof, secret, &l) == SE_WRONG_PIN, "...and the old unchained proof");
     CHECK(keystore_unlock("2468024680", &out, &left) == KS_OK, "still opens (SE2 refilled itself)");
 
@@ -284,7 +284,7 @@ static void test_migration(void)
     for (int i = 0; i < 3; i++) {  // v1 records: magic, version 1, max, left, pad, proof, secret (72 bytes)
         uint8_t r[72] = {'C', 'S', 'S', 'E', 1, KS_ATTEMPTS, KS_ATTEMPTS, 0};
         char label[24];
-        int n = snprintf(label, sizeof(label), "clearsign/se-pin/%d", i + 1);
+        int n = snprintf(label, sizeof(label), "ironbond/se-pin/%d", i + 1);
         hmac_sha256(P, 32, (const uint8_t *)label, (uint32_t)n, r + 8);
         hw_rng_fill(secrets[i], 32);
         memcpy(r + 40, secrets[i], 32);
@@ -292,8 +292,8 @@ static void test_migration(void)
         memcpy(ikm + 32 * i, secrets[i], 32);
     }
     hw_device_bind(P, ikm + 96);
-    hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)"clearsign/seed-key/v1", 21, k, 32);
-    uint8_t blob[34 + 98 + 16] = {'C', 'S', 'K', 'S', 1, 1}, payload[98] = {32};
+    hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)"ironbond/seed-key/v1", 20, k, 32);
+    uint8_t blob[34 + 98 + 16] = {'I', 'B', 'K', 'S', 1, 1}, payload[98] = {32};
     memcpy(blob + 6, salt, 16);
     hw_rng_fill(blob + 22, 12);
     memcpy(payload + 1, in.entropy, 32);
@@ -332,7 +332,7 @@ static void test_v2(void)
     for (int i = 0; i < 3; i++) {
         uint8_t proof[32], R[32], rk_ikm[33] = {in.entropy_len};
         char label[32], info[8];
-        int n = snprintf(label, sizeof(label), "clearsign/se-pin/v2/%d", i + 1);
+        int n = snprintf(label, sizeof(label), "ironbond/se-pin/v2/%d", i + 1);
         HMAC_SHA256_CTX h;
         hmac_sha256_Init(&h, P, 32);
         hmac_sha256_Update(&h, (const uint8_t *)label, (uint32_t)n);
@@ -341,13 +341,13 @@ static void test_v2(void)
         hmac_sha256_Final(&h, proof);
         memcpy(rk_ikm + 1, in.entropy, in.entropy_len);
         n = snprintf(info, sizeof(info), "se%d", i + 1);
-        hkdf_sha256((const uint8_t *)"clearsign/se-reset/v1", 21, rk_ikm, sizeof(rk_ikm), (const uint8_t *)info, (size_t)n, R, 32);
+        hkdf_sha256((const uint8_t *)"ironbond/se-reset/v1", 20, rk_ikm, sizeof(rk_ikm), (const uint8_t *)info, (size_t)n, R, 32);
         se_provision(i, proof, KS_ATTEMPTS, R, secrets[i]);
         memcpy(ikm + 32 * i, secrets[i], 32);
     }
     hw_device_bind(P, ikm + 96);
-    hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)"clearsign/seed-key/v1", 21, k, 32);
-    uint8_t blob[34 + 98 + 16] = {'C', 'S', 'K', 'S', 2, 1}, payload[98] = {32};
+    hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)"ironbond/seed-key/v1", 20, k, 32);
+    uint8_t blob[34 + 98 + 16] = {'I', 'B', 'K', 'S', 2, 1}, payload[98] = {32};
     memcpy(blob + 6, salt, 16);
     hw_rng_fill(blob + 22, 12);
     memcpy(payload + 1, in.entropy, 32);

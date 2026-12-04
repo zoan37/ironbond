@@ -4,4 +4,4 @@ while read -r old new ref; do
     case $new in 0000000000000000000000000000000000000000) continue ;; esac
     echo "$ref" >"$HOME/ci/queue/$new"
 done
-systemctl --user start --no-block clearsign-ci.service
+systemctl --user start --no-block ironbond-ci.service

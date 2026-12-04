@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Monero with the Clearsign device: a view-only wallet plus the device as signer.
+"""Monero with the Ironbond device: a view-only wallet plus the device as signer.
 
     xmr_wallet.py init [--restore-height N]   view-only wallet from the device's address + view key
     xmr_wallet.py sync                        refresh; the device signs key images (balance becomes exact)
@@ -22,7 +22,7 @@ import urllib.request
 from decimal import Decimal
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 import xmr_tx as xt  # noqa: E402
 
 MSG_XMR_WATCH_KEY, MSG_XMR_KI_SYNC, MSG_XMR_KEY_IMAGE = 0x41, 0x42, 0x43
@@ -53,7 +53,7 @@ class XmrWallet:
         return cw.result(self.dev.request(cw.MSG_GET_ADDRESS, cw.tlv(cw.T_PATH, self.path)))["address"]
 
     def filename(self):
-        return f"clearsign-{self.device_address()[:12]}"
+        return f"ironbond-{self.device_address()[:12]}"
 
     def init(self, restore_height=0):
         addr = self.device_address()

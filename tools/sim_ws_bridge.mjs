@@ -3,7 +3,7 @@
 // Browsers can't open raw TCP, so this relays WebSocket <-> the simulator's TCP
 // port. No dependencies (a minimal RFC 6455 server).
 //
-//   CLEARSIGN_SIM_PORT=7777 build/host/sim-window &
+//   IRONBOND_SIM_PORT=7777 build/host/sim-window &
 //   node tools/sim_ws_bridge.mjs [ws_port=7778] [sim_port=7777]
 //   then in the extension's device tab: "Connect simulator (dev)"
 //

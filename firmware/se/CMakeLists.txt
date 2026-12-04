@@ -1,6 +1,6 @@
 # Secure-element drivers. Each implements its chip's part of the PIN scheme in
 # docs/key-storage.md. The keystore uses them through se_hw (hw_se.c) on devices
-# built with CLEARSIGN_REAL_SE; everywhere else through the software model (soft_se.c).
+# built with IRONBOND_REAL_SE; everywhere else through the software model (soft_se.c).
 add_library(se_tr01 STATIC se_tropic01.c)
 target_include_directories(se_tr01 PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/../wallet/include)
 target_link_libraries(se_tr01 PUBLIC tropic trezor_crypto hw)
@@ -15,7 +15,7 @@ target_include_directories(se_atecc PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/.
 target_link_libraries(se_atecc PUBLIC trezor_crypto hw)
 target_compile_options(se_atecc PRIVATE -Wall -Wextra -Wundef)
 
-# Devices with the chips (CLEARSIGN_REAL_SE): se.h on the three drivers, and
+# Devices with the chips (IRONBOND_REAL_SE): se.h on the three drivers, and
 # libtropic's port on hw/.
 if(CMAKE_CROSSCOMPILING)
     add_library(se_hw STATIC hw_se.c)

@@ -1,10 +1,10 @@
 {
   "manifest_version": 3,
-  "name": "Clearsign (dev)",
+  "name": "Ironbond (dev)",
   "version": "0.1.0",
-  "description": "Connects web apps to a clearsign hardware wallet. The device decodes and shows everything it signs.",
+  "description": "Connects web apps to a ironbond hardware wallet. The device decodes and shows everything it signs.",
   "background": { "service_worker": "src/background.js", "type": "module" },
-  "action": { "default_title": "Clearsign: open the device tab" },
+  "action": { "default_title": "Ironbond: open the device tab" },
   "permissions": ["storage"],
   "host_permissions": [
     "https://ethereum-rpc.publicnode.com/*", "https://optimism-rpc.publicnode.com/*",

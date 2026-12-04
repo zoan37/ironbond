@@ -1134,10 +1134,10 @@ static void test_seedgen(void)
     static const char dice[] =
         "6243156142335165432612534621456315264135462153"
         "42615436215634125361423561243652145632145632165432516";
-    static const char expect[] = "seed tobacco throw captain need figure chunk have result dirt ocean industry stuff inner bottom coin green direct else scan barely liquid paddle spirit";
+    static const char expect[] = "news better surround attitude excuse weekend chunk negative decrease mercy viable hand trust soda allow brown forum civil leaf horror fiction acoustic require chef";
     uint8_t device[32], ent[32];
     char words[BIP39_MAX_MNEMONIC];
-    const char *label = "clearsign selftest device entropy";
+    const char *label = "ironbond selftest device entropy";
     sha256_Raw((const uint8_t *)label, strlen(label), device);
     CHECK(entropy_final(device, dice, ent) == ENTROPY_OK, "entropy_final failed");
     bip39_from_entropy(ent, 32, words, sizeof(words));

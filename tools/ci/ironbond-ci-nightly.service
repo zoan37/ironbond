@@ -1,5 +1,5 @@
 [Unit]
-Description=clearsign-wallet CI: nightly long run (fuzzing)
+Description=ironbond CI: nightly long run (fuzzing)
 
 [Service]
 Type=oneshot

@@ -9,8 +9,10 @@
 #include "ct.h"
 #include "bip39.h"
 #include "eth.h"
+#include "hkdf.h"
 #include "hmac.h"
 #include "hw/zeroize.h"
+#include "pq.h"
 #include "ripemd160.h"
 #include "secp.h"
 #include "slip10.h"
@@ -288,6 +290,26 @@ int wallet_slip10_ed25519(const uint32_t *path, size_t n, uint8_t key[32], uint8
     return *why ? -1 : 0;
 }
 
+int wallet_derive_pq_seed(const char *canon_path, uint8_t *out, size_t out_len, const char **why)
+{
+    static const char salt[] = "ironbond/pq-derive/v1";
+    if (why)
+        *why = NULL;
+    if (!seed_set) {
+        if (why)
+            *why = "No seed on this device";
+        return -1;
+    }
+    if (!canon_path || !canon_path[0] || !out || out_len == 0 || out_len > 64) {
+        if (why)
+            *why = "Invalid PQ seed derivation parameters";
+        return -1;
+    }
+    hkdf_sha256((const uint8_t *)salt, sizeof(salt) - 1, active_seed, sizeof(active_seed),
+                (const uint8_t *)canon_path, strlen(canon_path), out, out_len);
+    return 0;
+}
+
 int wallet_sol_pubkey(const uint32_t *path, size_t n, uint8_t pub[32])
 {
     uint8_t priv[32];
@@ -324,6 +346,20 @@ int wallet_selftest(char *msg, size_t cap)
         fail = "bip32 derive";
     else if (eth_address(node.key, addr) || strcmp(addr, expect_addr))
         fail = "eth address";
+    else {
+        // NIST FIPS 204 ML-DSA-65 KeyGen KAT (ACVP tcId=1): verify PQ engine at boot.
+        static const uint8_t pq_seed[32] = {
+            0x89, 0xfa, 0x68, 0xc4, 0xfb, 0x91, 0xef, 0x4b, 0x99, 0x88, 0x1f, 0xee, 0xc9, 0xc1, 0x01, 0xb9,
+            0xb5, 0x83, 0x87, 0xd2, 0x0a, 0xc4, 0x90, 0x67, 0xfc, 0xd0, 0x94, 0x8e, 0xe6, 0x3a, 0xbd, 0xf7};
+        static const uint8_t expect_pk_head[8] = {0x27, 0xe3, 0xae, 0xb5, 0x2f, 0x14, 0xab, 0x40};
+        static const uint8_t expect_pk_tail[4] = {0x89, 0x0f, 0xc8, 0x9f};
+        static uint8_t pk[PQ_MLDSA65_PK_BYTES], sk[PQ_MLDSA65_SK_BYTES];
+        if (pq_mldsa65_keygen(pq_seed, pk, sk) != 0 || memcmp(pk, expect_pk_head, 8) != 0 ||
+            memcmp(pk + sizeof(pk) - 4, expect_pk_tail, 4) != 0)
+            fail = "ml-dsa-65";
+        hw_zeroize(pk, sizeof(pk));
+        hw_zeroize(sk, sizeof(sk));
+    }
 
     hw_zeroize(seed, sizeof(seed));
     hw_zeroize(&node, sizeof(node));

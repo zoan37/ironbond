@@ -135,7 +135,7 @@ The CTest `tropic01_model` only exists when CMake is given `-DTVL_VENV=<venv>`.
   only randomness comes from the chip.
 - **Logging can be compiled out entirely,** and is.
 - **Feature subsets don't build upstream.** `hmac_verify` needs the symmetric/HMAC family
-  enabled together, so `clearsign_optiga_config.h` enables that family. Everything else
+  enabled together, so `ironbond_optiga_config.h` enables that family. Everything else
   is off: ECC, RSA, HKDF and logging.
 
 **Our platform layer (`firmware/se/optiga_pal.c`):**
@@ -272,7 +272,7 @@ The ATECC608 no longer bricks. With the keystore's chained PIN proofs and reset 
    Read them back, compare, and only then lock (config zone, then data zone).
 8. **The bring-up state:**
    - slot 1 = pairing key; slots 3 and 4 = zeros;
-   - slot 5 = the bootstrap key, `HMAC(pairing key, "clearsign/atecc-bootstrap/v1")`
+   - slot 5 = the bootstrap key, `HMAC(pairing key, "ironbond/atecc-bootstrap/v1")`
      (`atc_bootstrap_key`). Not zeros: the first reset-key write is encrypted under
      slot 5's value, and a public value would let anyone recording the bus decrypt it;
    - slot 6 = match 32 followed by max 10;

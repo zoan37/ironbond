@@ -37,8 +37,8 @@ let h;
 try {
   h = await launch(`http://127.0.0.1:${RPC}/`);
   const { cdp, dapp, call } = h;
-  check((await cdp.evaluate(dapp, `!!window.ethereum?.isClearsign`)), 'provider injected into the page (EIP-1193)');
-  check((await cdp.evaluate(dapp, `new Promise((res) => { window.addEventListener('eip6963:announceProvider', (e) => res(e.detail.info.name)); window.dispatchEvent(new Event('eip6963:requestProvider')); })`)) === 'Clearsign', 'announced via EIP-6963');
+  check((await cdp.evaluate(dapp, `!!window.ethereum?.isIronbond`)), 'provider injected into the page (EIP-1193)');
+  check((await cdp.evaluate(dapp, `new Promise((res) => { window.addEventListener('eip6963:announceProvider', (e) => res(e.detail.info.name)); window.dispatchEvent(new Event('eip6963:requestProvider')); })`)) === 'Ironbond', 'announced via EIP-6963');
   const acct = await call('eth_requestAccounts');
   check(acct.r?.[0]?.toLowerCase() === ACCOUNT, `eth_requestAccounts -> ${acct.r?.[0] ?? acct.message}`);
   check((await call('eth_chainId')).r === '0x1', 'eth_chainId');

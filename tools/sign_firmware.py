@@ -1,18 +1,21 @@
 #!/usr/bin/env python3
-"""Create, sign and verify clearsign firmware images (format: firmware/boot/include/fwimage.h).
+"""Create, sign and verify Ironbond hybrid post-quantum firmware images
+(format: firmware/boot/include/fwimage.h, Format 2: BIP340 Schnorr + NIST FIPS 204 ML-DSA-65).
 
-Schnorr signing/verification is the official BIP340 reference implementation,
-vendored and hash-pinned at firmware/third_party/bips/bip-0340/reference.py.
-Standard library otherwise. A release needs 2 of the 3 firmware keys; each key
-holder signs separately, on their own machine:
+Both signers are pure Python with zero external pip dependencies:
+  - BIP340 Schnorr: official vendored reference at firmware/third_party/bips/bip-0340/reference.py
+  - ML-DSA-65:      independent pure-Python FIPS 204 oracle at tools/mldsa65.py
 
-    sign_firmware.py keygen key1.hex                       # prints the x-only public key
-    sign_firmware.py create build/u585/clearsign-u585.bin fw.img --version 0.2.0
+A release needs 2 of the 3 hybrid firmware keys; each signer slot carries BOTH
+a BIP340 Schnorr signature (64 B) AND an ML-DSA-65 signature (3309 B):
+
+    sign_firmware.py keygen key1.hex                       # 64-byte hybrid seed -> prints pubkey file
+    sign_firmware.py create build/u585/ironbond-u585.bin fw.img --version 0.2.0
     sign_firmware.py sign fw.img --key key1.hex --index 0
     sign_firmware.py sign fw.img --key key3.hex --index 2
-    sign_firmware.py verify fw.img --pubkeys <k0>,<k1>,<k2>
+    sign_firmware.py verify fw.img --pubkeys keys.bin
 
---test-keys uses three public, deterministic keys for CI. Never ship with them.
+--test-keys uses three public, deterministic hybrid keys for CI. Never ship with them.
 """
 import argparse
 import hashlib
@@ -22,29 +25,64 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-# Never write __pycache__ into the vendored tree: tools/vendor.py verify flags it,
-# and a stale .pyc is exactly the kind of file that could run instead of the source.
+# Never write __pycache__ into the vendored tree: tools/vendor.py verify flags it.
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "firmware/third_party/bips/bip-0340"))
+sys.path.insert(0, os.path.join(ROOT, "tools"))
 import reference as bip340  # noqa: E402
+import mldsa65  # noqa: E402
 
-HEADER = struct.Struct("<4sBB2xII32s20s192s764x")
-assert HEADER.size == 1024
-TAG = b"clearsign/fw/v1"
+FW_MAGIC = b"IBFW"
+FW_FORMAT = 2
+FW_HEADER_SIZE = 16384
+FW_KEYS = 3
+FW_PQ_SIG_SIZE = mldsa65.SIG_BYTES  # 3309
+FW_PQ_PK_SIZE = mldsa65.PK_BYTES    # 1952
+FW_PAD_SIZE = FW_HEADER_SIZE - (4 + 1 + 1 + 2 + 4 + 4 + 32 + 20 + FW_KEYS * 64 + FW_KEYS * FW_PQ_SIG_SIZE)
+assert FW_PAD_SIZE == 6197
+
+HEADER = struct.Struct(f"<4sBB2xII32s20s{FW_KEYS * 64}s{FW_KEYS * FW_PQ_SIG_SIZE}s{FW_PAD_SIZE}x")
+assert HEADER.size == FW_HEADER_SIZE
+TAG = b"ironbond/fw/v2"
+
+MASK_AT = 5
+RESERVED = slice(6, 8)
+SIGS_AT = 68
+PQ_SIGS_AT = SIGS_AT + FW_KEYS * 64
+PAD_AT = PQ_SIGS_AT + FW_KEYS * FW_PQ_SIG_SIZE
+PAD = slice(PAD_AT, FW_HEADER_SIZE)
 
 
 def test_key(i):
-    return hashlib.sha256(b"clearsign/test-fw-key/%d" % i).digest()
+    """Returns (schnorr_sk[32], mldsa65_seed[32]) for deterministic CI test key i."""
+    sk_c = hashlib.sha256(b"ironbond/test-fw-key/schnorr/%d" % i).digest()
+    sk_pq = hashlib.sha256(b"ironbond/test-fw-key/mldsa65/%d" % i).digest()
+    return sk_c, sk_pq
 
 
-MASK_AT, SIGS_AT, RESERVED, PAD = 5, 68, slice(6, 8), slice(260, 1024)  # offsets in the header (fwimage.h)
+def pubkey_from_seed(key_pair):
+    sk_c, sk_pq_seed = key_pair
+    pk_c = bip340.pubkey_gen(sk_c)
+    pk_pq, _ = mldsa65.keygen_internal(sk_pq_seed)
+    return pk_c, pk_pq
+
+
+def pack_pubkeys(pubkeys):
+    assert len(pubkeys) == FW_KEYS
+    return b"".join(pk_c + pk_pq for pk_c, pk_pq in pubkeys)
+
+
+def unpack_pubkeys(blob):
+    unit = 32 + FW_PQ_PK_SIZE
+    assert len(blob) == FW_KEYS * unit
+    return [(blob[i * unit:i * unit + 32], blob[i * unit + 32:(i + 1) * unit]) for i in range(FW_KEYS)]
 
 
 def signing_hash(header):
-    """What each key signs: the header as it is, with sig_mask and sigs zeroed (fw_signing_hash)."""
-    body = bytearray(header[:1024])
+    """What each hybrid key signs: header with sig_mask, sigs, and pq_sigs zeroed."""
+    body = bytearray(header[:FW_HEADER_SIZE])
     body[MASK_AT] = 0
-    body[SIGS_AT:SIGS_AT + 192] = bytes(192)
+    body[SIGS_AT:PAD_AT] = bytes(PAD_AT - SIGS_AT)
     t = hashlib.sha256(TAG).digest()
     return hashlib.sha256(t + t + bytes(body)).digest()
 
@@ -56,50 +94,71 @@ def parse_version(s):
 
 
 def create(payload, version, build_id):
-    fields = (b"CSFW", 1, 0, version, len(payload), hashlib.sha256(payload).digest(), build_id, bytes(192))
+    fields = (FW_MAGIC, FW_FORMAT, 0, version, len(payload), hashlib.sha256(payload).digest(),
+              build_id, bytes(FW_KEYS * 64), bytes(FW_KEYS * FW_PQ_SIG_SIZE))
     return HEADER.pack(*fields) + payload
 
 
 def check_header(image):
     """The same structural checks as the C verifier (fwimage.c): None if fine, else why not."""
-    if len(image) < 1024:
+    if len(image) < FW_HEADER_SIZE:
         return "image too short"
-    magic, fmt, mask, _version, size, phash, _build, _sigs = HEADER.unpack(image[:1024])
-    if magic != b"CSFW" or fmt != 1 or any(image[RESERVED]) or any(image[PAD]) or mask & ~0b111:
-        return "not a clearsign firmware image (magic, format, reserved bytes or signature mask)"
-    if size != len(image) - 1024 or hashlib.sha256(image[1024:]).digest() != phash:
+    magic, fmt, mask, _version, size, phash, _build, _sigs, _pq_sigs = HEADER.unpack(image[:FW_HEADER_SIZE])
+    if magic != FW_MAGIC or fmt != FW_FORMAT or any(image[RESERVED]) or any(image[PAD]) or mask & ~0b111:
+        return "not an ironbond firmware image (magic, format, reserved bytes or signature mask)"
+    if size != len(image) - FW_HEADER_SIZE or hashlib.sha256(image[FW_HEADER_SIZE:]).digest() != phash:
         return "bad header or payload"
     return None
 
 
-def sign(image, seckey, index):
-    assert 0 <= index < 3
+def sign(image, key_pair, index):
+    assert 0 <= index < FW_KEYS
     why = check_header(image)
     if why:
         raise ValueError(why)
-    header = bytearray(image[:1024])
-    header[SIGS_AT + 64 * index:SIGS_AT + 64 * index + 64] = bip340.schnorr_sign(signing_hash(header), seckey, os.urandom(32))
+    sk_c, sk_pq_seed = key_pair
+    _, sk_pq = mldsa65.keygen_internal(sk_pq_seed)
+    header = bytearray(image[:FW_HEADER_SIZE])
+    digest = signing_hash(header)
+    sig_c = bip340.schnorr_sign(digest, sk_c, os.urandom(32))
+    sig_pq = mldsa65.sign(sk_pq, digest, ctx=TAG, rnd=os.urandom(32))
+    header[SIGS_AT + 64 * index:SIGS_AT + 64 * (index + 1)] = sig_c
+    header[PQ_SIGS_AT + FW_PQ_SIG_SIZE * index:PQ_SIGS_AT + FW_PQ_SIG_SIZE * (index + 1)] = sig_pq
     header[MASK_AT] |= 1 << index
-    return bytes(header) + image[1024:]
+    return bytes(header) + image[FW_HEADER_SIZE:]
 
 
 def verify(image, pubkeys, min_version=0):
     why = check_header(image)
     if why:
         return False, why
-    _magic, _fmt, mask, version, _size, _phash, _build, sigs = HEADER.unpack(image[:1024])
+    _magic, _fmt, mask, version, _size, _phash, _build, sigs, pq_sigs = HEADER.unpack(image[:FW_HEADER_SIZE])
     h = signing_hash(image)
     good = 0
-    for i in range(3):
+    for i in range(FW_KEYS):
+        sc = sigs[64 * i:64 * (i + 1)]
+        sp = pq_sigs[FW_PQ_SIG_SIZE * i:FW_PQ_SIG_SIZE * (i + 1)]
         if mask >> i & 1:
-            if not bip340.schnorr_verify(h, pubkeys[i], sigs[64 * i:64 * i + 64]):
-                return False, f"invalid signature {i}"
+            pk_c, pk_pq = pubkeys[i]
+            if not bip340.schnorr_verify(h, pk_c, sc):
+                return False, f"invalid BIP340 signature {i}"
+            if not mldsa65.verify(pk_pq, h, sp, ctx=TAG):
+                return False, f"invalid ML-DSA-65 signature {i}"
             good += 1
+        elif any(sc) or any(sp):
+            return False, f"non-zero bytes in unsigned slot {i}"
     if good < 2:
-        return False, f"{good} of 3 signatures (need 2)"
+        return False, f"{good} of 3 hybrid signatures (need 2)"
     if version < min_version:
         return False, "downgrade"
-    return True, f"version {version >> 16}.{version >> 8 & 255}.{version & 255}, {good} signatures"
+    return True, f"version {version >> 16}.{version >> 8 & 255}.{version & 255}, {good} hybrid (BIP340+ML-DSA-65) signatures"
+
+
+def load_key_file(path):
+    raw = bytes.fromhex(open(path).read().strip())
+    if len(raw) != 64:
+        raise ValueError("hybrid key file must be 64 bytes (32B BIP340 + 32B ML-DSA-65 seed)")
+    return raw[:32], raw[32:]
 
 
 def main():
@@ -107,49 +166,56 @@ def main():
     sub = ap.add_subparsers(dest="cmd", required=True)
     k = sub.add_parser("keygen")
     k.add_argument("out")
+    k.add_argument("--pub-out", help="optional binary pubkey output (32B BIP340 + 1952B ML-DSA-65)")
     c = sub.add_parser("create")
     c.add_argument("payload")
     c.add_argument("out")
     c.add_argument("--version", required=True)
     s = sub.add_parser("sign")
     s.add_argument("image")
-    s.add_argument("--key", help="hex secret key file")
+    s.add_argument("--key", help="hex hybrid secret key file (64 bytes)")
     s.add_argument("--index", type=int, required=True)
     s.add_argument("--test-keys", action="store_true")
     v = sub.add_parser("verify")
     v.add_argument("image")
-    v.add_argument("--pubkeys", help="k0,k1,k2 (hex x-only)")
+    v.add_argument("--pubkeys", help="binary 3-key bundle (3 * 1984 bytes)")
     v.add_argument("--test-keys", action="store_true")
     v.add_argument("--min-version", default="0.0.0")
-    a = sub.add_parser("test-image", help="CI: sign a payload with test keys 0 and 2")
+    a = sub.add_parser("test-image", help="CI: sign a payload with hybrid test keys 0 and 2")
     a.add_argument("payload")
     a.add_argument("out")
+    a.add_argument("keys_out")
     args = ap.parse_args()
 
     if args.cmd == "keygen":
-        sk = os.urandom(32)
+        seed = os.urandom(64)
         fd = os.open(args.out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        os.write(fd, sk.hex().encode() + b"\n")
+        os.write(fd, seed.hex().encode() + b"\n")
         os.close(fd)
-        print(bip340.pubkey_gen(sk).hex())
+        pk_c, pk_pq = pubkey_from_seed((seed[:32], seed[32:]))
+        if args.pub_out:
+            open(args.pub_out, "wb").write(pk_c + pk_pq)
+        print(f"schnorr={pk_c.hex()} mldsa65_sha256={hashlib.sha256(pk_pq).hexdigest()}")
     elif args.cmd == "create":
         try:
-            build = bytes.fromhex(subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip())
+            build = bytes.fromhex(subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"],
+                                                 capture_output=True, text=True).stdout.strip())
         except ValueError:
             build = bytes(20)
         open(args.out, "wb").write(create(open(args.payload, "rb").read(), parse_version(args.version), build))
     elif args.cmd == "sign":
-        sk = test_key(args.index) if args.test_keys else bytes.fromhex(open(args.key).read().strip())
-        with open(args.image, "rb") as f:  # read (and sign) in full before anything is written
-            signed = sign(f.read(), sk, args.index)
+        kp = test_key(args.index) if args.test_keys else load_key_file(args.key)
+        with open(args.image, "rb") as f:
+            signed = sign(f.read(), kp, args.index)
         tmp = args.image + ".signing"
         with open(tmp, "wb") as f:
             f.write(signed)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, args.image)  # atomic: the old image stays whole until the new one is
+        os.replace(tmp, args.image)
     elif args.cmd == "verify":
-        pubs = [bip340.pubkey_gen(test_key(i)) for i in range(3)] if args.test_keys else [bytes.fromhex(x) for x in args.pubkeys.split(",")]
+        pubs = [pubkey_from_seed(test_key(i)) for i in range(FW_KEYS)] if args.test_keys \
+            else unpack_pubkeys(open(args.pubkeys, "rb").read())
         ok, msg = verify(open(args.image, "rb").read(), pubs, parse_version(args.min_version))
         print(("ok: " if ok else "FAIL: ") + msg)
         return 0 if ok else 1
@@ -157,7 +223,10 @@ def main():
         img = create(open(args.payload, "rb").read(), parse_version("1.2.3"), bytes(20))
         img = sign(sign(img, test_key(0), 0), test_key(2), 2)
         open(args.out, "wb").write(img)
-        print(",".join(bip340.pubkey_gen(test_key(i)).hex() for i in range(3)))
+        pubs = [pubkey_from_seed(test_key(i)) for i in range(FW_KEYS)]
+        open(args.keys_out, "wb").write(pack_pubkeys(pubs))
+        ok, msg = verify(img, pubs)
+        assert ok, msg
     return 0
 
 

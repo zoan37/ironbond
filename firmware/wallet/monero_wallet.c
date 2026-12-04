@@ -327,7 +327,7 @@ int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint
     // Proof: Monero's ring signature with one member and prefix hash = the key image.
     // Hedged nonce: k = Hs(domain || x || ki || hardware randomness), so a weak RNG
     // alone can't expose x, and a fixed k is never reused across key images.
-    memcpy(seed, "clearsign/xmr-key-image-nonce\0\0\0", 32);
+    memcpy(seed, "ironbond/xmr-key-image-nonce\0\0\0\0", 32);
     contract256_modm(seed + 32, x);
     memcpy(seed + 64, ki, 32);
     hw_rng_fill(seed + 96, 32);
@@ -631,7 +631,7 @@ int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], cons
     ct_declassify(&Ip, sizeof(Ip));  // I and D are published (D as D/8): the loop below may be variable-time
     ct_declassify(&Dp, sizeof(Dp));
     // Hedged nonce a, and the decoy responses derived from it.
-    memcpy(seed, "clearsign/clsag-nonce/v1\0\0\0\0\0\0\0\0", 32);
+    memcpy(seed, "ironbond/clsag-nonce/v1\0\0\0\0\0\0\0\0\0", 32);
     memcpy(seed + 32, p_bytes, 32);
     memcpy(seed + 64, z_bytes, 32);
     memcpy(seed + 96, msg, 32);
@@ -652,7 +652,7 @@ int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], cons
     while (i != l) {
         uint8_t sb[32 + 32 + 1];  // decoy response: Hs(a || "clsag-s" || i), unpredictable without a
         contract256_modm(sb, a);
-        memcpy(sb + 32, "clearsign/clsag-decoy-response\0\0", 32);
+        memcpy(sb + 32, "ironbond/clsag-decoy-response\0\0\0", 32);
         sb[64] = (uint8_t)i;
         hash_to_scalar(s, sb, sizeof(sb));
         hw_zeroize(sb, sizeof(sb));

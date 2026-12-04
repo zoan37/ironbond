@@ -16,8 +16,8 @@ void tc_fault_handler(const char *msg)
 // Ours: trezor-crypto's random_buffer is renamed to this at compile time (see
 // CMakeLists.txt). Only Ed25519 CoSi nonces would call it, and nothing here
 // uses CoSi. Halting beats handing out non-hardware randomness.
-void clearsign_no_software_rng(unsigned char *buf, size_t len);
-void clearsign_no_software_rng(unsigned char *buf, size_t len)
+void ironbond_no_software_rng(unsigned char *buf, size_t len);
+void ironbond_no_software_rng(unsigned char *buf, size_t len)
 {
     (void)buf, (void)len;
     abort();

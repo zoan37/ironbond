@@ -1,6 +1,6 @@
 // The keystore's three secure elements on the real chips (se.h): TROPIC01 on SPI,
 // OPTIGA Trust M and ATECC608 on I2C. Linked instead of the software model
-// (wallet/soft_se.c) when CLEARSIGN_REAL_SE is set (the STM32U585 port).
+// (wallet/soft_se.c) when IRONBOND_REAL_SE is set (the STM32U585 port).
 #include <string.h>
 
 #include "libtropic_trezor_crypto.h"

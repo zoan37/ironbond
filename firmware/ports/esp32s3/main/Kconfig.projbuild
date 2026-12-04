@@ -1,4 +1,4 @@
-menu "clearsign dev board"
+menu "ironbond dev board"
 
     config CW_QEMU
         bool "Build for the QEMU emulator (tools/qemu_test.sh)"

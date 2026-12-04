@@ -1,7 +1,7 @@
 # Host tests for the portable code. From the repo root:
 #   cmake -S firmware/tests -B build/tests && cmake --build build/tests && ctest --test-dir build/tests
 cmake_minimum_required(VERSION 3.22)
-project(clearsign-tests C)
+project(ironbond-tests C)
 set(CMAKE_C_STANDARD 11)
 add_compile_options(-Wall -Wextra -Werror -Wno-unused-parameter)
 include(../portable.cmake)
@@ -28,13 +28,18 @@ add_executable(keystore_tests test_keystore.c)
 target_link_libraries(keystore_tests wallet hw secp256k1 trezor_crypto)
 target_compile_options(keystore_tests PRIVATE -Wundef)
 
-# A firmware image signed by tools/sign_firmware.py (test keys), checked by the C verifier.
+add_executable(pq_tests test_pq.c)
+target_link_libraries(pq_tests wallet hw mldsa_native trezor_crypto)
+target_compile_options(pq_tests PRIVATE -Wundef)
+
+# A hybrid PQ firmware image signed by tools/sign_firmware.py (test keys), checked by the C verifier.
 set(FW_IMG ${CMAKE_CURRENT_BINARY_DIR}/fw_test.img)
-add_custom_command(OUTPUT ${FW_IMG}
-    COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/sign_firmware.py test-image ${CMAKE_CURRENT_SOURCE_DIR}/test_boot.c ${FW_IMG}
-    DEPENDS ${ROOT}/tools/sign_firmware.py test_boot.c)
-add_executable(boot_tests test_boot.c ${FW_IMG})
-target_link_libraries(boot_tests boot secp256k1 trezor_crypto)
+set(FW_KEYS_BIN ${CMAKE_CURRENT_BINARY_DIR}/fw_test.keys)
+add_custom_command(OUTPUT ${FW_IMG} ${FW_KEYS_BIN}
+    COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/sign_firmware.py test-image ${CMAKE_CURRENT_SOURCE_DIR}/test_boot.c ${FW_IMG} ${FW_KEYS_BIN}
+    DEPENDS ${ROOT}/tools/sign_firmware.py ${ROOT}/tools/mldsa65.py test_boot.c)
+add_executable(boot_tests test_boot.c ${FW_IMG} ${FW_KEYS_BIN})
+target_link_libraries(boot_tests boot secp256k1 mldsa_native trezor_crypto)
 
 # Constant-time test: the wallet, libsecp256k1 and trezor-crypto rebuilt with
 # their valgrind hooks on, then run under valgrind (see test_ctime.c).
@@ -44,18 +49,20 @@ if(VALGRIND)
     file(GLOB CT_WALLET ${FWD}/wallet/*.c)
     set(SECP ${FWD}/third_party/secp256k1/upstream)
     set(TC ${FWD}/third_party/trezor_crypto/upstream)
+    set(MLDSA ${FWD}/third_party/mldsa_native)
     file(GLOB CT_TC ${TC}/sha2.c ${TC}/sha3.c ${TC}/ripemd160.c ${TC}/hmac.c ${TC}/pbkdf2.c ${TC}/memzero.c ${TC}/consteq.c
          ${TC}/chacha20poly1305/*.c ${TC}/ed25519-donna/curve25519-donna-32bit.c ${TC}/ed25519-donna/curve25519-donna-helpers.c
          ${TC}/ed25519-donna/curve25519-donna-scalarmult-base.c ${TC}/ed25519-donna/ed25519-donna-32bit-tables.c
          ${TC}/ed25519-donna/ed25519-donna-basepoint-table.c ${TC}/ed25519-donna/ed25519-donna-impl-base.c
          ${TC}/ed25519-donna/modm-donna-32bit.c ${TC}/ed25519-donna/ed25519.c)
     add_executable(ctime_tests test_ctime.c ${CT_WALLET} ${CT_TC} ${SECP}/src/secp256k1.c ${SECP}/src/precomputed_ecmult.c
-        ${SECP}/src/precomputed_ecmult_gen.c ${FWD}/third_party/trezor_crypto/fault_halt.c)
+        ${SECP}/src/precomputed_ecmult_gen.c ${FWD}/third_party/trezor_crypto/fault_halt.c
+        ${MLDSA}/upstream/mldsa/mldsa_native.c)
     target_include_directories(ctime_tests PRIVATE ${FWD}/wallet/include ${FWD}/hw/include ${SECP}/include ${TC}
-        ${TC}/chacha20poly1305 ${TC}/ed25519-donna)
-    target_compile_definitions(ctime_tests PRIVATE CLEARSIGN_CTIME_TEST VALGRIND ENABLE_MODULE_RECOVERY=1
-        ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1 ECMULT_WINDOW_SIZE=2 random_buffer=clearsign_no_software_rng
-        USE_MONERO=1)
+        ${TC}/chacha20poly1305 ${TC}/ed25519-donna ${MLDSA} ${MLDSA}/upstream/mldsa)
+    target_compile_definitions(ctime_tests PRIVATE IRONBOND_CTIME_TEST VALGRIND ENABLE_MODULE_RECOVERY=1
+        ENABLE_MODULE_EXTRAKEYS=1 ENABLE_MODULE_SCHNORRSIG=1 ECMULT_WINDOW_SIZE=2 random_buffer=ironbond_no_software_rng
+        USE_MONERO=1 MLD_CONFIG_FILE="mldsa_ironbond_config.h")
     target_compile_options(ctime_tests PRIVATE -O2 -g -Wno-error -Wno-unused-function -Wno-sign-compare)
     target_link_libraries(ctime_tests hw)
     # Static: valgrind then needs no debug symbols from the system's dynamic loader
@@ -82,9 +89,9 @@ add_executable(flashstore_tests test_flashstore.c)
 target_link_libraries(flashstore_tests hw)
 
 enable_testing()
-add_test(NAME boot COMMAND boot_tests ${ROOT}/firmware/third_party/bips/bip-0340/test-vectors.csv ${FW_IMG}
-    7dcf1b263294f96d3e136d62d3af1a68a8cccea70461723a2aba84415f0614a5,83d337af4c88f509aa2469da017a77779cccc858949dab617ee111809c668ec2,97c41e45005dc310604fde5e72bbb640447213db810f58a16121e6bb16f547ba)
+add_test(NAME boot COMMAND boot_tests ${ROOT}/firmware/third_party/bips/bip-0340/test-vectors.csv ${FW_IMG} ${FW_KEYS_BIN})
 add_test(NAME keystore COMMAND keystore_tests)
+add_test(NAME pq COMMAND pq_tests)
 add_test(NAME proto COMMAND proto_tests)
 add_test(NAME wallet COMMAND wallet_tests)
 add_test(NAME optiga COMMAND optiga_tests)

@@ -1,5 +1,5 @@
 // ESP32-S3 implementation of the portable hw/ interface. Pins come from
-// menuconfig ("clearsign dev board").
+// menuconfig ("ironbond dev board").
 #include <stdlib.h>
 #include <string.h>
 
@@ -272,7 +272,7 @@ int hw_device_bind(const uint8_t in[32], uint8_t out[32])
 {
     // Dev stand-in. Real binding on the S3 needs an HMAC key burned into eFuse,
     // which this project never does on the dev board (see check_firmware.sh).
-    uint8_t buf[48] = "clearsign-esp-device-bind-v1....";
+    uint8_t buf[48] = "ironbond-esp-device-bind-v1.....";
     memcpy(buf + 16, in, 32);
     sha256_Raw(buf, sizeof(buf), out);
     return 0;
@@ -290,7 +290,7 @@ static void storage_init(void)
         nvs_flash_erase();
         e = nvs_flash_init();
     }
-    if (e != ESP_OK || nvs_open("clearsign", NVS_READWRITE, &nvs) != ESP_OK) {
+    if (e != ESP_OK || nvs_open("ironbond", NVS_READWRITE, &nvs) != ESP_OK) {
         ESP_LOGE(TAG, "NVS unavailable: nothing will persist");
         nvs = 0;
     }

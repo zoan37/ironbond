@@ -1,32 +1,66 @@
-# clearsign-wallet
+# Ironbond
 
-A self-built hardware wallet that never blind-signs. It has dual secure elements
-(TROPIC01 + ATECC608), uses an STM32U585 as the main MCU, connects over USB only
-(no radios), and shows every transaction decoded on screen.
+An open-source **post-quantum hardware wallet** with a clear acrylic case that never
+blind-signs. Built on an **STM32U585** (USB-only, zero radios) + **triple secure elements**
+(`TROPIC01` + `OPTIGA Trust M` + `ATECC608`), combining classical multi-chain custody with
+**NIST FIPS 204 ML-DSA-65** and **NIST FIPS 205 SLH-DSA-SHA2-128s** signatures and
+**hybrid post-quantum firmware verification**.
 
-**Plan:** [`docs/plan.md`](docs/plan.md) has the requirements, architecture,
-parts, phases and security rules.
-**Status:** firmware running in the simulator and in QEMU, real parts arriving.
-- **Clear signing:** EIP-1559 transactions and Hyperliquid user actions (withdraw, usdSend,
-  spotSend, approveAgent) are decoded and shown, then signed. Signatures match eth-account
-  and the official Hyperliquid SDK byte for byte.
-- **Danger screens and refusals:** unlimited approvals and NFT operator grants get a red
-  warning and hold-to-confirm. Unknown contracts, unknown tokens and EIP-7702 are refused.
-- **Seed creation:** dice plus device randomness, verifiable offline with
-  `tools/verify_seed.py`, plus a backup check.
-- **Host protocol, CLI and a Chrome-extension skeleton.**
-- **BIP39 passphrase:** entered on the device, with a wallet-fingerprint check.
-- **PIN:** the seed is encrypted under PIN + 3 secure elements + device binding. The device
-  boots locked, wipes after 10 wrong PINs, and can optionally remember the passphrase.
+- **Post-quantum native ([`docs/post-quantum.md`](docs/post-quantum.md)):**
+  - **ML-DSA-65 (FIPS 204)** via formally verified, hash-pinned `mldsa-native` v2.0.0
+    (hedged TRNG signing, Valgrind constant-time checked, double post-sign self-verification).
+  - **SLH-DSA-SHA2-128s (FIPS 205)** pure SHA-256 hash-based backup (zero lattice assumptions).
+  - Stateless keys derived deterministically from the same 24-word BIP39 seed (`ibpq1...` Bech32m).
+  - Clear-signing for PQ messages, PQ smart-account / vault transfers, and on-device PQ firmware signing.
+  - **Hybrid 2-of-3 bootloader verification (`IBFW` v2):** every firmware release requires
+    **both** BIP340 Schnorr and ML-DSA-65 from 2 of 3 signers.
+- **Clear signing across classical chains:** Bitcoin (SegWit + Taproot PSBTs), Ethereum / EVM
+  (EIP-1559, permits, SIWE), Hyperliquid (`withdraw`, `usdSend`, `spotSend`, `approveAgent`),
+  Solana, Dogecoin, and Monero (key images + CLSAG spends).
+- **Danger screens and refusals:** unlimited approvals, NFT operator grants, and firmware
+  signing get red warnings and hold-to-confirm. Unknown contracts, binary blobs, and EIP-7702 are refused.
+- **Verifiable seed creation:** 99+ dice rolls mixed with hardware RNGs, independently
+  recomputable offline with `tools/verify_seed.py`, plus a mandatory backup check.
+- **Triple-SE PIN keystore (`IBKS`):** seed encrypted under ChaCha20-Poly1305 keyed by
+  chained PIN proofs across TROPIC01 + OPTIGA Trust M + ATECC608 + STM32U585 SAES DHUK
+  (already quantum-resistant symmetric crypto).
 
-The secure elements are simulated in software (`firmware/wallet/soft_se.c`) until the real
-chips arrive; see `docs/key-storage.md`. Drivers for all three chips are in `firmware/se/`:
-TROPIC01 runs against Tropic Square's official chip model, and OPTIGA and ATECC608 are tested
-without hardware (reference vectors, a fake chip); see `docs/secure-elements.md`.
+**Docs:** [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md)
+
+## Quick try (simulator + PQ CLI)
+
+```sh
+cmake -S firmware/ports/host -B build/host && cmake --build build/host -j
+IRONBOND_SIM_PORT=7777 build/host/sim-window &
+
+# Inspect PQ addresses & clear-sign a PQ vault transfer
+python3 tools/ironbond.py tcp:127.0.0.1:7777 pq-address --alg mldsa65 --show
+python3 tools/ironbond.py tcp:127.0.0.1:7777 pq-address --alg slh128s
+python3 tools/ironbond.py tcp:127.0.0.1:7777 pq-sign-vault --chain Ethereum \
+    --to 0x7a16ff8270133f063aab6c9977183d9e72835428 --asset ETH --amount 1.25 --nonce 1
+```
+
+## Hardware bring-up checklist (STM32U585 + parts)
+
+1. **Build the U585 firmware & check safety invariants:**
+   ```sh
+   cmake -S firmware/ports/stm32u585 -B build/u585 \
+       -DCMAKE_TOOLCHAIN_FILE=$PWD/firmware/ports/stm32u585/toolchain-arm.cmake
+   cmake --build build/u585 -j && tools/check_firmware.sh build/u585/ironbond-u585.elf
+   tools/repro_build.sh
+   ```
+2. **Wire the breadboard** following [`docs/wiring.md`](docs/wiring.md):
+   - WeAct STM32U585CIU6 + 2.0" ST7789V display (SPI1) + 4 tactile buttons (`<`, `>`, `X`, `OK`).
+   - Connect the WeAct DAPLink-APM32 SWD probe (`SWDIO`, `SWCLK`, `GND`, `3V3`).
+3. **Flash via OpenOCD / pyOCD** and confirm the **Ironbond** home screen boots with `KAT: PASS (PQ+ECC)` and `RNG` green.
+4. **Attach secure elements one at a time** (use spare breakouts first — see [`docs/secure-elements.md`](docs/secure-elements.md) before locking any config!):
+   - `OPTIGA Trust M` (I2C, `0x30`) → `OPTG` pill turns green on the home screen.
+   - `ATECC608` (I2C, `0x60`) → `608B` pill turns green.
+   - `TROPIC01` Click (SPI) → verify pairing session without burning irreversible I-config bits.
 
 > **The ESP32-S3 build is for development only.** The S3 has radios on-die and a
 > history of secure-boot fault-injection bypasses. Use throwaway seeds only, and
-> never put real funds on anything until the full device is done and reviewed.
+> never put real funds on anything until the full STM32U585 device is tested and reviewed.
 
 ## Layout
 
@@ -42,7 +76,7 @@ firmware/
   ports/host/      simulator: same code in a window (SDL3) or headless screenshots
 tools/
   vendor.py        fetch/verify third_party/ against pinned commits + MANIFEST.sha256
-  cswallet.py      host CLI for the device protocol (TCP to the simulator, or serial)
+  ironbond.py      host CLI for the device protocol (TCP to the simulator, or serial)
   verify_seed.py   recompute a seed offline from the device words + dice
   gen_signing_vectors.py   EVM/HL vectors from eth-account + the Hyperliquid SDK
   sim_protocol_test.py     end-to-end protocol test against the simulator
@@ -68,13 +102,13 @@ hardware: SPI, I2C, flash storage and SAES binding are stubs that fail closed.
 ```sh
 sudo pacman -S arm-none-eabi-gcc arm-none-eabi-newlib      # once
 cmake -S firmware/ports/stm32u585 -B build/u585 -DCMAKE_TOOLCHAIN_FILE=$PWD/firmware/ports/stm32u585/toolchain-arm.cmake
-cmake --build build/u585 && tools/check_firmware.sh build/u585/clearsign-u585.elf
+cmake --build build/u585 && tools/check_firmware.sh build/u585/ironbond-u585.elf
 tools/repro_build.sh      # two builds in different directories must be byte-identical
 ```
 
 ## ESP32-S3 wiring (defaults)
 
-All pins can be changed in `idf.py menuconfig` → *clearsign dev board*. The defaults
+All pins can be changed in `idf.py menuconfig` → *ironbond dev board*. The defaults
 avoid the N16R8's PSRAM pins (35–37), the USB pins (19/20) and the strapping pins (0, 3, 45, 46).
 
 | Part | Pin | ESP32-S3 GPIO |
@@ -127,7 +161,7 @@ The simulator's "TRNG" is a plain PRNG. Never use it for a real seed.
 
 ```sh
 cmake -S firmware/tests -B build/tests && cmake --build build/tests && ctest --test-dir build/tests
-tools/check_firmware.sh firmware/ports/esp32s3/build/clearsign-dev.elf   # after an ESP build
+tools/check_firmware.sh firmware/ports/esp32s3/build/ironbond-dev.elf   # after an ESP build
 tools/qemu_test.sh       # boots the real ESP32-S3 firmware in QEMU (no board needed)
 ```
 
@@ -189,12 +223,12 @@ python3 tools/xmr_sim_test.py               # Monero addresses, subaddresses, vi
 Try it by hand:
 
 ```sh
-CLEARSIGN_SIM_PORT=7777 build/host/sim-window &
-tools/cswallet.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16ff8270133f063aab6c9977183d9e72835428 --amount 25
+IRONBOND_SIM_PORT=7777 build/host/sim-window &
+tools/ironbond.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16ff8270133f063aab6c9977183d9e72835428 --amount 25
 ```
 
 That request then shows up on the simulator screen for you to approve or reject. Add
-`CLEARSIGN_SIM_STATE=some/dir` to keep the PIN and the encrypted seed across simulator restarts.
+`IRONBOND_SIM_STATE=some/dir` to keep the PIN and the encrypted seed across simulator restarts.
 
 ## Randomness rules
 

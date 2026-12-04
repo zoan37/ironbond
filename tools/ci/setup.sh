@@ -101,16 +101,16 @@ scp -q "$ci/wc-oracle/package.json" "$ci/wc-oracle/package-lock.json" "$host:ci/
 ssh "$host" 'cd ci/wc-oracle && npm ci --ignore-scripts --no-audit --no-fund --silent'
 
 echo "== repo, hook, runner, units"
-ssh "$host" '[ -d ci/clearsign-wallet.git ] || git init -q --bare ci/clearsign-wallet.git
+ssh "$host" '[ -d ci/ironbond.git ] || git init -q --bare ci/ironbond.git
              [ -d ci/work/.git ] || git init -q ci/work
              mkdir -p .config/systemd/user'
 scp -q "$ci/run.sh" "$ci/wait.sh" "$host:ci/"
-scp -q "$ci/post-receive" "$host:ci/clearsign-wallet.git/hooks/"
-scp -q "$ci"/clearsign-ci*.service "$ci"/clearsign-ci*.timer "$host:.config/systemd/user/"
-ssh "$host" 'systemctl --user daemon-reload && systemctl --user enable --now clearsign-ci-nightly.timer'
+scp -q "$ci/post-receive" "$host:ci/ironbond.git/hooks/"
+scp -q "$ci"/ironbond-ci*.service "$ci"/ironbond-ci*.timer "$host:.config/systemd/user/"
+ssh "$host" 'systemctl --user daemon-reload && systemctl --user enable --now ironbond-ci-nightly.timer'
 
 echo "== this repo: remote 'ci' + pre-push hook"
-git -C "$root" remote get-url ci >/dev/null 2>&1 || git -C "$root" remote add ci "$host:ci/clearsign-wallet.git"
+git -C "$root" remote get-url ci >/dev/null 2>&1 || git -C "$root" remote add ci "$host:ci/ironbond.git"
 git -C "$root" config ci.host "$host"
 cp "$ci/pre-push" "$root/.git/hooks/pre-push"
 echo "done: every 'git push' now also runs tools/ci.sh on $host; 'tools/ci/status.sh' shows the latest run"

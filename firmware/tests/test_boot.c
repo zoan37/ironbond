@@ -1,6 +1,9 @@
-// Firmware image checks: BIP340 vectors through libsecp256k1, and an image made
-// by tools/sign_firmware.py (BIP340 reference implementation) verified by the C
-// bootloader code, then tampered with in every way that must fail.
+// Hybrid Post-Quantum Firmware Image checks:
+//   - All BIP340 vectors through libsecp256k1
+//   - A hybrid (BIP340 Schnorr + NIST FIPS 204 ML-DSA-65) Format 2 image made by
+//     independent Python implementations (tools/sign_firmware.py + tools/mldsa65.py)
+//     verified by C (libsecp256k1 + mldsa-native), then tampered with across both
+//     classical and post-quantum fields.
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,49 +87,67 @@ static uint8_t *load(const char *path, size_t *len)
 int main(int argc, char **argv)
 {
     if (argc != 4) {
-        fprintf(stderr, "usage: boot_tests BIP340_CSV IMAGE PUBKEYS(k0,k1,k2)\n");
+        fprintf(stderr, "usage: boot_tests BIP340_CSV IMAGE KEYS_BIN\n");
         return 2;
     }
     test_bip340(argv[1]);
 
-    uint8_t keys[FW_KEYS][32];
-    for (int i = 0; i < FW_KEYS; i++)
-        unhex(argv[3] + 65 * i, 64, keys[i]);
+    size_t klen = 0;
+    uint8_t *kbuf = load(argv[3], &klen);
+    CHECK(kbuf && klen == FW_KEYS * sizeof(fw_key_t), "load hybrid key bundle (%zu bytes)", klen);
+    if (!kbuf || klen != FW_KEYS * sizeof(fw_key_t))
+        return 1;
+    fw_key_t keys[FW_KEYS];
+    memcpy(keys, kbuf, sizeof(keys));
+    free(kbuf);
+
     size_t len = 0;
     uint8_t *img = load(argv[2], &len), *t = malloc(len);
     uint32_t ver = 0;
     const char *why = NULL;
     CHECK(img && len > FW_HEADER_SIZE, "load image");
-    CHECK(fw_verify(img, len, keys, 0, &ver, &why) == FW_VALID && ver == 0x010203, "image from sign_firmware.py verifies (%s)",
-          why ? why : "ok");
+    CHECK(fw_verify(img, len, keys, 0, &ver, &why) == FW_VALID && ver == 0x010203,
+          "hybrid image from sign_firmware.py verifies (%s)", why ? why : "ok");
     CHECK(fw_verify(img, len, keys, 0x010203, &ver, &why) == FW_VALID, "same version allowed");
     CHECK(fw_verify(img, len, keys, 0x010204, &ver, &why) != FW_VALID && strstr(why, "downgrade"), "downgrade blocked");
 
-#define TAMPER(desc, expect, stmt)                                                         \
-    do {                                                                                   \
-        memcpy(t, img, len);                                                               \
-        size_t tl = len;                                                                   \
-        stmt;                                                                              \
-        why = NULL;                                                                        \
-        CHECK(fw_verify(t, tl, keys, 0, &ver, &why) != FW_VALID && strstr(why, expect), "%s: %s", \
-              desc, why ? why : "ACCEPTED");                                               \
+#define TAMPER(desc, expect, stmt)                                                                     \
+    do {                                                                                               \
+        memcpy(t, img, len);                                                                           \
+        size_t tl = len;                                                                               \
+        stmt;                                                                                          \
+        why = NULL;                                                                                    \
+        CHECK(fw_verify(t, tl, keys, 0, &ver, &why) != FW_VALID && why && strstr(why, expect), "%s: %s", \
+              desc, why ? why : "ACCEPTED");                                                           \
     } while (0)
     fw_header_t *h = (fw_header_t *)t;
     TAMPER("payload byte flipped", "hash mismatch", t[len - 1] ^= 1);
     TAMPER("payload truncated", "size", tl = len - 1);
     TAMPER("version raised", "invalid signature", h->version += 1);
-    TAMPER("one signature removed", "2 of the 3", h->sig_mask &= ~1u);
-    TAMPER("signature bit flipped", "invalid signature", h->sigs[2][10] ^= 1);
+    TAMPER("one signer removed (zeroed)", "2 of the 3",
+           (h->sig_mask &= ~1u, memset(h->sigs[0], 0, 64), memset(h->pq_sigs[0], 0, FW_PQ_SIG_SIZE)));
+    TAMPER("one signer removed (non-zero leftover)", "invalid signature", h->sig_mask &= ~1u);
+    TAMPER("BIP340 signature bit flipped (PQ still valid)", "invalid signature", h->sigs[2][10] ^= 1);
+    TAMPER("ML-DSA-65 signature bit flipped (BIP340 still valid)", "invalid signature", h->pq_sigs[2][500] ^= 1);
     TAMPER("third slot claimed, garbage", "invalid signature", h->sig_mask |= 2);
+    TAMPER("garbage in unsigned PQ slot", "invalid signature", h->pq_sigs[1][42] = 0xAA);
     TAMPER("signatures moved to other key slots", "invalid signature",
-           (memcpy(h->sigs[1], h->sigs[0], 64), h->sig_mask = 0x6));
-    TAMPER("reserved bytes", "Not a clearsign", h->pad[100] = 1);
-    TAMPER("magic", "Not a clearsign", h->magic[0] = 'X');
+           (memcpy(h->sigs[1], h->sigs[0], 64), memcpy(h->pq_sigs[1], h->pq_sigs[0], FW_PQ_SIG_SIZE),
+            memset(h->sigs[0], 0, 64), memset(h->pq_sigs[0], 0, FW_PQ_SIG_SIZE), h->sig_mask = 0x6));
+    TAMPER("reserved bytes", "Not an ironbond", h->pad[100] = 1);
+    TAMPER("magic", "Not an ironbond", h->magic[0] = 'X');
+    TAMPER("format v1 rejected", "Not an ironbond", h->format = 1);
     TAMPER("short", "too short", tl = 100);
-    uint8_t other[FW_KEYS][32];
+
+    fw_key_t other[FW_KEYS];
     memcpy(other, keys, sizeof(other));
-    other[2][5] ^= 1;
-    CHECK(fw_verify(img, len, other, 0, &ver, &why) != FW_VALID, "different key set refuses the image");
+    other[2].schnorr[5] ^= 1;
+    CHECK(fw_verify(img, len, other, 0, &ver, &why) != FW_VALID, "wrong BIP340 key refuses image");
+
+    memcpy(other, keys, sizeof(other));
+    other[2].mldsa65[100] ^= 1;
+    CHECK(fw_verify(img, len, other, 0, &ver, &why) != FW_VALID, "wrong ML-DSA-65 key refuses image");
+
     free(img);
     free(t);
     printf("%d checks, %d failures\n", checks, failures);

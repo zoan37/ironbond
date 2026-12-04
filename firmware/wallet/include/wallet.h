@@ -77,6 +77,11 @@ int wallet_sol_pubkey(const uint32_t *path, size_t n, uint8_t pub[32]);
 // SLIP-10 Ed25519 derivation for Monero accounts (m/44'/128'/a', checked by the caller).
 int wallet_slip10_ed25519(const uint32_t *path, size_t n, uint8_t key[32], uint8_t chain[32], const char **why);
 
+// Post-quantum deterministic seed expansion from the active BIP39 seed via HKDF-SHA256.
+// `canon_path` is a validated canonical hardened path (e.g. "m/44'/9991'/1'/0'/0'").
+// Produces `out_len` bytes (32 for ML-DSA-65, 48 for SLH-DSA-SHA2-128s).
+int wallet_derive_pq_seed(const char *canon_path, uint8_t *out, size_t out_len, const char **why);
+
 // Power-on known-answer tests: BIP39 round trip, PBKDF2 seed, BIP32 derivation
 // and the ETH address for a published test vector. Run at every boot; a failure
 // means the crypto is broken on this build/chip and nothing may be signed.

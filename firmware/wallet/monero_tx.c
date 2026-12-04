@@ -272,7 +272,7 @@ int xmr_tx_build(xmr_tx_t *tx)
     bool need_additional = n_sub > 0 && (n_std > 0 || n_sub > 1);
 
     // Transaction key r; R = r*G, or r*D for a single subaddress destination.
-    secret_scalar(r, "clearsign/xmr-tx-key", ctx, 0);
+    secret_scalar(r, "ironbond/xmr-tx-key", ctx, 0);
     {
         bignum256modm rs;
         ge25519 ALIGN(16) Rp, D;
@@ -295,7 +295,7 @@ int xmr_tx_build(xmr_tx_t *tx)
         if (need_additional) {  // per-output key: r_j*G, or r_j*D for a subaddress
             bignum256modm rjs;
             ge25519 ALIGN(16) Ap, D;
-            secret_scalar(rj, "clearsign/xmr-tx-key-extra", ctx, (uint32_t)j + 1);
+            secret_scalar(rj, "ironbond/xmr-tx-key-extra", ctx, (uint32_t)j + 1);
             expand256_modm(rjs, rj, 32);
             if (d->addr.kind == XMR_ADDR_SUBADDRESS && !d->change) {
                 ge25519_unpack_vartime(&D, d->addr.spend);
@@ -374,7 +374,7 @@ int xmr_tx_build(xmr_tx_t *tx)
         }
         for (size_t i = 0; i < tx->n_in; i++) {
             if (i + 1 < tx->n_in) {
-                secret_scalar(tx->in[i].pseudo_mask, "clearsign/xmr-pseudo-mask", ctx, (uint32_t)i);
+                secret_scalar(tx->in[i].pseudo_mask, "ironbond/xmr-pseudo-mask", ctx, (uint32_t)i);
                 expand256_modm(a, tx->in[i].pseudo_mask, 32);
                 add256_modm(sum_a, sum_a, a);
             } else {

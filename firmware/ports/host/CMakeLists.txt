@@ -2,7 +2,7 @@
 # screenshot per step; `sim-window` runs it live (needs SDL3). Also proves
 # lcd/, ui/, wallet/ build without ESP-IDF.
 cmake_minimum_required(VERSION 3.22)
-project(clearsign-sim C)
+project(ironbond-sim C)
 set(CMAKE_C_STANDARD 11)
 add_compile_options(-Wall -Wextra -Werror -Wno-unused-parameter)
 include(../../portable.cmake)

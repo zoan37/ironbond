@@ -25,7 +25,7 @@ int main(void)
 
     // Log noise (including a fake "CS" header), a corrupted copy, then the real frame.
     size_t m = 0;
-    const char *noise = "I (123) clearsign: CS hello\n";
+    const char *noise = "I (123) ironbond: CS hello\n";
     memcpy(stream + m, noise, strlen(noise)), m += strlen(noise);
     memcpy(stream + m, enc, n), stream[m + 9] ^= 0x40, m += n;  // bad CRC
     memcpy(stream + m, enc, n), m += n;

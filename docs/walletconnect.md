@@ -1,10 +1,10 @@
-# Using Clearsign with Rabby (WalletConnect)
+# Using Ironbond with Rabby (WalletConnect)
 
 > **Status (2026-10-15): built and tested against WalletConnect's official SDK; not yet
 > tried with the real Rabby and relay.** That needs a WalletConnect project ID (below).
 
 Rabby supports a fixed list of hardware wallets, but it also accepts **any
-WalletConnect wallet as a signer.** Clearsign's extension is one. Rabby then keeps its
+WalletConnect wallet as a signer.** Ironbond's extension is one. Rabby then keeps its
 own interface (portfolio, transaction checks), and every signature is still reviewed
 and approved on the device.
 
@@ -12,20 +12,20 @@ and approved on the device.
 
 1. **Get a WalletConnect project ID.** It's free at [cloud.reown.com](https://cloud.reown.com).
    The relay requires one per wallet app.
-2. **Enter it in the Clearsign device tab** (click the extension icon), under "Use with
+2. **Enter it in the Ironbond device tab** (click the extension icon), under "Use with
    Rabby".
 3. **In Rabby:** Add address → Wallet Connect. Switch the QR panel to "URL" and copy
    the `wc:` link.
-4. **Paste the link into the Clearsign tab** and click "Connect app". When the tab shows
+4. **Paste the link into the Ironbond tab** and click "Connect app". When the tab shows
    "Rabby (https://rabby.io) wants to use this device", click Approve.
 
-Rabby now shows the device's account. Keep the Clearsign tab open: it holds both the
+Rabby now shows the device's account. Keep the Ironbond tab open: it holds both the
 USB connection and the WalletConnect link. Sessions last 7 days and survive tab
 reloads. "Disconnect" in either app ends one.
 
 ## What happens to each request
 
-| Rabby sends | Clearsign does |
+| Rabby sends | Ironbond does |
 |---|---|
 | `eth_sendTransaction` (legacy `gasPrice`, with its own nonce and gas) | Signs it as EIP-1559, with fees from the chain RPC, and broadcasts it. Same path and checks as a website's transaction |
 | `personal_sign` | Same as from a website, with one difference: a **Sign-In-With-Ethereum** message isn't checked against the asking website, because Rabby doesn't say which site it is serving. The device shows the domain, Rabby checks it, and the tab logs a note |

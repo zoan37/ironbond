@@ -3,7 +3,7 @@
 # (libtropic's encrypted session with the TROPIC01). monero/ is
 # vendored for the signing stage but not compiled yet (it needs trezor's hasher.c).
 # rand.c is deliberately absent. Ed25519's only RNG use is CoSi nonces, which we
-# never call: random_buffer is renamed at compile time to clearsign_no_software_rng
+# never call: random_buffer is renamed at compile time to ironbond_no_software_rng
 # (fault_halt.c), which halts. So no software RNG exists in the build at all.
 set(ed upstream/ed25519-donna)
 set(srcs upstream/memzero.c upstream/sha2.c upstream/sha3.c upstream/ripemd160.c upstream/hmac.c
@@ -16,7 +16,7 @@ set(srcs upstream/memzero.c upstream/sha2.c upstream/sha3.c upstream/ripemd160.c
          upstream/aes/aescrypt.c upstream/aes/aeskey.c upstream/aes/aestab.c upstream/aes/aes_modes.c
          upstream/aes/aesgcm.c upstream/aes/aesccm.c upstream/aes/gf128mul.c
          fault_halt.c)
-set(defs random_buffer=clearsign_no_software_rng)
+set(defs random_buffer=ironbond_no_software_rng)
 set(pub_defs AES_128 AES_192 AES_VAR  # as trezor-crypto's own Makefile
     USE_MONERO=1)  # only adds ge25519_double_scalarmult_vartime2 (Monero key-image proofs)
 # fault_halt.c (ours) halts on a detected glitch; trezor-crypto's fault_handler_noop.c is not used.

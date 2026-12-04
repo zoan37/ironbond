@@ -4,7 +4,7 @@
 #   build/fuzz/fuzz_host build/fuzz/corpus/host -max_total_time=600
 # See firmware/fuzz/README.md.
 cmake_minimum_required(VERSION 3.22)
-project(clearsign-fuzz C)
+project(ironbond-fuzz C)
 set(CMAKE_C_STANDARD 11)
 if(NOT CMAKE_C_COMPILER_ID MATCHES "Clang")
     message(FATAL_ERROR "fuzzing needs clang: CC=clang cmake ...")

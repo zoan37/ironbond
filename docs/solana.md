@@ -48,7 +48,7 @@ ed25519-donna, Monocypher, libsodium, TweetNaCl, or writing our own.
 - `ed25519.c` calls `random_buffer()`, trezor-crypto's software RNG, but only
   for CoSi multi-signature nonces, which we never use.
 - We don't vendor `rand.c`. Instead, the build renames `random_buffer` at
-  compile time to `clearsign_no_software_rng`, which halts. Upstream files stay
+  compile time to `ironbond_no_software_rng`, which halts. Upstream files stay
   byte-identical and no software RNG exists in the build.
 - On the U585 the CoSi code isn't even linked, and `check_firmware.sh` still
   fails if any `random_buffer` symbol appears.

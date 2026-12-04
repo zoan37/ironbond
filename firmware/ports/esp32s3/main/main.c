@@ -7,7 +7,7 @@
 #include "hw/hw.h"
 #include "sdkconfig.h"
 
-static const char *TAG = "clearsign";
+static const char *TAG = "ironbond";
 
 #if CONFIG_CW_QEMU
 void hw_qemu_set_buttons(uint8_t mask);

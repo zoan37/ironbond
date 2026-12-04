@@ -2,32 +2,58 @@
 
 #include <string.h>
 
+#include "mldsa_native.h"
 #include "secp256k1.h"
 #include "secp256k1_extrakeys.h"
 #include "secp256k1_schnorrsig.h"
 #include "sha2.h"
+
+static const char FW_TAG[] = "ironbond/fw/v2";
 
 static uint32_t le32(const uint8_t *p)
 {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
+static uint8_t nonzero_bytes(const uint8_t *p, size_t n)
+{
+    uint8_t acc = 0;
+    for (size_t i = 0; i < n; i++)
+        acc |= p[i];
+    return acc;
+}
+
+// Compute TaggedHash("ironbond/fw/v2", header with sig_mask/sigs/pq_sigs zeroed)
+// without copying a 16 KB struct onto the stack.
 void fw_signing_hash(const fw_header_t *h, uint8_t out[32])
 {
-    static const char tag[] = "clearsign/fw/v1";
-    uint8_t th[32];
-    fw_header_t copy = *h;
-    copy.sig_mask = 0;  // which keys signed isn't part of what they sign
-    memset(copy.sigs, 0, sizeof(copy.sigs));
+    uint8_t th[32], zeros[64];
+    memset(zeros, 0, sizeof(zeros));
+    sha256_Raw((const uint8_t *)FW_TAG, sizeof(FW_TAG) - 1, th);
+
     SHA256_CTX c;
-    sha256_Raw((const uint8_t *)tag, sizeof(tag) - 1, th);
     sha256_Init(&c);
     sha256_Update(&c, th, 32);
     sha256_Update(&c, th, 32);
-    sha256_Update(&c, (const uint8_t *)&copy, sizeof(copy));
+
+    // First 68 bytes of header, with sig_mask zeroed.
+    uint8_t prefix[68];
+    memcpy(prefix, h, sizeof(prefix));
+    prefix[5] = 0;  // sig_mask
+    sha256_Update(&c, prefix, sizeof(prefix));
+
+    // Zeroed sigs + pq_sigs (192 + 9927 = 10119 bytes), streamed in 64-byte chunks.
+    size_t sig_bytes = sizeof(h->sigs) + sizeof(h->pq_sigs);
+    while (sig_bytes > 0) {
+        size_t chunk = sig_bytes < sizeof(zeros) ? sig_bytes : sizeof(zeros);
+        sha256_Update(&c, zeros, chunk);
+        sig_bytes -= chunk;
+    }
+
+    // Trailing pad (6197 bytes)
+    sha256_Update(&c, h->pad, sizeof(h->pad));
     sha256_Final(&c, out);
 }
-
 
 static uint32_t fh(uint32_t x)
 {
@@ -35,44 +61,53 @@ static uint32_t fh(uint32_t x)
     return v;
 }
 
-// One full check. Returns FW_VALID, or something else with *why set.
-static uint32_t fw_check(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
+// One full check. Returns FW_VALID, or 0 with *why set.
+static uint32_t fw_check(const uint8_t *image, size_t len, const fw_key_t keys[FW_KEYS], uint32_t min_version,
                          uint32_t *version, const char **why)
 {
-    fw_header_t h;
     uint8_t digest[32];
-    if (len < sizeof(h)) {
+    if (len < sizeof(fw_header_t)) {
         *why = "Image too short";
         return 0;
     }
-    memcpy(&h, image, sizeof(h));
-    uint32_t ver = le32((const uint8_t *)&h.version), size = le32((const uint8_t *)&h.payload_size);
-    uint8_t nz = h.reserved[0] | h.reserved[1];
-    for (size_t i = 0; i < sizeof(h.pad); i++)
-        nz |= h.pad[i];
-    if (memcmp(h.magic, FW_MAGIC, 4) || h.format != 1 || nz || (h.sig_mask & ~((1u << FW_KEYS) - 1))) {
-        *why = "Not a clearsign firmware image";
+    // Read header fields directly from image (aligned copy via static struct avoided to keep reentrancy clean;
+    // unaligned-safe field access via memcpy for u32s).
+    const fw_header_t *h = (const fw_header_t *)image;
+    uint32_t ver = le32((const uint8_t *)&h->version), size = le32((const uint8_t *)&h->payload_size);
+    uint8_t nz = h->reserved[0] | h->reserved[1] | nonzero_bytes(h->pad, sizeof(h->pad));
+    if (memcmp(h->magic, FW_MAGIC, 4) || h->format != FW_FORMAT || nz || (h->sig_mask & ~((1u << FW_KEYS) - 1))) {
+        *why = "Not an ironbond firmware image";
         return 0;
     }
-    if (size != len - sizeof(h)) {
+    if (size != len - sizeof(fw_header_t)) {
         *why = "Image size doesn't match its header";
         return 0;
     }
-    sha256_Raw(image + sizeof(h), size, digest);
-    if (memcmp(digest, h.payload_hash, 32)) {
+    sha256_Raw(image + sizeof(fw_header_t), size, digest);
+    if (memcmp(digest, h->payload_hash, 32)) {
         *why = "Image is corrupted (hash mismatch)";
         return 0;
     }
+
     secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
     int good = 0;
-    fw_signing_hash(&h, digest);
+    fw_signing_hash(h, digest);
     for (int i = 0; ctx && i < FW_KEYS; i++) {
-        secp256k1_xonly_pubkey pk;
-        if ((h.sig_mask >> i) & 1 && secp256k1_xonly_pubkey_parse(ctx, &pk, keys[i]) &&
-            secp256k1_schnorrsig_verify(ctx, h.sigs[i], digest, 32, &pk))
-            good++;
-        else if ((h.sig_mask >> i) & 1) {
-            good = -100;  // a present but invalid signature taints the image
+        if ((h->sig_mask >> i) & 1) {
+            secp256k1_xonly_pubkey pk;
+            int schnorr_ok = secp256k1_xonly_pubkey_parse(ctx, &pk, keys[i].schnorr) &&
+                             secp256k1_schnorrsig_verify(ctx, h->sigs[i], digest, 32, &pk);
+            int pq_ok = ironbond_mldsa65_verify(h->pq_sigs[i], digest, 32, (const uint8_t *)FW_TAG,
+                                                sizeof(FW_TAG) - 1, keys[i].mldsa65) == 0;
+            if (schnorr_ok && pq_ok) {
+                good++;
+            } else {
+                good = -100;  // any present-but-invalid classical OR PQ signature taints the image
+            }
+        } else {
+            // Unused signature slots must be all zero (no smuggling unverified bytes).
+            if (nonzero_bytes(h->sigs[i], 64) || nonzero_bytes(h->pq_sigs[i], FW_PQ_SIG_SIZE))
+                good = -100;
         }
     }
     if (ctx)
@@ -97,7 +132,7 @@ static uint32_t fw_check(const uint8_t *image, size_t len, const uint8_t keys[FW
 // this one skipped instruction at a time.
 static volatile const uint32_t k_valid = FW_VALID, k_valid_inv = ~FW_VALID;
 
-uint32_t fw_verify(const uint8_t *image, size_t len, const uint8_t keys[FW_KEYS][32], uint32_t min_version,
+uint32_t fw_verify(const uint8_t *image, size_t len, const fw_key_t keys[FW_KEYS], uint32_t min_version,
                    uint32_t *version, const char **why)
 {
     uint32_t v1 = 0, v2 = 0;

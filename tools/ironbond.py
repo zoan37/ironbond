@@ -1,20 +1,20 @@
 #!/usr/bin/env python3
-"""Talk to a clearsign device (or the simulator) over the clearsign protocol.
+"""Talk to a ironbond device (or the simulator) over the ironbond protocol.
 
-Transports:  tcp:127.0.0.1:7777 (simulator, CLEARSIGN_SIM_PORT)  or a serial
+Transports:  tcp:127.0.0.1:7777 (simulator, IRONBOND_SIM_PORT)  or a serial
 device such as /dev/ttyACM0 (ESP32-S3 USB Serial/JTAG). Standard library only.
 
-    cswallet.py tcp:127.0.0.1:7777 info
-    cswallet.py tcp:127.0.0.1:7777 address --show
-    cswallet.py tcp:127.0.0.1:7777 sign-eth 02ef0107...
-    cswallet.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16... --amount 250.5
-    cswallet.py tcp:127.0.0.1:7777 btc-xpub                      # account 0, for a watch-only wallet
-    cswallet.py tcp:127.0.0.1:7777 address --path "m/84'/0'/0'/0/0" --show
-    cswallet.py tcp:127.0.0.1:7777 sign-psbt tx.psbt --out signed.psbt
-    cswallet.py tcp:127.0.0.1:7777 address --path "m/44'/501'/0'/0'"
-    cswallet.py tcp:127.0.0.1:7777 sign-sol <message hex>          # serialized Solana message
-    cswallet.py tcp:127.0.0.1:7777 xmr-address --sub 0/1 --show    # Monero (sub)address on the device
-    cswallet.py tcp:127.0.0.1:7777 xmr-watch-key                   # view key for a watch-only wallet
+    ironbond.py tcp:127.0.0.1:7777 info
+    ironbond.py tcp:127.0.0.1:7777 address --show
+    ironbond.py tcp:127.0.0.1:7777 sign-eth 02ef0107...
+    ironbond.py tcp:127.0.0.1:7777 sign-hl withdraw --to 0x7a16... --amount 250.5
+    ironbond.py tcp:127.0.0.1:7777 btc-xpub                      # account 0, for a watch-only wallet
+    ironbond.py tcp:127.0.0.1:7777 address --path "m/84'/0'/0'/0/0" --show
+    ironbond.py tcp:127.0.0.1:7777 sign-psbt tx.psbt --out signed.psbt
+    ironbond.py tcp:127.0.0.1:7777 address --path "m/44'/501'/0'/0'"
+    ironbond.py tcp:127.0.0.1:7777 sign-sol <message hex>          # serialized Solana message
+    ironbond.py tcp:127.0.0.1:7777 xmr-address --sub 0/1 --show    # Monero (sub)address on the device
+    ironbond.py tcp:127.0.0.1:7777 xmr-watch-key                   # view key for a watch-only wallet
 """
 import base64
 import hashlib
@@ -32,7 +32,13 @@ VERSION = 1
 MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01, 0x02, 0x03, 0x10, 0x11
 T_PATH, T_RAW = 0x01, 0x02
 MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
-MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB = 0x20, 0x21, 0x22, 0x23
+MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB, MSG_DOWNLOAD = 0x20, 0x21, 0x22, 0x23, 0x24
+MSG_PQ_GET_PUBKEY, MSG_PQ_SHOW_ADDRESS, MSG_PQ_SIGN = 0x50, 0x51, 0x52
+T_PQ_ALG, T_PQ_KIND, T_PQ_CHAIN, T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT = 0x80, 0x81, 0x82, 0x83, 0x84, 0x85
+T_PQ_NONCE, T_PQ_FW_VER, T_PQ_FW_COMMIT = 0x86, 0x87, 0x88
+PQ_ALGS = {1: "ML-DSA-65", 2: "SLH-DSA-128s"}
+PQ_ALG_BY_NAME = {"mldsa65": 1, "slh128s": 2}
+PQ_KIND_MSG, PQ_KIND_VAULT, PQ_KIND_FW = 1, 2, 3
 MSG_SIGN_SOL, T_SIG, T_SOL_OWNERS = 0x30, 0x67, 0x68
 MSG_XMR_WATCH_KEY, T_XMR_SUB, T_XMR_VIEW = 0x41, 0x69, 0x6a
 SOL_PATH = "m/44'/501'/0'/0'"
@@ -241,6 +247,91 @@ def sign_sol(dev, message, path=SOL_PATH, owners=b""):
     return out, resp.get(T_SIG)
 
 
+def pq_download(dev, total_len, chunk=900):
+    buf = bytearray()
+    off = 0
+    while off < total_len:
+        want = min(chunk, total_len - off)
+        resp = dev.request(MSG_DOWNLOAD, tlv(T_OFFSET, struct.pack("<Q", off)) + tlv(T_LEN, struct.pack("<Q", want)))
+        r = result(resp)
+        if r["status"] != "ok" or T_DATA not in resp:
+            raise RuntimeError(f"PQ download failed at {off}: {r}")
+        buf.extend(resp[T_DATA])
+        off += len(resp[T_DATA])
+    return bytes(buf)
+
+
+def pq_path(alg="mldsa65", account=0, index=0):
+    aid = alg if isinstance(alg, int) else PQ_ALG_BY_NAME[alg]
+    return f"m/44'/9991'/{aid}'/{account}'/{index}'"
+
+
+def pq_get_pubkey(dev, path, show=False):
+    resp = dev.request(MSG_PQ_SHOW_ADDRESS if show else MSG_PQ_GET_PUBKEY, tlv(T_PATH, path))
+    out = result(resp)
+    if out["status"] != "ok":
+        return out, None
+    alg_id = resp[T_PQ_ALG][0]
+    total = struct.unpack("<Q", resp[T_LEN])[0]
+    pk = pq_download(dev, total)
+    expect_hash = hashlib.sha256(bytes([alg_id]) + pk).digest()
+    if expect_hash != resp[T_HASH]:
+        raise RuntimeError("PQ public key hash mismatch after download")
+    out.update(algorithm=PQ_ALGS.get(alg_id, str(alg_id)), pubkey_len=len(pk),
+               pubkey_hash=resp[T_HASH].hex(), pubkey=pk.hex())
+    return out, pk
+
+
+def pq_sign_message(dev, path, text):
+    data = text.encode() if isinstance(text, str) else text
+    resp = dev.request(MSG_PQ_SIGN, tlv(T_PATH, path) + tlv(T_PQ_KIND, bytes([PQ_KIND_MSG])) + tlv(T_MSG, data))
+    out = result(resp)
+    if out["status"] != "ok":
+        return out, None
+    total = struct.unpack("<Q", resp[T_LEN])[0]
+    sig = pq_download(dev, total)
+    if hashlib.sha256(sig).digest() != resp[T_HASH]:
+        raise RuntimeError("PQ signature hash mismatch after download")
+    out.update(algorithm=PQ_ALGS.get(resp[T_PQ_ALG][0], "?"), sig_len=len(sig),
+               sig_sha256=resp[T_HASH].hex(), signature=sig.hex())
+    return out, sig
+
+
+def pq_sign_vault(dev, path, chain, to, asset, amount, nonce):
+    payload = (tlv(T_PATH, path) + tlv(T_PQ_KIND, bytes([PQ_KIND_VAULT])) +
+               tlv(T_PQ_CHAIN, chain) + tlv(T_PQ_TO, to) + tlv(T_PQ_ASSET, asset) +
+               tlv(T_PQ_AMOUNT, str(amount)) + tlv(T_PQ_NONCE, struct.pack("<Q", nonce)))
+    resp = dev.request(MSG_PQ_SIGN, payload)
+    out = result(resp)
+    if out["status"] != "ok":
+        return out, None
+    total = struct.unpack("<Q", resp[T_LEN])[0]
+    sig = pq_download(dev, total)
+    if hashlib.sha256(sig).digest() != resp[T_HASH]:
+        raise RuntimeError("PQ signature hash mismatch after download")
+    out.update(algorithm=PQ_ALGS.get(resp[T_PQ_ALG][0], "?"), sig_len=len(sig),
+               sig_sha256=resp[T_HASH].hex(), signature=sig.hex())
+    return out, sig
+
+
+def pq_sign_fw(dev, path, digest32, version_u32, commit20=None):
+    payload = (tlv(T_PATH, path) + tlv(T_PQ_KIND, bytes([PQ_KIND_FW])) +
+               tlv(T_HASH, digest32) + tlv(T_PQ_FW_VER, struct.pack("<Q", version_u32)))
+    if commit20 is not None:
+        payload += tlv(T_PQ_FW_COMMIT, commit20)
+    resp = dev.request(MSG_PQ_SIGN, payload)
+    out = result(resp)
+    if out["status"] != "ok":
+        return out, None
+    total = struct.unpack("<Q", resp[T_LEN])[0]
+    sig = pq_download(dev, total)
+    if hashlib.sha256(sig).digest() != resp[T_HASH]:
+        raise RuntimeError("PQ signature hash mismatch after download")
+    out.update(algorithm=PQ_ALGS.get(resp[T_PQ_ALG][0], "?"), sig_len=len(sig),
+               sig_sha256=resp[T_HASH].hex(), signature=sig.hex())
+    return out, sig
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="tcp:HOST:PORT or a serial device path")
@@ -281,6 +372,25 @@ def main():
     h.add_argument("--agent", default="")
     h.add_argument("--agent-name", default="")
     h.add_argument("--time", type=int, default=None, help="ms timestamp (default: now)")
+    pa = sub.add_parser("pq-address", help="post-quantum address & public key (ML-DSA-65 or SLH-DSA-128s)")
+    pa.add_argument("--alg", choices=["mldsa65", "slh128s"], default="mldsa65")
+    pa.add_argument("--account", type=int, default=0)
+    pa.add_argument("--index", type=int, default=0)
+    pa.add_argument("--show", action="store_true")
+    pm = sub.add_parser("pq-sign-msg", help="clear-sign a printable message with ML-DSA-65 or SLH-DSA-128s")
+    pm.add_argument("text")
+    pm.add_argument("--alg", choices=["mldsa65", "slh128s"], default="mldsa65")
+    pm.add_argument("--account", type=int, default=0)
+    pm.add_argument("--index", type=int, default=0)
+    pv = sub.add_parser("pq-sign-vault", help="clear-sign a PQ smart-account / vault transfer")
+    pv.add_argument("--chain", required=True)
+    pv.add_argument("--to", required=True)
+    pv.add_argument("--asset", required=True)
+    pv.add_argument("--amount", required=True)
+    pv.add_argument("--nonce", type=int, required=True)
+    pv.add_argument("--alg", choices=["mldsa65", "slh128s"], default="mldsa65")
+    pv.add_argument("--account", type=int, default=0)
+    pv.add_argument("--index", type=int, default=0)
     args = ap.parse_args()
 
     dev = Device(args.target)
@@ -323,6 +433,13 @@ def main():
     elif args.cmd == "sign-message":
         text = args.text.replace("\\n", "\n").encode()
         out = result(dev.request(MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text)))
+    elif args.cmd == "pq-address":
+        out, _ = pq_get_pubkey(dev, pq_path(args.alg, args.account, args.index), show=args.show)
+    elif args.cmd == "pq-sign-msg":
+        out, _ = pq_sign_message(dev, pq_path(args.alg, args.account, args.index), args.text.replace("\\n", "\n"))
+    elif args.cmd == "pq-sign-vault":
+        out, _ = pq_sign_vault(dev, pq_path(args.alg, args.account, args.index),
+                               args.chain, args.to, args.asset, args.amount, args.nonce)
     else:
         out = sign_hl(dev, args.kind, args.path, not args.testnet, args.sig_chain, args.to, args.amount,
                       args.token, args.agent, args.agent_name, args.time)

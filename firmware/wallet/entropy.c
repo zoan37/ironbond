@@ -77,7 +77,7 @@ entropy_err_t entropy_dice_sanity(const char *dice)
 
 entropy_err_t entropy_device(const entropy_source_t *src, size_t n, uint8_t device[32])
 {
-    static const char TAG[] = "clearsign/device-entropy/v1";
+    static const char TAG[] = "ironbond/device-entropy/v1";
     if (n == 0 || n > ENTROPY_MAX_SOURCES)
         return ENTROPY_ERR_NO_SOURCE;
     for (size_t i = 0; i < n; i++) {
@@ -102,7 +102,7 @@ entropy_err_t entropy_device(const entropy_source_t *src, size_t n, uint8_t devi
 
 entropy_err_t entropy_final(const uint8_t device[32], const char *dice, uint8_t out[32])
 {
-    static const char TAG[] = "clearsign/seed-entropy/v2";
+    static const char TAG[] = "ironbond/seed-entropy/v2";
     entropy_err_t e = check_dice(dice);
     if (e != ENTROPY_OK)
         return e;

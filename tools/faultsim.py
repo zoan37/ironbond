@@ -49,33 +49,41 @@ def make_images(path):
     payload = bytes((i * 7 + 3) & 0xFF for i in range(512))
     good = sf.create(payload, sf.parse_version("1.2.3"), bytes(20))
     signed = sf.sign(sf.sign(good, sf.test_key(0), 0), sf.test_key(2), 2)
-    attacker = [hashlib.sha256(b"attacker %d" % i).digest() for i in range(3)]
+    attacker = [(hashlib.sha256(b"attacker/c/%d" % i).digest(), hashlib.sha256(b"attacker/pq/%d" % i).digest())
+                for i in range(3)]
     foreign = sf.sign(sf.sign(good, attacker[0], 0), attacker[1], 1)
     one = sf.sign(good, sf.test_key(0), 0)
     tampered = bytearray(signed)
     tampered[-1] ^= 1
-    keys = b"".join(sf.bip340.pubkey_gen(sf.test_key(i)) for i in range(3))
+    pubs = [sf.pubkey_from_seed(sf.test_key(i)) for i in range(3)]
     with open(path, "w") as f:
-        f.write("#pragma once\n#include <stdint.h>\n")
+        f.write("#pragma once\n#include <stdint.h>\n#include \"fwimage.h\"\n")
         f.write(c_array("fs_img_good", signed) + c_array("fs_img_foreign", foreign) + c_array("fs_img_one_sig", one))
         f.write(c_array("fs_img_tampered", bytes(tampered)))
-        f.write("static const uint8_t fs_keys[3][32] = {" + ",".join(str(b) for b in keys) + "};\n")
+        f.write("static const fw_key_t fs_keys[3] = {\n")
+        for pk_c, pk_pq in pubs:
+            f.write("  {{" + ",".join(str(b) for b in pk_c) + "}, {" + ",".join(str(b) for b in pk_pq) + "}},\n")
+        f.write("};\n")
 
 
 def build(out, fwimage=None):
     make_images(os.path.join(out, "fs_images.h"))
     secp = os.path.join(FW, "third_party/secp256k1/upstream")
     tc = os.path.join(FW, "third_party/trezor_crypto/upstream")
+    mldsa = os.path.join(FW, "third_party/mldsa_native")
     srcs = [f"{FW}/faultsim/targets.c", fwimage or f"{FW}/boot/fwimage.c", f"{secp}/src/secp256k1.c",
             f"{secp}/src/precomputed_ecmult.c", f"{secp}/src/precomputed_ecmult_gen.c", f"{tc}/sha2.c", f"{tc}/memzero.c",
+            f"{FW}/hw/zeroize.c", f"{mldsa}/upstream/mldsa/mldsa_native.c",
             f"{FW}/ui/signflow.c", f"{FW}/ui/fault.c", f"{FW}/ui/review.c", f"{FW}/ui/gfx.c", f"{FW}/ui/font_8x16.c", f"{FW}/wallet/intent.c",
             f"{FW}/ports/stm32u585/syscalls.c"]
-    incs = [out, f"{FW}/boot/include", f"{FW}/ui/include", f"{FW}/wallet/include", f"{FW}/hw/include", f"{secp}/include", tc]
+    incs = [out, f"{FW}/boot/include", f"{FW}/ui/include", f"{FW}/wallet/include", f"{FW}/hw/include",
+            f"{secp}/include", tc, mldsa, f"{mldsa}/upstream/mldsa"]
     keep = [f"-Wl,--undefined={s}" for s in ["fs_boot_good", *SCENARIOS]]
     elf = os.path.join(out, "faultsim.elf")
     cmd = ["arm-none-eabi-gcc", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-Os", "-g", "-ffunction-sections",
            "-fdata-sections", "-nostartfiles", "--specs=nano.specs", "-Wl,--gc-sections", f"-T{FW}/faultsim/faultsim.ld",
-           "-DENABLE_MODULE_EXTRAKEYS=1", "-DENABLE_MODULE_SCHNORRSIG=1", "-DECMULT_WINDOW_SIZE=2", "-w",
+           "-DENABLE_MODULE_EXTRAKEYS=1", "-DENABLE_MODULE_SCHNORRSIG=1", "-DECMULT_WINDOW_SIZE=2",
+           '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"', "-w",
            *[f"-I{i}" for i in incs], *srcs, *keep, "-o", elf]
     subprocess.run(cmd, check=True)
     image = os.path.join(out, "faultsim.bin")

@@ -19,7 +19,7 @@
 #define PIN_STRETCH_ITERATIONS 10000
 #define BLOB_KEY "seed"
 
-// magic "CSKS" | version | flags | salt[16] | nonce[12] | ciphertext[PAYLOAD] | tag[16]
+// magic "IBKS" | version | flags | salt[16] | nonce[12] | ciphertext[PAYLOAD] | tag[16]
 // Payload is fixed-size so the blob doesn't leak the passphrase length.
 #define PAYLOAD_LEN (1 + 32 + 1 + 64)
 #define HDR_LEN (4 + 1 + 1 + 16 + 12)
@@ -40,14 +40,14 @@ bool keystore_pin_valid(const char *pin)
 bool keystore_exists(void)
 {
     uint8_t blob[BLOB_LEN];
-    return hw_storage_read(BLOB_KEY, blob, sizeof(blob)) == BLOB_LEN && !memcmp(blob, "CSKS", 4);
+    return hw_storage_read(BLOB_KEY, blob, sizeof(blob)) == BLOB_LEN && !memcmp(blob, "IBKS", 4);
 }
 
 // P = PBKDF2(pin, salt).
 static void stretch(const char *pin, const uint8_t salt[16], uint8_t P[32])
 {
     uint8_t s[32 + 16];
-    memcpy(s, "clearsign/pin/v1................", 16);
+    memcpy(s, "ironbond/pin/v1.................", 16);
     memcpy(s + 16, salt, 16);
     pbkdf2_hmac_sha256((const uint8_t *)pin, (uint32_t)ct_strlen_public(pin), s, 32, PIN_STRETCH_ITERATIONS, P, 32);
     hw_zeroize(s, sizeof(s));
@@ -69,18 +69,18 @@ static int pin_key(int version, const uint8_t P[32], uint8_t K[32])
 }
 
 // The PIN proof for chip i (0-based), keyed with K = pin_key(P).
-// Blob v3: pin_i = HMAC(K, "clearsign/se-pin/v3/<i+1>" || s_1 || ... || s_i).
-// Blob v2, chained: pin_i = HMAC(P, "clearsign/se-pin/v2/<i+1>" || s_1 || ... || s_i),
+// Blob v3: pin_i = HMAC(K, "ironbond/se-pin/v3/<i+1>" || s_1 || ... || s_i).
+// Blob v2, chained: pin_i = HMAC(P, "ironbond/se-pin/v2/<i+1>" || s_1 || ... || s_i),
 // so only SE1 (TROPIC01) can ever tell whether a PIN guess is right: the others'
 // proofs need the earlier chips' secrets. PIN-guess resistance is then TROPIC01's
 // alone (no counter to glitch: a wrong guess destroys a Mac-and-Destroy slot),
 // not the weakest chip's; docs/key-storage.md.
-// Blob v1 (before 2026-10-15): pin_i = HMAC(P, "clearsign/se-pin/<i+1>"), unchained.
+// Blob v1 (before 2026-10-15): pin_i = HMAC(P, "ironbond/se-pin/<i+1>"), unchained.
 static void proof_for(int version, int i, const uint8_t P[32], const uint8_t secrets[SE_COUNT][32], uint8_t out[32])
 {
     char label[32];
     int n = snprintf(label, sizeof(label),
-                     version >= 3 ? "clearsign/se-pin/v3/%d" : version == 2 ? "clearsign/se-pin/v2/%d" : "clearsign/se-pin/%d",
+                     version >= 3 ? "ironbond/se-pin/v3/%d" : version == 2 ? "ironbond/se-pin/v2/%d" : "ironbond/se-pin/%d",
                      i + 1);
     HMAC_SHA256_CTX h;
     hmac_sha256_Init(&h, P, 32);
@@ -94,12 +94,12 @@ static void proof_for(int version, int i, const uint8_t P[32], const uint8_t sec
 
 // Each chip's reset key, from the recovery words' entropy (not the passphrase,
 // which can change): R_i = HKDF(len || entropy, zero-padded to 32 bytes,
-// "clearsign/se-reset/v1", "se<i+1>"). Never stored in the MCU; restoring the same
+// "ironbond/se-reset/v1", "se<i+1>"). Never stored in the MCU; restoring the same
 // words re-derives it. Fixed-size input, padded without branching: the word count
 // comes from the decrypted seed, so the hash must not depend on it.
 static void reset_key(int i, const ks_secret_t *s, uint8_t out[32])
 {
-    static const char salt[] = "clearsign/se-reset/v1";
+    static const char salt[] = "ironbond/se-reset/v1";
     uint8_t ikm[1 + 32];
     char info[8];
     ikm[0] = s->entropy_len;
@@ -110,7 +110,7 @@ static void reset_key(int i, const ks_secret_t *s, uint8_t out[32])
     hw_zeroize(ikm, sizeof(ikm));
 }
 
-// k = HKDF(ikm = s1 || s2 || s3 || bind(P), salt, "clearsign/seed-key/v1")
+// k = HKDF(ikm = s1 || s2 || s3 || bind(P), salt, "ironbond/seed-key/v1")
 static int derive_key(const uint8_t secrets[SE_COUNT][32], const uint8_t P[32], const uint8_t salt[16], uint8_t k[32])
 {
     uint8_t ikm[SE_COUNT * 32 + 32];
@@ -118,7 +118,7 @@ static int derive_key(const uint8_t secrets[SE_COUNT][32], const uint8_t P[32], 
         memcpy(ikm + 32 * i, secrets[i], 32);
     if (hw_device_bind(P, ikm + SE_COUNT * 32))
         return -1;
-    static const char info[] = "clearsign/seed-key/v1";
+    static const char info[] = "ironbond/seed-key/v1";
     hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)info, sizeof(info) - 1, k, 32);
     hw_zeroize(ikm, sizeof(ikm));
     return 0;
@@ -159,7 +159,7 @@ static int write_blob(int version, const uint8_t k[32], const uint8_t salt[16], 
 {
     uint8_t blob[BLOB_LEN], payload[PAYLOAD_LEN];
     chacha20poly1305_ctx c;
-    memcpy(blob, "CSKS", 4);
+    memcpy(blob, "IBKS", 4);
     blob[4] = (uint8_t)version, blob[5] = s->passphrase[0] ? 1 : 0;
     memcpy(blob + 6, salt, 16);
     hw_rng_fill(blob + 22, 12);  // fresh nonce for every write
@@ -242,7 +242,7 @@ static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], 
     uint8_t P[32], K[32], proof[32], secrets[SE_COUNT][32];
     ks_rc_t rc = KS_ERROR;
     *attempts_left = keystore_attempts_left();
-    if (hw_storage_read(BLOB_KEY, blob, BLOB_LEN) != BLOB_LEN || memcmp(blob, "CSKS", 4) || blob[4] < 1 || blob[4] > KS_VERSION)
+    if (hw_storage_read(BLOB_KEY, blob, BLOB_LEN) != BLOB_LEN || memcmp(blob, "IBKS", 4) || blob[4] < 1 || blob[4] > KS_VERSION)
         return KS_NO_SEED;
     if (!keystore_pin_valid(pin))
         return KS_WRONG_PIN;  // malformed input never reaches a chip or costs an attempt

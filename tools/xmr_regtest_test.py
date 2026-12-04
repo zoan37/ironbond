@@ -30,7 +30,7 @@ from Crypto.Hash import keccak
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 
 MSG_XMR_WATCH_KEY, MSG_XMR_KI_SYNC, MSG_XMR_KEY_IMAGE = 0x41, 0x42, 0x43
 T_XMR_SUB, T_XMR_VIEW, T_XMR_TXPUB, T_XMR_OUTKEY, T_XMR_KI, T_XMR_INDEX = 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E
@@ -141,7 +141,7 @@ def main():
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     sim_port = random.randint(19000, 19900)
     procs.append(subprocess.Popen([os.path.join(ROOT, "build/host/sim"), "--serve", "approve"],
-                                  env={**os.environ, "CLEARSIGN_SIM_PORT": str(sim_port)},
+                                  env={**os.environ, "IRONBOND_SIM_PORT": str(sim_port)},
                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     try:
         wait_rpc(d_rpc, "get_info")

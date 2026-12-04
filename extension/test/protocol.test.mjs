@@ -65,7 +65,7 @@ function permitTypedData(kind, chain, token, name, version, spender, value, nonc
 }
 
 const port = 17000 + Math.floor(Math.random() * 1000);
-const sim = spawn('build/host/sim', ['--serve', 'approve'], { env: { ...process.env, CLEARSIGN_SIM_PORT: String(port) }, stdio: 'ignore' });
+const sim = spawn('build/host/sim', ['--serve', 'approve'], { env: { ...process.env, IRONBOND_SIM_PORT: String(port) }, stdio: 'ignore' });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function connect() {

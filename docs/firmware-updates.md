@@ -22,43 +22,46 @@ first place:
 | Layer | Stops |
 |---|---|
 | **Reproducible builds**: anyone can rebuild a release from its git commit and get the same SHA-256 | a build machine (or dependency download) that slips something in. Signers sign only a hash they rebuilt themselves |
-| **2-of-3 signatures** (BIP340 Schnorr) on every image | one stolen or coerced signing key |
+| **2-of-3 hybrid signatures** (BIP340 Schnorr + NIST FIPS 204 ML-DSA-65) on every image | one stolen/coerced signing key, and any future quantum break of secp256k1 (or lattice break of ML-DSA) |
 | **Immutable bootloader** that verifies every boot | a modified application image |
 | **Anti-rollback**: version must be >= the highest ever installed | going back to an old version with a known bug |
 | **Seed bound to the firmware key set** | firmware signed by *other* keys (or unsigned dev firmware) reading the existing seed |
 | **Visible indicator** for non-release firmware, on every screen and the status page | silently running a dev build (see the no-silent-fallback rule) |
 
-## Image format (built)
+## Image format (built — Hybrid Post-Quantum Format 2)
 
 ```
-[ header, 1 KB | payload: the application .bin, vector table first ]
+[ header, 16 KB | payload: the application .bin, vector table first ]
 
-header: "CSFW" | format 1 | sig_mask | 0 0 | version u32 | payload_size u32 |
-        SHA-256(payload) | git commit (20) | 3 x BIP340 signature (64) | 764 zero bytes
-signed message = TaggedHash("clearsign/fw/v1", header with sig_mask = 0 and sigs zeroed)
+header: "IBFW" | format 2 | sig_mask | 0 0 | version u32 | payload_size u32 |
+        SHA-256(payload) | git commit (20) |
+        3 x BIP340 signature (64) | 3 x ML-DSA-65 signature (3309) | 6197 zero bytes
+signed message = TaggedHash("ironbond/fw/v2", header with sig_mask = 0 and all sigs zeroed)
 ```
 
-- Valid means 2 signatures from distinct keys of the bootloader's 3-key set, and no
-  present-but-invalid signature.
-- The 1 KB header keeps the payload's vector table aligned for VTOR.
-- Verification uses the schnorrsig module of the libsecp256k1 we already vendor.
-  Signing uses the BIP340 reference implementation, vendored and hash-pinned from
-  the bips repo. **No new dependency** on either side.
+- Valid means 2 signers from distinct keys of the bootloader's 3-key set where **both**
+  the BIP340 Schnorr signature **and** the ML-DSA-65 signature (context `"ironbond/fw/v2"`)
+  verify, no present-but-invalid signature, and all unused signature slots are zero.
+- The 16 KB header keeps the payload's vector table cleanly aligned for VTOR on the U585.
+- C verification uses vendored `libsecp256k1` (BIP340) and `mldsa-native` v2.0.0 (FIPS 204).
+  Offline Python signing (`tools/sign_firmware.py`) uses independent pure-Python reference
+  implementations (`bips/bip-0340/reference.py` + `tools/mldsa65.py`) with zero pip deps.
 
 Tests (`firmware/tests/test_boot.c`):
 - All 19 BIP340 vectors through libsecp256k1.
-- An image signed by the Python tool verifies in C.
-- 10 tampering cases must fail: payload, size, version, a missing signature,
-  a flipped bit, a garbage third slot, signatures moved between slots, reserved
-  bytes, magic, and truncation.
-- Downgrade is blocked, and a different key set refuses the image.
+- A hybrid Format 2 image signed by Python verifies in C (`libsecp256k1` + `mldsa-native`).
+- 14+ tampering cases must fail: payload flip, size mismatch, version bump, removed signer,
+  BIP340 bit flip (with valid PQ sig), ML-DSA-65 bit flip (with valid BIP340 sig),
+  garbage in unsigned PQ slots, moved signatures, reserved bytes, magic, format v1, truncation,
+  wrong classical key, and wrong PQ key.
+- Downgrade is blocked, and both verification passes are glitch-hardened.
 
 ## Who holds the keys
 
 Three keys, any two sign a release. For this project:
 - **Now:** three keys generated with `sign_firmware.py keygen` on three separate
   machines (or one offline machine and paper backups).
-- **Better, and planned:** the keys live on **clearsign devices themselves**. A
+- **Better, and planned:** the keys live on **ironbond devices themselves**. A
   device signs a firmware hash at a dedicated BIP32 path, after showing the version,
   the git commit and the hash on its screen. Then releasing firmware needs 2 of 3
   physical devices, each of which shows exactly what it signs.
@@ -91,7 +94,7 @@ A signer's checklist:
 - **Boot:**
   1. Verify the image in the application slot.
   2. Check the version against the anti-rollback minimum.
-  3. Derive `K_fw = HMAC(device secret, "clearsign/fw-keys" || hash of the 3 public keys)`.
+  3. Derive `K_fw = HMAC(device secret, "ironbond/fw-keys" || hash of the 3 public keys)`.
   4. Hand `K_fw` to the application in a fixed RAM area.
   5. HDP-hide the device secret.
   6. Jump.

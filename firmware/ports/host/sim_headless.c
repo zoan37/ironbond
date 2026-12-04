@@ -1,5 +1,5 @@
 // Usage: sim OUT_DIR [W H] [KEYS]
-//        sim --serve approve|reject   (needs CLEARSIGN_SIM_PORT; answers host
+//        sim --serve approve|reject   (needs IRONBOND_SIM_PORT; answers host
 //                                      requests with scripted button presses)
 // KEYS is a string of l r x o (left, right, reject, approve); O holds approve
 // for 3.5 s (hold-to-confirm). If KEYS contains '.', screenshots are taken only

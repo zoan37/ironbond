@@ -26,7 +26,7 @@ import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 import xmr_tx as xt  # noqa: E402
 from xmr_regtest_test import b58decode_monero, derivation, free_port, output_key, parse_extra, rpc, wait_rpc  # noqa: E402
 
@@ -63,7 +63,7 @@ def main():
                                    "--allow-mismatched-daemon-version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     sim_port = random.randint(19000, 19900)
     procs.append(subprocess.Popen([os.path.join(ROOT, "build/host/sim"), "--serve", "approve"],
-                                  env={**os.environ, "CLEARSIGN_SIM_PORT": str(sim_port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
+                                  env={**os.environ, "IRONBOND_SIM_PORT": str(sim_port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
     try:
         wait_rpc(d_rpc, "get_info")
         for _ in range(100):

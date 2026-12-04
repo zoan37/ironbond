@@ -1,5 +1,5 @@
 // WalletConnect v2 (Sign protocol), wallet side, so apps like Rabby can use the
-// device as a signer: Rabby shows a wc: link, you paste it into the Clearsign tab,
+// device as a signer: Rabby shows a wc: link, you paste it into the Ironbond tab,
 // and Rabby's requests then come here and go to the device like a dapp's.
 //
 // Dependency-free, like the rest of the extension: WebCrypto for X25519, Ed25519,
@@ -187,7 +187,7 @@ export class WalletConnectWallet {
 
   async connect() {
     const jwt = await relayJwt(this.ed.privateKey, this.ed.publicRaw, this.relayUrl);
-    const url = `${this.relayUrl}/?auth=${jwt}&projectId=${encodeURIComponent(this.projectId)}&ua=${encodeURIComponent('wc-2/js-clearsign/browser')}`;
+    const url = `${this.relayUrl}/?auth=${jwt}&projectId=${encodeURIComponent(this.projectId)}&ua=${encodeURIComponent('wc-2/js-ironbond/browser')}`;
     await new Promise((resolve, reject) => {
       const ws = new this.WS(url);
       this.ws = ws;
@@ -340,7 +340,7 @@ export class WalletConnectWallet {
     return { topic, namespaces };
   }
 
-  async reject(id, message = 'Rejected in Clearsign') {
+  async reject(id, message = 'Rejected in Ironbond') {
     const prop = this.proposals.get(id);
     if (!prop) return;
     this.proposals.delete(id);
@@ -350,7 +350,7 @@ export class WalletConnectWallet {
   async disconnect(topic) {
     if (!this.sessions.has(topic)) return;
     await this.publish(topic, { id: payloadId(), jsonrpc: '2.0', method: 'wc_sessionDelete',
-      params: { code: 6000, message: 'Disconnected in Clearsign' } }, TAGS.wc_sessionDelete[0], TTL.day).catch(() => {});
+      params: { code: 6000, message: 'Disconnected in Ironbond' } }, TAGS.wc_sessionDelete[0], TTL.day).catch(() => {});
     await this.forget(topic);
   }
 

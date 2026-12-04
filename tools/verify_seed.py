@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Recompute a clearsign seed offline from its two inputs. Standard library only.
+"""Recompute a ironbond seed offline from its two inputs. Standard library only.
 
 During setup the device shows its own randomness as 24 "device words", then you
 enter at least 99 dice rolls. The seed is:
 
     device  = the 32 bytes behind the device words
-    entropy = SHA-256("clearsign/seed-entropy/v2" || device || u32_be(rolls) || dice)
+    entropy = SHA-256("ironbond/seed-entropy/v2" || device || u32_be(rolls) || dice)
     seed    = BIP39 words of entropy (24 words)
 
 Run this on an offline computer with the device words and your dice rolls. If the
@@ -22,7 +22,7 @@ import sys
 
 WORDLIST = os.path.join(os.path.dirname(__file__), "..", "firmware", "third_party", "bips", "bip-0039", "english.txt")
 CANONICAL = "2f5eed53a4727b4bf8880d8f3f199efc90e58503646d9ff8eff3a2ed3b24dbda"
-TAG = b"clearsign/seed-entropy/v2"
+TAG = b"ironbond/seed-entropy/v2"
 
 
 def wordlist():
@@ -55,10 +55,10 @@ def final_entropy(device, dice):
 
 
 # Known answer shared with firmware/tests/test_wallet.c (test_seedgen).
-SELFTEST_DEVICE = hashlib.sha256(b"clearsign selftest device entropy").digest()
+SELFTEST_DEVICE = hashlib.sha256(b"ironbond selftest device entropy").digest()
 SELFTEST_DICE = ("6243156142335165432612534621456315264135462153"
                  "42615436215634125361423561243652145632145632165432516")
-SELFTEST_WORDS = ("seed tobacco throw captain need figure chunk have result dirt ocean industry stuff inner bottom coin green direct else scan barely liquid paddle spirit")
+SELFTEST_WORDS = ("news better surround attitude excuse weekend chunk negative decrease mercy viable hand trust soda allow brown forum civil leaf horror fiction acoustic require chef")
 
 
 def main():

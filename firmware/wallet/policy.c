@@ -61,7 +61,7 @@ static int book_name(int kind, char out[16])
 static void book_mac(const book_t *b, uint8_t out[32])
 {
     uint8_t key[32];
-    wallet_aux_key("clearsign/policy-book/v1", key);
+    wallet_aux_key("ironbond/policy-book/v1", key);
     hmac_sha256(key, sizeof(key), (const uint8_t *)b, (uint32_t)offsetof(book_t, mac), out);
     hw_zeroize(key, sizeof(key));
 }

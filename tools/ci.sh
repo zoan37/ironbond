@@ -52,15 +52,15 @@ host() { cmake -S firmware/ports/host -B build/host && cmake --build build/host 
 u585() {
     cmake -S firmware/ports/stm32u585 -B build/u585 \
         -DCMAKE_TOOLCHAIN_FILE="$root/firmware/ports/stm32u585/toolchain-arm.cmake" &&
-        cmake --build build/u585 -j"$JOBS" && tools/check_firmware.sh build/u585/clearsign-u585.elf &&
-        arm-none-eabi-size build/u585/clearsign-u585.elf
+        cmake --build build/u585 -j"$JOBS" && tools/check_firmware.sh build/u585/ironbond-u585.elf &&
+        arm-none-eabi-size build/u585/ironbond-u585.elf
 }
 repro() { tools/repro_build.sh build/repro; }
 esp() {
     # shellcheck disable=SC1091
     source "$IDF_PATH/export.sh" >/dev/null &&
         idf.py -C firmware/ports/esp32s3 build &&
-        tools/check_firmware.sh firmware/ports/esp32s3/build/clearsign-dev.elf
+        tools/check_firmware.sh firmware/ports/esp32s3/build/ironbond-dev.elf
 }
 fuzz() {
     local secs=$1
@@ -80,13 +80,14 @@ fuzz() {
 
 # ---- run ----------------------------------------------------------------------------------
 
-echo "clearsign CI ($mode) at $(git rev-parse --short HEAD 2>/dev/null) on $(hostname)"
+echo "ironbond CI ($mode) at $(git rev-parse --short HEAD 2>/dev/null) on $(hostname)"
 run vendor python3 tools/vendor.py verify
 run tests tests
 [ -n "${TVLENV:-}" ] || skip tropic01_model "no TVLENV: TROPIC01 model test not run"
 command -v valgrind >/dev/null || skip constant_time "no valgrind: constant-time test not run"
 run host host
 run sim_protocol python3 tools/sim_protocol_test.py
+run sim_pq python3 tools/pq_sim_test.py
 run sim_monero python3 tools/xmr_sim_test.py
 if [ -n "$VPY" ]; then
     run sim_bitcoin "$VPY" tools/btc_sim_test.py

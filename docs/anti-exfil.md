@@ -47,7 +47,7 @@ other than what the page asked for fails the check too.
 
 The extension always uses anti-exfil. It refuses to return a signature that fails any
 check and tells the user to stop using the device. The device still accepts plain
-requests (no `T_AE_COMMIT`) from dev tools like `tools/cswallet.py`; that's safe, because
+requests (no `T_AE_COMMIT`) from dev tools like `tools/ironbond.py`; that's safe, because
 the check runs on the host, and only the host can tell whether a signature is clean.
 
 Any other request between the two steps, a reject press, or 30 s of waiting cancels

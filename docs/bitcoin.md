@@ -58,8 +58,8 @@ sighash type for Taproot ones. The CLI writes them as `PARTIAL_SIG` / `TAP_KEY_S
 24 inputs and 16 outputs per transaction.
 
 ```sh
-tools/cswallet.py tcp:127.0.0.1:7777 btc-xpub     # prints a wpkh([fp/84h/0h/0h]xpub/<0;1>/*) descriptor
-tools/cswallet.py tcp:127.0.0.1:7777 sign-psbt tx.psbt --out signed.psbt
+tools/ironbond.py tcp:127.0.0.1:7777 btc-xpub     # prints a wpkh([fp/84h/0h/0h]xpub/<0;1>/*) descriptor
+tools/ironbond.py tcp:127.0.0.1:7777 sign-psbt tx.psbt --out signed.psbt
 ```
 
 The signed PSBT can be finalized and broadcast by Sparrow or Bitcoin Core

@@ -60,9 +60,9 @@ chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runti
 async function toDevice(method, params) {
   try {
     const reply = await chrome.runtime.sendMessage({ kind: 'device', method, params });
-    return reply ?? err(4900, 'Open the Clearsign device tab (click the extension icon) and connect the device.');
+    return reply ?? err(4900, 'Open the Ironbond device tab (click the extension icon) and connect the device.');
   } catch {
-    return err(4900, 'Open the Clearsign device tab (click the extension icon) and connect the device.');
+    return err(4900, 'Open the Ironbond device tab (click the extension icon) and connect the device.');
   }
 }
 
@@ -70,7 +70,7 @@ async function toDevice(method, params) {
 // chain comes with the request, and we can't know which website it is serving.
 async function handle({ method, params }, origin, relayed = null) {
   const chainId = relayed ? relayed.chainId : currentChain;
-  if (relayed && !CHAINS[chainId]) return err(4901, 'Clearsign does not support this chain yet.');
+  if (relayed && !CHAINS[chainId]) return err(4901, 'Ironbond does not support this chain yet.');
   switch (method) {
     case 'eth_chainId':
       return { result: '0x' + chainId.toString(16) };
@@ -78,7 +78,7 @@ async function handle({ method, params }, origin, relayed = null) {
       return { result: String(chainId) };
     case 'wallet_switchEthereumChain': {
       const id = parseInt(params?.[0]?.chainId, 16);
-      if (!CHAINS[id]) return err(4902, 'Clearsign does not support this chain yet.');
+      if (!CHAINS[id]) return err(4902, 'Ironbond does not support this chain yet.');
       if (!relayed) currentChain = id;  // over WalletConnect the chain travels with each request
       return { result: null };
     }
@@ -98,9 +98,9 @@ async function handle({ method, params }, origin, relayed = null) {
       await checkAccount(chainId, params?.[1]);
       return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null]);
     case 'eth_sign':
-      return err(4200, 'Clearsign never supports eth_sign: it signs a raw hash it can\'t show you.');
+      return err(4200, 'Ironbond never supports eth_sign: it signs a raw hash it can\'t show you.');
     case 'eth_signTransaction':
-      return err(4200, 'Clearsign does not support eth_signTransaction yet; use eth_sendTransaction.');
+      return err(4200, 'Ironbond does not support eth_signTransaction yet; use eth_sendTransaction.');
     default:
       if (!READ_ONLY.has(method)) return err(4200, `Unsupported method ${method}`);
       try {

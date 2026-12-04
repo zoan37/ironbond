@@ -6,7 +6,7 @@
 # own log directory, ~/ci/logs/<time>-<sha>-<mode>/, with summary.txt on top.
 set -u
 CI=$HOME/ci
-BARE=$CI/clearsign-wallet.git
+BARE=$CI/ironbond.git
 exec 9>"$CI/lock"
 flock 9
 export FUZZ_HOURS=${FUZZ_HOURS:-1}  # nightly: 1 h per fuzz target (3 h total)

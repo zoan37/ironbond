@@ -16,6 +16,7 @@
 #include "keystore.h"
 #include "monero_wallet.h"
 #include "ed25519-donna.h"
+#include "pq.h"
 #include "secp.h"
 #include "slip10.h"
 #include "wallet.h"
@@ -215,6 +216,17 @@ int main(void)
         xmr_clsag_t sig;
         if (xmr_clsag_sign(msg, 16, (const uint8_t(*)[32])ring_P, (const uint8_t(*)[32])ring_C, coff, x, z, 6, &sig) != 0)
             printf("  FAIL: CLSAG not produced (signing path not covered)\n");
+    }
+
+    step("PQ ML-DSA-65: keygen + hedged signing");
+    {
+        static uint8_t pq_seed[32], pq_pk[PQ_MLDSA65_PK_BYTES], pq_sk[PQ_MLDSA65_SK_BYTES], pq_sig[PQ_MLDSA65_SIG_BYTES];
+        for (int i = 0; i < 32; i++)
+            pq_seed[i] = (uint8_t)(i * 11 + 3);
+        SECRET(pq_seed, sizeof(pq_seed));
+        pq_mldsa65_keygen(pq_seed, pq_pk, pq_sk);
+        const char *m = "ironbond pq ctime";
+        pq_mldsa65_sign(pq_sig, (const uint8_t *)m, strlen(m), (const uint8_t *)"ctx", 3, pq_sk, NULL);
     }
 
     step("keystore: setup + unlock with the right PIN and a wrong one");

@@ -16,7 +16,7 @@ check 3V3 and GND aren't shorted.
 
 ## ESP32-S3 dev board (now)
 
-These are the defaults in `idf.py menuconfig` → *clearsign dev board*.
+These are the defaults in `idf.py menuconfig` → *ironbond dev board*.
 
 | Signal | GPIO | | Signal | GPIO |
 |---|---|---|---|---|
@@ -47,13 +47,13 @@ before wiring.
 **DAPLink (WeAct Mini Debugger) to the U585 board:** SWDIO → PA13 (DIO), SWCLK → PA14 (SCK),
 GND → GND, 3V3 → 3V3. The DAPLink's UART: its RX → PA9, its TX → PA10.
 
-Flash with `pyocd flash -t stm32u585ciux build/u585/clearsign-u585.bin` or with OpenOCD.
+Flash with `pyocd flash -t stm32u585ciux build/u585/ironbond-u585.bin` or with OpenOCD.
 **Never set RDP level 2.**
 
 ## Bring-up order on the U585
 
 1. Power, SWD connect, flash, and step through `main` in a debugger.
-2. UART transport: `tools/cswallet.py /dev/ttyACM0 info` through the DAPLink's virtual COM port.
+2. UART transport: `tools/ironbond.py /dev/ttyACM0 info` through the DAPLink's virtual COM port.
 3. SPI1 → the screen shows the app.
 4. Buttons.
 5. RNG: check the status page's TRNG health line.

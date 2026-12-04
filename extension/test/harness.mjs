@@ -56,7 +56,7 @@ export const freePort = () => new Promise((res) => { const s = net.createServer(
 export async function launch(rpcUrl, deviceQuery = '') {  // deviceQuery: extra device-tab parameters (e.g. &wcRelay=...)
   const [SIM, BRIDGE, WEB, CDP] = [await freePort(), await freePort(), await freePort(), await freePort()];
   const procs = [];
-  const profile = mkdtempSync(path.join(os.tmpdir(), 'clearsign-browser-test-'));
+  const profile = mkdtempSync(path.join(os.tmpdir(), 'ironbond-browser-test-'));
   const web = http.createServer((_req, res) => { res.writeHead(200, { 'content-type': 'text/html' }); res.end('<!doctype html><title>dapp</title><h1>Synthetic dapp</h1>'); });
   let bridge;
   const close = async () => {
@@ -67,7 +67,7 @@ export async function launch(rpcUrl, deviceQuery = '') {  // deviceQuery: extra 
     rmSync(profile, { recursive: true, force: true });  // the throwaway profile this harness created
   };
   try {
-    procs.push(spawn(path.join(ROOT, 'build/host/sim'), ['--serve', 'approve'], { env: { ...process.env, CLEARSIGN_SIM_PORT: String(SIM) }, stdio: 'ignore' }));
+    procs.push(spawn(path.join(ROOT, 'build/host/sim'), ['--serve', 'approve'], { env: { ...process.env, IRONBOND_SIM_PORT: String(SIM) }, stdio: 'ignore' }));
     for (let i = 0; i < 100; i++) {  // wait until the simulator is listening
       const up = await new Promise((res) => { const c = net.connect(SIM, '127.0.0.1', () => { c.destroy(); res(true); }); c.on('error', () => res(false)); });
       if (up) break;

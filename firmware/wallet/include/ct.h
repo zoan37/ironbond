@@ -5,7 +5,7 @@
 // point they become public. In normal builds these are no-ops.
 #pragma once
 
-#ifdef CLEARSIGN_CTIME_TEST
+#ifdef IRONBOND_CTIME_TEST
 #include <valgrind/memcheck.h>
 #define ct_declassify(p, n) VALGRIND_MAKE_MEM_DEFINED((p), (n))
 #else

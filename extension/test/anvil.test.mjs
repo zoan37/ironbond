@@ -22,7 +22,7 @@ const SPENDER = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
 
 const hex = (b) => '0x' + Buffer.from(b).toString('hex');
 const enc = (s) => new TextEncoder().encode(s);
-const addr = (label) => hex(keccak256(enc(`clearsign test ${label}`)).slice(12));  // fresh, empty accounts
+const addr = (label) => hex(keccak256(enc(`ironbond test ${label}`)).slice(12));  // fresh, empty accounts
 const word = (x) => (typeof x === 'bigint' ? x.toString(16) : x.replace(/^0x/, '').toLowerCase()).padStart(64, '0');
 const calldata = (sig, ...args) => hex(keccak256(enc(sig)).slice(0, 4)) + args.map(word).join('');
 

@@ -56,7 +56,7 @@ let h, dapp;
 try {
   h = await launch(`http://127.0.0.1:${RPC}/`, `&wcRelay=${encodeURIComponent(relay.url)}`);
   const { cdp, dev } = h;
-  await cdp.evaluate(dev, `(() => { const i = document.getElementById('wc-project'); i.value = 'clearsign-test'; i.dispatchEvent(new Event('change')); })()`);
+  await cdp.evaluate(dev, `(() => { const i = document.getElementById('wc-project'); i.value = 'ironbond-test'; i.dispatchEvent(new Event('change')); })()`);
   for (let i = 0; i < 100 && !(await cdp.evaluate(dev, `document.getElementById('log').textContent.includes('WalletConnect relay connected')`)); i++) await sleep(50);
 
   dapp = await SignClient.init({ projectId: 'rabby-test', relayUrl: relay.url, logger: 'silent',

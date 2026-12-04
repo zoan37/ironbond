@@ -18,6 +18,7 @@
 #include "monero_wallet.h"
 #include "permit.h"
 #include "policy.h"
+#include "pq.h"
 #include "proto.h"
 #include "review.h"
 #include "secp.h"
@@ -27,7 +28,7 @@
 #include "base58.h"
 #include "wallet.h"
 
-#define FW_VERSION "clearsign-dev 0.1"
+#define FW_VERSION "ironbond 0.2-pq"
 
 typedef enum { H_IDLE, H_SIGNING, H_SHOW_ADDRESS, H_RESULT, H_AE_WAIT } hstate_t;
 
@@ -48,6 +49,15 @@ static bool sigs_ready;           // PSBT signatures, fetched with MSG_PSBT_SIG
 static uint8_t upload[32768];     // MSG_UPLOAD buffer (a PSBT with its previous transactions)
 static size_t upload_len;
 static bool is_sol;               // Solana: sol_msg is signed with Ed25519
+static bool is_pq;                // Post-quantum (ML-DSA-65 / SLH-DSA-128s) signing request
+static pq_alg_t pq_alg;
+static uint8_t pq_payload[512];
+static size_t pq_payload_len;
+static char pq_ctx[40];
+static uint8_t pq_out[PQ_MAX_SIG_BYTES];  // staged PQ pubkey or signature for MSG_DOWNLOAD
+static size_t pq_out_len;
+static bool pq_show_addr;         // H_SHOW_ADDRESS is for a PQ address (returns T_HASH/T_LEN/T_PQ_ALG too)
+static uint8_t pq_show_hash[32];
 static bool is_xmr_watch;         // Monero view-key export (approval, no signature)
 static bool is_xmr_ki;            // Monero key image sync (approval opens the session)
 static bool is_xmr_tx;            // Monero transfer under review
@@ -84,6 +94,10 @@ void host_set_blocked(bool b)
     if (sigs_ready) {
         hw_zeroize(sigs, sizeof(sigs));
         sigs_ready = false;
+    }
+    if (pq_out_len) {
+        hw_zeroize(pq_out, sizeof(pq_out));
+        pq_out_len = 0;
     }
     if (state == H_AE_WAIT) {
         ae_cancel();
@@ -903,10 +917,180 @@ static void handle_sign_sol(void)
     review_intent(0);
 }
 
+// ---- Post-Quantum (NIST FIPS 204 ML-DSA-65 & FIPS 205 SLH-DSA-128s) ----
+
+static void add_u64(uint8_t tag, uint64_t v)
+{
+    uint8_t b[8];
+    for (int i = 0; i < 8; i++)
+        b[i] = (uint8_t)(v >> (8 * i));
+    proto_tlv_add(&resp, tag, b, 8);
+}
+
+static void handle_download(void)
+{
+    static const uint8_t allowed[] = {T_OFFSET, T_LEN};
+    uint64_t off = 0, want = 0;
+    begin_response();
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_OFFSET, &off) ||
+        !proto_tlv_u64(&req, T_LEN, &want)) {
+        respond(ST_BAD_REQUEST, "Malformed download request");
+        return;
+    }
+    if (pq_out_len == 0) {
+        respond(ST_BAD_REQUEST, "Nothing staged for download");
+        return;
+    }
+    if (off >= pq_out_len || want == 0 || want > 960) {
+        respond(ST_BAD_REQUEST, "Download range out of bounds");
+        return;
+    }
+    size_t avail = pq_out_len - (size_t)off;
+    size_t n = (size_t)want < avail ? (size_t)want : avail;
+    proto_tlv_add(&resp, T_DATA, pq_out + off, (uint16_t)n);
+    respond(ST_OK, NULL);
+}
+
+static void handle_pq_address(bool show)
+{
+    static const uint8_t allowed[] = {T_PATH};
+    const char *why = NULL;
+    size_t pk_len = 0;
+    uint8_t khash[32];
+    pq_alg_t alg = 0;
+    pq_out_len = 0;
+    pq_show_addr = false;
+    begin_response();
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path()) {
+        respond(ST_BAD_REQUEST, "Malformed PQ address request");
+        return;
+    }
+    if (pq_derive_keypair(path, &alg, pq_out, &pk_len, NULL, NULL, address, sizeof(address), khash, &why) != 0) {
+        hw_zeroize(pq_out, sizeof(pq_out));
+        respond(ST_REFUSED, why ? why : "PQ key derivation failed");
+        return;
+    }
+    pq_alg = alg;
+    pq_out_len = pk_len;
+    if (!show) {
+        proto_tlv_add_str(&resp, T_ADDRESS, address);
+        proto_tlv_add(&resp, T_HASH, khash, 32);
+        add_u64(T_LEN, pk_len);
+        proto_tlv_add_u8(&resp, T_PQ_ALG, (uint8_t)alg);
+        respond(ST_OK, NULL);
+        return;
+    }
+    memcpy(pq_show_hash, khash, 32);
+    pq_show_addr = true;
+    char badge[32];
+    snprintf(badge, sizeof(badge), "PQ %s", pq_alg_name(alg));
+    intent_init(&intent, badge, 0x00D4FF, "Verify PQ Address");
+    intent_add(&intent, "Address", address, 1);
+    intent_add(&intent, "Path", path, 0);
+    intent_add(&intent, "Scheme", pq_alg_name(alg), 0);
+    review_draw(disp, &intent, "X mismatch   OK match");
+    state = H_SHOW_ADDRESS;
+}
+
+static void handle_pq_sign(void)
+{
+    static const uint8_t allowed[] = {
+        T_PATH, T_PQ_KIND, T_MSG, T_HASH, T_PQ_CHAIN, T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT,
+        T_PQ_NONCE, T_PQ_FW_VER, T_PQ_FW_COMMIT,
+    };
+    const char *why = NULL;
+    pq_out_len = 0;
+    is_psbt = false;
+    is_sol = false;
+    is_xmr_watch = false;
+    is_xmr_ki = false;
+    is_xmr_tx = false;
+    ae = false;
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path()) {
+        refuse("Malformed PQ sign request");
+        return;
+    }
+    uint16_t klen = 0;
+    const uint8_t *kp = proto_tlv_get(&req, T_PQ_KIND, &klen);
+    if (!kp || klen != 1) {
+        refuse("Missing PQ signing kind");
+        return;
+    }
+    pq_alg_t alg = 0;
+    if (!pq_path_parse(path, &alg, NULL, NULL, &why)) {
+        refuse(why);
+        return;
+    }
+    if (!wallet_has_seed()) {
+        refuse("No seed on this device");
+        return;
+    }
+
+    char chain[32] = {0}, to[96] = {0}, asset[24] = {0}, amount[40] = {0};
+    uint64_t nonce = 0, fw_ver = 0;
+    uint16_t mlen = 0, clen = 0;
+    const uint8_t *msg_ptr = NULL;
+    const uint8_t *commit_ptr = proto_tlv_get(&req, T_PQ_FW_COMMIT, &clen);
+    if (commit_ptr && clen != 20) {
+        refuse("Invalid firmware commit hash length");
+        return;
+    }
+
+    pq_request_t preq;
+    memset(&preq, 0, sizeof(preq));
+    preq.alg = alg;
+    preq.kind = (pq_intent_kind_t)kp[0];
+    preq.path = path;
+
+    if (preq.kind == PQ_INTENT_MESSAGE) {
+        msg_ptr = proto_tlv_get(&req, T_MSG, &mlen);
+        preq.msg = msg_ptr;
+        preq.msg_len = mlen;
+    } else if (preq.kind == PQ_INTENT_VAULT_TX) {
+        if (!proto_tlv_str(&req, T_PQ_CHAIN, chain, sizeof(chain)) ||
+            !proto_tlv_str(&req, T_PQ_TO, to, sizeof(to)) ||
+            !proto_tlv_str(&req, T_PQ_ASSET, asset, sizeof(asset)) ||
+            !proto_tlv_str(&req, T_PQ_AMOUNT, amount, sizeof(amount)) ||
+            !proto_tlv_u64(&req, T_PQ_NONCE, &nonce)) {
+            refuse("Missing PQ vault transfer fields");
+            return;
+        }
+        preq.chain = chain;
+        preq.to = to;
+        preq.asset = asset;
+        preq.amount = amount;
+        preq.nonce = nonce;
+    } else if (preq.kind == PQ_INTENT_FW_RELEASE) {
+        msg_ptr = proto_tlv_get(&req, T_HASH, &mlen);
+        if (!proto_tlv_u64(&req, T_PQ_FW_VER, &fw_ver)) {
+            refuse("Missing firmware version");
+            return;
+        }
+        preq.msg = msg_ptr;
+        preq.msg_len = mlen;
+        preq.fw_version = (uint32_t)fw_ver;
+        preq.fw_commit = commit_ptr;
+    }
+
+    const char *ctx = NULL;
+    if (pq_build_intent(&preq, &intent, pq_payload, sizeof(pq_payload), &pq_payload_len, &ctx, &why) != 0) {
+        refuse(why ? why : "Refused PQ request");
+        return;
+    }
+    snprintf(pq_ctx, sizeof(pq_ctx), "%s", ctx);
+    pq_alg = alg;
+    is_pq = true;
+    review_intent(0);
+}
+
 static void handle_ae_reveal(void);
 
 static void handle(void)
 {
+    if (req.type != MSG_DOWNLOAD) {
+        is_pq = false;
+        pq_show_addr = false;
+    }
     if (req.type != MSG_XMR_KEY_IMAGE)
         xmr_ki_left = 0;  // anything else ends a key image sync
     if (req.type != MSG_XMR_TX_PART && req.type != MSG_XMR_TX_BP && req.type != MSG_XMR_TX_CLSAG && xmr_tx_ready) {
@@ -932,6 +1116,10 @@ static void handle(void)
     case MSG_SIGN_PSBT: handle_sign_psbt(); break;
     case MSG_PSBT_SIG: handle_psbt_sig(); break;
     case MSG_GET_XPUB: handle_xpub(); break;
+    case MSG_DOWNLOAD: handle_download(); break;
+    case MSG_PQ_GET_PUBKEY: handle_pq_address(false); break;
+    case MSG_PQ_SHOW_ADDRESS: handle_pq_address(true); break;
+    case MSG_PQ_SIGN: handle_pq_sign(); break;
     case MSG_SIGN_SOL: handle_sign_sol(); break;
     case MSG_XMR_WATCH_KEY: handle_xmr_watch_key(); break;
     case MSG_XMR_KI_SYNC: handle_xmr_ki_sync(); break;
@@ -1062,6 +1250,39 @@ static void finish_signing(flow_result_t res)
             res = FLOW_REJECTED;
         }
         hw_zeroize(view, sizeof(view));
+    } else if (res == FLOW_APPROVED && is_pq) {
+        REQUIRE_APPROVED(res);
+        static uint8_t pq_pk[PQ_MAX_PK_BYTES], pq_sk[PQ_MAX_SK_BYTES];
+        size_t pk_len = 0, sk_len = 0, sig_len = 0;
+        pq_alg_t alg = 0;
+        const char *why = NULL;
+        if (pq_derive_keypair(path, &alg, pq_pk, &pk_len, pq_sk, &sk_len, address, sizeof(address), NULL, &why) == 0 &&
+            pq_sign(alg, pq_out, &sig_len, pq_payload, pq_payload_len, (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_sk,
+                    NULL) == 0) {
+            // Post-sign self-verification (twice) before releasing: stops fault attacks on PQ signing.
+            volatile bool ok1 = pq_verify(alg, pq_out, sig_len, pq_payload, pq_payload_len,
+                                          (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_pk, pk_len);
+            volatile bool ok2 = pq_verify(alg, pq_out, sig_len, pq_payload, pq_payload_len,
+                                          (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_pk, pk_len);
+            if (!ok1 || !ok2)
+                fault_detected();
+            uint8_t sig_hash[32];
+            sha256_Raw(pq_out, sig_len, sig_hash);
+            pq_out_len = sig_len;
+            add_u64(T_LEN, sig_len);
+            proto_tlv_add(&resp, T_HASH, sig_hash, 32);
+            proto_tlv_add_str(&resp, T_ADDRESS, address);
+            proto_tlv_add_u8(&resp, T_PQ_ALG, (uint8_t)alg);
+            respond(ST_OK, NULL);
+            snprintf(detail, sizeof(detail), "%s signature (%zu B) ready.", pq_alg_name(alg), sig_len);
+        } else {
+            hw_zeroize(pq_out, sizeof(pq_out));
+            pq_out_len = 0;
+            respond(ST_REFUSED, why ? why : "PQ signing failed");
+            res = FLOW_REJECTED;
+        }
+        hw_zeroize(pq_sk, sizeof(pq_sk));
+        hw_zeroize(pq_pk, sizeof(pq_pk));
     } else if (res == FLOW_APPROVED && is_sol) {
         REQUIRE_APPROVED(res);
         uint8_t priv[32], pub[32], sig[64];
@@ -1188,6 +1409,16 @@ bool host_tick(uint8_t pressed, uint8_t held)
             bool match = pressed & BTN_MASK(BTN_APPROVE);
             begin_response();
             proto_tlv_add_str(&resp, T_ADDRESS, address);
+            if (pq_show_addr) {
+                proto_tlv_add(&resp, T_HASH, pq_show_hash, 32);
+                add_u64(T_LEN, pq_out_len);
+                proto_tlv_add_u8(&resp, T_PQ_ALG, (uint8_t)pq_alg);
+                if (!match) {
+                    hw_zeroize(pq_out, sizeof(pq_out));
+                    pq_out_len = 0;
+                }
+                pq_show_addr = false;
+            }
             respond(match ? ST_OK : ST_REJECTED, match ? "User confirmed the address" : "User saw a different address");
             state = H_IDLE;
         }

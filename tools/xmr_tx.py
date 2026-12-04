@@ -472,7 +472,7 @@ T_XMR_COMMIT, T_XMR_ENC, T_XMR_MASK, T_XMR_PSEUDO, T_XMR_VIEWTAG = 0x70, 0x71, 0
 
 
 def sign_with_device(dev, cw, path, fee, dests, srcs, tamper=None):
-    """dev: a cswallet Device; cw: the cswallet module. srcs must be sorted by key
+    """dev: an ironbond Device; cw: the ironbond module. srcs must be sorted by key
     image, decreasing (with s["key_image"]). Returns (tx bytes, info) or raises."""
     import hashlib
     blob = encode_request(fee, dests, srcs)

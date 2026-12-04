@@ -21,7 +21,7 @@ from embit.psbt import PSBT
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 
 T_AE_COMMIT, T_AE_DATA, T_AE_R0, MSG_AE_REVEAL = 0x40, 0x41, 0x42, 0x13
 failures = 0
@@ -115,7 +115,7 @@ def embit_verify(psbt_bytes, sigs):
 
 port = random.randint(19000, 19900)
 sim = subprocess.Popen([os.path.join(ROOT, "build/host/sim"), "--serve", "approve"],
-                       env={**os.environ, "CLEARSIGN_SIM_PORT": str(port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       env={**os.environ, "IRONBOND_SIM_PORT": str(port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(100):
         try:
@@ -141,7 +141,7 @@ try:
         if signed is None:
             check(False, f"{name}: {out}")
             continue
-        # Read our signatures back out of the PSBT that cswallet wrote.
+        # Read our signatures back out of the PSBT that ironbond wrote.
         found, rs_hex = [], []
         for inp in PSBT.parse(signed).inputs:
             if b"\x13" in inp.unknown:  # PSBT_IN_TAP_KEY_SIG (embit 0.8 keeps it as an unknown field)

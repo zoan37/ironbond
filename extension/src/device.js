@@ -77,7 +77,7 @@ async function deviceSign(req, check, format) {
     out = await signWithAntiExfil(client, req, check);
   } catch (e) {
     log(`STOP: ${e.message}`);
-    return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'The Clearsign device connection failed.' } };
+    return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'The Ironbond device connection failed.' } };
   }
   log(`device: ${out.status}${out.message ? ' (' + out.message + ')' : ''}`);
   if (out.status === 'ok') return { result: format(out) };
@@ -88,9 +88,9 @@ async function deviceSign(req, check, format) {
 // a channel a malicious device could fill with anything (the seed, say). The device's
 // own reason stays in this tab's log.
 function deviceError(out) {
-  if (out.status === 'refused') return { error: { code: 4200, message: 'The Clearsign device refused this request (reason shown on the device).' } };
-  if (out.status === 'rejected') return { error: { code: 4001, message: 'Rejected on the Clearsign device.' } };
-  return { error: { code: 4001, message: 'The Clearsign device did not sign.' } };
+  if (out.status === 'refused') return { error: { code: 4200, message: 'The Ironbond device refused this request (reason shown on the device).' } };
+  if (out.status === 'rejected') return { error: { code: 4001, message: 'Rejected on the Ironbond device.' } };
+  return { error: { code: 4001, message: 'The Ironbond device did not sign.' } };
 }
 
 async function serve(method, params) {
@@ -101,13 +101,13 @@ async function serve(method, params) {
     w.hidden = !params[0];
     return { result: null };
   }
-  if (!client) return { error: { code: 4900, message: 'Clearsign device is not connected.' } };
+  if (!client) return { error: { code: 4900, message: 'Ironbond device is not connected.' } };
   if (method === 'address') {
     try {
       return { result: (await account()).address };  // checked against its public key: only a real address gets out
     } catch (e) {
       log(`address: ${e.message}`);
-      return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Clearsign device.' } };
+      return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Ironbond device.' } };
     }
   }
   if (method === 'signTypedData') {
@@ -131,7 +131,7 @@ async function serve(method, params) {
       if (String(params[1]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       req = personalSignToRequest(params[0], params[2], DEFAULT_PATH, params[3]);
       if (params[3] && req.bytes && /wants you to sign in/.test(new TextDecoder().decode(req.bytes)))
-        log(`Sign-in request relayed by ${params[3]}: Clearsign can't see which website asked. Check the domain on the device.`);
+        log(`Sign-in request relayed by ${params[3]}: Ironbond can't see which website asked. Check the domain on the device.`);
     } catch (e) {
       log(`refused before the device: ${e.message}`);
       return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };
@@ -145,7 +145,7 @@ async function serve(method, params) {
       me = await account();
     } catch (e) {
       log(`signTransaction: ${e.message}`);
-      return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Clearsign device.' } };
+      return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Ironbond device.' } };
     }
     const unsigned = unsignedTx(tx);
     const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, unsigned)) };
@@ -216,7 +216,7 @@ async function startWalletConnect() {
   wc = new WalletConnectWallet({
     projectId,
     relayUrl: dev && /^ws:\/\/127\.0\.0\.1:\d+$/.test(dev) ? dev : 'wss://relay.walletconnect.org',
-    metadata: { name: 'Clearsign', description: 'Clear-signing hardware wallet', url: 'https://github.com/zoan37/clearsign-wallet', icons: [] },
+    metadata: { name: 'Ironbond', description: 'Clear-signing hardware wallet', url: 'https://github.com/zoan37/ironbond', icons: [] },
     store: wcStore,
     log,
     onChange: renderSessions,

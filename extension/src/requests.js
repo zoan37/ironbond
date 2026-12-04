@@ -23,7 +23,7 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   if (td.domain?.name === 'Exchange')
     throw new Refused('Hyperliquid trading (L1) actions are not signed by the cold key. Approve an agent wallet for trading.');
   if (!spec || td.domain?.name !== 'HyperliquidSignTransaction' || td.domain?.version !== '1')
-    throw new Refused('Clearsign can only sign requests it can fully decode and show you.');
+    throw new Refused('Ironbond can only sign requests it can fully decode and show you.');
   const declared = (td.types[td.primaryType] || []).map((f) => f.name);
   if (JSON.stringify(declared) !== JSON.stringify(spec.fields))
     throw new Refused('Unexpected fields in Hyperliquid request.');
@@ -90,7 +90,7 @@ export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
         tlv(T.P_DEADLINE, u64le(BigInt(m.sigDeadline))), tlv(T.P_EXPIRATION, u64le(BigInt(det.expiration)))),
     };
   }
-  throw new Refused('Clearsign can only sign requests it can fully decode and show you.');
+  throw new Refused('Ironbond can only sign requests it can fully decode and show you.');
 }
 
 // ---- transactions: minimal RLP for EIP-1559 ----

@@ -20,7 +20,7 @@ PHDRS
 
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 _Min_Heap_Size = 64K;
-_Min_Stack_Size = 32K;
+_Min_Stack_Size = 64K;
 
 SECTIONS
 {

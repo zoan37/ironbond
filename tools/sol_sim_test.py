@@ -18,7 +18,7 @@ from solders.transaction import Transaction, VersionedTransaction
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.dont_write_bytecode = True
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 
 failures = 0
 
@@ -35,7 +35,7 @@ addr0 = re.search(r'sol_address0\[\] = "(\w+)"', text).group(1)
 
 port = random.randint(19000, 19900)
 sim = subprocess.Popen([os.path.join(ROOT, "build/host/sim"), "--serve", "approve"],
-                       env={**os.environ, "CLEARSIGN_SIM_PORT": str(port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       env={**os.environ, "IRONBOND_SIM_PORT": str(port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(100):
         try:

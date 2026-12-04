@@ -17,7 +17,7 @@ const secp256k1_context *secp_ctx(void)
 {
     if (!ctx) {
         uint8_t seed[32];
-#ifdef CLEARSIGN_CTIME_TEST
+#ifdef IRONBOND_CTIME_TEST
         ctx = secp256k1_context_create(SECP256K1_CONTEXT_DECLASSIFY);  // lets libsecp mark its public outputs
 #else
         ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);

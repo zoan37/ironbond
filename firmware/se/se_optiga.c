@@ -62,8 +62,8 @@ _Static_assert(sizeof(md_reset) == 2 + 0x14 && sizeof(md_proof) == 2 + 0x18 && s
                "metadata length bytes");
 
 static const uint8_t ZERO_KEY[32];  // the reset-key object on a fresh chip
-static const uint8_t AUTH_LABEL[] = "clearsign/optiga-pin/v1";
-static const uint8_t RESET_LABEL[] = "clearsign/optiga-reset/v1";
+static const uint8_t AUTH_LABEL[] = "ironbond/optiga-pin/v1";
+static const uint8_t RESET_LABEL[] = "ironbond/optiga-reset/v1";
 
 // ---- running one library operation to completion -----------------------------------------
 

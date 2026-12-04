@@ -63,7 +63,7 @@ bool hw_i2c_probe(hw_i2c_t bus, uint8_t addr) { return false; }
 // NOT random. Simulator only; it must never generate a seed anyone uses.
 void hw_rng_fill(void *buf, size_t len)
 {
-    if (getenv("CLEARSIGN_SIM_RNG_ZERO")) {  // scripted UI tests: wheels start at a known digit
+    if (getenv("IRONBOND_SIM_RNG_ZERO")) {  // scripted UI tests: wheels start at a known digit
         memset(buf, 0, len);
         return;
     }
@@ -80,15 +80,15 @@ bool hw_rng_is_hardware(void) { return false; }
 void hw_delay_ms(uint32_t ms) { sim_sleep(ms); }
 uint32_t hw_millis(void) { return sim_now(); }
 #ifndef SIM_FUZZ  // the fuzz harness (firmware/fuzz) supplies its own transport
-// Host transport: a local TCP port (CLEARSIGN_SIM_PORT, default off) standing in
-// for USB, so tools/cswallet.py and the extension can talk to the simulator.
+// Host transport: a local TCP port (IRONBOND_SIM_PORT, default off) standing in
+// for USB, so tools/ironbond.py and the extension can talk to the simulator.
 static int listen_fd = -1, client_fd = -1;
 static bool transport_tried;
 
 static void transport_setup(void)
 {
     transport_tried = true;
-    const char *port = getenv("CLEARSIGN_SIM_PORT");
+    const char *port = getenv("IRONBOND_SIM_PORT");
     if (!port)
         return;
     listen_fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -135,7 +135,7 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 }
 #endif
 
-// Persistent storage: one file per record in $CLEARSIGN_SIM_STATE. Unset means
+// Persistent storage: one file per record in $IRONBOND_SIM_STATE. Unset means
 // RAM only (tests stay isolated; nothing survives a restart).
 #define SIM_RECORDS 16
 static struct {
@@ -146,7 +146,7 @@ static struct {
 
 static int path_for(const char *name, char *out, size_t cap)
 {
-    const char *dir = getenv("CLEARSIGN_SIM_STATE");
+    const char *dir = getenv("IRONBOND_SIM_STATE");
     if (!dir)
         return -1;
     snprintf(out, cap, "%s/%s.bin", dir, name);
@@ -228,7 +228,7 @@ int hw_storage_erase(const char *name)
 int hw_device_bind(const uint8_t in[32], uint8_t out[32])
 {
     // Simulated: a public constant, so nothing is actually bound to this machine.
-    uint8_t buf[48] = "clearsign-sim-device-bind-v1....";
+    uint8_t buf[48] = "ironbond-sim-device-bind-v1.....";
     memcpy(buf + 16, in, 32);
     sha256_Raw(buf, sizeof(buf), out);
     return 0;

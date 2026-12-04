@@ -14,7 +14,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 sys.dont_write_bytecode = True
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 
 failures = 0
 
@@ -29,7 +29,7 @@ v = open(os.path.join(ROOT, "firmware/tests/xmr_vectors.h")).read()
 addr, view, sub25 = re.search(r'xmr_test_seed\[3\] = \{"(\w+)", "(\w+)", "(\w+)"\}', v).groups()
 port = random.randint(19000, 19900)
 sim = subprocess.Popen([os.path.join(ROOT, "build/host/sim"), "--serve", "approve"],
-                       env={**os.environ, "CLEARSIGN_SIM_PORT": str(port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                       env={**os.environ, "IRONBOND_SIM_PORT": str(port)}, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 try:
     for _ in range(100):
         try:

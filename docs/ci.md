@@ -36,9 +36,9 @@ VECENV=... TVLENV=... tools/ci.sh            # the same checks, here
 
 **How a push reaches CI:**
 - **The `pre-push` hook** also pushes the same commits to the `ci` remote
-  (`beelink:ci/clearsign-wallet.git`).
+  (`beelink:ci/ironbond.git`).
 - **The repo's `post-receive` hook** queues each commit and starts
-  `clearsign-ci.service`.
+  `ironbond-ci.service`.
 - **The runner works through the queue** one commit at a time, in a reused work tree
   (incremental builds).
 - **On the laptop,** a detached job waits for the result and shows it with
@@ -47,7 +47,7 @@ VECENV=... TVLENV=... tools/ci.sh            # the same checks, here
   off, you get a notification that the commit wasn't tested.
 
 **Nightly:**
-- `clearsign-ci-nightly.timer` starts a run on `main` at 02:30, with an hour of
+- `ironbond-ci-nightly.timer` starts a run on `main` at 02:30, with an hour of
   fuzzing per target.
 - Fuzz corpora persist in `~/ci/corpus` and grow night after night.
 - A push made during the nightly run waits in the queue until it finishes.

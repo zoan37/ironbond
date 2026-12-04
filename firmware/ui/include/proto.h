@@ -33,6 +33,12 @@ enum {
     MSG_SIGN_PSBT = 0x21,     // T_LEN (u64), T_HASH -> ok (then MSG_PSBT_SIG per input)
     MSG_PSBT_SIG = 0x22,      // T_INDEX (u8) -> T_R, T_S, T_PUBKEY (SIGHASH_ALL, low-S; low-R without anti-exfil)
     MSG_GET_XPUB = 0x23,      // T_PATH m/84'/c'/a' -> T_XPUB, T_FINGERPRINT
+    MSG_DOWNLOAD = 0x24,      // T_OFFSET (u64), T_LEN (u64) -> T_DATA (chunks of large PQ pubkeys/sigs)
+    // Post-Quantum (NIST FIPS 204 ML-DSA-65 & FIPS 205 SLH-DSA-SHA2-128s):
+    // Paths: m/44'/9991'/<1|2>'/<account>'/<index>'
+    MSG_PQ_GET_PUBKEY = 0x50,   // T_PATH -> T_ADDRESS, T_HASH, T_LEN, T_PQ_ALG (then MSG_DOWNLOAD for pk)
+    MSG_PQ_SHOW_ADDRESS = 0x51, // T_PATH -> confirms on screen, stages pk for MSG_DOWNLOAD
+    MSG_PQ_SIGN = 0x52,         // T_PATH, T_PQ_KIND, intent TLVs -> T_LEN, T_HASH, T_ADDRESS, T_PQ_ALG (then MSG_DOWNLOAD for sig)
     // Monero (m/44'/128'/a'): GET/SHOW_ADDRESS take an optional T_XMR_SUB.
     MSG_XMR_WATCH_KEY = 0x41,  // T_PATH -> T_XMR_VIEW, T_ADDRESS, after a hold-to-confirm on the device
     // Key image sync (docs/monero.md 2a): one approval for N outputs, then N requests.
@@ -101,6 +107,16 @@ enum {
     T_XMR_PSEUDO = 0x73,    // 32 bytes: pseudo-output commitment
     T_XMR_VIEWTAG = 0x74,   // 1 byte
     T_SOL_OWNERS = 0x68,    // n x 32 bytes: wallets that may own token-transfer destinations (re-derived, hints only)
+    // Post-quantum tags
+    T_PQ_ALG = 0x80,        // u8: 1 = ML-DSA-65, 2 = SLH-DSA-SHA2-128s
+    T_PQ_KIND = 0x81,       // u8: 1 = message, 2 = vault tx, 3 = firmware release
+    T_PQ_CHAIN = 0x82,      // string: network name ("Ethereum", "HyperEVM", "Solana", ...)
+    T_PQ_TO = 0x83,         // string: recipient address
+    T_PQ_ASSET = 0x84,      // string: asset symbol ("ETH", "USDC", ...)
+    T_PQ_AMOUNT = 0x85,     // string: decimal amount
+    T_PQ_NONCE = 0x86,      // u64 LE: replay-protection nonce
+    T_PQ_FW_VER = 0x87,     // u64 LE: firmware version 0x00MMmmpp
+    T_PQ_FW_COMMIT = 0x88,  // 20 bytes: git commit hash
 };
 
 enum {

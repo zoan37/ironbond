@@ -46,13 +46,13 @@ the datasheets and SDKs before use.
 ```
 P      = stretch(PIN, salt)                    salt stored with the blob; stretch tuned to ~0.5 s on the U585
 K      = SAES_wrap(dhuk, P)                    this MCU's hardware key (blob v3)
-pin_1  = HMAC-SHA256(K, "clearsign/se-pin/v3/1")
+pin_1  = HMAC-SHA256(K, "ironbond/se-pin/v3/1")
 s_1    = SE1.release(pin_1)                    TROPIC01; a wrong PIN spends an attempt here, and only here
-pin_2  = HMAC-SHA256(K, "clearsign/se-pin/v3/2" || s_1)
+pin_2  = HMAC-SHA256(K, "ironbond/se-pin/v3/2" || s_1)
 s_2    = SE2.release(pin_2)                    OPTIGA
-pin_3  = HMAC-SHA256(K, "clearsign/se-pin/v3/3" || s_1 || s_2)
+pin_3  = HMAC-SHA256(K, "ironbond/se-pin/v3/3" || s_1 || s_2)
 s_3    = SE3.release(pin_3)                    ATECC608
-k_seed = HKDF-SHA256(ikm = s1 || s2 || s3 || SAES_wrap(dhuk, P), info = "clearsign/seed-key/v1")
+k_seed = HKDF-SHA256(ikm = s1 || s2 || s3 || SAES_wrap(dhuk, P), info = "ironbond/seed-key/v1")
 entropy = ChaCha20-Poly1305-decrypt(k_seed, blob)    tag failure = corrupted blob or a wrong secret
 then SE_i.refill(R_i) where needed (ATECC608), R_i = reset key from the entropy (below)
 ```
@@ -91,7 +91,7 @@ Why each piece is there:
 ## Reset keys: a forgotten PIN never bricks a chip
 
 The OPTIGA and the ATECC608 each hold a **reset key**:
-`R_i = HKDF(entropy, "clearsign/se-reset/v1", "se<i>")`. It comes from the recovery
+`R_i = HKDF(entropy, "ironbond/se-reset/v1", "se<i>")`. It comes from the recovery
 words, not the passphrase, and is never stored in the MCU.
 
 **What only its holder can do:**
@@ -157,7 +157,7 @@ can never be used to recover the old one.
 ## Flash format
 
 ```
-magic "CSKS" | version u8 | flags u8 | salt[16] | nonce[12] | ciphertext[32] | tag[16] | counter_hint u8
+magic "IBKS" | version u8 | flags u8 | salt[16] | nonce[12] | ciphertext[32] | tag[16] | counter_hint u8
 ```
 
 - `flags`: has-passphrase-prompt, duress-enabled.

@@ -13,7 +13,7 @@
 
 void atc_bootstrap_key(const uint8_t pair[32], uint8_t out[32])
 {
-    hmac_sha256(pair, 32, (const uint8_t *)"clearsign/atecc-bootstrap/v1", 28, out);
+    hmac_sha256(pair, 32, (const uint8_t *)"ironbond/atecc-bootstrap/v1", 27, out);
 }
 
 typedef struct {

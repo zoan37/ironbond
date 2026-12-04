@@ -1,5 +1,5 @@
 [Unit]
-Description=clearsign-wallet CI: run queued commits
+Description=ironbond CI: run queued commits
 
 [Service]
 Type=oneshot

@@ -25,7 +25,7 @@ import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
-import cswallet as cw  # noqa: E402
+import ironbond as cw  # noqa: E402
 
 T_AE_COMMIT, T_AE_DATA, MSG_AE_REVEAL = 0x40, 0x41, 0x13
 failures = 0
@@ -77,7 +77,7 @@ def main():
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     sim_port = random.randint(19000, 19900)
     sim = subprocess.Popen([os.path.join(ROOT, "build/host/sim"), "--serve", "approve"],
-                           env={**os.environ, "CLEARSIGN_SIM_PORT": str(sim_port)},
+                           env={**os.environ, "IRONBOND_SIM_PORT": str(sim_port)},
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         core = Core(tmp.name, rpc_port)

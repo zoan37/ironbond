@@ -139,6 +139,18 @@ SOURCES = [
         "skip": [],
     },
     {
+        "name": "mldsa-native (NIST FIPS 204 ML-DSA-65, portable C, CBMC-verified)",
+        "repo": "https://github.com/pq-code-package/mldsa-native.git",
+        "tag": "v2.0.0",
+        "commit": "834a90d5e846ffa1e1611bd24e160bb2e9b86d35",
+        "dest": "mldsa_native/upstream",
+        "strip": "",
+        "files": ["LICENSE", "mldsa/mldsa_native.c", "mldsa/mldsa_native.h",
+                  "mldsa/src/*.c", "mldsa/src/*.h", "mldsa/src/zetas.inc",
+                  "mldsa/src/fips202/*.c", "mldsa/src/fips202/*.h"],
+        "skip": [],
+    },
+    {
         "name": "python-mnemonic (BIP39 test vectors)",
         "repo": "https://github.com/trezor/python-mnemonic.git",
         "tag": "v0.21",

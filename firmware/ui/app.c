@@ -17,6 +17,7 @@
 #include "secp.h"
 #include "passflow.h"
 #include "policy.h"
+#include "pq.h"
 #include "restoreflow.h"
 #include "keystore.h"
 #include "security.h"
@@ -64,9 +65,21 @@ static const demo_req_t demos[] = {
 };
 #define DEMO_COUNT (int)(sizeof(demos) / sizeof(demos[0]))
 
-enum { PAGE_STATUS, PAGE_ADDRESS, PAGE_NEW_SEED, PAGE_RESTORE, PAGE_PASSPHRASE, PAGE_SECURITY, PAGE_FIRST_DEMO, PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT };
+enum {
+    PAGE_STATUS,
+    PAGE_PQ_ADDRESS,
+    PAGE_ADDRESS,
+    PAGE_NEW_SEED,
+    PAGE_RESTORE,
+    PAGE_PASSPHRASE,
+    PAGE_SECURITY,
+    PAGE_FIRST_DEMO,
+    PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT
+};
 
 static char test_address[ETH_ADDR_STR];
+static char pq_mldsa_addr[PQ_ADDR_MAX];
+static char pq_slh_addr[PQ_ADDR_MAX];
 static char selftest_msg[32];
 static int selftest_rc = -1;
 
@@ -126,50 +139,92 @@ static void draw_status(void)
 {
     char line[48];
     uint8_t rnd[8];
-    int y = 50;
 
-    gfx_clear(disp, C_BLACK);
-    disp->fill_rect(disp, 0, 0, disp->width, 40, C_RED);
-    gfx_text_centered(disp, 4, "DEV BOARD", 2, C_WHITE, C_RED);
-    gfx_text_centered(disp, y, "Throwaway seeds only", 1, C_AMBER, C_BLACK);
-    y += 28;
+    gfx_clear(disp, C_BG);
 
-    snprintf(line, sizeof(line), "Port     %s", hw_port_name());
-    gfx_text(disp, 8, y, line, 1, C_WHITE, C_BLACK), y += 18;
-    snprintf(line, sizeof(line), "Display  %ux%u", disp->width, disp->height);
-    gfx_text(disp, 8, y, line, 1, C_WHITE, C_BLACK), y += 18;
-    gfx_text(disp, 8, y, "Selftest", 1, C_WHITE, C_BLACK);
-    gfx_text(disp, 8 + 9 * 8, y, selftest_msg, 1, selftest_rc == 0 ? C_GREEN : C_RED, C_BLACK), y += 18;
+    // Top Ironbond header bar with crest + PQ badge
+    disp->fill_rect(disp, 0, 0, disp->width, 40, C_PANEL);
+    disp->fill_rect(disp, 0, 40, disp->width, 2, C_PQ);
+    gfx_ironbond_crest(disp, 10, 12, C_PANEL);
+    gfx_text(disp, 32, 12, "IRONBOND", 1, C_WHITE, C_PANEL);
+    gfx_pill(disp, disp->width - 36, 11, "PQ", C_BLACK, C_PQ);
 
-    // Both I2C secure elements share one bus (OPTIGA 0x30, ATECC608 0x60).
+    int y = 48;
+    if (!hw_rng_is_hardware() || wallet_is_test_seed()) {
+        gfx_panel(disp, 8, y, disp->width - 16, 22, C_PANEL, C_AMBER);
+        gfx_text_centered(disp, y + 3, !hw_rng_is_hardware() ? "DEV SIM | THROWAWAY SEED" : "TEST SEED | NO REAL FUNDS",
+                          1, C_AMBER, C_PANEL);
+        y += 28;
+    }
+
+    // Card 1: Vault & Crypto Engine
+    gfx_panel(disp, 8, y, disp->width - 16, 76, C_PANEL, C_BORDER);
+    gfx_text(disp, 16, y + 6, "VAULT", 1, C_GOLD, C_PANEL);
+    uint32_t fp = 0;
+    if (wallet_fingerprint(&fp) == 0) {
+        snprintf(line, sizeof(line), "#%08lx", (unsigned long)fp);
+        gfx_text(disp, disp->width - 16 - (uint16_t)strlen(line) * 8, y + 6, line, 1, C_GREY, C_PANEL);
+    }
+    gfx_hline(disp, 14, y + 24, disp->width - 28, C_BORDER);
+    snprintf(line, sizeof(line), "Port   %s", hw_port_name());
+    gfx_text(disp, 16, y + 30, line, 1, C_WHITE, C_PANEL);
+    gfx_text(disp, 16, y + 50, "KAT", 1, C_GREY, C_PANEL);
+    gfx_text(disp, 16 + 7 * 8, y + 50, selftest_rc == 0 ? "PASS (PQ+ECC)" : selftest_msg, 1,
+             selftest_rc == 0 ? C_GREEN : C_RED, C_PANEL);
+    y += 82;
+
+    // Card 2: Triple Secure Elements & TRNG
+    gfx_panel(disp, 8, y, disp->width - 16, 66, C_PANEL, C_BORDER);
     bool se2 = hw_i2c_probe(HW_I2C_SE2, OPTIGA_ADDR), se3 = hw_i2c_probe(HW_I2C_SE2, ATECC608_ADDR);
-    gfx_text(disp, 8, y, "SE1 TROPIC01", 1, C_WHITE, C_BLACK);
-    gfx_text(disp, 8 + 18 * 8, y, "--", 1, C_GREY, C_BLACK), y += 18;
-    gfx_text(disp, 8, y, "SE2 OPTIGA", 1, C_WHITE, C_BLACK);
-    gfx_text(disp, 8 + 18 * 8, y, se2 ? "found" : "absent", 1, se2 ? C_GREEN : C_GREY, C_BLACK), y += 18;
-    gfx_text(disp, 8, y, "SE3 ATECC608", 1, C_WHITE, C_BLACK);
-    gfx_text(disp, 8 + 18 * 8, y, se3 ? "found" : "absent", 1, se3 ? C_GREEN : C_GREY, C_BLACK), y += 26;
+    gfx_text(disp, 16, y + 6, "SECURE ELEMENTS", 1, C_GREY, C_PANEL);
+    gfx_pill(disp, 16, y + 24, "TR01", C_WHITE, C_DARK);
+    gfx_pill(disp, 68, y + 24, "OPTG", se2 ? C_BLACK : C_GREY, se2 ? C_GREEN : C_DARK);
+    gfx_pill(disp, 120, y + 24, "608B", se3 ? C_BLACK : C_GREY, se3 ? C_GREEN : C_DARK);
 
     static uint8_t sample[ENTROPY_SAMPLE_LEN];
     hw_rng_fill(sample, sizeof(sample));
     entropy_err_t health = entropy_health_check(sample, sizeof(sample));
     hw_zeroize(sample, sizeof(sample));
-    gfx_text(disp, 8, y, "TRNG", 1, C_GREY, C_BLACK);
-    if (!hw_rng_is_hardware())
-        gfx_text(disp, 8 + 9 * 8, y, "SIMULATED", 1, C_AMBER, C_BLACK);
-    else
-        gfx_text(disp, 8 + 9 * 8, y, health == ENTROPY_OK ? "health ok" : entropy_strerror(health), 1,
-                 health == ENTROPY_OK ? C_GREEN : C_RED, C_BLACK);
-    y += 18;
-    hw_rng_fill(rnd, sizeof(rnd));
-    for (int i = 0; i < 8; i++)
-        snprintf(line + 2 * i, 3, "%02x", rnd[i]);
-    gfx_text(disp, 8, y, line, 1, C_WHITE, C_BLACK), y += 26;
-    hw_zeroize(rnd, sizeof(rnd));
+    gfx_pill(disp, 172, y + 24, !hw_rng_is_hardware() ? "SIM" : health == ENTROPY_OK ? "RNG" : "ERR",
+             !hw_rng_is_hardware() ? C_BLACK : C_BLACK,
+             !hw_rng_is_hardware() ? C_AMBER : health == ENTROPY_OK ? C_GREEN : C_RED);
 
-    gfx_text(disp, 8, y - 6, "< > pages   OK: new sample", 1, C_GREY, C_BLACK);
+    hw_rng_fill(rnd, sizeof(rnd));
+    snprintf(line, sizeof(line), "PQ: ML-DSA-65 + SLH-128s");
+    gfx_text(disp, 16, y + 46, line, 1, C_PQ, C_PANEL);
+    hw_zeroize(rnd, sizeof(rnd));
+    y += 72;
+
+    gfx_text_centered(disp, disp->height - 54, "< > pages   OK refresh", 1, C_GREY, C_BG);
     shown_held = 0xFF;
     draw_held();
+}
+
+static void draw_pq_address(void)
+{
+    if (!wallet_has_seed()) {
+        intent_t in;
+        intent_init(&in, "PQ VAULT", 0x00D4FF, "No seed");
+        intent_add(&in, "Setup", "Create or restore a 24-word seed to derive PQ keys", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
+    if (!pq_mldsa_addr[0]) {
+        gfx_clear(disp, C_BG);
+        gfx_text_centered(disp, disp->height / 2 - 8, "Deriving PQ keys...", 1, C_PQ, C_BG);
+        const char *why = NULL;
+        if (pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, NULL, NULL, NULL,
+                              pq_mldsa_addr, sizeof(pq_mldsa_addr), NULL, &why) != 0)
+            snprintf(pq_mldsa_addr, sizeof(pq_mldsa_addr), "error");
+        if (pq_derive_keypair("m/44'/9991'/2'/0'/0'", NULL, NULL, NULL, NULL, NULL,
+                              pq_slh_addr, sizeof(pq_slh_addr), NULL, &why) != 0)
+            snprintf(pq_slh_addr, sizeof(pq_slh_addr), "error");
+    }
+    intent_t in;
+    intent_init(&in, "PQ VAULT", 0x00D4FF, "Post-Quantum IDs");
+    intent_add(&in, "ML-DSA-65 (FIPS 204)", pq_mldsa_addr, 1);
+    intent_add(&in, "SLH-DSA-128s (FIPS 205)", pq_slh_addr, 1);
+    review_draw(disp, &in, "< > pages");
 }
 
 // Derive the test address on first view (PBKDF2 takes a moment on the device).
@@ -300,6 +355,8 @@ static void draw_page(void)
 {
     if (page == PAGE_STATUS)
         draw_status();
+    else if (page == PAGE_PQ_ADDRESS)
+        draw_pq_address();
     else if (page == PAGE_ADDRESS)
         draw_address();
     else if (page == PAGE_NEW_SEED)
@@ -347,6 +404,8 @@ void app_tick(void)
         sec_active = false;
         host_set_blocked(false);
         test_address[0] = 0;
+        pq_mldsa_addr[0] = 0;
+        pq_slh_addr[0] = 0;
         draw_page();
         return;
     }
@@ -369,6 +428,8 @@ void app_tick(void)
         if (r == SEEDFLOW_DONE) {
             security_seed_replaced();
             test_address[0] = 0;  // new seed: re-derive the address
+            pq_mldsa_addr[0] = 0;
+            pq_slh_addr[0] = 0;
             page = PAGE_ADDRESS;
         }
         draw_page();
@@ -381,6 +442,8 @@ void app_tick(void)
         pass_active = false;
         host_set_blocked(false);
         test_address[0] = 0;  // passphrase may have changed the wallet
+        pq_mldsa_addr[0] = 0;
+        pq_slh_addr[0] = 0;
         page = r == PASSFLOW_DONE ? PAGE_ADDRESS : PAGE_PASSPHRASE;
         draw_page();
         return;
@@ -392,6 +455,8 @@ void app_tick(void)
         restore_active = false;
         host_set_blocked(false);
         test_address[0] = 0;
+        pq_mldsa_addr[0] = 0;
+        pq_slh_addr[0] = 0;
         if (r == RESTORE_DONE)
             security_seed_replaced();
         page = r == RESTORE_DONE ? PAGE_ADDRESS : PAGE_RESTORE;

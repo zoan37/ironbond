@@ -36,7 +36,7 @@ Tests:
   The generator first checks that monero-python reproduces Trezor's values.
 
 Protocol: `GET_ADDRESS` / `SHOW_ADDRESS` with `m/44'/128'/a'` (plus `T_XMR_SUB` for a
-subaddress), and `MSG_XMR_WATCH_KEY`. CLI: `cswallet.py … xmr-address --sub 0/1 --show`
+subaddress), and `MSG_XMR_WATCH_KEY`. CLI: `ironbond.py … xmr-address --sub 0/1 --show`
 and `xmr-watch-key`. The view key plus the primary address make a **view-only
 wallet** in Monero GUI or Feather: it sees incoming funds but can't spend, and
 can't see what was spent until it imports the device's key images (stage 2a, below).

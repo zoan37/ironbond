@@ -1,4 +1,4 @@
-// clearsign roomy dev case: clear 3 mm acrylic box for the breadboard build.
+// ironbond roomy dev case: clear 3 mm acrylic box for the breadboard build.
 //
 //   part = "assembly"  3D view with the parts inside (preview)
 //   part = "floor" | "lid" | "front" | "back" | "side"   2D outline for laser cutting

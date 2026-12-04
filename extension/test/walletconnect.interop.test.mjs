@@ -24,8 +24,8 @@ const store = new Map();
 const seen = [];
 let proposal;
 const wallet = new WalletConnectWallet({
-  projectId: 'clearsign-test', relayUrl: relay.url,
-  metadata: { name: 'Clearsign', description: 'Clearsign hardware wallet', url: 'https://clearsign.invalid', icons: [] },
+  projectId: 'ironbond-test', relayUrl: relay.url,
+  metadata: { name: 'Ironbond', description: 'Ironbond hardware wallet', url: 'https://ironbond.invalid', icons: [] },
   store: { get: async (k) => store.get(k), set: async (k, v) => store.set(k, v) },
   onProposal: (p) => { proposal = p; },
   onRequest: async (r) => {
@@ -39,7 +39,7 @@ await wallet.start();
 const ours = auths.at(-1);
 let jwtOk = false;
 try { jwtOk = await verifyJWT(ours.get('auth')); } catch (e) { console.log('      ' + e.message); }
-check(jwtOk && ours.get('projectId') === 'clearsign-test', 'relay login token verifies with the SDK\'s relay-auth (Ed25519 did:key JWT)');
+check(jwtOk && ours.get('projectId') === 'ironbond-test', 'relay login token verifies with the SDK\'s relay-auth (Ed25519 did:key JWT)');
 
 const dapp = await SignClient.init({ projectId: 'rabby-test', relayUrl: relay.url, logger: 'silent',
   metadata: { name: 'Rabby (test)', description: 'dapp side', url: 'https://rabby.io', icons: [] } });
@@ -74,7 +74,7 @@ await dapp.ping({ topic: session.topic }).then(() => check(true, 'ping answered'
 // The wallet keeps its session across a restart (the device tab reloading).
 wallet.stop();
 const again = new WalletConnectWallet({ ...wallet, store: { get: async (k) => store.get(k), set: async (k, v) => store.set(k, v) }, relayUrl: relay.url,
-  projectId: 'clearsign-test', metadata: wallet.metadata, onRequest: wallet.onRequest });
+  projectId: 'ironbond-test', metadata: wallet.metadata, onRequest: wallet.onRequest });
 await again.start();
 const r3 = await dapp.request({ topic: session.topic, chainId: 'eip155:1', request: { method: 'personal_sign', params: ['0x6869', ADDRESS] } });
 check(r3 === '0x' + '11'.repeat(65), 'after a restart the stored session still answers');

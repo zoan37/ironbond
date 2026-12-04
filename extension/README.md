@@ -1,4 +1,4 @@
-# Clearsign extension (dev skeleton)
+# Ironbond extension (dev skeleton)
 
 Connects web apps to the device. **The extension isn't a trust boundary.** It only
 forwards requests; the device decodes everything itself and refuses what it can't show.
