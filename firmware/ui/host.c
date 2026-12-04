@@ -21,6 +21,7 @@
 #include "pq.h"
 #include "proto.h"
 #include "review.h"
+#include "seaport.h"
 #include "secp.h"
 #include "sha2.h"
 #include "signflow.h"
@@ -300,17 +301,19 @@ static void handle_sign_hl(void)
     is_xmr_watch = false;
     is_xmr_ki = false;
     is_xmr_tx = false;
+    is_pq = false;
     static const uint8_t allowed[] = {T_PATH, T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST,
                                       T_HL_AMOUNT, T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME,
-                                      T_AE_COMMIT};
+                                      T_HL_WEI, T_HL_FLAG, T_AE_COMMIT};
     const char *why = NULL;
     hl_action_t a;
-    uint16_t len;
+    uint16_t len, klen = 0, mlen = 0, flen = 0;
     memset(&a, 0, sizeof(a));
-    const uint8_t *kind = proto_tlv_get(&req, T_HL_KIND, &len);
-    const uint8_t *mainnet = proto_tlv_get(&req, T_HL_MAINNET, &len);
-    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !kind || *kind > HL_APPROVE_AGENT ||
-        !mainnet || !proto_tlv_u64(&req, T_HL_SIG_CHAIN, &a.signature_chain_id) ||
+    const uint8_t *kind = proto_tlv_get(&req, T_HL_KIND, &klen);
+    const uint8_t *mainnet = proto_tlv_get(&req, T_HL_MAINNET, &mlen);
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !kind || klen != 1 ||
+        *kind > HL_APPROVE_BUILDER_FEE || !mainnet || mlen != 1 ||
+        !proto_tlv_u64(&req, T_HL_SIG_CHAIN, &a.signature_chain_id) ||
         !proto_tlv_u64(&req, T_HL_TIME, &a.time_or_nonce) || !get_ae()) {
         refuse("Malformed request");
         return;
@@ -338,6 +341,22 @@ static void handle_sign_hl(void)
     if (proto_tlv_get(&req, T_HL_AGENT_NAME, &len) &&
         !proto_tlv_str(&req, T_HL_AGENT_NAME, a.agent_name, sizeof(a.agent_name))) {
         refuse("Malformed agent name");
+        return;
+    }
+    if (proto_tlv_get(&req, T_HL_WEI, &len) && !proto_tlv_u64(&req, T_HL_WEI, &a.wei)) {
+        refuse("Malformed wei amount");
+        return;
+    }
+    const uint8_t *flag = proto_tlv_get(&req, T_HL_FLAG, &flen);
+    if (flag) {
+        if (flen != 1 || *flag > 1) {
+            refuse("Malformed flag");
+            return;
+        }
+        a.flag = *flag != 0;
+    }
+    if ((a.kind == HL_TOKEN_DELEGATE || a.kind == HL_USD_CLASS_TRANSFER) && !flag) {
+        refuse("Missing required direction flag");
         return;
     }
     if (!derive_address(&why)) {
@@ -433,6 +452,43 @@ static void handle_sign_message(void)
     }
     add_eth_from();
     msg_digest(msg, len, digest);
+    review_intent(27);
+}
+
+static void handle_sign_seaport(void)
+{
+    is_psbt = false;
+    is_sol = false;
+    is_xmr_watch = false;
+    is_xmr_ki = false;
+    is_xmr_tx = false;
+    is_pq = false;
+    static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
+    const char *why = NULL;
+    uint16_t len;
+    const uint8_t *raw = proto_tlv_get(&req, T_RAW, &len);
+    seaport_order_t o;
+    uint8_t me[20];
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !raw || !get_ae()) {
+        refuse("Malformed request");
+        return;
+    }
+    if (!derive_address(&why)) {
+        refuse(why);
+        return;
+    }
+    eth_parse_address(address, me);
+    if (seaport_parse_raw(raw, len, &o, &why) != 0) {
+        refuse(why);
+        return;
+    }
+    memcpy(o.offerer, me, 20);  // Seaport order is always offered by this account
+    if (seaport_intent(&o, me, &intent, &why) != 0) {
+        refuse(why);
+        return;
+    }
+    add_eth_from();
+    seaport_digest(&o, digest);
     review_intent(27);
 }
 
@@ -1115,6 +1171,7 @@ static void handle(void)
     case MSG_SIGN_PERMIT: handle_sign_permit(); break;
     case MSG_AE_REVEAL: handle_ae_reveal(); break;
     case MSG_SIGN_MESSAGE: handle_sign_message(); break;
+    case MSG_SIGN_SEAPORT: handle_sign_seaport(); break;
     case MSG_UPLOAD: handle_upload(); break;
     case MSG_SIGN_PSBT: handle_sign_psbt(); break;
     case MSG_PSBT_SIG: handle_psbt_sig(); break;

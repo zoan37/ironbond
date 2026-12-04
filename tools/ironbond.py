@@ -31,7 +31,7 @@ import zlib
 VERSION = 1
 MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01, 0x02, 0x03, 0x10, 0x11
 T_PATH, T_RAW = 0x01, 0x02
-MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
+MSG_SIGN_MESSAGE, MSG_SIGN_SEAPORT, T_MSG = 0x14, 0x15, 0x50
 MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB, MSG_DOWNLOAD = 0x20, 0x21, 0x22, 0x23, 0x24
 MSG_PQ_GET_PUBKEY, MSG_PQ_SHOW_ADDRESS, MSG_PQ_SIGN = 0x50, 0x51, 0x52
 T_PQ_ALG, T_PQ_KIND, T_PQ_CHAIN, T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT = 0x80, 0x81, 0x82, 0x83, 0x84, 0x85
@@ -44,10 +44,13 @@ MSG_XMR_WATCH_KEY, T_XMR_SUB, T_XMR_VIEW = 0x41, 0x69, 0x6a
 SOL_PATH = "m/44'/501'/0'/0'"
 T_OFFSET, T_DATA, T_LEN, T_HASH, T_INDEX, T_XPUB, T_FINGERPRINT, T_PUBKEY = 0x60, 0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x26
 T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST, T_HL_AMOUNT = 0x10, 0x11, 0x12, 0x13, 0x14
-T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME = 0x15, 0x16, 0x17, 0x18
+T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME, T_HL_WEI, T_HL_FLAG = 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a
 T_R, T_S, T_V, T_ADDRESS, T_TEXT, T_STATUS = 0x20, 0x21, 0x22, 0x23, 0x24, 0x25
 STATUS = {0: "ok", 1: "rejected", 2: "refused", 3: "busy", 4: "bad request"}
-HL_KINDS = {"withdraw": 0, "usdsend": 1, "spotsend": 2, "approveagent": 3}
+HL_KINDS = {
+    "withdraw": 0, "usdsend": 1, "spotsend": 2, "approveagent": 3,
+    "cdeposit": 4, "cwithdraw": 5, "delegate": 6, "usdclasstransfer": 7, "approvebuilderfee": 8,
+}
 DEFAULT_PATH = "m/44'/60'/0'/0/0"
 
 
@@ -139,7 +142,7 @@ def result(resp):
 
 
 def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to="", amount="", token="",
-            agent="", agent_name="", time_ms=None):
+            agent="", agent_name="", time_ms=None, wei=None, flag=None):
     p = tlv(T_PATH, path) + tlv(T_HL_KIND, bytes([HL_KINDS[kind]])) + tlv(T_HL_MAINNET, bytes([int(mainnet)]))
     p += tlv(T_HL_SIG_CHAIN, struct.pack("<Q", sig_chain))
     p += tlv(T_HL_TIME, struct.pack("<Q", time_ms if time_ms is not None else int(time.time() * 1000)))
@@ -148,7 +151,48 @@ def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to=""
             p += tlv(tag, val.lower() if tag in (T_HL_DEST, T_HL_AGENT) else val)
     if kind == "approveagent":
         p += tlv(T_HL_AGENT_NAME, agent_name)
+    if wei is not None:
+        p += tlv(T_HL_WEI, struct.pack("<Q", int(wei)))
+    if flag is not None:
+        p += tlv(T_HL_FLAG, bytes([1 if flag else 0]))
     return result(dev.request(MSG_SIGN_HL, p))
+
+
+def _hex_fixed(h, n):
+    b = bytes.fromhex(h[2:] if h.startswith("0x") else h)
+    if len(b) != n:
+        raise ValueError(f"expected {n} bytes, got {len(b)}")
+    return b
+
+
+def _u256_be(v):
+    return int(v, 0).to_bytes(32, "big") if isinstance(v, str) else int(v).to_bytes(32, "big")
+
+
+def encode_seaport_order(chain_id, zone, order_type, start_time, end_time, zone_hash, salt, conduit_key, counter,
+                         offer, consideration):
+    buf = bytearray()
+    buf += struct.pack("<Q", int(chain_id))
+    buf += _hex_fixed(zone, 20)
+    buf += bytes([int(order_type)])
+    buf += struct.pack("<QQ", int(start_time), int(end_time))
+    buf += _hex_fixed(zone_hash, 32)
+    buf += _u256_be(salt)
+    buf += _hex_fixed(conduit_key, 32)
+    buf += _u256_be(counter)
+    buf += bytes([len(offer), len(consideration)])
+    for it in offer:
+        buf += bytes([int(it["itemType"])]) + _hex_fixed(it["token"], 20)
+        buf += _u256_be(it["identifierOrCriteria"]) + _u256_be(it["startAmount"]) + _u256_be(it["endAmount"])
+    for it in consideration:
+        buf += bytes([int(it["itemType"])]) + _hex_fixed(it["token"], 20)
+        buf += _u256_be(it["identifierOrCriteria"]) + _u256_be(it["startAmount"]) + _u256_be(it["endAmount"])
+        buf += _hex_fixed(it["recipient"], 20)
+    return bytes(buf)
+
+
+def sign_seaport(dev, raw_order, path=DEFAULT_PATH):
+    return result(dev.request(MSG_SIGN_SEAPORT, tlv(T_PATH, path) + tlv(T_RAW, raw_order)))
 
 
 # ---- Bitcoin ----
@@ -371,6 +415,8 @@ def main():
     h.add_argument("--agent", default="")
     h.add_argument("--agent-name", default="")
     h.add_argument("--time", type=int, default=None, help="ms timestamp (default: now)")
+    h.add_argument("--wei", type=int, default=None, help="1e-8 HYPE for cdeposit/cwithdraw/delegate")
+    h.add_argument("--flag", type=int, choices=[0, 1], default=None, help="isUndelegate (delegate) or toPerp (usdclasstransfer)")
     pa = sub.add_parser("pq-address", help="post-quantum address & public key (ML-DSA-65 or SLH-DSA-128s)")
     pa.add_argument("--alg", choices=["mldsa65", "slh128s"], default="mldsa65")
     pa.add_argument("--account", type=int, default=0)
@@ -442,7 +488,7 @@ def main():
                                args.chain, args.vault, args.to, args.asset, args.amount, args.nonce)
     else:
         out = sign_hl(dev, args.kind, args.path, not args.testnet, args.sig_chain, args.to, args.amount,
-                      args.token, args.agent, args.agent_name, args.time)
+                      args.token, args.agent, args.agent_name, args.time, args.wei, args.flag)
     print(json.dumps(out, indent=2))
     return 0 if out["status"] == "ok" else 1
 

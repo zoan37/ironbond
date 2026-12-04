@@ -4,7 +4,7 @@ import { AntiExfilError, addressOf, signWithAntiExfil } from './antiexfil.js';
 import { hashTypedData, personalDigest } from './eip712.js';
 import { keccak256 } from './keccak.js';
 import { Client, MSG, T, concat, tlv } from './proto.js';
-import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, signedTx, unsignedTx } from './requests.js';
+import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, seaportTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
 import { WalletConnectWallet } from './walletconnect.js';
 
 const statusEl = document.getElementById('status');
@@ -117,7 +117,10 @@ async function serve(method, params) {
       if (String(params[0]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       td = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
       req = td?.domain?.name === 'HyperliquidSignTransaction' || td?.domain?.name === 'Exchange'
-        ? hlTypedDataToRequest(td) : permitTypedDataToRequest(td, me.address);
+        ? hlTypedDataToRequest(td)
+        : td?.domain?.name === 'Seaport'
+          ? seaportTypedDataToRequest(td, me.address)
+          : permitTypedDataToRequest(td, me.address);
     } catch (e) {
       log(`refused before the device: ${e.message}`);
       return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };

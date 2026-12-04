@@ -5,6 +5,7 @@
 
 #include "eip712.h"
 #include "eth.h"
+#include "u256.h"
 
 #define HL_TEAL 0x50E6C8
 #define HL_TESTNET_AMBER 0xF0AA00
@@ -16,6 +17,11 @@ static const char *primary_type(hl_kind_t k)
     case HL_USD_SEND: return "HyperliquidTransaction:UsdSend";
     case HL_SPOT_SEND: return "HyperliquidTransaction:SpotSend";
     case HL_APPROVE_AGENT: return "HyperliquidTransaction:ApproveAgent";
+    case HL_C_DEPOSIT: return "HyperliquidTransaction:CDeposit";
+    case HL_C_WITHDRAW: return "HyperliquidTransaction:CWithdraw";
+    case HL_TOKEN_DELEGATE: return "HyperliquidTransaction:TokenDelegate";
+    case HL_USD_CLASS_TRANSFER: return "HyperliquidTransaction:UsdClassTransfer";
+    case HL_APPROVE_BUILDER_FEE: return "HyperliquidTransaction:ApproveBuilderFee";
     }
     return "";
 }
@@ -53,26 +59,81 @@ static bool is_printable(const char *s)
     return true;
 }
 
+static bool is_fee_rate(const char *s)
+{
+    size_t n = strlen(s);
+    if (n < 2 || n > 16 || s[n - 1] != '%')
+        return false;
+    char tmp[16];
+    memcpy(tmp, s, n - 1);
+    tmp[n - 1] = 0;
+    return is_decimal(tmp);
+}
+
+static void fmt_hype_wei(uint64_t wei, char *out, size_t cap)
+{
+    uint8_t be[32] = {0};
+    for (int i = 0; i < 8; i++)
+        be[31 - i] = (uint8_t)(wei >> (8 * i));
+    u256_t v;
+    u256_from_be(&v, be, 32);
+    char dec[48];
+    if (u256_to_decimal(&v, 8, dec, sizeof(dec)) != 0)
+        snprintf(out, cap, "(overflow)");
+    else
+        snprintf(out, cap, "%s HYPE", dec);
+}
+
 int hl_validate(const hl_action_t *a, const char **why)
 {
+    uint8_t addr[20];
     *why = NULL;
-    if (a->kind == HL_APPROVE_AGENT) {
+    switch (a->kind) {
+    case HL_APPROVE_AGENT:
         if (!is_lower_address(a->agent_address))
             *why = "Bad agent address";
         else if (!is_printable(a->agent_name))
             *why = "Agent name has unprintable characters";
-        return *why ? -1 : 0;
-    }
-    // The destination is signed as a *string*, so it must be one exact, canonical form.
-    if (!is_lower_address(a->destination))
-        *why = "Destination must be a lowercase 0x address";
-    else if (!is_decimal(a->amount))
-        *why = "Bad amount";
-    else if (a->kind == HL_SPOT_SEND) {
-        const char *colon = strchr(a->token, ':');
-        if (!colon || colon == a->token || strncmp(colon + 1, "0x", 2) || strlen(colon + 3) != 32 ||
-            !is_printable(a->token))
-            *why = "Bad token (expected NAME:0x<32 hex>)";
+        break;
+    case HL_C_DEPOSIT:
+    case HL_C_WITHDRAW:
+        if (a->wei == 0)
+            *why = "Amount must be non-zero";
+        break;
+    case HL_TOKEN_DELEGATE:
+        if (eth_parse_address(a->destination, addr))
+            *why = "Bad validator address";
+        else if (a->wei == 0)
+            *why = "Amount must be non-zero";
+        break;
+    case HL_USD_CLASS_TRANSFER:
+        if (!is_decimal(a->amount))
+            *why = "Bad amount";
+        break;
+    case HL_APPROVE_BUILDER_FEE:
+        if (eth_parse_address(a->destination, addr))
+            *why = "Bad builder address";
+        else if (!is_fee_rate(a->amount))
+            *why = "Bad max fee rate (expected e.g. 0.01%)";
+        break;
+    case HL_WITHDRAW:
+    case HL_USD_SEND:
+    case HL_SPOT_SEND:
+        // The destination is signed as a *string*, so it must be one exact, canonical form.
+        if (!is_lower_address(a->destination))
+            *why = "Destination must be a lowercase 0x address";
+        else if (!is_decimal(a->amount))
+            *why = "Bad amount";
+        else if (a->kind == HL_SPOT_SEND) {
+            const char *colon = strchr(a->token, ':');
+            if (!colon || colon == a->token || strncmp(colon + 1, "0x", 2) || strlen(colon + 3) != 32 ||
+                !is_printable(a->token))
+                *why = "Bad token (expected NAME:0x<32 hex>)";
+        }
+        break;
+    default:
+        *why = "Unknown Hyperliquid action";
+        break;
     }
     return *why ? -1 : 0;
 }
@@ -113,6 +174,29 @@ void hl_digest(const hl_action_t *a, uint8_t digest[32])
         eth_parse_address(a->agent_address, agent);
         f[n++] = (eip712_field_t){.name = "agentAddress", .type = EIP712_ADDRESS, .addr = agent};
         f[n++] = (eip712_field_t){.name = "agentName", .type = EIP712_STRING, .str = a->agent_name};
+        f[n++] = (eip712_field_t){.name = "nonce", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
+        break;
+    case HL_C_DEPOSIT:
+    case HL_C_WITHDRAW:
+        f[n++] = (eip712_field_t){.name = "wei", .type = EIP712_UINT64, .u64 = a->wei};
+        f[n++] = (eip712_field_t){.name = "nonce", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
+        break;
+    case HL_TOKEN_DELEGATE:
+        eth_parse_address(a->destination, agent);
+        f[n++] = (eip712_field_t){.name = "validator", .type = EIP712_ADDRESS, .addr = agent};
+        f[n++] = (eip712_field_t){.name = "wei", .type = EIP712_UINT64, .u64 = a->wei};
+        f[n++] = (eip712_field_t){.name = "isUndelegate", .type = EIP712_BOOL, .b = a->flag};
+        f[n++] = (eip712_field_t){.name = "nonce", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
+        break;
+    case HL_USD_CLASS_TRANSFER:
+        f[n++] = (eip712_field_t){.name = "amount", .type = EIP712_STRING, .str = a->amount};
+        f[n++] = (eip712_field_t){.name = "toPerp", .type = EIP712_BOOL, .b = a->flag};
+        f[n++] = (eip712_field_t){.name = "nonce", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
+        break;
+    case HL_APPROVE_BUILDER_FEE:
+        eth_parse_address(a->destination, agent);
+        f[n++] = (eip712_field_t){.name = "maxFeeRate", .type = EIP712_STRING, .str = a->amount};
+        f[n++] = (eip712_field_t){.name = "builder", .type = EIP712_ADDRESS, .addr = agent};
         f[n++] = (eip712_field_t){.name = "nonce", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
         break;
     }
@@ -207,8 +291,47 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
                  "This agent key will be able to place trades on your Hyperliquid account. "
                  "Only approve agents you created yourself.");
         break;
+    case HL_C_DEPOSIT:
+        intent_init(in, net, rgb, "Stake deposit");
+        fmt_hype_wei(a->wei, s, sizeof(s));
+        intent_add(in, "Amount", s, 0);
+        intent_add(in, "Move", "Spot -> Staking balance", 0);
+        intent_add(in, "Request time", t, 0);
+        break;
+    case HL_C_WITHDRAW:
+        intent_init(in, net, rgb, "Stake withdraw");
+        fmt_hype_wei(a->wei, s, sizeof(s));
+        intent_add(in, "Amount", s, 0);
+        intent_add(in, "Move", "Staking -> Spot (7d queue)", 0);
+        intent_add(in, "Request time", t, 0);
+        break;
+    case HL_TOKEN_DELEGATE:
+        intent_init(in, net, rgb, a->flag ? "Undelegate HYPE" : "Delegate HYPE");
+        fmt_hype_wei(a->wei, s, sizeof(s));
+        intent_add(in, "Amount", s, 0);
+        add_dest(in, "Validator", a->destination);
+        intent_add(in, "Direction", a->flag ? "Undelegate to staking" : "Delegate (1d lockup)", 0);
+        intent_add(in, "Request time", t, 0);
+        break;
+    case HL_USD_CLASS_TRANSFER:
+        intent_init(in, net, rgb, a->flag ? "Spot -> Perp" : "Perp -> Spot");
+        snprintf(s, sizeof(s), "%s USDC", a->amount);
+        intent_add(in, "Amount", s, 0);
+        intent_add(in, "Move", a->flag ? "Spot account -> Perp" : "Perp account -> Spot", 0);
+        intent_add(in, "Request time", t, 0);
+        break;
+    case HL_APPROVE_BUILDER_FEE:
+        intent_init(in, net, rgb, "Approve builder fee");
+        intent_add(in, "Max fee rate", a->amount, 0);
+        add_dest(in, "Builder", a->destination);
+        intent_add(in, "Request time", t, 0);
+        in->risk = RISK_WARN;
+        snprintf(in->warning, sizeof(in->warning),
+                 "This builder may charge up to %s extra fee on trades routed through them.", a->amount);
+        break;
     }
-    if (a->kind != HL_APPROVE_AGENT && eth_parse_address(a->destination, who) == 0) {
+    if ((a->kind == HL_WITHDRAW || a->kind == HL_USD_SEND || a->kind == HL_SPOT_SEND) &&
+        eth_parse_address(a->destination, who) == 0) {
         in->has_recipient = 1;
         memcpy(in->recipient, who, 20);
     }

@@ -9,11 +9,13 @@ static const char *type_str(eip712_type_t t)
     switch (t) {
     case EIP712_STRING: return "string";
     case EIP712_ADDRESS: return "address";
+    case EIP712_UINT8: return "uint8";
     case EIP712_UINT64: return "uint64";
     case EIP712_UINT256: return "uint256";
     case EIP712_BOOL: return "bool";
     case EIP712_UINT160: return "uint160";
     case EIP712_UINT48: return "uint48";
+    case EIP712_BYTES32: return "bytes32";
     case EIP712_STRUCT: return "";
     }
     return "?";
@@ -65,6 +67,8 @@ void eip712_hash_struct_ex(const char *type_name, const eip712_field_t *f, size_
             memset(w, 0, 12);
             memcpy(w + 12, f[i].addr, 20);
             break;
+        case EIP712_UINT8:
+        case EIP712_UINT48:
         case EIP712_UINT64:
             put_u64(w, f[i].u64);
             break;
@@ -77,10 +81,8 @@ void eip712_hash_struct_ex(const char *type_name, const eip712_field_t *f, size_
         case EIP712_BOOL:
             put_u64(w, f[i].b ? 1 : 0);
             break;
-        case EIP712_UINT48:
-            put_u64(w, f[i].u64);
-            break;
         case EIP712_UINT160:
+        case EIP712_BYTES32:
         case EIP712_STRUCT:
             memcpy(w, f[i].u256, 32);
             break;

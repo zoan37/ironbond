@@ -21,6 +21,7 @@
 #include "sha2.h"
 #include "evm.h"
 #include "permit.h"
+#include "seaport.h"
 #include "hyperliquid.h"
 #include "feeguard.h"
 #include "message.h"
@@ -1190,6 +1191,191 @@ static void test_passphrase(void)
     CHECK(!wallet_has_passphrase(), "failed set left a passphrase active");
 }
 
+static void test_hl_staking_seaport_nft(void)
+{
+    uint8_t digest[32];
+    char hex[65];
+    intent_t in;
+    const char *why = NULL;
+
+    // 1. Hyperliquid staking, delegation, spot<->perp transfer, and builder fee EIP-712 digests
+    // (cross-checked against extension/src/eip712.js).
+    hl_action_t a;
+    memset(&a, 0, sizeof(a));
+    a.kind = HL_C_DEPOSIT;
+    a.mainnet = true;
+    a.signature_chain_id = 0x66eee;
+    a.wei = 2500000000ULL;  // 25 HYPE
+    a.time_or_nonce = 1735689600000ULL;
+    CHECK(hl_intent(&a, &in, &why) == 0 && !strcmp(in.action, "Stake deposit") && !strcmp(in.fields[0].value, "25 HYPE"),
+          "HL CDeposit intent decodes 25 HYPE");
+    hl_digest(&a, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "c1fb33f02c91544795fa7de40b41297f7fa74bec719bb8f818fa29a59d2e9588"),
+          "HL CDeposit EIP-712 digest matches reference");
+    a.wei = 0;
+    CHECK(hl_intent(&a, &in, &why) != 0, "HL CDeposit refuses 0 wei");
+
+    memset(&a, 0, sizeof(a));
+    a.kind = HL_C_WITHDRAW;
+    a.mainnet = true;
+    a.signature_chain_id = 0x66eee;
+    a.wei = 1250000000ULL;  // 12.5 HYPE
+    a.time_or_nonce = 1735689600001ULL;
+    CHECK(hl_intent(&a, &in, &why) == 0 && !strcmp(in.action, "Stake withdraw") &&
+              !strcmp(in.fields[0].value, "12.5 HYPE"),
+          "HL CWithdraw intent decodes 12.5 HYPE");
+    hl_digest(&a, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "b020d016cf6eb239200a150a07b1fc092273b2869a5ec82b80f4df155e825c2c"),
+          "HL CWithdraw EIP-712 digest matches reference");
+
+    memset(&a, 0, sizeof(a));
+    a.kind = HL_TOKEN_DELEGATE;
+    a.mainnet = true;
+    a.signature_chain_id = 0x66eee;
+    snprintf(a.destination, sizeof(a.destination), "0x5acee03000000000000000000000000000000001");
+    a.wei = 1000000000ULL;  // 10 HYPE
+    a.flag = false;
+    a.time_or_nonce = 1735689600002ULL;
+    CHECK(hl_intent(&a, &in, &why) == 0 && !strcmp(in.action, "Delegate HYPE") && !strcmp(in.fields[0].value, "10 HYPE"),
+          "HL TokenDelegate intent decodes 10 HYPE");
+    hl_digest(&a, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "187a6a15e0827efeb4a72eb5acdf571429c256a577181630a6f87513ab6ef437"),
+          "HL TokenDelegate EIP-712 digest matches reference");
+
+    memset(&a, 0, sizeof(a));
+    a.kind = HL_USD_CLASS_TRANSFER;
+    a.mainnet = true;
+    a.signature_chain_id = 0x66eee;
+    snprintf(a.amount, sizeof(a.amount), "500.25");
+    a.flag = true;
+    a.time_or_nonce = 1735689600003ULL;
+    CHECK(hl_intent(&a, &in, &why) == 0 && !strcmp(in.action, "Spot -> Perp") &&
+              !strcmp(in.fields[0].value, "500.25 USDC"),
+          "HL UsdClassTransfer intent decodes Spot -> Perp");
+    hl_digest(&a, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "cdc35895509a3b1b49a8579f3ef3556d401401800b115876665ba938f6288969"),
+          "HL UsdClassTransfer EIP-712 digest matches reference");
+
+    memset(&a, 0, sizeof(a));
+    a.kind = HL_APPROVE_BUILDER_FEE;
+    a.mainnet = true;
+    a.signature_chain_id = 0x66eee;
+    snprintf(a.destination, sizeof(a.destination), "0x1111111111111111111111111111111111111111");
+    snprintf(a.amount, sizeof(a.amount), "0.01%%");
+    a.time_or_nonce = 1735689600004ULL;
+    CHECK(hl_intent(&a, &in, &why) == 0 && in.risk == RISK_WARN && !strcmp(in.fields[0].value, "0.01%"),
+          "HL ApproveBuilderFee intent warns and shows rate");
+    hl_digest(&a, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "574d3c36fe32de27aaf249be78e4bfad0bbd986b5336e952d3dc296e599e8524"),
+          "HL ApproveBuilderFee EIP-712 digest matches reference");
+    snprintf(a.amount, sizeof(a.amount), "0.01");  // missing '%'
+    CHECK(hl_intent(&a, &in, &why) != 0, "HL ApproveBuilderFee refuses malformed rate without %%");
+
+    // 2. OpenSea Seaport 1.6 order: sell any ERC-721 NFT for ETH + OpenSea fee.
+    seaport_order_t o;
+    memset(&o, 0, sizeof(o));
+    o.chain_id = 1;
+    eth_parse_address("0x9858EfFD232B4033E47d90003D41EC34EcaEda94", o.offerer);
+    o.order_type = 0;
+    o.start_time = 1735689600ULL;
+    o.end_time = 1738281600ULL;
+    o.salt[31] = 42;
+    unhex("0000007b02230091a7ed01230072f7006a004d60a8d4e71d599b8104250f0000", o.conduit_key);
+    o.n_offer = 1;
+    o.offer[0].item_type = SEAPORT_ERC721;
+    eth_parse_address("0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D", o.offer[0].token);
+    o.offer[0].identifier[30] = (uint8_t)(1234 >> 8);
+    o.offer[0].identifier[31] = (uint8_t)(1234 & 0xff);
+    o.offer[0].start_amount[31] = 1;
+    o.offer[0].end_amount[31] = 1;
+    o.n_consid = 2;
+    o.consideration[0].item_type = SEAPORT_NATIVE;
+    {
+        uint64_t seller_wei = 975000000000000000ULL, fee_wei = 25000000000000000ULL;
+        for (int i = 0; i < 8; i++) {
+            o.consideration[0].start_amount[31 - i] = o.consideration[0].end_amount[31 - i] =
+                (uint8_t)(seller_wei >> (8 * i));
+            o.consideration[1].start_amount[31 - i] = o.consideration[1].end_amount[31 - i] =
+                (uint8_t)(fee_wei >> (8 * i));
+        }
+    }
+    memcpy(o.consideration[0].recipient, o.offerer, 20);
+    o.consideration[1].item_type = SEAPORT_NATIVE;
+    eth_parse_address("0x0000a26b00c1F0DF003000390027140000fAa719", o.consideration[1].recipient);
+
+    CHECK(seaport_intent(&o, o.offerer, &in, &why) == 0 && !strcmp(in.action, "Seaport 1.6 order") &&
+              in.risk == RISK_WARN && !strcmp(in.fields[0].value, "ERC-721 #1234") &&
+              !strcmp(in.fields[2].value, "0.975 ETH"),
+          "Seaport 1.6 listing decodes NFT #1234 -> 0.975 ETH + fee");
+    seaport_digest(&o, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "9ee937d8ee518c7e712f45d4c534ed70445078559b2d30214dfa0504eb7647ad"),
+          "Seaport 1.6 EIP-712 digest matches reference");
+
+    // Zero-consideration phishing order must escalate to RISK_DANGER!
+    seaport_order_t phish = o;
+    phish.n_consid = 0;
+    CHECK(seaport_intent(&phish, phish.offerer, &in, &why) == 0 && in.risk == RISK_DANGER &&
+              strstr(in.warning, "NOTHING"),
+          "Seaport 1.6 zero-consideration giveaway escalates to RISK_DANGER");
+    // Criteria/wildcard orders must be refused.
+    seaport_order_t crit = o;
+    crit.offer[0].item_type = 4;
+    CHECK(seaport_intent(&crit, crit.offerer, &in, &why) != 0, "Seaport criteria itemType 4 refused");
+    // Unknown ERC-20 token in Seaport must be refused.
+    seaport_order_t bad_tok = o;
+    bad_tok.consideration[0].item_type = SEAPORT_ERC20;
+    eth_parse_address("0x1234567890123456789012345678901234567890", bad_tok.consideration[0].token);
+    CHECK(seaport_intent(&bad_tok, bad_tok.offerer, &in, &why) != 0, "Seaport unknown ERC-20 token refused");
+
+    // 3. Generic ERC-721 NFT transfer clear-signing (any contract address!).
+    evm_tx_t tx;
+    memset(&tx, 0, sizeof(tx));
+    tx.chain_id = 1;
+    tx.gas_limit = 100000;
+    tx.max_fee.b[28] = 0x05;  // ~0.08 Gwei -> tiny fee
+    tx.has_to = true;
+    eth_parse_address("0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D", tx.to);  // arbitrary NFT contract
+    uint8_t cd[4 + 160] = {0};
+    // safeTransferFrom(address,address,uint256) selector 0x42842e0e
+    cd[0] = 0x42, cd[1] = 0x84, cd[2] = 0x2e, cd[3] = 0x0e;
+    eth_parse_address("0x9858EfFD232B4033E47d90003D41EC34EcaEda94", cd + 4 + 12);
+    eth_parse_address("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", cd + 36 + 12);
+    cd[68 + 30] = (uint8_t)(7777 >> 8), cd[68 + 31] = (uint8_t)(7777 & 0xff);
+    tx.data = cd;
+    tx.data_len = 4 + 96;
+    CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.action, "Send NFT") &&
+              !strcmp(in.fields[0].value, "#7777") && in.has_recipient,
+          "ERC-721 safeTransferFrom (3-arg) clear-signs any NFT contract");
+
+    // safeTransferFrom(address,address,uint256,bytes) with empty data -> OK; non-empty data -> REFUSED!
+    cd[0] = 0xb8, cd[1] = 0x8d, cd[2] = 0x4f, cd[3] = 0xde;
+    cd[100 + 31] = 0x80;  // offset = 128
+    cd[132 + 31] = 0x00;  // length = 0
+    tx.data_len = 4 + 160;
+    CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.action, "Send NFT") && !strcmp(in.fields[0].value, "#7777"),
+          "ERC-721 safeTransferFrom (4-arg, empty data) clear-signs");
+    cd[132 + 31] = 0x04;  // non-empty hook payload!
+    CHECK(evm_tx_intent(&tx, &in, &why) != 0, "ERC-721 safeTransferFrom with non-empty data refused");
+
+    // transferFrom (0x23b872dd) on arbitrary NFT contract -> Send NFT + RISK_WARN; on known USDC -> Transfer USDC!
+    cd[0] = 0x23, cd[1] = 0xb8, cd[2] = 0x72, cd[3] = 0xdd;
+    tx.data_len = 4 + 96;
+    CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.action, "Send NFT") && in.risk == RISK_WARN,
+          "ERC-721 transferFrom clear-signs with ERC-20 ambiguity warning");
+    eth_parse_address("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", tx.to);  // Mainnet USDC
+    memset(cd + 68, 0, 32);
+    cd[68 + 29] = 0x0f, cd[68 + 30] = 0x42, cd[68 + 31] = 0x40;  // 1_000_000 = 1 USDC
+    CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.action, "Transfer USDC") &&
+              !strcmp(in.fields[0].value, "1 USDC"),
+          "ERC-20 transferFrom on known USDC decodes with USDC decimals");
+}
+
 int main(void)
 {
     test_wordlist();
@@ -1201,6 +1387,7 @@ int main(void)
     test_u256_rlp();
     test_evm();
     test_hyperliquid();
+    test_hl_staking_seaport_nft();
     test_permits();
     test_antiexfil();
     test_messages();

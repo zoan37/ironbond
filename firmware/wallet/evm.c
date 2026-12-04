@@ -43,6 +43,9 @@ enum {
     SEL_APPROVE = 0x095ea7b3,
     SEL_INCREASE_ALLOWANCE = 0x39509351,
     SEL_SET_APPROVAL_FOR_ALL = 0xa22cb465,
+    SEL_TRANSFER_FROM = 0x23b872dd,
+    SEL_SAFE_TRANSFER_FROM = 0x42842e0e,
+    SEL_SAFE_TRANSFER_FROM_DATA = 0xb88d4fde,
 };
 
 const evm_chain_t *evm_chain(uint64_t chain_id)
@@ -194,11 +197,81 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         *why = "Sends value with a contract call: can't clear-sign";
         return -1;
     }
-    if (tx->data_len != 4 + 64) {
+    if (tx->data_len < 4) {
         *why = "Unknown contract call: refusing to blind-sign";
         return -1;
     }
     uint32_t sel = be32(tx->data);
+
+    // ERC-721 safeTransferFrom(from, to, tokenId) / safeTransferFrom(from, to, tokenId, "")
+    // and transferFrom(from, to, tokenId/amount). Works for ANY NFT collection contract.
+    if (sel == SEL_TRANSFER_FROM || sel == SEL_SAFE_TRANSFER_FROM || sel == SEL_SAFE_TRANSFER_FROM_DATA) {
+        bool ok_len = (sel == SEL_SAFE_TRANSFER_FROM_DATA) ? (tx->data_len == 4 + 160) : (tx->data_len == 4 + 96);
+        if (!ok_len) {
+            *why = "Unknown or non-empty data in NFT transfer: refusing to blind-sign";
+            return -1;
+        }
+        uint8_t from_addr[20], to_addr[20];
+        if (abi_address(tx->data + 4, from_addr) || abi_address(tx->data + 36, to_addr)) {
+            *why = "Malformed contract call";
+            return -1;
+        }
+        if (sel == SEL_SAFE_TRANSFER_FROM_DATA) {
+            // Require ABI bytes offset == 0x80 and length == 0 (no opaque receiver hook payload).
+            const uint8_t *off_w = tx->data + 100, *len_w = tx->data + 132;
+            bool bad_bytes = false;
+            for (int i = 0; i < 31; i++)
+                bad_bytes |= off_w[i] != 0 || len_w[i] != 0;
+            bad_bytes |= off_w[31] != 0x80 || len_w[31] != 0;
+            if (bad_bytes) {
+                *why = "NFT transfer with non-empty hook data: refusing to blind-sign";
+                return -1;
+            }
+        }
+        u256_t third;
+        u256_from_be(&third, tx->data + 68, 32);
+        const evm_token_t *tok = sel == SEL_TRANSFER_FROM ? find_token(tx->chain_id, tx->to) : NULL;
+        if (tok) {
+            snprintf(s, sizeof(s), "Transfer %s", tok->symbol);
+            intent_init(in, ch->name, ch->rgb, s);
+            fmt_amount(&third, tok->decimals, tok->symbol, s, sizeof(s));
+            intent_add(in, "Amount", s, 0);
+            add_address(in, "From (owner)", from_addr);
+            add_address(in, "To", to_addr);
+            add_fee(in, tx, ch);
+        } else {
+            intent_init(in, ch->name, ch->rgb, "Send NFT");
+            char tid[112], tval[128];
+            if (u256_to_decimal(&third, 0, tid, sizeof(tid)) != 0) {
+                snprintf(tid, sizeof(tid), "(overflow)");
+            } else {
+                char *w = tid;
+                for (const char *r = tid; *r; r++)
+                    if (*r != ',')
+                        *w++ = *r;
+                *w = 0;
+            }
+            snprintf(tval, sizeof(tval), "#%s", tid);
+            intent_add(in, "Token ID", tval, 0);
+            add_address(in, "NFT contract", tx->to);
+            add_address(in, "From (owner)", from_addr);
+            add_address(in, "To", to_addr);
+            add_fee(in, tx, ch);
+            if (sel == SEL_TRANSFER_FROM) {
+                in->risk = RISK_WARN;
+                snprintf(in->warning, sizeof(in->warning),
+                         "transferFrom() is shared by ERC-721 and ERC-20. Verify the contract is the NFT you expect.");
+            }
+        }
+        in->has_recipient = 1;
+        memcpy(in->recipient, to_addr, 20);
+        return 0;
+    }
+
+    if (tx->data_len != 4 + 64) {
+        *why = "Unknown contract call: refusing to blind-sign";
+        return -1;
+    }
     const uint8_t *w1 = tx->data + 4, *w2 = tx->data + 36;
     uint8_t who[20];
     if (abi_address(w1, who)) {

@@ -94,6 +94,58 @@ def main():
         check(out["status"] == "refused", "mixed-case HL destination refused: %s" % out.get("message"))
         out = cw.result(dev.request(cw.MSG_SIGN_HL, p + cw.tlv(cw.T_HL_AMOUNT, "2")))
         check(out["status"] == "refused", "duplicate TLV refused")
+
+        # Hyperliquid staking, delegation, spot<->perp transfer, and builder fee approval
+        check(cw.sign_hl(dev, "cdeposit", wei=2500000000, time_ms=1735689600000)["status"] == "ok",
+              "HL cdeposit signed")
+        check(cw.sign_hl(dev, "cwithdraw", wei=1250000000, time_ms=1735689600001)["status"] == "ok",
+              "HL cwithdraw signed")
+        check(cw.sign_hl(dev, "delegate", to="0x5acee03000000000000000000000000000000001",
+                         wei=1000000000, flag=0, time_ms=1735689600002)["status"] == "ok",
+              "HL delegate signed")
+        check(cw.sign_hl(dev, "usdclasstransfer", amount="500.25", flag=1, time_ms=1735689600003)["status"] == "ok",
+              "HL usdclasstransfer signed")
+        check(cw.sign_hl(dev, "approvebuilderfee", to="0x1111111111111111111111111111111111111111",
+                         amount="0.01%", time_ms=1735689600004)["status"] == "ok",
+              "HL approvebuilderfee signed")
+
+        # OpenSea Seaport 1.6 clear-signing
+        sp_raw = cw.encode_seaport_order(
+            chain_id=1,
+            zone="0x" + "00" * 20,
+            order_type=0,
+            start_time=1735689600,
+            end_time=1738281600,
+            zone_hash="0x" + "00" * 32,
+            salt=42,
+            conduit_key="0x0000007b02230091a7ed01230072f7006a004d60a8d4e71d599b8104250f0000",
+            counter=0,
+            offer=[{
+                "itemType": 2,
+                "token": "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
+                "identifierOrCriteria": 1234,
+                "startAmount": 1,
+                "endAmount": 1,
+            }],
+            consideration=[{
+                "itemType": 0,
+                "token": "0x" + "00" * 20,
+                "identifierOrCriteria": 0,
+                "startAmount": 975000000000000000,
+                "endAmount": 975000000000000000,
+                "recipient": "0x9858EfFD232B4033E47d90003D41EC34EcaEda94",
+            }],
+        )
+        sp_out = cw.sign_seaport(dev, sp_raw)
+        check(sp_out["status"] == "ok" and sp_out.get("v") in (27, 28), "Seaport 1.6 NFT listing signed")
+        sp_bad = cw.encode_seaport_order(
+            chain_id=1, zone="0x" + "00" * 20, order_type=0, start_time=1735689600, end_time=1738281600,
+            zone_hash="0x" + "00" * 32, salt=42, conduit_key="0x" + "00" * 32, counter=0,
+            offer=[{"itemType": 4, "token": "0xBC4CA0EdA7647A8aB7C2061c2E118A18a936f13D",
+                    "identifierOrCriteria": 0, "startAmount": 1, "endAmount": 1}],
+            consideration=[],
+        )
+        check(cw.sign_seaport(dev, sp_bad)["status"] == "refused", "Seaport 1.6 criteria wildcard order refused")
     finally:
         proc.kill()
 

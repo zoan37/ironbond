@@ -26,6 +26,7 @@ enum {
     // Any other request in between cancels it (nothing is signed).
     MSG_AE_REVEAL = 0x13,     // T_AE_DATA -> T_R, T_S, T_V
     MSG_SIGN_MESSAGE = 0x14,  // T_PATH, T_MSG -> T_R, T_S, T_V (27/28): personal_sign, SIWE or plain text
+    MSG_SIGN_SEAPORT = 0x15,  // T_PATH, T_RAW -> T_R, T_S, T_V (27/28): OpenSea Seaport 1.6 OrderComponents
     // Bitcoin: PSBTs don't fit one frame, so they are uploaded first (in order,
     // offset 0 restarts), then signed by length + SHA-256. With anti-exfil,
     // T_AE_COMMIT / T_AE_R0 / T_AE_DATA hold one entry per input.
@@ -65,6 +66,8 @@ enum {
     T_HL_AGENT = 0x16,
     T_HL_AGENT_NAME = 0x17,
     T_HL_TIME = 0x18,       // u64 LE (time or nonce, ms)
+    T_HL_WEI = 0x19,        // u64 LE (1e-8 HYPE for CDeposit / CWithdraw / TokenDelegate)
+    T_HL_FLAG = 0x1a,       // u8 (0/1: isUndelegate for TokenDelegate, toPerp for UsdClassTransfer)
     T_P_KIND = 0x30,        // 0 = EIP-2612 permit, 1 = Permit2 PermitSingle
     T_P_CHAIN = 0x31,       // u64 LE
     T_P_TOKEN = 0x32,       // 20 bytes

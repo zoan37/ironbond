@@ -10,12 +10,14 @@
 typedef enum {
     EIP712_STRING,
     EIP712_ADDRESS,
+    EIP712_UINT8,    // u64 (0..255)
     EIP712_UINT64,
     EIP712_UINT256,
     EIP712_BOOL,
     EIP712_UINT160,  // u256 (32-byte big-endian; must fit 160 bits)
     EIP712_UINT48,   // u64
-    EIP712_STRUCT,   // u256 = hash of the nested struct; struct_type = its type name
+    EIP712_BYTES32,  // u256 (32 raw bytes)
+    EIP712_STRUCT,   // u256 = hash of the nested struct (or array of structs); struct_type = its type name
 } eip712_type_t;
 
 typedef struct {

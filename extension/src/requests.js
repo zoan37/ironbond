@@ -10,6 +10,11 @@ const HL_TYPES = {
   'HyperliquidTransaction:UsdSend': { kind: 1, fields: ['hyperliquidChain', 'destination', 'amount', 'time'] },
   'HyperliquidTransaction:SpotSend': { kind: 2, fields: ['hyperliquidChain', 'destination', 'token', 'amount', 'time'] },
   'HyperliquidTransaction:ApproveAgent': { kind: 3, fields: ['hyperliquidChain', 'agentAddress', 'agentName', 'nonce'] },
+  'HyperliquidTransaction:CDeposit': { kind: 4, fields: ['hyperliquidChain', 'wei', 'nonce'] },
+  'HyperliquidTransaction:CWithdraw': { kind: 5, fields: ['hyperliquidChain', 'wei', 'nonce'] },
+  'HyperliquidTransaction:TokenDelegate': { kind: 6, fields: ['hyperliquidChain', 'validator', 'wei', 'isUndelegate', 'nonce'] },
+  'HyperliquidTransaction:UsdClassTransfer': { kind: 7, fields: ['hyperliquidChain', 'amount', 'toPerp', 'nonce'] },
+  'HyperliquidTransaction:ApproveBuilderFee': { kind: 8, fields: ['hyperliquidChain', 'maxFeeRate', 'builder', 'nonce'] },
 };
 
 export class Refused extends Error {
@@ -30,13 +35,23 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   const m = td.message;
   const chain = m.hyperliquidChain;
   if (chain !== 'Mainnet' && chain !== 'Testnet') throw new Refused('Unknown Hyperliquid chain.');
+  const usesNonce = spec.kind >= 3;
   let p = concat(
     tlv(T.PATH, path), tlv(T.HL_KIND, u8(spec.kind)), tlv(T.HL_MAINNET, u8(chain === 'Mainnet' ? 1 : 0)),
     tlv(T.HL_SIG_CHAIN, u64le(BigInt(td.domain.chainId))),
-    tlv(T.HL_TIME, u64le(BigInt(spec.kind === 3 ? m.nonce : m.time))),
+    tlv(T.HL_TIME, u64le(BigInt(usesNonce ? m.nonce : m.time))),
   );
   if (spec.kind === 3) {
     p = concat(p, tlv(T.HL_AGENT, String(m.agentAddress)), tlv(T.HL_AGENT_NAME, String(m.agentName ?? '')));
+  } else if (spec.kind === 4 || spec.kind === 5) {
+    p = concat(p, tlv(T.HL_WEI, u64le(BigInt(m.wei))));
+  } else if (spec.kind === 6) {
+    p = concat(p, tlv(T.HL_DEST, String(m.validator)), tlv(T.HL_WEI, u64le(BigInt(m.wei))),
+      tlv(T.HL_FLAG, u8(m.isUndelegate ? 1 : 0)));
+  } else if (spec.kind === 7) {
+    p = concat(p, tlv(T.HL_AMOUNT, String(m.amount)), tlv(T.HL_FLAG, u8(m.toPerp ? 1 : 0)));
+  } else if (spec.kind === 8) {
+    p = concat(p, tlv(T.HL_DEST, String(m.builder)), tlv(T.HL_AMOUNT, String(m.maxFeeRate)));
   } else {
     p = concat(p, tlv(T.HL_DEST, String(m.destination)), tlv(T.HL_AMOUNT, String(m.amount)));
     if (spec.kind === 2) p = concat(p, tlv(T.HL_TOKEN, String(m.token)));
@@ -91,6 +106,54 @@ export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
     };
   }
   throw new Refused('Ironbond can only sign requests it can fully decode and show you.');
+}
+
+// ---- OpenSea Seaport 1.6 (OrderComponents) ----
+const SEAPORT_1_6 = '0x0000000000000068f116a894984e2db1123eb395';
+const u64Safe = (v) => {
+  const x = BigInt(v);
+  if (x < 0n || x >= 1n << 64n) throw new Refused('Timestamp out of range in Seaport order.');
+  return u64le(x);
+};
+
+export function seaportTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
+  const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
+  const d = td.domain || {}, m = td.message || {};
+  if (td.primaryType !== 'OrderComponents' || d.name !== 'Seaport' || String(d.version) !== '1.6' ||
+      String(d.verifyingContract).toLowerCase() !== SEAPORT_1_6 ||
+      !sameFields(td.types?.OrderComponents, ['offerer', 'zone', 'offer', 'consideration', 'orderType',
+        'startTime', 'endTime', 'zoneHash', 'salt', 'conduitKey', 'counter']) ||
+      !sameFields(td.types?.OfferItem, ['itemType', 'token', 'identifierOrCriteria', 'startAmount', 'endAmount']) ||
+      !sameFields(td.types?.ConsiderationItem, ['itemType', 'token', 'identifierOrCriteria', 'startAmount', 'endAmount', 'recipient']))
+    throw new Refused('Ironbond can only sign Seaport 1.6 OrderComponents it can fully decode.');
+  if (String(m.offerer).toLowerCase() !== account.toLowerCase())
+    throw new Refused('This Seaport order is for a different account.');
+  const offer = Array.isArray(m.offer) ? m.offer : [];
+  const consid = Array.isArray(m.consideration) ? m.consideration : [];
+  if (offer.length < 1 || offer.length > 2 || consid.length > 4)
+    throw new Refused('Seaport order has too many (or zero) items to clear-sign.');
+  const parts = [
+    u64le(BigInt(d.chainId)),
+    hexBytes(m.zone, 20),
+    u8(Number(m.orderType)),
+    u64Safe(m.startTime),
+    u64Safe(m.endTime),
+    hexBytes(m.zoneHash, 32),
+    u256(m.salt),
+    hexBytes(m.conduitKey, 32),
+    u256(m.counter),
+    u8(offer.length),
+    u8(consid.length),
+  ];
+  for (const it of offer) {
+    parts.push(u8(Number(it.itemType)), hexBytes(it.token, 20), u256(it.identifierOrCriteria),
+      u256(it.startAmount), u256(it.endAmount));
+  }
+  for (const it of consid) {
+    parts.push(u8(Number(it.itemType)), hexBytes(it.token, 20), u256(it.identifierOrCriteria),
+      u256(it.startAmount), u256(it.endAmount), hexBytes(it.recipient, 20));
+  }
+  return { type: MSG.SIGN_SEAPORT, payload: concat(tlv(T.PATH, path), tlv(T.RAW, concat(...parts))) };
 }
 
 // ---- transactions: minimal RLP for EIP-1559 ----

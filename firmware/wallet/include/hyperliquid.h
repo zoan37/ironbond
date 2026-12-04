@@ -8,18 +8,30 @@
 
 #include "intent.h"
 
-typedef enum { HL_WITHDRAW, HL_USD_SEND, HL_SPOT_SEND, HL_APPROVE_AGENT } hl_kind_t;
+typedef enum {
+    HL_WITHDRAW = 0,
+    HL_USD_SEND = 1,
+    HL_SPOT_SEND = 2,
+    HL_APPROVE_AGENT = 3,
+    HL_C_DEPOSIT = 4,
+    HL_C_WITHDRAW = 5,
+    HL_TOKEN_DELEGATE = 6,
+    HL_USD_CLASS_TRANSFER = 7,
+    HL_APPROVE_BUILDER_FEE = 8,
+} hl_kind_t;
 
 typedef struct {
     hl_kind_t kind;
     bool mainnet;                 // hyperliquidChain "Mainnet" / "Testnet"
     uint64_t signature_chain_id;  // EIP-712 domain chainId (any chain; SDK uses 0x66eee)
-    char destination[43];         // withdraw / usdSend / spotSend: lowercase hex address string
-    char amount[32];              // decimal string, exactly as signed
+    char destination[43];         // withdraw / usdSend / spotSend / validator / builder
+    char amount[32];              // decimal string (or maxFeeRate e.g. "0.01%")
     char token[80];               // spotSend: "NAME:0x<token id>"
     char agent_address[43];       // approveAgent
     char agent_name[33];          // approveAgent, may be empty
     uint64_t time_or_nonce;       // ms timestamp ("time" or "nonce")
+    uint64_t wei;                 // cDeposit / cWithdraw / tokenDelegate (1e-8 HYPE)
+    bool flag;                    // tokenDelegate: isUndelegate; usdClassTransfer: toPerp
 } hl_action_t;
 
 // Validates the fields (formats the device can show unambiguously). -1 + *why on error.
