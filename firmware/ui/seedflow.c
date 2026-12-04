@@ -115,7 +115,7 @@ static void draw(void)
         gfx_text(disp, 8, 198, line, 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 230, "Roll real dice. Never pick", 1, C_GREY, C_BLACK);
         gfx_text(disp, 8, 248, "numbers yourself.", 1, C_GREY, C_BLACK);
-        footer(nrolls ? "< > pick  OK enter  X undo" : "< > pick  OK enter  X quit");
+        footer(nrolls ? "< > pick  X undo  OK enter" : "< > pick  X quit  OK enter");
         break;
     }
     case S_DICE_BAD:
@@ -131,13 +131,13 @@ static void draw(void)
         header(hw_rng_is_hardware() ? "DEVICE WORDS" : "SIMULATED RNG", hw_rng_is_hardware() ? C_GREY : C_AMBER);
         gfx_text(disp, 8, 46, "Optional: for offline check", 1, C_GREY, C_BLACK);
         draw_words(device_words, 66, C_GREY);
-        footer("OK continue  X quit");
+        footer("X quit   OK continue");
         break;
     case S_SEED_WORDS:
         header("YOUR SEED", C_GREEN);
         gfx_text(disp, 8, 46, "Write down all 24, in order:", 1, C_WHITE, C_BLACK);
         draw_words(seed_words, 66, C_AMBER);
-        footer("OK written down  X quit");
+        footer("X quit   OK written down");
         break;
     case S_CHECK: {
         char w[16];

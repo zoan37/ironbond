@@ -126,7 +126,7 @@ static void draw_word(void)
         snprintf(buf, sizeof(buf), "prev: %d %s", cur, bip39_wordlist[words[cur - 1]]);
         gfx_text(disp, 8, 232, buf, 1, C_GREY, C_BLACK);
     }
-    bar(prefix[0] ? "< > pick  OK add  X del" : (cur ? "< > pick  OK add  X back" : "< > pick  OK add  X quit"));
+    bar(prefix[0] ? "< > pick  X del  OK add" : (cur ? "< > pick  X back  OK add" : "< > pick  X quit  OK add"));
 }
 
 static void draw(void)
@@ -145,7 +145,7 @@ static void draw(void)
         }
         gfx_text(disp, 8, 190, "Enter words here only.", 1, C_GREY, C_BLACK);
         gfx_text(disp, 8, 208, "Never on a computer/phone.", 1, C_GREY, C_BLACK);
-        bar("< > choose  OK start  X quit");
+        bar("< > choose  X quit  OK start");
         break;
     case R_WORD:
         draw_word();

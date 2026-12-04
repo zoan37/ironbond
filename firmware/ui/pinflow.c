@@ -60,7 +60,7 @@ static void draw(void)
 
     uint16_t bar = disp->height - 36;
     disp->fill_rect(disp, 0, bar, disp->width, 36, C_DARK);
-    gfx_text_centered(disp, bar + 10, len || !cancellable ? "< > pick  OK add  X del" : "< > pick  OK add  X cancel", 1,
+    gfx_text_centered(disp, bar + 10, len || !cancellable ? "< > pick  X del  OK add" : "< > pick  X cancel  OK add", 1,
                       C_GREY, C_DARK);
 }
 

@@ -83,7 +83,7 @@ void security_draw_page(void)
         intent_add(&in, "With a PIN", sim ? "Seed stored, but chips are SIMULATED: a flash copy allows offline PIN guessing"
                                          : "Seed stored encrypted; needs PIN + all 3 secure chips", 0);
         intent_add(&in, "Secure chips", sim ? "SIMULATED (dev)" : "TROPIC01 + OPTIGA + ATECC608", 0);
-        review_draw(disp, &in, "OK set PIN   < > pages");
+        review_draw(disp, &in, "< > pages   OK set PIN");
         return;
     }
     if (wallet_has_seed() && !stored_active) {  // created or restored since: not the stored seed
@@ -91,7 +91,7 @@ void security_draw_page(void)
         intent_add(&in, "This seed", "lives in RAM only; another seed is stored under a PIN", 0);
         intent_add(&in, "OK", "stores this one with a new PIN, replacing the stored seed", 0);
         intent_add(&in, "Only works", "for the words the chips were set up with (same words, e.g. a forgotten PIN)", 0);
-        review_draw(disp, &in, "OK set PIN   < > pages");
+        review_draw(disp, &in, "< > pages   OK set PIN");
         return;
     }
     intent_init(&in, "SECURITY", 0x8C96FF, "PIN set");
@@ -99,7 +99,7 @@ void security_draw_page(void)
     intent_add(&in, "Attempts left", s, 0);
     intent_add(&in, "Passphrase", wallet_has_passphrase() ? "on this session" : "none this session", 0);
     intent_add(&in, "Secure chips", sim ? "SIMULATED (dev)" : "TROPIC01 + OPTIGA + ATECC608", 0);
-    review_draw(disp, &in, "OK lock now   < > pages");
+    review_draw(disp, &in, "< > pages   OK lock now");
 }
 
 void security_page_ok(void)

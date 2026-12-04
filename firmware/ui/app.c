@@ -325,7 +325,7 @@ static void draw_new_seed_intro(void)
     intent_add(&in, "Step 1", "Roll a die at least 99 times and enter each roll", 0);
     intent_add(&in, "Step 2", "Device mixes in its own randomness (shown as words)", 0);
     intent_add(&in, "Step 3", "Write down 24 words, then pass a backup check", 0);
-    review_draw(disp, &in, "OK start   < > pages");
+    review_draw(disp, &in, "< > pages   OK start");
 }
 
 static void draw_restore_intro(void)
@@ -335,7 +335,7 @@ static void draw_restore_intro(void)
     intent_add(&in, "How", "Enter your 12, 18 or 24 backup words here, one by one", 0);
     intent_add(&in, "Fast", "Only letters that fit a real word are offered; words auto-complete", 0);
     intent_add(&in, "Never", "type your words into a computer or phone", 0);
-    review_draw(disp, &in, "OK start   < > pages");
+    review_draw(disp, &in, "< > pages   OK start");
 }
 
 static void draw_passphrase_intro(void)
@@ -348,7 +348,7 @@ static void draw_passphrase_intro(void)
     intent_add(&in, "Wallet fingerprint", fps, 0);
     intent_add(&in, "What it does", "Adds a secret 25th word: a stolen seed backup alone opens nothing", 0);
     intent_add(&in, "Typed here", "Never on the computer. Not stored (yet).", 0);
-    review_draw(disp, &in, "OK enter   < > pages");
+    review_draw(disp, &in, "< > pages   OK enter");
 }
 
 static void draw_page(void)
