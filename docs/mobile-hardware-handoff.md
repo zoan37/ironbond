@@ -15,9 +15,16 @@
 ## 1. Project Snapshot (`zoan37/ironbond`)
 
 - **Repository:** `https://github.com/zoan37/ironbond` (local path on Linux PC: `/home/zoan/Documents/GitHub/ironbond`)
-- **Commit / Status:** `f937f0e` — firmware, simulator, host CLI, Chrome extension, and all 4 rounds of adversarial security audits (Codex) are complete and passing (`15/15` CTest suites incl. Valgrind constant-time checks, simulator protocol/PQ/Monero/extension tests, byte-identical reproducible STM32U585 build).
+- **Commit / Status:** `0020a2f` — firmware, simulator, host CLI, Chrome extension, and all 4 rounds of adversarial security audits (Codex) are complete and passing (`15/15` CTest suites incl. Valgrind constant-time checks, byte-identical reproducible STM32U585 build).
+- **LIVE SILICON STATUS (VERIFIED 2026-12-04):** WeAct STM32U585CIU6 board #1 + WeAct DAPLink-APM32 (`CMSIS-DAPv2`, `/dev/ttyACM0`) are **connected, flashed, and verified running at 160 MHz**!
+  - ✅ SWD (`PA13`/`PA14`) working cleanly via OpenOCD (`STM32U585CIU6`, 2048 KiB dual-bank flash, `TZEN=0`, `RDP=0xAA`).
+  - ✅ **160 MHz PLL1 + VOS Range 1 + EPOD Booster + 4WS Flash + 2-way ICACHE** verified live (`SystemCoreClock = 160000000`, `ICACHE->CR = 0x5`).
+  - ✅ **NIST SP 800-90B Hardware TRNG** verified live (`RNG->CR = 0x00F00D04`, `RNG->SR = 0x1`, zero errors).
+  - ✅ **Full Crypto Power-On Self-Test (`selftest_msg = "pass"`)** passed live on silicon: BIP39 + BIP32 + secp256k1 + **ML-DSA-65 (FIPS 204)** + **SLH-DSA-SHA2-128s (FIPS 205)**!
+  - ✅ **Flashstore** initialized on Bank 2 (`0x081F0000–0x081FFFFF`, `store_ok = true`, zero faults).
+  - ✅ **Next physical steps on workbench:** Stage 2 (optional 2-wire UART `DAPLink RX → PA9`, `TX → PA10`) → Stage 3 (**2.0" ST7789V display** on SPI1) → Stage 4 (**4 tactile buttons**) → Stage 6/7 (**SE chips one by one**).
 - **Goal:** Self-built, open-source, **zero-radio**, **never-blind-signing**, **post-quantum** hardware wallet replacing commercial closed hardware wallets.
-- **STM32U585 firmware footprint:** **275 KB Flash** (13.5% of 1,984 KB) · **257 KB RAM** (32.7% of 768 KB) · zero `malloc`, zero software RNG, zero WiFi/BLE.
+- **STM32U585 firmware footprint:** **275 KB Flash** (13.6% of 1,984 KB) · **257 KB RAM** (32.7% of 768 KB) · zero `malloc`, zero software RNG, zero WiFi/BLE.
 
 ### Architecture at a Glance
 
@@ -213,10 +220,9 @@ Test opening a libtropic secure session using the **factory slot 0** key (never 
 
 ### Stage 9 — Remaining Firmware Work Before Production Use
 Still TODO in `firmware/ports/stm32u585/` (will be done back on PC after breadboard bring-up works):
-1. **Clock tree:** currently runs at 4 MHz reset MSI (fine for bring-up; boost to 160 MHz PLL so ML-DSA-65/SLH-DSA/PBKDF2 run snappy).
-2. **Native USB-C WebHID transport** (`PA11`/`PA12`) replacing bring-up USART1.
-3. **Hybrid PQ Bootloader (`fwimage.c`)** flashed at `0x08000000` + MPU `XN` on RAM + TrustZone partitioning.
-4. **Separate ATECC608 config-lock bring-up script** (`docs/atecc608-config.md`) after spare-chip verification.
+1. **Native USB-C WebHID transport** (`PA11`/`PA12`) replacing bring-up USART1.
+2. **Hybrid PQ Bootloader (`fwimage.c`)** flashed at `0x08000000` + MPU `XN` on RAM + TrustZone partitioning.
+3. **Separate ATECC608 config-lock bring-up script** (`docs/atecc608-config.md`) after spare-chip verification.
 
 ---
 
