@@ -35,7 +35,7 @@ MSG_SIGN_MESSAGE, T_MSG = 0x14, 0x50
 MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB, MSG_DOWNLOAD = 0x20, 0x21, 0x22, 0x23, 0x24
 MSG_PQ_GET_PUBKEY, MSG_PQ_SHOW_ADDRESS, MSG_PQ_SIGN = 0x50, 0x51, 0x52
 T_PQ_ALG, T_PQ_KIND, T_PQ_CHAIN, T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT = 0x80, 0x81, 0x82, 0x83, 0x84, 0x85
-T_PQ_NONCE, T_PQ_FW_VER, T_PQ_FW_COMMIT = 0x86, 0x87, 0x88
+T_PQ_NONCE, T_PQ_VAULT = 0x86, 0x87
 PQ_ALGS = {1: "ML-DSA-65", 2: "SLH-DSA-128s"}
 PQ_ALG_BY_NAME = {"mldsa65": 1, "slh128s": 2}
 PQ_KIND_MSG, PQ_KIND_VAULT, PQ_KIND_FW = 1, 2, 3
@@ -297,10 +297,11 @@ def pq_sign_message(dev, path, text):
     return out, sig
 
 
-def pq_sign_vault(dev, path, chain, to, asset, amount, nonce):
+def pq_sign_vault(dev, path, chain, vault, to, asset, amount, nonce):
     payload = (tlv(T_PATH, path) + tlv(T_PQ_KIND, bytes([PQ_KIND_VAULT])) +
-               tlv(T_PQ_CHAIN, chain) + tlv(T_PQ_TO, to) + tlv(T_PQ_ASSET, asset) +
-               tlv(T_PQ_AMOUNT, str(amount)) + tlv(T_PQ_NONCE, struct.pack("<Q", nonce)))
+               tlv(T_PQ_CHAIN, chain) + tlv(T_PQ_VAULT, vault) + tlv(T_PQ_TO, to) +
+               tlv(T_PQ_ASSET, asset) + tlv(T_PQ_AMOUNT, str(amount)) +
+               tlv(T_PQ_NONCE, struct.pack("<Q", nonce)))
     resp = dev.request(MSG_PQ_SIGN, payload)
     out = result(resp)
     if out["status"] != "ok":
@@ -314,11 +315,9 @@ def pq_sign_vault(dev, path, chain, to, asset, amount, nonce):
     return out, sig
 
 
-def pq_sign_fw(dev, path, digest32, version_u32, commit20=None):
-    payload = (tlv(T_PATH, path) + tlv(T_PQ_KIND, bytes([PQ_KIND_FW])) +
-               tlv(T_HASH, digest32) + tlv(T_PQ_FW_VER, struct.pack("<Q", version_u32)))
-    if commit20 is not None:
-        payload += tlv(T_PQ_FW_COMMIT, commit20)
+def pq_sign_fw(dev, path, header_prefix68):
+    """header_prefix68: canonical 68-byte IBFW v2 header prefix (sig_mask=0, reserved=0)."""
+    payload = tlv(T_PATH, path) + tlv(T_PQ_KIND, bytes([PQ_KIND_FW])) + tlv(T_RAW, header_prefix68)
     resp = dev.request(MSG_PQ_SIGN, payload)
     out = result(resp)
     if out["status"] != "ok":
@@ -384,6 +383,7 @@ def main():
     pm.add_argument("--index", type=int, default=0)
     pv = sub.add_parser("pq-sign-vault", help="clear-sign a PQ smart-account / vault transfer")
     pv.add_argument("--chain", required=True)
+    pv.add_argument("--vault", required=True, help="verifying vault/contract address (replay domain)")
     pv.add_argument("--to", required=True)
     pv.add_argument("--asset", required=True)
     pv.add_argument("--amount", required=True)
@@ -439,7 +439,7 @@ def main():
         out, _ = pq_sign_message(dev, pq_path(args.alg, args.account, args.index), args.text.replace("\\n", "\n"))
     elif args.cmd == "pq-sign-vault":
         out, _ = pq_sign_vault(dev, pq_path(args.alg, args.account, args.index),
-                               args.chain, args.to, args.asset, args.amount, args.nonce)
+                               args.chain, args.vault, args.to, args.asset, args.amount, args.nonce)
     else:
         out = sign_hl(dev, args.kind, args.path, not args.testnet, args.sig_chain, args.to, args.amount,
                       args.token, args.agent, args.agent_name, args.time)

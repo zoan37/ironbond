@@ -98,16 +98,19 @@ typedef struct {
     pq_alg_t alg;
     pq_intent_kind_t kind;
     const char *path;
-    const char *chain;      // VAULT_TX: e.g. "Ethereum", "Base", "HyperEVM", "Solana"
-    const char *to;         // VAULT_TX: recipient address (0x..., ibpq1..., or base58)
-    const char *asset;      // VAULT_TX: e.g. "ETH", "USDC", "SOL"
-    const char *amount;     // VAULT_TX: decimal string e.g. "1.5"
-    uint64_t nonce;         // VAULT_TX: replay-protection nonce
-    const uint8_t *msg;     // MESSAGE: text bytes; FW_RELEASE: 32-byte fw_signing_hash
+    const char *signer_addr; // required: derived ibpq1... address of `path` (shown as From)
+    const char *chain;       // VAULT_TX: e.g. "Ethereum", "Base", "HyperEVM", "Solana"
+    const char *vault;       // VAULT_TX: verifying vault/contract address (replay domain)
+    const char *to;          // VAULT_TX: recipient address (0x..., ibpq1..., or base58)
+    const char *asset;       // VAULT_TX: e.g. "ETH", "USDC", "SOL"
+    const char *amount;      // VAULT_TX: decimal string e.g. "1.5"
+    uint64_t nonce;          // VAULT_TX: replay-protection nonce
+    const uint8_t *msg;      // MESSAGE: 1..111 printable ASCII bytes; FW_RELEASE: 68-byte canonical IBFW v2 header prefix
     size_t msg_len;
-    uint32_t fw_version;    // FW_RELEASE: 0x00MMmmpp
-    const uint8_t *fw_commit; // FW_RELEASE: 20-byte git commit (optional)
 } pq_request_t;
+
+#define PQ_FW_HEADER_PREFIX_LEN 68  // magic(4)|fmt(1)|mask(1)|res(2)|ver(4)|size(4)|payload_hash(32)|build_id(20)
+#define PQ_MSG_MAX_LEN 111          // matches intent_field_t.value[112] so zero bytes are ever truncated
 
 // Validates a PQ request, formats its canonical signing payload (out_payload, out_len)
 // and domain context (out_ctx, out_ctx_len), and fills `intent` for the screen.

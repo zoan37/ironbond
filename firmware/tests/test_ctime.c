@@ -218,15 +218,22 @@ int main(void)
             printf("  FAIL: CLSAG not produced (signing path not covered)\n");
     }
 
-    step("PQ ML-DSA-65: keygen + hedged signing");
+    step("PQ ML-DSA-65 + SLH-DSA-128s: BIP39 derivation, keygen, and hedged signing");
     {
-        static uint8_t pq_seed[32], pq_pk[PQ_MLDSA65_PK_BYTES], pq_sk[PQ_MLDSA65_SK_BYTES], pq_sig[PQ_MLDSA65_SIG_BYTES];
-        for (int i = 0; i < 32; i++)
-            pq_seed[i] = (uint8_t)(i * 11 + 3);
-        SECRET(pq_seed, sizeof(pq_seed));
+        static uint8_t pq_seed[48], pq_pk[PQ_MLDSA65_PK_BYTES], pq_sk[PQ_MLDSA65_SK_BYTES], pq_sig[PQ_MLDSA65_SIG_BYTES];
+        const char *why = NULL;
+        wallet_derive_pq_seed("m/44'/9991'/1'/0'/0'", pq_seed, 32, &why);
+        SECRET(pq_seed, 32);
         pq_mldsa65_keygen(pq_seed, pq_pk, pq_sk);
         const char *m = "ironbond pq ctime";
         pq_mldsa65_sign(pq_sig, (const uint8_t *)m, strlen(m), (const uint8_t *)"ctx", 3, pq_sk, NULL);
+
+        // SLH-DSA-SHA2-128s keygen (SK.seed + SK.prf secret; PK.seed public)
+        uint8_t spk[SLH128S_PK_BYTES], ssk[SLH128S_SK_BYTES];
+        wallet_derive_pq_seed("m/44'/9991'/2'/0'/0'", pq_seed, 48, &why);
+        SECRET(pq_seed, 32);
+        PUBLIC(pq_seed + 32, 16);
+        slh128s_keygen_internal(spk, ssk, pq_seed, pq_seed + 16, pq_seed + 32);
     }
 
     step("keystore: setup + unlock with the right PIN and a wrong one");

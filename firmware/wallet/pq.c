@@ -216,36 +216,47 @@ int pq_derive_keypair(const char *path, pq_alg_t *alg_out, uint8_t *pk, size_t *
 
     hw_zeroize(raw_seed, sizeof(raw_seed));
     if (rc != 0) {
-        hw_zeroize(local_sk, sizeof(local_sk));
-        if (sk)
-            hw_zeroize(sk, pq_sk_len(alg));
         if (why)
             *why = "PQ key generation failed";
-        return -1;
+        goto fail;
     }
 
     size_t plen = pq_pk_len(alg);
     ct_declassify(use_pk, plen);
+    if (addr && addr_cap > 0) {
+        if (pq_format_address(alg, use_pk, plen, addr, addr_cap) != 0) {
+            if (why)
+                *why = "Address encoding failed";
+            goto fail;
+        }
+    }
+    if (key_hash)
+        pq_pubkey_hash(alg, use_pk, plen, key_hash);
     if (alg_out)
         *alg_out = alg;
     if (pk_len)
         *pk_len = plen;
     if (sk_len)
         *sk_len = pq_sk_len(alg);
-    if (key_hash)
-        pq_pubkey_hash(alg, use_pk, plen, key_hash);
-    if (addr && addr_cap > 0) {
-        if (pq_format_address(alg, use_pk, plen, addr, addr_cap) != 0) {
-            hw_zeroize(local_sk, sizeof(local_sk));
-            if (why)
-                *why = "Address encoding failed";
-            return -1;
-        }
-    }
 
     hw_zeroize(local_pk, sizeof(local_pk));
     hw_zeroize(local_sk, sizeof(local_sk));
     return 0;
+
+fail:
+    hw_zeroize(local_pk, sizeof(local_pk));
+    hw_zeroize(local_sk, sizeof(local_sk));
+    if (sk)
+        hw_zeroize(sk, pq_sk_len(alg));
+    if (pk)
+        hw_zeroize(pk, pq_pk_len(alg));
+    if (addr && addr_cap > 0)
+        addr[0] = 0;
+    if (pk_len)
+        *pk_len = 0;
+    if (sk_len)
+        *sk_len = 0;
+    return -1;
 }
 
 int pq_sign(pq_alg_t alg, uint8_t *sig, size_t *sig_len, const uint8_t *msg, size_t msg_len,
@@ -287,13 +298,15 @@ bool pq_verify(pq_alg_t alg, const uint8_t *sig, size_t sig_len, const uint8_t *
 
 // ---- Clear-signing structured PQ intents ------------------------------------
 
+// Strictly printable single-line ASCII (0x20..0x7E) so every byte maps 1-to-1 to
+// its exact glyph in font_8x16 (no control characters collapsing to '?').
 static bool printable_text(const uint8_t *s, size_t n)
 {
     if (n == 0)
         return false;
     for (size_t i = 0; i < n; i++) {
         uint8_t c = s[i];
-        if ((c < 0x20 || c > 0x7E) && c != '\n' && c != '\t')
+        if (c < 0x20 || c > 0x7E)
             return false;
     }
     return true;
@@ -330,28 +343,76 @@ static bool valid_amount(const char *s)
     return digits > 0;
 }
 
+static uint32_t read_le32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+static void hex_encode(const uint8_t *in, size_t n, char *out)
+{
+    static const char hex[] = "0123456789abcdef";
+    for (size_t i = 0; i < n; i++) {
+        out[2 * i] = hex[in[i] >> 4];
+        out[2 * i + 1] = hex[in[i] & 0x0F];
+    }
+    out[2 * n] = 0;
+}
+
+// Recompute exact IBFW Format 2 fw_signing_hash() on-device from the canonical
+// 68-byte header prefix (magic|format|sig_mask=0|reserved=0|version|size|payload_hash|build_id)
+// followed by 16384 - 68 zero bytes (sigs, pq_sigs, pad).
+static void fw_prefix_signing_hash(const uint8_t prefix[PQ_FW_HEADER_PREFIX_LEN], uint8_t out[32])
+{
+    static const char tag[] = "ironbond/fw/v2";
+    uint8_t th[32], zeros[64];
+    memset(zeros, 0, sizeof(zeros));
+    sha256_Raw((const uint8_t *)tag, sizeof(tag) - 1, th);
+
+    SHA256_CTX c;
+    sha256_Init(&c);
+    sha256_Update(&c, th, 32);
+    sha256_Update(&c, th, 32);
+    sha256_Update(&c, prefix, PQ_FW_HEADER_PREFIX_LEN);
+    size_t rem = 16384 - PQ_FW_HEADER_PREFIX_LEN;
+    while (rem > 0) {
+        size_t chunk = rem < sizeof(zeros) ? rem : sizeof(zeros);
+        sha256_Update(&c, zeros, chunk);
+        rem -= chunk;
+    }
+    sha256_Final(&c, out);
+}
+
 int pq_build_intent(const pq_request_t *req, intent_t *intent,
                     uint8_t *out_payload, size_t payload_cap, size_t *out_payload_len,
                     const char **out_ctx, const char **why)
 {
     const char *aname = pq_alg_name(req->alg);
+    pq_alg_t path_alg = 0;
     if (!aname) {
         *why = "Unsupported PQ algorithm";
         return -1;
     }
-    if (!pq_path_parse(req->path, NULL, NULL, NULL, why))
+    if (!pq_path_parse(req->path, &path_alg, NULL, NULL, why))
         return -1;
+    if (path_alg != req->alg) {
+        *why = "PQ path does not match algorithm";
+        return -1;
+    }
+    if (!safe_field(req->signer_addr, PQ_ADDR_MAX - 1) || strncmp(req->signer_addr, "ibpq1", 5) != 0) {
+        *why = "Missing signing PQ address";
+        return -1;
+    }
 
     char badge[32];
     snprintf(badge, sizeof(badge), "PQ %s", aname);
 
     if (req->kind == PQ_INTENT_MESSAGE) {
-        if (!req->msg || req->msg_len == 0 || req->msg_len > 512) {
-            *why = "PQ message must be 1..512 bytes";
+        if (!req->msg || req->msg_len == 0 || req->msg_len > PQ_MSG_MAX_LEN) {
+            *why = "PQ message must be 1..111 printable ASCII characters";
             return -1;
         }
         if (!printable_text(req->msg, req->msg_len)) {
-            *why = "Refusing to blind-sign non-printable PQ bytes";
+            *why = "Refusing to blind-sign non-printable or control characters";
             return -1;
         }
         if (req->msg_len > payload_cap) {
@@ -362,31 +423,28 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
         *out_payload_len = req->msg_len;
         *out_ctx = "ironbond/pq-msg/v1";
 
-        char preview[128];
-        size_t show = req->msg_len < sizeof(preview) - 1 ? req->msg_len : sizeof(preview) - 4;
-        memcpy(preview, req->msg, show);
-        if (show < req->msg_len) {
-            memcpy(preview + show, "...", 3);
-            preview[show + 3] = 0;
-        } else {
-            preview[show] = 0;
-        }
+        char text[PQ_MSG_MAX_LEN + 1];
+        memcpy(text, req->msg, req->msg_len);
+        text[req->msg_len] = 0;
+
         intent_init(intent, badge, 0x00D4FF, "Sign PQ message");
-        intent_add(intent, "Algorithm", aname, 0);
+        intent_add(intent, "From", req->signer_addr, 1);
         intent_add(intent, "Path", req->path, 0);
-        intent_add(intent, "Message", preview, 1);
-        return 0;
+        intent_add(intent, "Message", text, 0);
+        return intent->overflow ? (*why = "PQ message review overflow", -1) : 0;
     }
 
     if (req->kind == PQ_INTENT_VAULT_TX) {
-        if (!safe_field(req->chain, 24) || !safe_field(req->to, 80) || !safe_field(req->asset, 16) ||
-            !valid_amount(req->amount)) {
+        if (!safe_field(req->chain, 24) || !safe_field(req->vault, 80) || !safe_field(req->to, 80) ||
+            !safe_field(req->asset, 16) || !valid_amount(req->amount)) {
             *why = "Invalid PQ vault transfer fields";
             return -1;
         }
-        // Canonical, unambiguous pipe-delimited vault transfer string (fields forbid '|').
-        int n = snprintf((char *)out_payload, payload_cap, "chain=%s|to=%s|asset=%s|amount=%s|nonce=%llu",
-                         req->chain, req->to, req->asset, req->amount, (unsigned long long)req->nonce);
+        // Versioned canonical vault authorization binding chain + verifying vault contract + transfer + nonce.
+        int n = snprintf((char *)out_payload, payload_cap,
+                         "v=1|chain=%s|vault=%s|to=%s|asset=%s|amount=%s|nonce=%llu",
+                         req->chain, req->vault, req->to, req->asset, req->amount,
+                         (unsigned long long)req->nonce);
         if (n <= 0 || (size_t)n >= payload_cap) {
             *why = "PQ vault payload too large";
             return -1;
@@ -399,12 +457,14 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
         snprintf(nonce_line, sizeof(nonce_line), "%llu", (unsigned long long)req->nonce);
 
         intent_init(intent, badge, 0x00D4FF, "PQ Vault Send");
+        intent_add(intent, "From", req->signer_addr, 1);
+        intent_add(intent, "Path", req->path, 0);
         intent_add(intent, "Network", req->chain, 0);
-        intent_add(intent, "Amount", amt_line, 1);
+        intent_add(intent, "Vault", req->vault, 1);
+        intent_add(intent, "Amount", amt_line, 0);
         intent_add(intent, "To", req->to, 1);
         intent_add(intent, "Nonce", nonce_line, 0);
-        intent_add(intent, "Scheme", aname, 0);
-        return 0;
+        return intent->overflow ? (*why = "PQ vault review overflow", -1) : 0;
     }
 
     if (req->kind == PQ_INTENT_FW_RELEASE) {
@@ -412,34 +472,41 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
             *why = "Firmware release signing uses ML-DSA-65";
             return -1;
         }
-        if (!req->msg || req->msg_len != 32 || payload_cap < 32) {
-            *why = "Firmware signing requires a 32-byte header digest";
+        if (!req->msg || req->msg_len != PQ_FW_HEADER_PREFIX_LEN || payload_cap < 32) {
+            *why = "Firmware signing requires the 68-byte canonical IBFW v2 header prefix";
             return -1;
         }
-        memcpy(out_payload, req->msg, 32);
+        const uint8_t *hdr = req->msg;
+        uint32_t ver = read_le32(hdr + 8);
+        uint32_t psize = read_le32(hdr + 12);
+        if (memcmp(hdr, "IBFW", 4) != 0 || hdr[4] != 2 || hdr[5] != 0 || hdr[6] != 0 || hdr[7] != 0 ||
+            (ver >> 24) != 0 || psize == 0) {
+            *why = "Invalid canonical IBFW v2 firmware header prefix";
+            return -1;
+        }
+        // Compute fw_signing_hash() on-device so displayed metadata is cryptographically bound to the signature.
+        fw_prefix_signing_hash(hdr, out_payload);
         *out_payload_len = 32;
         *out_ctx = "ironbond/fw/v2";
 
-        char ver_s[24], hash_s[32], commit_s[24];
-        snprintf(ver_s, sizeof(ver_s), "%u.%u.%u", (unsigned)((req->fw_version >> 16) & 0xFF),
-                 (unsigned)((req->fw_version >> 8) & 0xFF), (unsigned)(req->fw_version & 0xFF));
-        for (int i = 0; i < 8; i++)
-            snprintf(hash_s + 2 * i, 3, "%02x", req->msg[i]);
-        strcat(hash_s, "...");
-        if (req->fw_commit) {
-            for (int i = 0; i < 6; i++)
-                snprintf(commit_s + 2 * i, 3, "%02x", req->fw_commit[i]);
-        } else {
-            snprintf(commit_s, sizeof(commit_s), "(none)");
-        }
+        char ver_s[24], size_s[24], phash_s[65], commit_s[41];
+        snprintf(ver_s, sizeof(ver_s), "%u.%u.%u", (unsigned)((ver >> 16) & 0xFF),
+                 (unsigned)((ver >> 8) & 0xFF), (unsigned)(ver & 0xFF));
+        snprintf(size_s, sizeof(size_s), "%u bytes", (unsigned)psize);
+        hex_encode(hdr + 16, 32, phash_s);
+        hex_encode(hdr + 48, 20, commit_s);
 
         intent_init(intent, "FW RELEASE", 0xFF8800, "Sign Firmware (PQ)");
         intent->risk = RISK_DANGER;
-        intent_add(intent, "Version", ver_s, 1);
-        intent_add(intent, "Commit", commit_s, 0);
-        intent_add(intent, "Digest", hash_s, 1);
-        intent_add(intent, "Scheme", aname, 0);
-        return 0;
+        snprintf(intent->warning, sizeof(intent->warning),
+                 "Authorizing an Ironbond firmware release. Verify the full commit and payload SHA-256 against your reproducible build.");
+        intent_add(intent, "Signer", req->signer_addr, 1);
+        intent_add(intent, "Path", req->path, 0);
+        intent_add(intent, "Version", ver_s, 0);
+        intent_add(intent, "Payload size", size_s, 0);
+        intent_add(intent, "Commit", commit_s, 1);
+        intent_add(intent, "Payload SHA-256", phash_s, 1);
+        return intent->overflow ? (*why = "Firmware review overflow", -1) : 0;
     }
 
     *why = "Unknown PQ signing kind: refusing to blind-sign";

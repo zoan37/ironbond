@@ -18,6 +18,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import ironbond as ib  # noqa: E402
 import mldsa65  # noqa: E402
+import sign_firmware as sf  # noqa: E402
 
 fails = 0
 
@@ -84,30 +85,40 @@ def main():
         check(not mldsa65.verify(pk_ml, msg.encode(), sig_msg, ctx=b"wrong-ctx"),
               "wrong context rejected")
 
-        # 4. ML-DSA-65 clear-sign PQ Smart-Account Vault transfer + Python verify
-        r_v, sig_v = ib.pq_sign_vault(dev, path_ml, "Ethereum",
+        # 4. ML-DSA-65 clear-sign PQ Smart-Account Vault transfer (with verifying vault replay domain) + Python verify
+        vault_addr = "0x1111111111111111111111111111111111111111"
+        r_v, sig_v = ib.pq_sign_vault(dev, path_ml, "Ethereum", vault_addr,
                                       "0x7a16ff8270133f063aab6c9977183d9e72835428", "ETH", "1.25", 7)
         check(r_v["status"] == "ok" and len(sig_v) == 3309, "ML-DSA-65 PQ vault transfer signed")
-        canon = b"chain=Ethereum|to=0x7a16ff8270133f063aab6c9977183d9e72835428|asset=ETH|amount=1.25|nonce=7"
+        canon = (f"v=1|chain=Ethereum|vault={vault_addr}|"
+                 "to=0x7a16ff8270133f063aab6c9977183d9e72835428|asset=ETH|amount=1.25|nonce=7").encode()
         check(mldsa65.verify(pk_ml, canon, sig_v, ctx=b"ironbond/pq-vault/v1"),
               "ML-DSA-65 PQ vault signature verified by Python oracle")
 
-        # 5. ML-DSA-65 Firmware Release Signing (RISK_DANGER hold-to-confirm) + Python verify
-        fw_digest = hashlib.sha256(b"ironbond release 0.2.0 test digest").digest()
+        # 5. ML-DSA-65 Firmware Release Signing from canonical 68-byte IBFW v2 header prefix (on-device hash!)
+        fw_payload = b"ironbond release 0.2.0 firmware binary bytes"
         fw_commit = bytes.fromhex("0123456789abcdef0123456789abcdef01234567")
-        r_fw, sig_fw = ib.pq_sign_fw(dev, path_ml, fw_digest, 0x00000200, fw_commit)
+        fw_img = sf.create(fw_payload, sf.parse_version("0.2.0"), fw_commit)
+        fw_digest = sf.signing_hash(fw_img)
+        r_fw, sig_fw = ib.pq_sign_fw(dev, path_ml, fw_img[:68])
         check(r_fw["status"] == "ok" and len(sig_fw) == 3309, "ML-DSA-65 firmware release signed (hold-to-confirm)")
         check(mldsa65.verify(pk_ml, fw_digest, sig_fw, ctx=b"ironbond/fw/v2"),
-              "ML-DSA-65 firmware release signature verified by Python oracle")
+              "ML-DSA-65 firmware release signature matches sign_firmware.signing_hash()")
 
         # 6. SLH-DSA-128s clear-sign message (pure SHA-256 hash-based, 7856 B signature!)
         r_slh, sig_slh = ib.pq_sign_message(dev, path_slh, "Pure hash-based backup signature")
         check(r_slh["status"] == "ok" and len(sig_slh) == 7856,
               f"SLH-DSA-128s message signed ({len(sig_slh) if sig_slh else 0} B, self-verified on device)")
 
-        # 7. Refusals: blind-sign binary bytes, invalid path, unknown kind
+        # 7. Refusals: blind-sign binary bytes, control chars (\n), bad FW prefix, invalid path, unknown kind
         r_bin, _ = ib.pq_sign_message(dev, path_ml, b"\xde\xad\x00\xff")
         check(r_bin["status"] == "refused", f"binary PQ blind-sign refused: {r_bin.get('message')}")
+        r_nl, _ = ib.pq_sign_message(dev, path_ml, "ABCD\nEFGH")
+        check(r_nl["status"] == "refused", f"control-char PQ message refused: {r_nl.get('message')}")
+        bad_fw = bytearray(fw_img[:68])
+        bad_fw[5] = 1  # non-zero sig_mask in canonical prefix
+        r_badfw, _ = ib.pq_sign_fw(dev, path_ml, bytes(bad_fw))
+        check(r_badfw["status"] == "refused", f"non-canonical FW header refused: {r_badfw.get('message')}")
         r_path, _ = ib.pq_get_pubkey(dev, "m/44'/60'/0'/0/0")
         check(r_path["status"] == "refused", f"non-PQ path refused: {r_path.get('message')}")
         r_bad = ib.result(dev.request(ib.MSG_PQ_SIGN, ib.tlv(ib.T_PATH, path_ml) + ib.tlv(ib.T_PQ_KIND, b"\x99")))

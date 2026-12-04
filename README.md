@@ -37,6 +37,7 @@ IRONBOND_SIM_PORT=7777 build/host/sim-window &
 python3 tools/ironbond.py tcp:127.0.0.1:7777 pq-address --alg mldsa65 --show
 python3 tools/ironbond.py tcp:127.0.0.1:7777 pq-address --alg slh128s
 python3 tools/ironbond.py tcp:127.0.0.1:7777 pq-sign-vault --chain Ethereum \
+    --vault 0x1111111111111111111111111111111111111111 \
     --to 0x7a16ff8270133f063aab6c9977183d9e72835428 --asset ETH --amount 1.25 --nonce 1
 ```
 

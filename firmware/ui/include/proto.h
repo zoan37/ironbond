@@ -109,14 +109,13 @@ enum {
     T_SOL_OWNERS = 0x68,    // n x 32 bytes: wallets that may own token-transfer destinations (re-derived, hints only)
     // Post-quantum tags
     T_PQ_ALG = 0x80,        // u8: 1 = ML-DSA-65, 2 = SLH-DSA-SHA2-128s
-    T_PQ_KIND = 0x81,       // u8: 1 = message, 2 = vault tx, 3 = firmware release
+    T_PQ_KIND = 0x81,       // u8: 1 = message, 2 = vault tx, 3 = firmware release (T_RAW = 68B IBFW v2 prefix)
     T_PQ_CHAIN = 0x82,      // string: network name ("Ethereum", "HyperEVM", "Solana", ...)
     T_PQ_TO = 0x83,         // string: recipient address
     T_PQ_ASSET = 0x84,      // string: asset symbol ("ETH", "USDC", ...)
     T_PQ_AMOUNT = 0x85,     // string: decimal amount
     T_PQ_NONCE = 0x86,      // u64 LE: replay-protection nonce
-    T_PQ_FW_VER = 0x87,     // u64 LE: firmware version 0x00MMmmpp
-    T_PQ_FW_COMMIT = 0x88,  // 20 bytes: git commit hash
+    T_PQ_VAULT = 0x87,      // string: verifying vault/contract address (replay domain)
 };
 
 enum {

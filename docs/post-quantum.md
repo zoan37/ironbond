@@ -78,16 +78,20 @@ stages them and serves them in verified chunks via `MSG_DOWNLOAD` (each response
 SHA-256 digest checked by the host).
 
 Supported structured signing kinds (`MSG_PQ_SIGN`):
-1. **PQ Message (`T_PQ_KIND = 1`):** Printable ASCII messages only (binary blobs refused);
-   domain context `"ironbond/pq-msg/v1"`.
-2. **PQ Smart-Account / Vault Transfer (`T_PQ_KIND = 2`):** Decodes and displays network,
-   asset, amount, recipient, and replay nonce on screen; signs canonical payload
-   `chain=...|to=...|asset=...|amount=...|nonce=...` under context `"ironbond/pq-vault/v1"`.
-   Usable **today** with EVM ERC-4337 / Safe / HyperEVM PQ verifier contracts or custom
-   Solana vaults without waiting for base-layer L1 forks.
-3. **Firmware Release Authorization (`T_PQ_KIND = 3`):** Displays version, git commit, and
-   32-byte header digest under a `DANGER` hold-to-confirm screen; signs with ML-DSA-65 under
-   context `"ironbond/fw/v2"` so Ironbond devices can sign their own hybrid firmware releases.
+1. **PQ Message (`T_PQ_KIND = 1`):** Strictly printable single-line ASCII (`0x20..0x7E`,
+   1..111 chars, zero truncation, control chars and binary blobs refused); domain context
+   `"ironbond/pq-msg/v1"`. Shows signing `From` (`ibpq1...`), `Path`, and exact `Message`.
+2. **PQ Smart-Account / Vault Transfer (`T_PQ_KIND = 2`):** Decodes and displays signing
+   `From` (`ibpq1...`), `Path`, `Network`, verifying `Vault` contract address, `Amount`,
+   `To`, and `Nonce`; signs canonical payload
+   `v=1|chain=...|vault=...|to=...|asset=...|amount=...|nonce=...` under context
+   `"ironbond/pq-vault/v1"`. Usable **today** with EVM ERC-4337 / Safe / HyperEVM PQ
+   verifier contracts or custom Solana vaults without waiting for base-layer L1 forks.
+3. **Firmware Release Authorization (`T_PQ_KIND = 3`):** Accepts the canonical 68-byte
+   `IBFW` v2 header prefix (`T_RAW`), computes `fw_signing_hash()` **on-device** so the
+   displayed version, full 40-hex git commit, and full 64-hex payload SHA-256 are
+   cryptographically bound to the signature; requires `DANGER` hold-to-confirm and signs
+   with ML-DSA-65 under context `"ironbond/fw/v2"`.
 
 ## Hybrid Post-Quantum Firmware Verification (`IBFW` v2)
 

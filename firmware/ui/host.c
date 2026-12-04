@@ -54,7 +54,8 @@ static pq_alg_t pq_alg;
 static uint8_t pq_payload[512];
 static size_t pq_payload_len;
 static char pq_ctx[40];
-static uint8_t pq_out[PQ_MAX_SIG_BYTES];  // staged PQ pubkey or signature for MSG_DOWNLOAD
+static char pq_expected_addr[PQ_ADDR_MAX];  // reviewed signing identity; re-checked before signing
+static uint8_t pq_out[PQ_MAX_SIG_BYTES];    // staged PQ pubkey or signature for MSG_DOWNLOAD
 static size_t pq_out_len;
 static bool pq_show_addr;         // H_SHOW_ADDRESS is for a PQ address (returns T_HASH/T_LEN/T_PQ_ALG too)
 static uint8_t pq_show_hash[32];
@@ -995,11 +996,12 @@ static void handle_pq_address(bool show)
 static void handle_pq_sign(void)
 {
     static const uint8_t allowed[] = {
-        T_PATH, T_PQ_KIND, T_MSG, T_HASH, T_PQ_CHAIN, T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT,
-        T_PQ_NONCE, T_PQ_FW_VER, T_PQ_FW_COMMIT,
+        T_PATH, T_PQ_KIND, T_MSG, T_RAW, T_PQ_CHAIN, T_PQ_VAULT, T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT,
+        T_PQ_NONCE,
     };
     const char *why = NULL;
     pq_out_len = 0;
+    pq_expected_addr[0] = 0;
     is_psbt = false;
     is_sol = false;
     is_xmr_watch = false;
@@ -1026,21 +1028,24 @@ static void handle_pq_sign(void)
         return;
     }
 
-    char chain[32] = {0}, to[96] = {0}, asset[24] = {0}, amount[40] = {0};
-    uint64_t nonce = 0, fw_ver = 0;
-    uint16_t mlen = 0, clen = 0;
-    const uint8_t *msg_ptr = NULL;
-    const uint8_t *commit_ptr = proto_tlv_get(&req, T_PQ_FW_COMMIT, &clen);
-    if (commit_ptr && clen != 20) {
-        refuse("Invalid firmware commit hash length");
+    // Derive signing PQ address BEFORE review so the user always sees and confirms which key signs.
+    if (pq_derive_keypair(path, &alg, NULL, NULL, NULL, NULL, pq_expected_addr, sizeof(pq_expected_addr), NULL,
+                          &why) != 0) {
+        refuse(why ? why : "PQ key derivation failed");
         return;
     }
+
+    char chain[32] = {0}, vault[96] = {0}, to[96] = {0}, asset[24] = {0}, amount[40] = {0};
+    uint64_t nonce = 0;
+    uint16_t mlen = 0;
+    const uint8_t *msg_ptr = NULL;
 
     pq_request_t preq;
     memset(&preq, 0, sizeof(preq));
     preq.alg = alg;
     preq.kind = (pq_intent_kind_t)kp[0];
     preq.path = path;
+    preq.signer_addr = pq_expected_addr;
 
     if (preq.kind == PQ_INTENT_MESSAGE) {
         msg_ptr = proto_tlv_get(&req, T_MSG, &mlen);
@@ -1048,6 +1053,7 @@ static void handle_pq_sign(void)
         preq.msg_len = mlen;
     } else if (preq.kind == PQ_INTENT_VAULT_TX) {
         if (!proto_tlv_str(&req, T_PQ_CHAIN, chain, sizeof(chain)) ||
+            !proto_tlv_str(&req, T_PQ_VAULT, vault, sizeof(vault)) ||
             !proto_tlv_str(&req, T_PQ_TO, to, sizeof(to)) ||
             !proto_tlv_str(&req, T_PQ_ASSET, asset, sizeof(asset)) ||
             !proto_tlv_str(&req, T_PQ_AMOUNT, amount, sizeof(amount)) ||
@@ -1056,24 +1062,20 @@ static void handle_pq_sign(void)
             return;
         }
         preq.chain = chain;
+        preq.vault = vault;
         preq.to = to;
         preq.asset = asset;
         preq.amount = amount;
         preq.nonce = nonce;
     } else if (preq.kind == PQ_INTENT_FW_RELEASE) {
-        msg_ptr = proto_tlv_get(&req, T_HASH, &mlen);
-        if (!proto_tlv_u64(&req, T_PQ_FW_VER, &fw_ver)) {
-            refuse("Missing firmware version");
-            return;
-        }
+        msg_ptr = proto_tlv_get(&req, T_RAW, &mlen);
         preq.msg = msg_ptr;
         preq.msg_len = mlen;
-        preq.fw_version = (uint32_t)fw_ver;
-        preq.fw_commit = commit_ptr;
     }
 
     const char *ctx = NULL;
     if (pq_build_intent(&preq, &intent, pq_payload, sizeof(pq_payload), &pq_payload_len, &ctx, &why) != 0) {
+        pq_expected_addr[0] = 0;
         refuse(why ? why : "Refused PQ request");
         return;
     }
@@ -1257,6 +1259,7 @@ static void finish_signing(flow_result_t res)
         pq_alg_t alg = 0;
         const char *why = NULL;
         if (pq_derive_keypair(path, &alg, pq_pk, &pk_len, pq_sk, &sk_len, address, sizeof(address), NULL, &why) == 0 &&
+            pq_expected_addr[0] && strcmp(address, pq_expected_addr) == 0 &&
             pq_sign(alg, pq_out, &sig_len, pq_payload, pq_payload_len, (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_sk,
                     NULL) == 0) {
             // Post-sign self-verification (twice) before releasing: stops fault attacks on PQ signing.

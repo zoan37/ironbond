@@ -382,6 +382,12 @@ void app_init(void)
     disp = hw_display();
     host_init(disp);
     page = PAGE_STATUS;
+    if (selftest_rc != 0) {
+        // Fail closed: a broken crypto self-test permanently blocks unlock and signing.
+        host_set_blocked(true);
+        review_draw_refused(disp, "SELFTEST FAIL", selftest_msg);
+        return;
+    }
     if (security_init(disp)) {  // a PIN is set: start locked
         sec_active = true;
         host_set_blocked(true);
@@ -394,6 +400,11 @@ void app_init(void)
 
 void app_tick(void)
 {
+    if (selftest_rc != 0) {
+        host_set_blocked(true);
+        (void)buttons_poll();
+        return;
+    }
     uint8_t pressed = buttons_poll();
     if (security_tick(pressed, buttons_held())) {
         sec_active = true;

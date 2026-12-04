@@ -159,16 +159,18 @@ static void test_wallet_pq_derivation_and_intents(void)
     CHECK(!pq_path_parse("m/44'/9991'/1'/0/0'", NULL, NULL, NULL, &why), "unhardened PQ path rejected");
     CHECK(!pq_path_parse("m/44'/9991'/9'/0'/0'", NULL, NULL, NULL, &why), "unknown PQ alg rejected");
 
-    // Clear-signing structured intent + end-to-end sign & verify
+    // Clear-signing structured intent + end-to-end sign & verify (with From + Vault replay domain)
     intent_t in;
-    uint8_t payload[256];
+    uint8_t payload[512];
     size_t plen = 0;
     const char *ctx = NULL;
     pq_request_t vreq = {
         .alg = PQ_ALG_MLDSA65,
         .kind = PQ_INTENT_VAULT_TX,
         .path = "m/44'/9991'/1'/0'/0'",
+        .signer_addr = addr1,
         .chain = "Ethereum",
+        .vault = "0x1111111111111111111111111111111111111111",
         .to = "0x7a16ff8270133f063aab6c9977183d9e72835428",
         .asset = "ETH",
         .amount = "2.5",
@@ -176,10 +178,73 @@ static void test_wallet_pq_derivation_and_intents(void)
     };
     CHECK(pq_build_intent(&vreq, &in, payload, sizeof(payload), &plen, &ctx, &why) == 0,
           "build vault intent (%s)", why ? why : "ok");
+    CHECK(in.nfields >= 7 && strcmp(in.fields[0].label, "From") == 0 && strcmp(in.fields[0].value, addr1) == 0,
+          "vault review shows From signer address");
+    CHECK(strcmp(in.fields[1].label, "Path") == 0 && strcmp(in.fields[3].label, "Vault") == 0,
+          "vault review shows Path and Vault domain");
     CHECK(pq_sign(PQ_ALG_MLDSA65, sig, &sig_len, payload, plen, (const uint8_t *)ctx, strlen(ctx), sk1, NULL) == 0,
           "sign vault intent");
     CHECK(pq_verify(PQ_ALG_MLDSA65, sig, sig_len, payload, plen, (const uint8_t *)ctx, strlen(ctx), pk1, PQ_MLDSA65_PK_BYTES),
           "verify vault intent");
+
+    // Control characters (\n, \t) refused (no glyph ambiguity with '?'), and messages are not address-grouped.
+    const char *ctrl_msg = "ABCD\nEFGH";
+    pq_request_t ctrl_req = {
+        .alg = PQ_ALG_MLDSA65,
+        .kind = PQ_INTENT_MESSAGE,
+        .path = "m/44'/9991'/1'/0'/0'",
+        .signer_addr = addr1,
+        .msg = (const uint8_t *)ctrl_msg,
+        .msg_len = strlen(ctrl_msg),
+    };
+    CHECK(pq_build_intent(&ctrl_req, &in, payload, sizeof(payload), &plen, &ctx, &why) != 0,
+          "newline in PQ message refused");
+
+    const char *ok_msg = "Sign in to Ironbond";
+    ctrl_req.msg = (const uint8_t *)ok_msg;
+    ctrl_req.msg_len = strlen(ok_msg);
+    CHECK(pq_build_intent(&ctrl_req, &in, payload, sizeof(payload), &plen, &ctx, &why) == 0,
+          "printable PQ message accepted");
+    CHECK(strcmp(in.fields[2].label, "Message") == 0 && in.fields[2].is_address == 0,
+          "PQ message rendered as text (not address-grouped)");
+
+    // Firmware release signing: must take canonical 68-byte IBFW v2 prefix, reject high version bits.
+    uint8_t fw_pre[PQ_FW_HEADER_PREFIX_LEN];
+    memset(fw_pre, 0, sizeof(fw_pre));
+    memcpy(fw_pre, "IBFW", 4);
+    fw_pre[4] = 2;
+    fw_pre[8] = 0; fw_pre[9] = 2; fw_pre[10] = 0; fw_pre[11] = 0;  // v0.2.0
+    fw_pre[12] = 0x10; fw_pre[13] = 0x04;                          // payload_size = 1040
+    memset(fw_pre + 16, 0xAB, 32);
+    memset(fw_pre + 48, 0xCD, 20);
+    pq_request_t fw_req = {
+        .alg = PQ_ALG_MLDSA65,
+        .kind = PQ_INTENT_FW_RELEASE,
+        .path = "m/44'/9991'/1'/0'/0'",
+        .signer_addr = addr1,
+        .msg = fw_pre,
+        .msg_len = sizeof(fw_pre),
+    };
+    CHECK(pq_build_intent(&fw_req, &in, payload, sizeof(payload), &plen, &ctx, &why) == 0 && plen == 32,
+          "canonical IBFW v2 prefix accepted (%s)", why ? why : "ok");
+    CHECK(in.risk == RISK_DANGER && in.warning[0] != 0 && strlen(in.fields[5].value) == 64 &&
+              strlen(in.fields[4].value) == 40,
+          "firmware review shows full 64-hex payload SHA-256 and 40-hex commit");
+    fw_pre[11] = 1;  // invalid top version byte
+    CHECK(pq_build_intent(&fw_req, &in, payload, sizeof(payload), &plen, &ctx, &why) != 0,
+          "high version bits rejected");
+
+    // Address-encoding failure must zeroize caller-supplied secret key.
+    static uint8_t sk_wipe[PQ_MAX_SK_BYTES];
+    size_t sk_wipe_len = 999;
+    char tiny_addr[1];
+    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, NULL, sk_wipe, &sk_wipe_len,
+                            tiny_addr, sizeof(tiny_addr), NULL, &why) != 0,
+          "tiny address buffer fails");
+    uint8_t nz = 0;
+    for (size_t i = 0; i < PQ_MLDSA65_SK_BYTES; i++)
+        nz |= sk_wipe[i];
+    CHECK(nz == 0 && sk_wipe_len == 0, "caller sk zeroized on address-encode failure");
 
     // Blind-signing binary bytes must be refused
     uint8_t raw_bin[4] = {0xDE, 0xAD, 0x00, 0xFF};
@@ -187,6 +252,7 @@ static void test_wallet_pq_derivation_and_intents(void)
         .alg = PQ_ALG_MLDSA65,
         .kind = PQ_INTENT_MESSAGE,
         .path = "m/44'/9991'/1'/0'/0'",
+        .signer_addr = addr1,
         .msg = raw_bin,
         .msg_len = sizeof(raw_bin),
     };
