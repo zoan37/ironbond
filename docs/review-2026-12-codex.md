@@ -33,6 +33,25 @@ reported and all six were fixed immediately.
 | **Low** | `lay_wrapped()` swallowed spaces at line breaks, making distinct PQ messages with spaces at column 27 or trailing spaces look identical. | Rejected leading, trailing, and consecutive spaces in `PQ_INTENT_MESSAGE` and added byte-exact wrapping (`is_address == 2`, `lay_exact()`) in `review.c`. |
 | **Low** | Early failures in `pq_derive_keypair()` (invalid path / no seed) returned before wiping caller buffers and lengths. | Added explicit `pk_cap`/`sk_cap` parameters, cleared all output metadata on entry, and routed every error path through unified zeroization. |
 
+## Round 3 (commit `6d25c34`, full SE drivers + STM32U585 `hw_stm32.c` + `keystore.c`)
+
+**Headline result:** **0 Critical**, **2 High**, **7 Medium**, **3 Low** findings across `se_optiga.c`, `optiga_pal.c`, `se_atecc.c`, `atecc.c`, `keystore.c`, `hw_stm32.c`, and `host.c`. All 12 findings were fixed immediately with unit-test regressions:
+
+| Severity | Finding | Fix |
+|---|---|---|
+| **High** | OPTIGA `AC_AND`/`AC_OR` opcodes were reversed (`0xFE`/`0xFD`), turning `Auto AND Conf` into `Auto OR Conf`. | Swapped to Infineon SRM values (`AC_AND = 0xFD`, `AC_OR = 0xFE`) and added byte-exact metadata assertions in `test_optiga.c`. |
+| **High** | `optiga_pbs` and `atecc_pair` were written in plaintext to MCU flashstore. | Added `se_secret_store.c`: ChaCha20-Poly1305 AEAD encrypted under a domain-separated key derived from `hw_device_bind()` with magic/version/nonce/name AAD; fails closed on missing/tampered/plaintext records or bind failure. |
+| **Medium** | `hw_device_bind()` never enabled STM32U585 SAES's `SHSI` kernel oscillator (`RCC_CR_SHSION`) and ignored initial `AES_SR_BUSY` timeout. | Enable `RCC_CR_SHSION` and wait for `RCC_CR_SHSIRDY` with timeout before enabling SAES; abort cleanly if `BUSY` times out. |
+| **Medium** | `atecc_random()` sent 20 zero data bytes (Count 27) instead of Microchip §5.1.5's 0 data bytes (Count 7). | Fixed `atecc_random()` to pass `NULL, 0` and tightened `test_atecc.c`'s fake chip to reject non-zero `Random` payloads. |
+| **Medium** | Different-seed `keystore_setup()` clobbered TROPIC01 before OPTIGA/ATECC returned `SE_BOUND`, breaking the existing PIN. | Added non-destructive `se_check_reset()` preflight across all SEs before mutating any chip; updated `security.c` generic error wording and added a regression test in `test_keystore.c`. |
+| **Medium** | `opt_release()` called `optiga_util_update_count(1)` on top of `md_proof`'s linked `Luc` auto-increment, double-charging attempts and refusing the valid final attempt. | Removed manual increment, re-read `E120` counter after `prove()`, and distinguished auth mismatch / spent attempt from unrelated device errors. |
+| **Medium** | `flash_wait()` checked `BSY` without waiting for `FLASH_NSSR_WDW` (RM0456 §7.3.7). | Wait for `WDW == 0` and `BSY == 0` with timeout plus `__DSB()` after quad-word writes before clearing `PG`/`PER`. |
+| **Medium** | Unserviced single-bit flash ECC (`ECCC`) latched and masked future `ECCD` NMIs (RM0456 §7.3.2). | Enabled `FLASH_ECCR_ECCIE` + `FLASH_IRQHandler` to clear `ECCC` promptly, and added ICACHE/DCACHE1 invalidation + flag cleanup in `NMI_Handler`. |
+| **Medium** | `store_erase()` and `NMI_Handler()` hardcoded Bank 2 (`BKER`/`BK_ECC`), failing when `FLASH_OPTR_SWAP_BANK=1`. | Derived physical store bank consistently from `FLASH->OPTR & FLASH_OPTR_SWAP_BANK` in both `store_erase()` and `NMI_Handler()`. |
+| **Low** | Round-2 RDP check rejected valid RDP 1 value `0x55` when `TZEN == 0`. | Reject `0x55` only when `FLASH_OPTR_TZEN` is set. |
+| **Low** | UART overflow injected `0x00`, which did not reset `proto_rx` mid-frame, and missed overflows during drain. | Return `-1` out-of-band on RX overflow (checked before, during, and after draining with saved `PRIMASK`), and call `proto_rx_init(&rx)` in `host_tick()`. |
+| **Low** | `keystore.c:derive_key()` returned early without wiping `ikm` (96B of SE secrets) if `hw_device_bind()` failed. | Unified exit always calls `hw_zeroize(ikm, sizeof(ikm))`. |
+
 ## Noted (already tracked)
 
 - **U585 bootloader not yet flashed/enforced:** Tracked in `docs/firmware-updates.md`; bring-up starts once the STM32U585 boards are wired.

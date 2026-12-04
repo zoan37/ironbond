@@ -31,6 +31,10 @@
 #define ATC_SLOT_RESET 5
 #define ATC_SLOT_MATCH 6
 
+// Store the 32-byte pairing key authenticated under the MCU's hardware device key.
+int atc_store_pair(const uint8_t pair[32]);
+// Non-destructive check that reset_key (or a fresh chip) may re-provision this chip.
+se_rc_t atc_check_reset(const uint8_t reset_key[32]);
 // Works on a fresh chip (slot 5 = bootstrap key) or one set up with the same
 // reset_key, including after a lockout; otherwise SE_BOUND.
 se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32]);

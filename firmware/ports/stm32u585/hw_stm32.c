@@ -229,23 +229,28 @@ int hw_transport_write(const uint8_t *buf, size_t len)
     return (int)len;
 }
 
-int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
+static bool uart_take_overflow(void)
 {
-    if (uart_rx_overflow) {
-        // Discard damaged bytes on overrun/framing error so proto_rx resyncs cleanly.
-        __disable_irq();
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    bool hit = uart_rx_overflow != 0;
+    if (hit) {
         uart_rx_tail = uart_rx_head;
         uart_rx_overflow = 0;
-        __enable_irq();
-        if (max > 0) {
-            buf[0] = 0;  // breaks any in-progress frame so proto_rx drops it
-            return 1;
-        }
-        return 0;
     }
+    __set_PRIMASK(primask);
+    return hit;
+}
+
+int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
+{
+    if (uart_take_overflow())
+        return -1;  // out-of-band signal: caller resets protocol parser
     size_t n = 0;
     uint32_t start = ms;
     while (n < max) {
+        if (uart_take_overflow())
+            return -1;  // overflow during drain: discard this batch and resync
         uint16_t tail = uart_rx_tail;
         if (tail != uart_rx_head) {
             buf[n++] = uart_rx_buf[tail];
@@ -254,6 +259,8 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
             break;
         }
     }
+    if (uart_take_overflow())
+        return -1;
     return (int)n;
 }
 
@@ -416,10 +423,36 @@ bool hw_i2c_probe(hw_i2c_t bus, uint8_t addr)
 #define FLASH_ERRORS (FLASH_NSSR_OPERR | FLASH_NSSR_PROGERR | FLASH_NSSR_WRPERR | FLASH_NSSR_PGAERR | \
                       FLASH_NSSR_SIZERR | FLASH_NSSR_PGSERR)
 
+static bool store_in_bank2(void)
+{
+    // Fixed logical address 0x081F0000 is physical Bank 2 when SWAP_BANK=0,
+    // and physical Bank 1 when SWAP_BANK=1 (RM0456 sec 7.5.8).
+    return (FLASH->OPTR & FLASH_OPTR_SWAP_BANK) == 0;
+}
+
+static void store_cache_invalidate(void)
+{
+    if (ICACHE->CR & ICACHE_CR_EN) {  // code-bus reads of the store may be cached
+        ICACHE->CR |= ICACHE_CR_CACHEINV;
+        while (ICACHE->SR & ICACHE_SR_BUSYF)
+            ;
+    }
+    if ((RCC->AHB1ENR & RCC_AHB1ENR_DCACHE1EN) && (DCACHE1->CR & DCACHE_CR_EN)) {
+        DCACHE1->CR |= DCACHE_CR_CACHEINV;
+        while (DCACHE1->SR & DCACHE_SR_BUSYF)
+            ;
+    }
+}
+
 static int flash_wait(void)
 {
-    while (FLASH->NSSR & FLASH_NSSR_BSY)
-        ;
+    // RM0456 sec 7.3.7: wait for write-buffer completion (WDW=0) and BSY=0
+    // before sampling errors or clearing PG/PER.
+    uint32_t start = ms;
+    while (FLASH->NSSR & (FLASH_NSSR_WDW | FLASH_NSSR_BSY)) {
+        if (ms - start > 100)
+            return -1;
+    }
     uint32_t err = FLASH->NSSR & FLASH_ERRORS;
     FLASH->NSSR = err | FLASH_NSSR_EOP;  // write 1 to clear
     return err ? -1 : 0;
@@ -438,11 +471,7 @@ static void flash_end(void)
 {
     FLASH->NSCR &= ~(FLASH_NSCR_PG | FLASH_NSCR_PER | FLASH_NSCR_BKER | FLASH_NSCR_PNB_Msk);
     FLASH->NSCR |= FLASH_NSCR_LOCK;
-    if (ICACHE->CR & ICACHE_CR_EN) {  // code-bus reads of the store may be cached
-        ICACHE->CR |= ICACHE_CR_CACHEINV;
-        while (ICACHE->SR & ICACHE_SR_BUSYF)
-            ;
-    }
+    store_cache_invalidate();
 }
 
 static int store_erase(uint32_t off)
@@ -450,7 +479,9 @@ static int store_erase(uint32_t off)
     if (off % STORE_PAGE || off >= 2 * STORE_BANK || flash_begin())
         return -1;
     uint32_t page = STORE_FIRST_PAGE + off / STORE_PAGE;
-    FLASH->NSCR = (FLASH->NSCR & ~FLASH_NSCR_PNB_Msk) | FLASH_NSCR_PER | FLASH_NSCR_BKER | (page << FLASH_NSCR_PNB_Pos);
+    uint32_t bker = store_in_bank2() ? FLASH_NSCR_BKER : 0u;
+    FLASH->NSCR = (FLASH->NSCR & ~(FLASH_NSCR_PNB_Msk | FLASH_NSCR_BKER)) | FLASH_NSCR_PER | bker |
+                  (page << FLASH_NSCR_PNB_Pos);
     FLASH->NSCR |= FLASH_NSCR_STRT;
     int rc = flash_wait();
     flash_end();
@@ -469,6 +500,7 @@ static int store_program(uint32_t off, const uint8_t data[16])
     __disable_irq();  // the four words of a quad-word go in back to back
     for (int i = 0; i < 4; i++)
         dst[i] = w[i];
+    __DSB();
     __set_PRIMASK(primask);
     int rc = flash_wait();
     flash_end();
@@ -480,11 +512,27 @@ static const flashstore_dev_t store_dev = {
 };
 static bool store_ok;
 
+static void flash_ecc_init(void)
+{
+    // Clear any latched single-bit correction and enable the FLASH interrupt so
+    // future ECCC events never mask ECC address capture or double-error NMIs
+    // (RM0456 sec 7.3.2).
+    FLASH->ECCR = FLASH_ECCR_ECCC | FLASH_ECCR_ECCIE;
+    NVIC_EnableIRQ(FLASH_IRQn);
+}
+
 static bool store_ready(void)
 {
     if (!store_ok)
         store_ok = fs_init(&store_dev) == 0;
     return store_ok;
+}
+
+// Promptly clear single-bit ECC corrections so subsequent ECCD NMIs remain armed.
+void FLASH_IRQHandler(void)
+{
+    if (FLASH->ECCR & FLASH_ECCR_ECCC)
+        FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
 }
 
 // A double ECC error while reading flash raises NMI. In the store it means a word
@@ -494,8 +542,10 @@ void NMI_Handler(void)
 {
     uint32_t e = FLASH->ECCR;
     uint32_t addr = e & FLASH_ECCR_ADDR_ECC_Msk;  // offset within the bank -- VERIFY its granularity
-    if ((e & FLASH_ECCR_ECCD) && (e & FLASH_ECCR_BK_ECC) && addr >= STORE_FIRST_PAGE * STORE_PAGE) {
-        FLASH->ECCR = FLASH_ECCR_ECCD;  // write 1 to clear
+    bool in_store_bank = !(e & FLASH_ECCR_SYSF_ECC) && (((e & FLASH_ECCR_BK_ECC) != 0) == store_in_bank2());
+    if ((e & FLASH_ECCR_ECCD) && in_store_bank && addr >= STORE_FIRST_PAGE * STORE_PAGE) {
+        store_cache_invalidate();
+        FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
         return;
     }
     for (;;)
@@ -536,13 +586,15 @@ static bool saes_wait(uint32_t mask, bool in_isr, uint32_t start)
     }
 }
 
-// RM0456 sec 3.8.1 & Table 21: at RDP 0 (0xAA) or RDP 0.5 (0x55), SAES DHUK is
-// a shared development key, and enabling RDP 1 later changes DHUK (invalidating
-// every SE PIN proof). Require RDP >= 1 before allowing hardware device binding.
+// RM0456 sec 3.8.1 & Table 21: at RDP 0 (0xAA) or TrustZone RDP 0.5 (0x55 with
+// TZEN=1), SAES DHUK is a shared development key, and enabling RDP 1 later
+// changes DHUK (invalidating every SE PIN proof). With TZEN=0, 0x55 is a valid
+// RDP 1 value. Require RDP >= 1 before allowing hardware device binding.
 static bool stm32_rdp_protected(void)
 {
-    uint32_t rdp = (FLASH->OPTR & FLASH_OPTR_RDP) >> FLASH_OPTR_RDP_Pos;
-    return rdp != 0xAAu && rdp != 0x55u;
+    uint32_t optr = FLASH->OPTR;
+    uint32_t rdp = (optr & FLASH_OPTR_RDP) >> FLASH_OPTR_RDP_Pos;
+    return rdp != 0xAAu && !((optr & FLASH_OPTR_TZEN) && rdp == 0x55u);
 }
 
 int hw_device_bind(const uint8_t in[32], uint8_t out[32])
@@ -551,9 +603,20 @@ int hw_device_bind(const uint8_t in[32], uint8_t out[32])
         return -1;
     uint32_t w[8], start = ms;
     int rc = -1;
+    // SAES requires the dedicated SHSI kernel oscillator (RM0456 / ST HAL RCC).
+    if (!(RCC->CR & RCC_CR_SHSIRDY)) {
+        RCC->CR |= RCC_CR_SHSION;
+        while (!(RCC->CR & RCC_CR_SHSIRDY)) {
+            if (ms - start > 50)
+                return -1;
+        }
+    }
     RCC->AHB2ENR1 |= RCC_AHB2ENR1_SAESEN;
-    while ((SAES->SR & AES_SR_BUSY) && ms - start <= 50)  // initializing after reset
-        ;
+    (void)RCC->AHB2ENR1;
+    while (SAES->SR & AES_SR_BUSY) {  // initializing after reset
+        if (ms - start > 50)
+            goto out;
+    }
     SAES->CR = 0;
     SAES->CR = 1u << AES_CR_KEYSEL_Pos | AES_CR_KEYSIZE;  // DHUK, 256-bit; ECB, encrypt (CHMOD = MODE = 0)
     if (!saes_wait(AES_SR_KEYVALID, false, start))
@@ -608,6 +671,7 @@ const char *hw_port_name(void)
 int hw_init(void)
 {
     gpio_init();
+    flash_ecc_init();
     rng_init();
     usart_init();
     spi_init();

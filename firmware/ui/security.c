@@ -143,7 +143,8 @@ static void save(bool remember_passphrase)
         message("OTHER WORDS", C_RED, "The secure chips belong to another seed.", "Restore the words they were set up with",
                 "to use them again. Nothing was changed.", S_IDLE);
     else
-        message("ERROR", C_RED, "Could not store the seed.", "Nothing was changed.", NULL, S_IDLE);
+        message("ERROR", C_RED, "Could not store the seed.", "If your PIN stops working, restore from",
+                "your recovery words.", S_IDLE);
 }
 
 bool security_tick(uint8_t pressed, uint8_t held)

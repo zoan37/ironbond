@@ -32,6 +32,20 @@ bool se_is_simulated(int idx)
     return false;
 }
 
+se_rc_t se_check_reset(int idx, const uint8_t reset_key[32])
+{
+    switch (idx) {
+    case 0:
+        return SE_OK;  // TROPIC01 has no reset-key binding
+    case 1:
+        return opt_check_reset(reset_key);
+    case 2:
+        return atc_check_reset(reset_key);
+    default:
+        return SE_ERROR;
+    }
+}
+
 se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32],
                      uint8_t secret[32])
 {

@@ -11,6 +11,7 @@
 #include "optiga_util.h"
 #include "optiga_vectors.h"
 #include "pal_crypt.h"
+#include "pal_os_datastore.h"
 #include "se_optiga.h"
 
 static int failures, checks;
@@ -46,8 +47,32 @@ void hw_delay_ms(uint32_t ms)
     nanosleep(&t, NULL);
 }
 void hw_rng_fill(void *buf, size_t len) { memset(buf, 0x5a, len); }
-int hw_storage_read(const char *name, uint8_t *buf, size_t cap) { (void)name, (void)buf, (void)cap; return -1; }
-int hw_storage_write(const char *name, const uint8_t *buf, size_t len) { (void)name, (void)buf, (void)len; return -1; }
+static uint8_t stored_pbs[128];
+static int stored_pbs_len = -1;
+static bool bind_fail;
+int hw_device_bind(const uint8_t in[32], uint8_t out[32])
+{
+    if (bind_fail)
+        return -1;
+    for (int i = 0; i < 32; i++)
+        out[i] = (uint8_t)(in[i] ^ 0xA5);
+    return 0;
+}
+int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
+{
+    if (strcmp(name, "optiga_pbs") != 0 || stored_pbs_len < 0 || (size_t)stored_pbs_len > cap)
+        return -1;
+    memcpy(buf, stored_pbs, (size_t)stored_pbs_len);
+    return stored_pbs_len;
+}
+int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
+{
+    if (strcmp(name, "optiga_pbs") != 0 || len > sizeof(stored_pbs))
+        return -1;
+    memcpy(stored_pbs, buf, len);
+    stored_pbs_len = (int)len;
+    return 0;
+}
 
 static void cb(void *ctx, optiga_lib_status_t s) { (void)ctx, (void)s; }
 
@@ -98,6 +123,59 @@ int main(void)
             optiga_util_destroy(u);
     }
 
+    // Independent byte-for-byte verification of OPTIGA access-condition metadata
+    // against Infineon SRM opcodes: AND = 0xFD, OR = 0xFE, NEV = 0xFF, Conf = 0x20, Auto = 0x23, Luc = 0x40.
+    static const uint8_t want_reset[] = {0x20, 0x14, 0xE8, 0x01, 0x31, 0xD3, 0x03, 0x20, 0xE1, 0x40, 0xD0,
+                                         0x07, 0x23, 0xF1, 0xD2, 0xFD, 0x20, 0xE1, 0x40, 0xD1, 0x01, 0xFF};
+    static const uint8_t want_proof[] = {0x20, 0x18, 0xE8, 0x01, 0x31, 0xD3, 0x07, 0x40, 0xE1, 0x20, 0xFD, 0x20, 0xE1,
+                                         0x40, 0xD0, 0x07, 0x23, 0xF1, 0xD2, 0xFD, 0x20, 0xE1, 0x40, 0xD1, 0x01, 0xFF};
+    static const uint8_t want_secret[] = {0x20, 0x0E, 0xD1, 0x07, 0x23, 0xF1, 0xD0, 0xFD,
+                                          0x20, 0xE1, 0x40, 0xD0, 0x03, 0x20, 0xE1, 0x40};
+    static const uint8_t want_counter[] = {0x20, 0x11, 0xD0, 0x0F, 0x23, 0xF1, 0xD0, 0xFD, 0x20, 0xE1,
+                                           0x40, 0xFE, 0x23, 0xF1, 0xD2, 0xFD, 0x20, 0xE1, 0x40};
+    const uint8_t *md = NULL;
+    size_t md_len = 0;
+    CHECK(opt_policy_metadata(OPT_OID_RESET, &md, &md_len) && md_len == sizeof(want_reset) &&
+              memcmp(md, want_reset, md_len) == 0,
+          "OPTIGA F1D2 reset metadata matches SRM opcodes (AND=0xFD)");
+    CHECK(opt_policy_metadata(OPT_OID_PROOF, &md, &md_len) && md_len == sizeof(want_proof) &&
+              memcmp(md, want_proof, md_len) == 0,
+          "OPTIGA F1D0 proof metadata matches SRM opcodes (Luc AND Conf)");
+    CHECK(opt_policy_metadata(OPT_OID_SECRET, &md, &md_len) && md_len == sizeof(want_secret) &&
+              memcmp(md, want_secret, md_len) == 0,
+          "OPTIGA F1D1 secret metadata matches SRM opcodes (Auto AND Conf)");
+    CHECK(opt_policy_metadata(OPT_OID_COUNTER, &md, &md_len) && md_len == sizeof(want_counter) &&
+              memcmp(md, want_counter, md_len) == 0,
+          "OPTIGA E120 counter metadata matches SRM opcodes ((Auto AND Conf) OR (Auto AND Conf))");
+
+    // Pairing secret storage must be DHUK-bound AEAD, never plaintext in flash.
+    uint8_t pbs_in[64], pbs_out[64];
+    for (int i = 0; i < 64; i++)
+        pbs_in[i] = (uint8_t)(0x30 + i);
+    CHECK(pal_os_datastore_write(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs_in, 64) == PAL_STATUS_SUCCESS,
+          "PBS AEAD write succeeds");
+    CHECK(stored_pbs_len == 4 + 1 + 12 + 64 + 16 && memcmp(stored_pbs, "IBSE", 4) == 0 &&
+              memcmp(stored_pbs + 17, pbs_in, 64) != 0,
+          "PBS stored encrypted with IBSE header (not plaintext)");
+    uint16_t pbs_len = sizeof(pbs_out);
+    CHECK(pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs_out, &pbs_len) == PAL_STATUS_SUCCESS &&
+              pbs_len == 64 && memcmp(pbs_out, pbs_in, 64) == 0,
+          "PBS AEAD read round-trips");
+    stored_pbs[20] ^= 0x01;
+    pbs_len = sizeof(pbs_out);
+    CHECK(pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs_out, &pbs_len) != PAL_STATUS_SUCCESS,
+          "tampered PBS record rejected");
+    memcpy(stored_pbs, pbs_in, 64);
+    stored_pbs_len = 64;
+    pbs_len = sizeof(pbs_out);
+    CHECK(pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs_out, &pbs_len) != PAL_STATUS_SUCCESS,
+          "legacy plaintext PBS record rejected");
+    bind_fail = true;
+    CHECK(pal_os_datastore_write(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs_in, 64) != PAL_STATUS_SUCCESS,
+          "PBS write fails closed when hw_device_bind fails");
+    bind_fail = false;
+    stored_pbs_len = -1;
+
     // No chip: every call fails, quickly, and never returns secret bytes.
     uint32_t t0 = hw_millis();
     uint8_t proof[32] = {1}, secret[32], left = 77;
@@ -107,6 +185,7 @@ int main(void)
     for (int j = 0; j < 32; j++)
         zero &= secret[j] == 0;
     CHECK(zero, "release with no chip: secret buffer wiped");
+    CHECK(opt_check_reset(proof) == SE_ERROR, "check_reset with no chip: error");
     CHECK(opt_provision(proof, 10, proof, secret) == SE_ERROR, "provision with no chip: error");
     CHECK(opt_attempts_left(&left) == SE_ERROR, "attempts_left with no chip: error");
     CHECK(opt_wipe() == SE_ERROR, "wipe with no chip: error");

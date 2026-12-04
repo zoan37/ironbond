@@ -1,18 +1,23 @@
 # Secure-element drivers. Each implements its chip's part of the PIN scheme in
 # docs/key-storage.md. The keystore uses them through se_hw (hw_se.c) on devices
 # built with IRONBOND_REAL_SE; everywhere else through the software model (soft_se.c).
+add_library(se_store STATIC se_secret_store.c)
+target_include_directories(se_store PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/../wallet/include)
+target_link_libraries(se_store PUBLIC trezor_crypto hw)
+target_compile_options(se_store PRIVATE -Wall -Wextra -Wundef)
+
 add_library(se_tr01 STATIC se_tropic01.c)
 target_include_directories(se_tr01 PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/../wallet/include)
 target_link_libraries(se_tr01 PUBLIC tropic trezor_crypto hw)
 
 add_library(se_optiga STATIC se_optiga.c optiga_pal.c)
 target_include_directories(se_optiga PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/../wallet/include)
-target_link_libraries(se_optiga PUBLIC optiga trezor_crypto hw)
+target_link_libraries(se_optiga PUBLIC optiga se_store trezor_crypto hw)
 
 # ATECC608: our own command layer (atecc.c) + the PIN scheme; no vendor library.
 add_library(se_atecc STATIC atecc.c se_atecc.c)
 target_include_directories(se_atecc PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/../wallet/include)
-target_link_libraries(se_atecc PUBLIC trezor_crypto hw)
+target_link_libraries(se_atecc PUBLIC se_store trezor_crypto hw)
 target_compile_options(se_atecc PRIVATE -Wall -Wextra -Wundef)
 
 # Devices with the chips (IRONBOND_REAL_SE): se.h on the three drivers, and

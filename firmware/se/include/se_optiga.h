@@ -18,6 +18,7 @@
 // se_optiga.c and docs/secure-elements.md must be checked on a spare board first.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "se.h"
@@ -31,6 +32,8 @@
 // One-time pairing: a fresh 64-byte binding secret, written to the chip and to MCU
 // storage. Do this in a trusted setting (the first write is unencrypted).
 se_rc_t opt_pair(void);
+// Non-destructive check that reset_key (or a fresh chip) may re-provision this chip.
+se_rc_t opt_check_reset(const uint8_t reset_key[32]);
 // Works on a fresh chip or one set up with the same reset_key (also after a
 // lockout); otherwise SE_BOUND.
 se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32]);
@@ -38,3 +41,5 @@ se_rc_t opt_refill(const uint8_t reset_key[32]);
 se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left);
 se_rc_t opt_attempts_left(uint8_t *left);
 se_rc_t opt_wipe(void);
+// Returns the expected final access-condition metadata blob for an OID (for tests).
+bool opt_policy_metadata(uint16_t oid, const uint8_t **out, size_t *len);

@@ -125,8 +125,7 @@ atecc_rc_t atecc_read_sn(uint8_t sn[9])
 
 atecc_rc_t atecc_random(uint8_t out[32])
 {
-    static const uint8_t zeros[20];
-    return command_n(ATECC_OP_RANDOM, 0, 0, zeros, sizeof(zeros), out, 32);
+    return command_n(ATECC_OP_RANDOM, 0, 0, NULL, 0, out, 32);
 }
 
 atecc_rc_t atecc_counter(uint8_t mode, uint8_t id, uint32_t *value)

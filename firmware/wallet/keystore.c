@@ -114,14 +114,16 @@ static void reset_key(int i, const ks_secret_t *s, uint8_t out[32])
 static int derive_key(const uint8_t secrets[SE_COUNT][32], const uint8_t P[32], const uint8_t salt[16], uint8_t k[32])
 {
     uint8_t ikm[SE_COUNT * 32 + 32];
+    int rc = -1;
     for (int i = 0; i < SE_COUNT; i++)
         memcpy(ikm + 32 * i, secrets[i], 32);
-    if (hw_device_bind(P, ikm + SE_COUNT * 32))
-        return -1;
-    static const char info[] = "ironbond/seed-key/v1";
-    hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)info, sizeof(info) - 1, k, 32);
+    if (hw_device_bind(P, ikm + SE_COUNT * 32) == 0) {
+        static const char info[] = "ironbond/seed-key/v1";
+        hkdf_sha256(salt, 16, ikm, sizeof(ikm), (const uint8_t *)info, sizeof(info) - 1, k, 32);
+        rc = 0;
+    }
     hw_zeroize(ikm, sizeof(ikm));
-    return 0;
+    return rc;
 }
 
 static void pack(const ks_secret_t *s, uint8_t p[PAYLOAD_LEN])
@@ -184,6 +186,16 @@ ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s)
     stretch(pin, salt, P);
     if (pin_key(KS_VERSION, P, K))
         goto out;
+    // Non-destructive preflight: verify every reset-key-bound chip accepts these
+    // recovery words BEFORE mutating TROPIC01 or any other chip.
+    for (int i = 0; i < SE_COUNT; i++) {
+        reset_key(i, s, R);
+        se_rc_t r = se_check_reset(i, R);
+        if (r != SE_OK) {
+            rc = r == SE_BOUND ? KS_BOUND : KS_ERROR;
+            goto out;
+        }
+    }
     for (int i = 0; i < SE_COUNT; i++) {  // in order: each proof needs the earlier secrets
         proof_for(KS_VERSION, i, K, secrets, proof);
         reset_key(i, s, R);

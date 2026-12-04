@@ -7,9 +7,15 @@
 #include "hw/storage.h"
 #include "hw/zeroize.h"
 #include "hmac.h"
+#include "se_secret_store.h"
 #include "sha2.h"
 
 #define PAIR_NAME "atecc_pair"
+
+int atc_store_pair(const uint8_t pair[32])
+{
+    return se_secret_store_write(PAIR_NAME, pair, 32);
+}
 
 void atc_bootstrap_key(const uint8_t pair[32], uint8_t out[32])
 {
@@ -34,7 +40,7 @@ static se_rc_t begin(session_t *s)
 {
     uint8_t m[32];
     memset(s, 0, sizeof(*s));
-    if (hw_storage_read(PAIR_NAME, s->pair, sizeof(s->pair)) != (int)sizeof(s->pair))
+    if (se_secret_store_read(PAIR_NAME, s->pair, sizeof(s->pair)) != 0)
         return SE_ERROR;
     if (atecc_wake() != ATECC_OK || atecc_read_sn(s->sn) != ATECC_OK || atecc_counter(0, 0, &s->count) != ATECC_OK ||
         atecc_read32(ATECC_ZONE_DATA, atecc_slot_addr(ATC_SLOT_MATCH, 0), m) != ATECC_OK || memcmp(m, m + 4, 4) != 0 ||
@@ -89,6 +95,30 @@ static se_rc_t refill(session_t *s, uint8_t max, const uint8_t reset_key[32])
         if (atecc_counter(1, 0, &s->count) != ATECC_OK)
             return SE_ERROR;
     return SE_OK;
+}
+
+se_rc_t atc_check_reset(const uint8_t reset_key[32])
+{
+    session_t s;
+    uint8_t boot[32];
+    se_rc_t rc = begin(&s);
+    if (rc != SE_OK)
+        return rc;
+    atc_bootstrap_key(s.pair, boot);
+    // Idempotent check: writing the matching key back to slot 5 leaves slot 5,
+    // the secret, proof, and counter unchanged, and distinguishes bus errors from SE_BOUND.
+    atecc_rc_t r1 = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key);
+    if (r1 == ATECC_OK) {
+        rc = SE_OK;
+    } else if (r1 == ATECC_BUS_ERROR) {
+        rc = SE_ERROR;
+    } else {
+        atecc_rc_t r2 = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, boot, s.sn, boot);
+        rc = r2 == ATECC_OK ? SE_OK : r2 == ATECC_BUS_ERROR ? SE_ERROR : SE_BOUND;
+    }
+    hw_zeroize(boot, sizeof(boot));
+    end(&s);
+    return rc;
 }
 
 se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32])

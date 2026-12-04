@@ -26,6 +26,9 @@ typedef enum {
 
 const char *se_name(int idx);
 bool se_is_simulated(int idx);
+// Non-destructive preflight: returns SE_OK if chip idx is fresh or already bound
+// to reset_key, SE_BOUND if bound to different words, SE_ERROR on bus failure.
+se_rc_t se_check_reset(int idx, const uint8_t reset_key[32]);
 // Generate and store a fresh secret, guarded by proof, with max_attempts tries.
 se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32],
                      uint8_t secret[32]);

@@ -16,16 +16,19 @@
 
 // Access-condition bytes (OPTIGA Trust M Solution Reference Manual, "Access conditions").
 #define AC_NEV 0xFF
-#define AC_AND 0xFE
-#define AC_OR 0xFD
+#define AC_AND 0xFD
+#define AC_OR 0xFE
 #define AC_CONF 0x20  // + OID: command/response must use the shielded connection keyed by OID
 #define AC_AUTO 0x23  // + OID: only while the auto state for OID is set (after hmac_verify)
 #define AC_LUC 0x40   // + OID: only while the counter OID is below its threshold
+#define TAG_LCSO 0xC0
+#define LCSO_CREATION 0x01
 #define TAG_CHANGE 0xD0
 #define TAG_READ 0xD1
 #define TAG_EXECUTE 0xD3
 #define TAG_TYPE 0xE8
 #define TYPE_AUTOREF 0x31
+#define OPT_ERR_AUTH_FAIL 0x26u
 
 #define OID(o) (uint8_t)((o) >> 8), (uint8_t)(o)
 #define CONF_BINDING AC_CONF, OID(OPT_OID_BINDING)
@@ -212,6 +215,83 @@ se_rc_t opt_pair(void)
     return rc;
 }
 
+bool opt_policy_metadata(uint16_t oid, const uint8_t **out, size_t *len)
+{
+    if (!out || !len)
+        return false;
+    switch (oid) {
+    case OPT_OID_RESET:
+        *out = md_reset;
+        *len = sizeof(md_reset);
+        return true;
+    case OPT_OID_PROOF:
+        *out = md_proof;
+        *len = sizeof(md_proof);
+        return true;
+    case OPT_OID_SECRET:
+        *out = md_secret;
+        *len = sizeof(md_secret);
+        return true;
+    case OPT_OID_COUNTER:
+        *out = md_counter;
+        *len = sizeof(md_counter);
+        return true;
+    default:
+        return false;
+    }
+}
+
+static bool metadata_is_creation(const uint8_t *md, uint16_t len)
+{
+    if (len < 2 || md[0] != 0x20)
+        return false;
+    uint16_t end = (uint16_t)(2u + md[1]);
+    if (end > len)
+        end = len;
+    for (uint16_t i = 2; i + 2 <= end;) {
+        uint8_t tag = md[i], tlen = md[i + 1];
+        if ((uint16_t)(i + 2 + tlen) > end)
+            break;
+        if (tag == TAG_LCSO && tlen == 1)
+            return md[i + 2] == LCSO_CREATION;
+        i = (uint16_t)(i + 2 + tlen);
+    }
+    return false;
+}
+
+se_rc_t opt_check_reset(const uint8_t reset_key[32])
+{
+    se_rc_t rc = SE_ERROR;
+    if (!open_app())
+        return SE_ERROR;
+    optiga_lib_status_t v = prove(OPT_OID_RESET, reset_key, RESET_LABEL, sizeof(RESET_LABEL) - 1);
+    if (v == OPTIGA_LIB_SUCCESS) {
+        CRYPT(optiga_crypt_clear_auto_state(crypt, OPT_OID_RESET));
+        rc = SE_OK;
+        goto out;
+    }
+    if (!(v & OPTIGA_DEVICE_ERROR))
+        goto out;
+    v = prove(OPT_OID_RESET, ZERO_KEY, RESET_LABEL, sizeof(RESET_LABEL) - 1);
+    if (v == OPTIGA_LIB_SUCCESS) {
+        CRYPT(optiga_crypt_clear_auto_state(crypt, OPT_OID_RESET));
+        rc = SE_OK;
+        goto out;
+    }
+    if (!(v & OPTIGA_DEVICE_ERROR))
+        goto out;
+    uint8_t md[64];
+    uint16_t md_len = sizeof(md);
+    v = UTIL(optiga_util_read_metadata(util, OPT_OID_RESET, md, &md_len));
+    if (v == OPTIGA_LIB_SUCCESS)
+        rc = metadata_is_creation(md, md_len) ? SE_OK : SE_BOUND;
+    else if (v & OPTIGA_DEVICE_ERROR)
+        rc = SE_BOUND;
+out:
+    close_app();
+    return rc;
+}
+
 se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32])
 {
     uint8_t chip[32], mix[64];
@@ -277,17 +357,25 @@ se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
         rc = SE_LOCKED;
         goto out;
     }
-    // Spend the attempt first. VERIFY on hardware: if the chip also counts each
-    // hmac_verify under Luc by itself, one wrong PIN costs two and this goes.
-    if (UTIL(optiga_util_update_count(util, OPT_OID_COUNTER, 1)) != OPTIGA_LIB_SUCCESS)
-        goto out;
-    left--;
-
+    // md_proof links Execute to counter E120 via AC_LUC, so the chip itself
+    // advances the counter on hmac_verify. Do not manually increment beforehand
+    // (that double-charges attempts and locks out a valid final try).
+    uint8_t before_left = left;
     optiga_lib_status_t v = prove(OPT_OID_PROOF, proof, AUTH_LABEL, sizeof(AUTH_LABEL) - 1);
     if (v != OPTIGA_LIB_SUCCESS) {
-        // VERIFY the exact device error for a wrong HMAC; any other failure is
-        // still a spent attempt, so reporting it as a wrong PIN is safe.
-        rc = (v & OPTIGA_DEVICE_ERROR) ? (left ? SE_WRONG_PIN : SE_LOCKED) : SE_ERROR;
+        uint8_t after_left = left;
+        bool counter_ok = read_counter(&after_left, NULL);
+        if (counter_ok)
+            left = after_left;
+        if (!(v & OPTIGA_DEVICE_ERROR)) {
+            rc = SE_ERROR;
+        } else if (counter_ok && after_left == 0) {
+            rc = SE_LOCKED;
+        } else if ((v & 0xFFu) == OPT_ERR_AUTH_FAIL || (counter_ok && after_left < before_left)) {
+            rc = left ? SE_WRONG_PIN : SE_LOCKED;
+        } else {
+            rc = SE_ERROR;
+        }
         goto out;
     }
     uint16_t n = 32;

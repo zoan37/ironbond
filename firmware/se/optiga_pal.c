@@ -24,6 +24,7 @@
 #include "pal_os_lock.h"
 #include "pal_os_memory.h"
 #include "pal_os_timer.h"
+#include "se_secret_store.h"
 
 // ---- board wiring: the OPTIGA shares the SE I2C bus with the ATECC608 -------------
 
@@ -222,8 +223,9 @@ pal_status_t pal_os_datastore_read(uint16_t id, uint8_t *buf, uint16_t *len)
     switch (id) {
     case OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID: {
         uint8_t pbs[OPTIGA_SHARED_SECRET_MAX_LENGTH];
-        int n = hw_storage_read(PBS_NAME, pbs, sizeof(pbs));
-        pal_status_t rc = n == (int)sizeof(pbs) ? ram_read(pbs, sizeof(pbs), buf, len) : PAL_STATUS_FAILURE;
+        pal_status_t rc = se_secret_store_read(PBS_NAME, pbs, sizeof(pbs)) == 0
+                              ? ram_read(pbs, sizeof(pbs), buf, len)
+                              : PAL_STATUS_FAILURE;
         hw_zeroize(pbs, sizeof(pbs));
         return rc;
     }
@@ -242,7 +244,7 @@ pal_status_t pal_os_datastore_write(uint16_t id, const uint8_t *buf, uint16_t le
     case OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID:
         if (len != OPTIGA_SHARED_SECRET_MAX_LENGTH)
             return PAL_STATUS_FAILURE;
-        return hw_storage_write(PBS_NAME, buf, len) == 0 ? PAL_STATUS_SUCCESS : PAL_STATUS_FAILURE;
+        return se_secret_store_write(PBS_NAME, buf, len) == 0 ? PAL_STATUS_SUCCESS : PAL_STATUS_FAILURE;
     case OPTIGA_COMMS_MANAGE_CONTEXT_ID:
         return ram_write(comms_ctx, sizeof(comms_ctx), &comms_ctx_len, buf, len);
     case OPTIGA_HIBERNATE_CONTEXT_ID:

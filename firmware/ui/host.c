@@ -1379,6 +1379,10 @@ bool host_tick(uint8_t pressed, uint8_t held)
 {
     uint8_t buf[64];
     int n = hw_transport_read(buf, sizeof(buf), 0);
+    if (n < 0) {
+        proto_rx_init(&rx);  // transport overflow or framing error: drop partial frame
+        n = 0;
+    }
     for (int i = 0; i < n; i++) {
         proto_frame_t f;
         if (!proto_rx_byte(&rx, buf[i], &f))

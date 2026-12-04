@@ -53,12 +53,28 @@ void hw_rng_fill(void *buf, size_t len)
 }
 
 static uint8_t pair_key[32];
+static uint8_t pair_rec[128];
+static int pair_rec_len = -1;
+int hw_device_bind(const uint8_t in[32], uint8_t out[32])
+{
+    for (int i = 0; i < 32; i++)
+        out[i] = (uint8_t)(in[i] ^ 0x5A);
+    return 0;
+}
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 {
-    if (strcmp(name, "atecc_pair") || cap < 32)
+    if (strcmp(name, "atecc_pair") != 0 || pair_rec_len < 0 || (size_t)pair_rec_len > cap)
         return -1;
-    memcpy(buf, pair_key, 32);
-    return 32;
+    memcpy(buf, pair_rec, (size_t)pair_rec_len);
+    return pair_rec_len;
+}
+int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
+{
+    if (strcmp(name, "atecc_pair") != 0 || len > sizeof(pair_rec))
+        return -1;
+    memcpy(pair_rec, buf, len);
+    pair_rec_len = (int)len;
+    return 0;
 }
 
 // ---- the fake ATECC608 ----------------------------------------------------------------------
@@ -138,6 +154,8 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
             r[i] = (uint8_t)(chip.counter >> (8 * i));
         return respond(r, 4);
     case ATECC_OP_RANDOM:
+        if (p1 != 0 || p2 != 0 || dn != 0)
+            return status(0x0F);  // Microchip datasheet §5.1.5: Random takes 0 data bytes (Count=7)
         hw_rng_fill(r, 32);
         return respond(r, 32);
     case ATECC_OP_NONCE:
@@ -238,6 +256,7 @@ static void fresh_chip(void)
     const uint8_t sn[9] = {0x01, 0x23, 0xAB, 0xCD, 0x10, 0x20, 0x30, 0x40, 0xEE};
     memcpy(chip.sn, sn, 9);
     hw_rng_fill(pair_key, 32);
+    atc_store_pair(pair_key);
     memcpy(chip.slot[ATC_SLOT_PAIR], pair_key, 32);
     atc_bootstrap_key(pair_key, chip.slot[ATC_SLOT_RESET]);
     atecc_calc_match(32, chip.slot[ATC_SLOT_MATCH]);
@@ -286,9 +305,33 @@ int main(void)
     memset(chip.slot[ATC_SLOT_RESET], 0, 32);  // a public bootstrap value would leak the first reset key
     CHECK(atc_provision(A, 10, R, s1) == SE_BOUND, "a chip whose slot 5 is zeros is refused, not set up");
     fresh_chip();
+    CHECK(pair_rec_len == 4 + 1 + 12 + 32 + 16 && memcmp(pair_rec, "IBSE", 4) == 0 &&
+              !contains(pair_rec, (size_t)pair_rec_len, pair_key, 32),
+          "ATECC pairing key stored AEAD-encrypted (not plaintext)");
+    // Tampered or raw plaintext pairing record must fail closed.
+    pair_rec[20] ^= 1;
+    CHECK(atc_attempts_left(&left) == SE_ERROR, "tampered atecc_pair record rejected");
+    pair_rec[20] ^= 1;
+    int saved_len = pair_rec_len;
+    uint8_t saved_rec[128];
+    memcpy(saved_rec, pair_rec, (size_t)saved_len);
+    memcpy(pair_rec, pair_key, 32);
+    pair_rec_len = 32;
+    CHECK(atc_attempts_left(&left) == SE_ERROR, "plaintext atecc_pair record rejected");
+    memcpy(pair_rec, saved_rec, (size_t)saved_len);
+    pair_rec_len = saved_len;
+
+    // Non-destructive preflight on fresh chip keeps bootstrap key intact.
+    uint8_t boot_orig[32];
+    memcpy(boot_orig, chip.slot[ATC_SLOT_RESET], 32);
+    CHECK(atc_check_reset(R) == SE_OK && memcmp(chip.slot[ATC_SLOT_RESET], boot_orig, 32) == 0,
+          "fresh chip preflight succeeds without overwriting bootstrap key");
+
     CHECK(atc_attempts_left(&left) == SE_OK && left == 10, "fresh chip: 10 attempts (got %u)", left);
     CHECK(atc_provision(A, 10, R, s1) == SE_OK, "provision PIN A on a fresh chip (binds reset key R)");
     CHECK(!memcmp(chip.slot[ATC_SLOT_RESET], R, 32), "slot 5 now holds R");
+    CHECK(atc_check_reset(R) == SE_OK && atc_check_reset(R2) == SE_BOUND && !memcmp(chip.slot[ATC_SLOT_RESET], R, 32),
+          "bound chip preflight accepts R, rejects R2, leaves slot 5 intact");
     CHECK(atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32) && left == 9, "right PIN: secret (9 left until refilled)");
     CHECK(atc_refill(R) == SE_OK && atc_attempts_left(&left) == SE_OK && left == 10, "refill with R: 10 again");
     CHECK(atc_refill(R2) == SE_BOUND, "refill with another key refused");

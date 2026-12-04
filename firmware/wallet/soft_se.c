@@ -65,6 +65,20 @@ static bool key_ok(const record_t *r, const uint8_t reset_key[32])
     return ok;
 }
 
+se_rc_t se_check_reset(int idx, const uint8_t reset_key[32])
+{
+    record_t r;
+    if (idx < 0 || idx >= SE_COUNT)
+        return SE_ERROR;
+    if (!uses_reset_key[idx])
+        return SE_OK;
+    se_rc_t rc = SE_OK;
+    if (load(idx, &r) == 0 && !key_ok(&r, reset_key))
+        rc = SE_BOUND;
+    hw_zeroize(&r, sizeof(r));
+    return rc;
+}
+
 se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32],
                      uint8_t secret[32])
 {

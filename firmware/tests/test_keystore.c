@@ -253,6 +253,13 @@ static void test_chained(void)
     CHECK(se_release(1, proof, secret, &l) == SE_WRONG_PIN, "...and the old unchained proof");
     CHECK(keystore_unlock("2468024680", &out, &left) == KS_OK, "still opens (SE2 refilled itself)");
 
+    // Refused different-seed setup while active must NOT clobber SE1 (TROPIC01):
+    // original PIN must still unlock the existing seed.
+    CHECK(keystore_setup("1357913579", &other) == KS_BOUND,
+          "different-seed setup while active returns KS_BOUND");
+    CHECK(keystore_unlock("2468024680", &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32),
+          "after KS_BOUND refusal, original PIN still unlocks existing seed");
+
     // Forgotten PIN: 10 wrong ones wipe everything...
     ks_rc_t rc = KS_OK;
     for (int i = 0; i < KS_ATTEMPTS; i++)
