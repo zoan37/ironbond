@@ -1,8 +1,8 @@
 # Ironbond
 
-An open-source **post-quantum hardware wallet** with a clear acrylic case that never
-blind-signs. Built on an **STM32U585** (USB-only, zero radios) + **triple secure elements**
-(`TROPIC01` + `OPTIGA Trust M` + `ATECC608`), combining classical multi-chain custody with
+An open-source **post-quantum hardware wallet** that never blind-signs. Built on an
+**STM32U585** (USB-only, zero radios) + **triple secure elements** (`TROPIC01` +
+`OPTIGA Trust M` + `ATECC608`), combining classical multi-chain custody with
 **NIST FIPS 204 ML-DSA-65** and **NIST FIPS 205 SLH-DSA-SHA2-128s** signatures and
 **hybrid post-quantum firmware verification**.
 
