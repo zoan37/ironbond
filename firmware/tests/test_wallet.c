@@ -1333,6 +1333,50 @@ static void test_hl_staking_seaport_nft(void)
     eth_parse_address("0x1234567890123456789012345678901234567890", bad_tok.consideration[0].token);
     CHECK(seaport_intent(&bad_tok, bad_tok.offerer, &in, &why) != 0, "Seaport unknown ERC-20 token refused");
 
+    // Round-4 regression tests:
+    // 1. Known ERC-20 (USDC) disguised as ERC-721 itemType=2 must be refused!
+    seaport_order_t usdc_nft = o;
+    eth_parse_address("0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", usdc_nft.offer[0].token);
+    CHECK(seaport_intent(&usdc_nft, usdc_nft.offerer, &in, &why) != 0,
+          "Seaport ERC-721 targeting known ERC-20 (USDC) refused");
+    // 2. Order type, conduit, zone/zoneHash visibility & validation:
+    seaport_order_t partial = o;
+    partial.order_type = 1;  // PARTIAL_OPEN
+    intent_t in_full, in_partial;
+    CHECK(seaport_intent(&o, o.offerer, &in_full, &why) == 0 &&
+              seaport_intent(&partial, partial.offerer, &in_partial, &why) == 0 &&
+              memcmp(&in_full, &in_partial, sizeof(intent_t)) != 0,
+          "Seaport FULL_OPEN vs PARTIAL_OPEN produce distinct reviews");
+    seaport_order_t open_with_zone = o;
+    eth_parse_address("0x1111111111111111111111111111111111111111", open_with_zone.zone);
+    CHECK(seaport_intent(&open_with_zone, open_with_zone.offerer, &in, &why) != 0,
+          "Seaport open order with non-zero zone refused");
+    seaport_order_t bad_conduit = o;
+    bad_conduit.conduit_key[0] = 0xAA;
+    CHECK(seaport_intent(&bad_conduit, bad_conduit.offerer, &in, &why) != 0,
+          "Seaport unknown conduitKey refused");
+    seaport_order_t bad_zhash = o;
+    bad_zhash.zone_hash[31] = 1;
+    CHECK(seaport_intent(&bad_zhash, bad_zhash.offerer, &in, &why) != 0,
+          "Seaport non-zero zoneHash refused");
+    // 3. Dutch auction (startAmount != endAmount) must display startTime so different schedules differ!
+    seaport_order_t dutch1 = o, dutch2 = o;
+    dutch1.consideration[0].end_amount[24] = 0x01;  // different end_amount
+    dutch2.consideration[0].end_amount[24] = 0x01;
+    dutch2.start_time += 86400;
+    intent_t in_d1, in_d2;
+    CHECK(seaport_intent(&dutch1, dutch1.offerer, &in_d1, &why) == 0 &&
+              seaport_intent(&dutch2, dutch2.offerer, &in_d2, &why) == 0 &&
+              memcmp(&in_d1, &in_d2, sizeof(intent_t)) != 0,
+          "Seaport Dutch auction includes start time in review");
+    // 4. Huge uint256 ERC-1155 amount that overflows display must fail closed, never show "(overflow)"!
+    seaport_order_t huge = o;
+    huge.offer[0].item_type = SEAPORT_ERC1155;
+    memset(huge.offer[0].start_amount, 0xff, 32);
+    memset(huge.offer[0].end_amount, 0xfe, 32);
+    CHECK(seaport_intent(&huge, huge.offerer, &in, &why) != 0,
+          "Seaport overlong ERC-1155 variable amount refused (no placeholder blind-signing)");
+
     // 3. Generic ERC-721 NFT transfer clear-signing (any contract address!).
     evm_tx_t tx;
     memset(&tx, 0, sizeof(tx));

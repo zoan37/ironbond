@@ -241,16 +241,16 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
             add_fee(in, tx, ch);
         } else {
             intent_init(in, ch->name, ch->rgb, "Send NFT");
-            char tid[112], tval[128];
+            char tid[120], tval[128];
             if (u256_to_decimal(&third, 0, tid, sizeof(tid)) != 0) {
-                snprintf(tid, sizeof(tid), "(overflow)");
-            } else {
-                char *w = tid;
-                for (const char *r = tid; *r; r++)
-                    if (*r != ',')
-                        *w++ = *r;
-                *w = 0;
+                *why = "Token ID too large to display safely";
+                return -1;
             }
+            char *w = tid;
+            for (const char *r = tid; *r; r++)
+                if (*r != ',')
+                    *w++ = *r;
+            *w = 0;
             snprintf(tval, sizeof(tval), "#%s", tid);
             intent_add(in, "Token ID", tval, 0);
             add_address(in, "NFT contract", tx->to);

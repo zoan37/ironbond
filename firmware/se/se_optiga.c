@@ -28,7 +28,7 @@
 #define TAG_EXECUTE 0xD3
 #define TAG_TYPE 0xE8
 #define TYPE_AUTOREF 0x31
-#define OPT_ERR_AUTH_FAIL 0x26u
+#define OPT_ERR_AUTH_FAIL 0x2Fu  // Infineon OPTIGA Trust M: HMAC/auth verification failed
 
 #define OID(o) (uint8_t)((o) >> 8), (uint8_t)(o)
 #define CONF_BINDING AC_CONF, OID(OPT_OID_BINDING)
@@ -371,7 +371,13 @@ se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
             rc = SE_ERROR;
         } else if (counter_ok && after_left == 0) {
             rc = SE_LOCKED;
-        } else if ((v & 0xFFu) == OPT_ERR_AUTH_FAIL || (counter_ok && after_left < before_left)) {
+        } else if ((v & 0xFFu) == OPT_ERR_AUTH_FAIL) {
+            // Explicit HMAC auth failure (0x802F): if rereading E120 failed,
+            // never report the stale pre-attempt count as remaining.
+            if (!counter_ok)
+                left = before_left > 0 ? (uint8_t)(before_left - 1u) : 0u;
+            rc = left ? SE_WRONG_PIN : SE_LOCKED;
+        } else if (counter_ok && after_left < before_left) {
             rc = left ? SE_WRONG_PIN : SE_LOCKED;
         } else {
             rc = SE_ERROR;

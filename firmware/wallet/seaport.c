@@ -14,6 +14,11 @@
 const uint8_t SEAPORT_1_6_ADDRESS[20] = {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x68, 0xF1, 0x16,
                                          0xa8, 0x94, 0x98, 0x4e, 0x2D, 0xB1, 0x12, 0x3e, 0xB3, 0x95};
 
+// Canonical OpenSea Seaport conduitKey: 0x0000007b02230091a7ed01230072f7006a004d60a8d4e71d599b8104250f0000
+static const uint8_t OPENSEA_CONDUIT_KEY[32] = {0x00, 0x00, 0x00, 0x7b, 0x02, 0x23, 0x00, 0x91, 0xa7, 0xed, 0x01,
+                                                0x23, 0x00, 0x72, 0xf7, 0x00, 0x6a, 0x00, 0x4d, 0x60, 0xa8, 0xd4,
+                                                0xe7, 0x1d, 0x59, 0x9b, 0x81, 0x04, 0x25, 0x0f, 0x00, 0x00};
+
 #define HDR_LEN 175u
 #define OFFER_LEN 117u
 #define CONSID_LEN 137u
@@ -207,35 +212,42 @@ static int validate_item(uint64_t chain_id, const seaport_item_t *it, const char
             return -1;
         }
     } else if (it->item_type == SEAPORT_ERC721) {
+        // Seaport executes ERC721 via transferFrom(from, to, identifier), which shares
+        // its selector with ERC-20 transferFrom(from, to, value). Never allow a known
+        // ERC-20 token contract to be disguised as an ERC-721 NFT!
+        if (find_token(chain_id, it->token)) {
+            *why = "ERC-20 token cannot be disguised as an ERC-721 NFT";
+            return -1;
+        }
         if (!is_one_u256(it->start_amount) || !is_one_u256(it->end_amount)) {
             *why = "Malformed ERC-721 Seaport item (amount must be 1)";
+            return -1;
+        }
+    } else if (it->item_type == SEAPORT_ERC1155) {
+        if (find_token(chain_id, it->token)) {
+            *why = "ERC-20 token cannot be disguised as an ERC-1155 NFT";
             return -1;
         }
     }
     return 0;
 }
 
-static void fmt_range(const uint8_t a[32], const uint8_t b[32], unsigned dec, const char *sym, char *out, size_t cap)
+static int fmt_range(const uint8_t a[32], const uint8_t b[32], unsigned dec, const char *sym, char *out, size_t cap)
 {
     u256_t ua, ub;
-    char sa[48], sb[48];
+    char sa[120], sb[120];
     u256_from_be(&ua, a, 32);
     u256_from_be(&ub, b, 32);
-    if (u256_to_decimal(&ua, dec, sa, sizeof(sa)) != 0 || u256_to_decimal(&ub, dec, sb, sizeof(sb)) != 0) {
-        snprintf(out, cap, "(overflow)");
-        return;
-    }
+    if (u256_to_decimal(&ua, dec, sa, sizeof(sa)) != 0 || u256_to_decimal(&ub, dec, sb, sizeof(sb)) != 0)
+        return -1;
+    int n;
     if (memcmp(a, b, 32) == 0) {
-        if (sym && sym[0])
-            snprintf(out, cap, "%s %s", sa, sym);
-        else
-            snprintf(out, cap, "%s", sa);
+        n = (sym && sym[0]) ? snprintf(out, cap, "%s %s", sa, sym) : snprintf(out, cap, "%s", sa);
     } else {
-        if (sym && sym[0])
-            snprintf(out, cap, "%s -> %s %s", sa, sb, sym);
-        else
-            snprintf(out, cap, "%s -> %s", sa, sb);
+        n = (sym && sym[0]) ? snprintf(out, cap, "start %s -> end %s %s", sa, sb, sym)
+                            : snprintf(out, cap, "start %s -> end %s", sa, sb);
     }
+    return (n < 0 || (size_t)n >= cap) ? -1 : 0;
 }
 
 static void strip_commas(char *s)
@@ -247,32 +259,49 @@ static void strip_commas(char *s)
     *w = 0;
 }
 
-static void add_item_fields(intent_t *in, const evm_chain_t *ch, const char *role, const seaport_item_t *it)
+static int add_item_fields(intent_t *in, const evm_chain_t *ch, const char *role, const seaport_item_t *it)
 {
-    char val[256], id_str[112], amt_str[112], addr_str[ETH_ADDR_STR];
+    char val[420], id_str[120], amt_str[256], addr_str[ETH_ADDR_STR];
     if (it->item_type == SEAPORT_NATIVE) {
-        fmt_range(it->start_amount, it->end_amount, 18, ch->native, val, sizeof(val));
+        if (fmt_range(it->start_amount, it->end_amount, 18, ch->native, val, sizeof(val)) != 0)
+            return -1;
         intent_add(in, role, val, 0);
     } else if (it->item_type == SEAPORT_ERC20) {
         const evm_token_t *tok = find_token(ch->chain_id, it->token);
-        fmt_range(it->start_amount, it->end_amount, tok->decimals, tok->symbol, val, sizeof(val));
+        if (fmt_range(it->start_amount, it->end_amount, tok->decimals, tok->symbol, val, sizeof(val)) != 0)
+            return -1;
         intent_add(in, role, val, 0);
     } else {
         u256_t tid;
         u256_from_be(&tid, it->identifier, 32);
         if (u256_to_decimal(&tid, 0, id_str, sizeof(id_str)) != 0)
-            snprintf(id_str, sizeof(id_str), "(overflow)");
-        else
-            strip_commas(id_str);
+            return -1;
+        strip_commas(id_str);
+        int n;
         if (it->item_type == SEAPORT_ERC721) {
-            snprintf(val, sizeof(val), "ERC-721 #%s", id_str);
+            n = snprintf(val, sizeof(val), "ERC-721 #%s", id_str);
         } else {
-            fmt_range(it->start_amount, it->end_amount, 0, "", amt_str, sizeof(amt_str));
-            snprintf(val, sizeof(val), "ERC-1155 x%s #%s", amt_str, id_str);
+            if (fmt_range(it->start_amount, it->end_amount, 0, "", amt_str, sizeof(amt_str)) != 0)
+                return -1;
+            n = snprintf(val, sizeof(val), "ERC-1155 x(%s) #%s", amt_str, id_str);
         }
+        if (n < 0 || (size_t)n >= sizeof(val))
+            return -1;
         intent_add(in, role, val, 0);
         eth_checksum_address(it->token, addr_str);
         intent_add(in, "NFT contract", addr_str, 1);
+    }
+    return in->overflow ? -1 : 0;
+}
+
+static const char *order_type_str(uint8_t ot)
+{
+    switch (ot) {
+    case 0: return "Full fill, open";
+    case 1: return "Partial fill, open";
+    case 2: return "Full fill, restricted";
+    case 3: return "Partial fill, restricted";
+    default: return "";
     }
 }
 
@@ -292,6 +321,25 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         *why = "Unsupported Seaport order type";
         return -1;
     }
+    bool restricted = (o->order_type == 2 || o->order_type == 3);
+    if (!restricted && (!is_zero(o->zone, 20) || !is_zero(o->zone_hash, 32))) {
+        *why = "Open Seaport order has non-zero zone/zoneHash";
+        return -1;
+    }
+    if (restricted && is_zero(o->zone, 20)) {
+        *why = "Restricted Seaport order requires a zone address";
+        return -1;
+    }
+    if (!is_zero(o->zone_hash, 32)) {
+        *why = "Non-zero Seaport zoneHash semantics are not supported";
+        return -1;
+    }
+    bool direct_conduit = is_zero(o->conduit_key, 32);
+    bool opensea_conduit = memcmp(o->conduit_key, OPENSEA_CONDUIT_KEY, 32) == 0;
+    if (!direct_conduit && !opensea_conduit) {
+        *why = "Unknown Seaport conduit: refusing to blind-sign";
+        return -1;
+    }
     if (o->n_offer == 0 || o->n_offer > SEAPORT_MAX_OFFER || o->n_consid > SEAPORT_MAX_CONSID) {
         *why = "Unsupported Seaport item count";
         return -1;
@@ -300,13 +348,22 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         *why = "Seaport order end time must be after start time";
         return -1;
     }
-    for (uint8_t i = 0; i < o->n_offer; i++)
+    bool has_variable = false;
+    bool has_erc721_offer = false;
+    for (uint8_t i = 0; i < o->n_offer; i++) {
         if (validate_item(o->chain_id, &o->offer[i], why) != 0)
             return -1;
+        if (memcmp(o->offer[i].start_amount, o->offer[i].end_amount, 32) != 0)
+            has_variable = true;
+        if (o->offer[i].item_type == SEAPORT_ERC721)
+            has_erc721_offer = true;
+    }
     bool seller_receives = false;
     for (uint8_t i = 0; i < o->n_consid; i++) {
         if (validate_item(o->chain_id, &o->consideration[i], why) != 0)
             return -1;
+        if (memcmp(o->consideration[i].start_amount, o->consideration[i].end_amount, 32) != 0)
+            has_variable = true;
         if (memcmp(o->consideration[i].recipient, o->offerer, 20) == 0)
             seller_receives = true;
     }
@@ -319,7 +376,10 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
             snprintf(lbl, sizeof(lbl), "You give");
         else
             snprintf(lbl, sizeof(lbl), "You give #%u", (unsigned)(i + 1));
-        add_item_fields(in, ch, lbl, &o->offer[i]);
+        if (add_item_fields(in, ch, lbl, &o->offer[i]) != 0) {
+            *why = "Seaport offer amount/ID too large to display safely";
+            return -1;
+        }
     }
 
     if (o->n_consid == 0) {
@@ -328,7 +388,10 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         for (uint8_t i = 0; i < o->n_consid; i++) {
             const seaport_item_t *it = &o->consideration[i];
             bool to_me = memcmp(it->recipient, o->offerer, 20) == 0;
-            add_item_fields(in, ch, to_me ? "You receive" : "Other gets", it);
+            if (add_item_fields(in, ch, to_me ? "You receive" : "Other gets", it) != 0) {
+                *why = "Seaport consideration amount/ID too large to display safely";
+                return -1;
+            }
             if (!to_me) {
                 char addr_str[ETH_ADDR_STR];
                 eth_checksum_address(it->recipient, addr_str);
@@ -338,14 +401,19 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
     }
 
     char t[40];
+    if (has_variable) {
+        format_utc(o->start_time, t, sizeof(t));
+        intent_add(in, "Auction starts", t, 0);
+    }
     format_utc(o->end_time, t, sizeof(t));
     intent_add(in, "Order expires", t, 0);
+    intent_add(in, "Order type", order_type_str(o->order_type), 0);
+    intent_add(in, "Conduit", opensea_conduit ? "OpenSea conduit" : "Seaport direct", 0);
 
-    bool restricted = (o->order_type == 2 || o->order_type == 3) || !is_zero(o->zone, 20);
-    if (restricted && !is_zero(o->zone, 20)) {
+    if (restricted) {
         char z[ETH_ADDR_STR];
         eth_checksum_address(o->zone, z);
-        intent_add(in, "Zone", z, 1);
+        intent_add(in, "Zone (enforced)", z, 1);
     }
 
     bool long_lived = o->end_time > o->start_time + NINETY_DAYS_SECS || o->end_time > 4102444800ull;
@@ -357,6 +425,10 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),
                  "Long-lived Seaport order (>90 days): a buyer can fill it later at this price with no prompt.");
+    } else if (has_erc721_offer) {
+        in->risk = RISK_WARN;
+        snprintf(in->warning, sizeof(in->warning),
+                 "Off-chain Seaport order: verify the NFT contract is not an unverified ERC-20 token (shared transferFrom).");
     } else {
         in->risk = RISK_WARN;
         snprintf(in->warning, sizeof(in->warning),

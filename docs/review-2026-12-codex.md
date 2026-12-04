@@ -52,6 +52,18 @@ reported and all six were fixed immediately.
 | **Low** | UART overflow injected `0x00`, which did not reset `proto_rx` mid-frame, and missed overflows during drain. | Return `-1` out-of-band on RX overflow (checked before, during, and after draining with saved `PRIMASK`), and call `proto_rx_init(&rx)` in `host_tick()`. |
 | **Low** | `keystore.c:derive_key()` returned early without wiping `ikm` (96B of SE secrets) if `hw_device_bind()` failed. | Unified exit always calls `hw_zeroize(ikm, sizeof(ikm))`. |
 
+## Round 4 (commit `39e24f9`, verifying Round 3 + Hyperliquid staking, Seaport 1.6, and generic ERC-721)
+
+**Headline result:** **0 Critical**, **0 EIP-712 schema/typehash mismatches**, **0 bugs** in Hyperliquid staking/delegation/transfers/builder fee or generic ERC-721 `evm.c`, and **11/12 Round-3 fixes verified clean**. Five concrete findings (1 High, 3 Medium in `seaport.c`; 1 Low in `se_optiga.c`) were reported and all five were fixed immediately:
+
+| Severity | Finding | Fix |
+|---|---|---|
+| **High** | Seaport `itemType=2` (ERC-721) accepted known ERC-20 contracts like USDC, allowing `transferFrom(from, to, identifier)` to drain USDC disguised as an NFT sale. | Rejected `SEAPORT_ERC721` and `SEAPORT_ERC1155` items whenever `find_token(chain_id, token)` matches a known ERC-20, and added an explicit ERC-20/ERC-721 warning for unverified NFT contracts. |
+| **Medium** | Seaport `orderType` (full vs partial, open vs restricted), `zone`, `zoneHash`, and `conduitKey` were not disambiguated on screen, allowing distinct digests with byte-identical reviews. | Displayed `Order type`, `Conduit` (`Seaport direct` / `OpenSea conduit`), and `Zone (enforced)`; rejected unknown `conduitKey`, non-zero `zoneHash`, open orders with non-zero `zone`, and restricted orders with zero `zone`. |
+| **Medium** | Seaport Dutch auctions (`startAmount != endAmount`) omitted `startTime` from the review, letting a host alter the price schedule under an identical review. | Displayed `Auction starts` (`format_utc(start_time)`) and explicit `start <A> -> end <B>` labels whenever any item has `startAmount != endAmount`. |
+| **Medium** | `seaport.c:fmt_range()` used 48-byte decimal buffers and silently wrote `"(overflow)"` without failing closed (`intent.overflow` stayed 0). | Sized decimal buffers to full 256-bit capacity (`120` B), propagated formatting/truncation errors out of `fmt_range()` / `add_item_fields()` (and `evm.c`), and refused signing on any overflow. |
+| **Low** | `se_optiga.c` defined `OPT_ERR_AUTH_FAIL = 0x26` instead of Infineon's `0x2F`, misclassifying `0x802F` as `SE_ERROR` with stale `attempts_left` if the post-failure counter reread failed. | Fixed `OPT_ERR_AUTH_FAIL = 0x2F` and conservatively decremented `left` on `0x802F` when rereading `E120` fails. |
+
 ## Noted (already tracked)
 
 - **U585 bootloader not yet flashed/enforced:** Tracked in `docs/firmware-updates.md`; bring-up starts once the STM32U585 boards are wired.
