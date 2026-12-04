@@ -115,7 +115,7 @@ Use this section when identifying boards, cables, and tools shown on camera:
 #### 3. Four Tactile Buttons → STM32U585 (Active-Low with Internal Pull-Up)
 | Button Function | STM32U585 Pin | Other Leg |
 |---|---|---|
-| **LEFT** (`<`) | **`PA1`** | `GND` |
+| **LEFT** (`<`) | **`PA0`** | `GND` |
 | **RIGHT** (`>`) | **`PA2`** | `GND` |
 | **REJECT** (`X`) | **`PA3`** | `GND` |
 | **APPROVE** (`OK`) | **`PA8`** | `GND` |
