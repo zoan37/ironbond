@@ -1,9 +1,9 @@
 // STM32U585 (WeAct core board) implementation of hw/. Register-level on the
 // CMSIS device header; no ST HAL. Status per block:
-//   done (compile-tested, verify on hardware): GPIO, SysTick, RNG, USART1 transport,
-//   flash storage (flashstore.c; host-tested with power cuts), SPI1/SPI2, I2C1
-//   SAES device binding (DHUK)
-//   TODO before use: USB, clock tree (runs on the 4 MHz reset clock). TODOs fail closed: storage/binding errors
+//   done (compile-tested, verify on hardware): 160 MHz PLL1 + ICACHE, GPIO, SysTick,
+//   NIST RNG, USART1 transport, flash storage (flashstore.c; host-tested with power cuts),
+//   SPI1/SPI2, I2C1, SAES device binding (DHUK)
+//   TODO before use: USB WebHID. TODOs fail closed: storage/binding errors
 //   mean no PIN can be set, never a weaker one.
 // Pins: docs/wiring.md. Every pin choice is VERIFY against the WeAct pinout and
 // the STM32U585 datasheet alternate-function table before wiring.
@@ -81,8 +81,51 @@ void SysTick_Handler(void)
     ms++;
 }
 
+// ---- clock tree: 160 MHz from 4 MHz MSIS via PLL1 + EPOD booster + ICACHE ----
+static void clock_init(void)
+{
+    // 1. Voltage scaling Range 1 (VOS = 3, required for >110 MHz up to 160 MHz).
+    RCC->AHB3ENR |= RCC_AHB3ENR_PWREN;
+    (void)RCC->AHB3ENR;
+    PWR->VOSR = (PWR->VOSR & ~PWR_VOSR_VOS_Msk) | (3u << PWR_VOSR_VOS_Pos);
+    while (!(PWR->VOSR & PWR_VOSR_VOSRDY)) {
+    }
+
+    // 2. Select MSIS (4 MHz) as PLL1 + EPOD booster source (PLL1M=1, PLL1MBOOST=1 -> 4 MHz),
+    //    then enable the EPOD booster (required above 55 MHz, RM0456 sec 10.5.4).
+    RCC->PLL1CFGR = (1u << RCC_PLL1CFGR_PLL1SRC_Pos) |  // MSIS (4 MHz)
+                    (0u << RCC_PLL1CFGR_PLL1RGE_Pos) |  // 4..8 MHz input range
+                    (0u << RCC_PLL1CFGR_PLL1M_Pos) |    // div 1 -> 4 MHz
+                    (0u << RCC_PLL1CFGR_PLL1MBOOST_Pos);  // div 1 -> 4 MHz booster clock
+    PWR->VOSR |= PWR_VOSR_BOOSTEN;
+    while (!(PWR->VOSR & PWR_VOSR_BOOSTRDY)) {
+    }
+
+    // 3. PLL1: VCO = 4 MHz * 80 = 320 MHz, PLL1R = /2 -> 160 MHz SYSCLK.
+    RCC->PLL1DIVR = (79u << RCC_PLL1DIVR_PLL1N_Pos) |  // N = 80
+                    (1u << RCC_PLL1DIVR_PLL1P_Pos) |   // P = 2
+                    (1u << RCC_PLL1DIVR_PLL1Q_Pos) |   // Q = 2
+                    (1u << RCC_PLL1DIVR_PLL1R_Pos);    // R = 2
+    RCC->PLL1CFGR |= RCC_PLL1CFGR_PLL1REN;
+    RCC->CR |= RCC_CR_PLL1ON;
+    while (!(RCC->CR & RCC_CR_PLL1RDY)) {
+    }
+
+    // 4. Flash 4 wait states for 160 MHz at VOS Range 1 (RM0456 Table 50), then switch SYSCLK.
+    FLASH->ACR = (FLASH->ACR & ~FLASH_ACR_LATENCY_Msk) | FLASH_ACR_LATENCY_4WS;
+    while ((FLASH->ACR & FLASH_ACR_LATENCY_Msk) != FLASH_ACR_LATENCY_4WS) {
+    }
+    RCC->CFGR1 = (RCC->CFGR1 & ~RCC_CFGR1_SW_Msk) | (3u << RCC_CFGR1_SW_Pos);
+    while ((RCC->CFGR1 & RCC_CFGR1_SWS_Msk) != (3u << RCC_CFGR1_SWS_Pos)) {
+    }
+
+    // 5. Enable 2-way instruction cache for near-zero wait-state execution from Flash.
+    ICACHE->CR |= ICACHE_CR_EN;
+}
+
 void hw_systick_init(void)
 {
+    clock_init();
     SystemCoreClockUpdate();
     SysTick_Config(SystemCoreClock / 1000);
 }
@@ -345,9 +388,19 @@ static void i2c_init(void)
         gpio_af(GPIOB, n, 4);
         GPIOB->PUPDR = (GPIOB->PUPDR & ~(3u << (2 * n))) | (1u << (2 * n));  // weak pull-up (boards have their own)
     }
-    uint32_t presc = SystemCoreClock / 4000000u;  // tPRESC = 250 ns
     I2C1->CR1 = 0;
-    I2C1->TIMINGR = (presc ? presc - 1 : 0) << 28 | 0x00420F13u;  // SCLL 5 us, SCLH 4 us: 100 kHz
+    if (SystemCoreClock >= 100000000u) {
+        // 160 MHz PCLK1: PRESC=15 (/16 -> tPRESC=100 ns), SCLL=49 (5 us), SCLH=39 (4 us) -> 100 kHz.
+        uint32_t presc = SystemCoreClock / 10000000u;
+        if (presc > 16u)
+            presc = 16u;
+        I2C1->TIMINGR = (presc ? presc - 1u : 0u) << 28 | 0x00942731u;
+    } else {
+        uint32_t presc = SystemCoreClock / 4000000u;  // tPRESC = 250 ns
+        if (presc > 16u)
+            presc = 16u;
+        I2C1->TIMINGR = (presc ? presc - 1u : 0u) << 28 | 0x00420F13u;  // SCLL 5 us, SCLH 4 us: 100 kHz
+    }
     I2C1->CR1 = I2C_CR1_PE;
 }
 
