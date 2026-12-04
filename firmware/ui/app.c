@@ -378,8 +378,12 @@ int app_selftest_result(void)
 
 void app_init(void)
 {
-    selftest_rc = wallet_selftest(selftest_msg, sizeof(selftest_msg));
     disp = hw_display();
+    gfx_clear(disp, C_BG);
+    gfx_ironbond_crest(disp, (uint16_t)(disp->width / 2 - 8), (uint16_t)(disp->height / 2 - 44), C_BG);
+    gfx_text_centered(disp, (uint16_t)(disp->height / 2 - 18), "IRONBOND", 2, C_GOLD, C_BG);
+    gfx_text_centered(disp, (uint16_t)(disp->height / 2 + 22), "PQ + ECC self-test...", 1, C_PQ, C_BG);
+    selftest_rc = wallet_selftest(selftest_msg, sizeof(selftest_msg));
     host_init(disp);
     page = PAGE_STATUS;
     if (selftest_rc != 0) {

@@ -333,8 +333,9 @@ static void spi_init(void)
         gpio_af(GPIOA, n, 5);
     for (uint8_t n = 13; n <= 15; n++)
         gpio_af(GPIOB, n, 5);
-    GPIOA->OSPEEDR |= 3u << (2 * 5) | 3u << (2 * 7);  // fast edges for the LCD clock and data
-    spi_setup(SPI1, 20000000);  // ST7789: 62.5 ns write cycle
+    GPIOA->OSPEEDR = (GPIOA->OSPEEDR & ~((3u << (2 * 5)) | (3u << (2 * 7)))) |
+                     (1u << (2 * 5)) | (1u << (2 * 7));  // medium edges (clean on breadboard jumpers)
+    spi_setup(SPI1, 5000000);   // ST7789: 5 MHz safe over breadboard jumpers
     spi_setup(SPI2, 5000000);   // TROPIC01: up to 10 MHz; start conservative
 }
 
@@ -729,7 +730,7 @@ int hw_init(void)
     usart_init();
     spi_init();
     i2c_init();
-    lcd_config_t lcd = {.controller = LCD_ST7789, .width = 240, .height = 320, .invert = true};
-    display = lcd_init(&lcd);  // draws nothing until hw_spi_xfer is implemented
+    lcd_config_t lcd = {.controller = LCD_ST7789, .width = 240, .height = 320, .rotation = 2, .invert = true};
+    display = lcd_init(&lcd);
     return 0;
 }
