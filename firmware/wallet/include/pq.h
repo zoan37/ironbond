@@ -72,10 +72,13 @@ void pq_pubkey_hash(pq_alg_t alg, const uint8_t *pk, size_t pk_len, uint8_t hash
 int pq_format_address(pq_alg_t alg, const uint8_t *pk, size_t pk_len, char *out, size_t cap);
 
 // Derive keypair from the active wallet seed for a validated path.
-// Outputs pk (length *pk_len), optional sk (pass NULL if only pubkey/address needed),
-// optional address string, and optional 32-byte key hash.
-int pq_derive_keypair(const char *path, pq_alg_t *alg_out, uint8_t *pk, size_t *pk_len,
-                      uint8_t *sk, size_t *sk_len, char *addr, size_t addr_cap,
+// Outputs pk (cap `pk_cap`, length `*pk_len`), optional sk (cap `sk_cap`, length `*sk_len`),
+// optional address string, and optional 32-byte key hash. On ANY error, all provided
+// caller buffers and output lengths are wiped/cleared.
+int pq_derive_keypair(const char *path, pq_alg_t *alg_out,
+                      uint8_t *pk, size_t pk_cap, size_t *pk_len,
+                      uint8_t *sk, size_t sk_cap, size_t *sk_len,
+                      char *addr, size_t addr_cap,
                       uint8_t key_hash[32], const char **why);
 
 // Unified sign/verify for either algorithm (pure FIPS 204/205 mode, hedged with hw_rng_fill if rnd == NULL).

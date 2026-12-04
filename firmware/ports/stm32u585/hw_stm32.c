@@ -99,20 +99,11 @@ void hw_delay_ms(uint32_t d)
         __WFI();
 }
 
-// ---- RNG: fails closed. A seeding or clock error halts instead of returning
+// ---- RNG: fails closed. Programs ST's NIST SP 800-90B configuration via CONDRST
+// (RM0456 / AN4230) and halts on any seeding or clock error instead of returning
 // predictable bytes (the silent-PRNG-2026 lesson). ----
-static void rng_init(void)
-{
-    RCC->CR |= RCC_CR_HSI48ON;  // RNG kernel clock (default RNGSEL = HSI48) -- VERIFY in RM0456
-    while (!(RCC->CR & RCC_CR_HSI48RDY)) {
-    }
-    RCC->AHB2ENR1 |= RCC_AHB2ENR1_RNGEN;
-    // TODO(VERIFY): program the certified NIST configuration (RNG_CR CONFIG1..3,
-    // NISTC, CLKDIV) with CONDRST per RM0456 before relying on this.
-    RNG->CR |= RNG_CR_RNGEN;
-}
-
 #define RNG_ERRORS (RNG_SR_SECS | RNG_SR_CECS | RNG_SR_SEIS | RNG_SR_CEIS)
+#define RNG_HTCR_MAGIC 0x17590ABCu
 
 static void rng_failed(uint8_t *start, size_t n)
 {
@@ -120,6 +111,38 @@ static void rng_failed(uint8_t *start, size_t n)
         ((volatile uint8_t *)start)[i] = 0;
     for (;;) {  // seed or clock error: halt, never hand out bytes
     }
+}
+
+static void rng_init(void)
+{
+    RCC->CR |= RCC_CR_HSI48ON;  // RNG kernel clock (default RNGSEL = HSI48)
+    while (!(RCC->CR & RCC_CR_HSI48RDY)) {
+    }
+    RCC->AHB2ENR1 |= RCC_AHB2ENR1_RNGEN;
+    (void)RCC->AHB2ENR1;
+
+    // ST NIST SP 800-90B conditioning reset sequence (RM0456 sec 36.4.2):
+    // 1. Assert CONDRST with certified CR value (polling mode, IE = 0).
+    RNG->CR = RNG_CR_CONDRST | RNG_CR_NIST_VALUE;
+    // 2. Unlock HTCR with magic key, then program NIST health-test config and NSCR.
+    RNG->HTCR = RNG_HTCR_MAGIC;
+    RNG->HTCR = RNG_HTCR_NIST_VALUE;
+    RNG->NSCR = RNG_NSCR_NIST_VALUE;
+    // 3. Clear CONDRST and enable RNG.
+    RNG->CR = RNG_CR_NIST_VALUE | RNG_CR_RNGEN;
+    while (RNG->CR & RNG_CR_CONDRST) {
+    }
+    // 4. Verify error-free readiness before any crypto consumer runs.
+    uint32_t sr;
+    while (!((sr = RNG->SR) & RNG_SR_DRDY)) {
+        if (sr & RNG_ERRORS)
+            rng_failed(NULL, 0);
+    }
+    if (sr & RNG_ERRORS)
+        rng_failed(NULL, 0);
+    (void)RNG->DR;  // discard first word after conditioning reset
+    if (RNG->SR & RNG_ERRORS)
+        rng_failed(NULL, 0);
 }
 
 void hw_rng_fill(void *buf, size_t len)
@@ -153,14 +176,47 @@ bool hw_rng_is_hardware(void)
 }
 
 // ---- transport: USART1 (PA9 TX, PA10 RX, AF7) to the DAPLink's virtual COM
-// port, for bring-up before USB exists. 115200 8N1. ----
+// port, for bring-up before USB exists. 115200 8N1, interrupt-driven RX ring
+// buffer so frames are not dropped during LCD draws, 5 ms sleeps, or PQ ops. ----
+#define UART_RX_CAP 2048u  // power of 2, holds >1 full frame
+static uint8_t uart_rx_buf[UART_RX_CAP];
+static volatile uint16_t uart_rx_head, uart_rx_tail;
+static volatile uint8_t uart_rx_overflow;
+
+void USART1_IRQHandler(void)
+{
+    uint32_t isr = USART1->ISR;
+    if (isr & (USART_ISR_ORE | USART_ISR_FE | USART_ISR_NE | USART_ISR_PE)) {
+        USART1->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF | USART_ICR_PECF;
+        while (USART1->ISR & USART_ISR_RXNE_RXFNE)
+            (void)USART1->RDR;
+        uart_rx_overflow = 1;
+        return;
+    }
+    while (USART1->ISR & USART_ISR_RXNE_RXFNE) {
+        uint8_t b = (uint8_t)USART1->RDR;
+        uint16_t next = (uint16_t)((uart_rx_head + 1u) & (UART_RX_CAP - 1u));
+        if (next == uart_rx_tail) {
+            uart_rx_overflow = 1;
+        } else {
+            uart_rx_buf[uart_rx_head] = b;
+            uart_rx_head = next;
+        }
+    }
+}
+
 static void usart_init(void)
 {
     RCC->APB2ENR |= RCC_APB2ENR_USART1EN;
     gpio_af(GPIOA, 9, 7);
     gpio_af(GPIOA, 10, 7);
-    USART1->BRR = SystemCoreClock / 115200;  // USART1 kernel clock = PCLK2 by default -- VERIFY
-    USART1->CR1 = USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+    uart_rx_head = 0;
+    uart_rx_tail = 0;
+    uart_rx_overflow = 0;
+    USART1->BRR = SystemCoreClock / 115200;
+    USART1->ICR = USART_ICR_ORECF | USART_ICR_FECF | USART_ICR_NECF | USART_ICR_PECF;
+    USART1->CR1 = USART_CR1_FIFOEN | USART_CR1_RXNEIE_RXFNEIE | USART_CR1_TE | USART_CR1_RE | USART_CR1_UE;
+    NVIC_EnableIRQ(USART1_IRQn);
 }
 
 int hw_transport_write(const uint8_t *buf, size_t len)
@@ -175,13 +231,28 @@ int hw_transport_write(const uint8_t *buf, size_t len)
 
 int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 {
+    if (uart_rx_overflow) {
+        // Discard damaged bytes on overrun/framing error so proto_rx resyncs cleanly.
+        __disable_irq();
+        uart_rx_tail = uart_rx_head;
+        uart_rx_overflow = 0;
+        __enable_irq();
+        if (max > 0) {
+            buf[0] = 0;  // breaks any in-progress frame so proto_rx drops it
+            return 1;
+        }
+        return 0;
+    }
     size_t n = 0;
     uint32_t start = ms;
     while (n < max) {
-        if (USART1->ISR & USART_ISR_RXNE_RXFNE)
-            buf[n++] = (uint8_t)USART1->RDR;
-        else if (n || ms - start >= timeout_ms)
+        uint16_t tail = uart_rx_tail;
+        if (tail != uart_rx_head) {
+            buf[n++] = uart_rx_buf[tail];
+            uart_rx_tail = (uint16_t)((tail + 1u) & (UART_RX_CAP - 1u));
+        } else if (n || ms - start >= timeout_ms) {
             break;
+        }
     }
     return (int)n;
 }
@@ -465,8 +536,19 @@ static bool saes_wait(uint32_t mask, bool in_isr, uint32_t start)
     }
 }
 
+// RM0456 sec 3.8.1 & Table 21: at RDP 0 (0xAA) or RDP 0.5 (0x55), SAES DHUK is
+// a shared development key, and enabling RDP 1 later changes DHUK (invalidating
+// every SE PIN proof). Require RDP >= 1 before allowing hardware device binding.
+static bool stm32_rdp_protected(void)
+{
+    uint32_t rdp = (FLASH->OPTR & FLASH_OPTR_RDP) >> FLASH_OPTR_RDP_Pos;
+    return rdp != 0xAAu && rdp != 0x55u;
+}
+
 int hw_device_bind(const uint8_t in[32], uint8_t out[32])
 {
+    if (!stm32_rdp_protected())
+        return -1;
     uint32_t w[8], start = ms;
     int rc = -1;
     RCC->AHB2ENR1 |= RCC_AHB2ENR1_SAESEN;
@@ -502,7 +584,7 @@ out:
 
 bool hw_device_bind_is_hardware(void)
 {
-    return true;  // the real thing once implemented; until then binding fails, so no PIN can be set
+    return stm32_rdp_protected();
 }
 
 // ---- display ----

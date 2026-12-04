@@ -21,6 +21,18 @@ reported and all six were fixed immediately.
 | **Low** | U585 kept running after a failed `wallet_selftest()`, and the PQ KAT checked only 12 bytes of the ML-DSA-65 public key. | `app_init()`/`app_tick()` now permanently latch `host_set_blocked(true)` and refuse all actions on self-test failure; `wallet_selftest()` now checks full 32-byte SHA-256 of ML-DSA-65 PK & SK, ML-DSA-65 sign/verify, and full SLH-DSA-128s ACVP PK. |
 | **Info** | `test_ctime.c` covered ML-DSA-65 but not `wallet_derive_pq_seed()` or `slh128s_keygen_internal()`. | Added both to `test_ctime.c` and re-verified under Valgrind (`0 errors`). |
 
+## Round 2 (commit `937ba23`, verifying Round 1 fixes + STM32U585 `hw_stm32.c`)
+
+**Headline result:** **0 Critical, 0 High**, all High & Medium findings from Round 1 confirmed closed. Three STM32U585 hardware bring-up findings (Medium) and two minor PQ polish findings (Low) were reported and fixed immediately:
+
+| Severity | Finding | Fix |
+|---|---|---|
+| **Medium** | `hw_device_bind()` used SAES DHUK without checking `FLASH->OPTR` RDP level; at RDP 0 DHUK is a shared dev key, and enabling RDP 1 later changes DHUK and locks out SE proofs. | Added `stm32_rdp_protected()` checking `FLASH->OPTR` (`RDP != 0xAA && RDP != 0x55`); both `hw_device_bind_is_hardware()` and `hw_device_bind()` fail closed at RDP 0/0.5. |
+| **Medium** | `rng_init()` enabled `RNGEN` without ST's NIST SP 800-90B `CONDRST` conditioning reset / `HTCR` / `NSCR` configuration sequence. | Implemented ST's exact RM0456 `CONDRST` sequence with CMSIS `RNG_CR_NIST_VALUE`, `RNG_HTCR_MAGIC` + `RNG_HTCR_NIST_VALUE`, `RNG_NSCR_NIST_VALUE`, and error-free `DRDY` verification. |
+| **Medium** | Polled USART1 RX with 5 ms main-loop sleep dropped bytes at 115200 baud (and during LCD/PQ ops) without clearing overrun (`ORE`). | Added interrupt-driven 2 KB RX ring buffer (`USART1_IRQHandler` + FIFO + `RXNEIE`), explicit `ORE`/`FE`/`NE`/`PE` clearing, and clean framing resync on overflow. |
+| **Low** | `lay_wrapped()` swallowed spaces at line breaks, making distinct PQ messages with spaces at column 27 or trailing spaces look identical. | Rejected leading, trailing, and consecutive spaces in `PQ_INTENT_MESSAGE` and added byte-exact wrapping (`is_address == 2`, `lay_exact()`) in `review.c`. |
+| **Low** | Early failures in `pq_derive_keypair()` (invalid path / no seed) returned before wiping caller buffers and lengths. | Added explicit `pk_cap`/`sk_cap` parameters, cleared all output metadata on entry, and routed every error path through unified zeroization. |
+
 ## Noted (already tracked)
 
 - **U585 bootloader not yet flashed/enforced:** Tracked in `docs/firmware-updates.md`; bring-up starts once the STM32U585 boards are wired.

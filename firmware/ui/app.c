@@ -213,10 +213,10 @@ static void draw_pq_address(void)
         gfx_clear(disp, C_BG);
         gfx_text_centered(disp, disp->height / 2 - 8, "Deriving PQ keys...", 1, C_PQ, C_BG);
         const char *why = NULL;
-        if (pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, NULL, NULL, NULL,
+        if (pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
                               pq_mldsa_addr, sizeof(pq_mldsa_addr), NULL, &why) != 0)
             snprintf(pq_mldsa_addr, sizeof(pq_mldsa_addr), "error");
-        if (pq_derive_keypair("m/44'/9991'/2'/0'/0'", NULL, NULL, NULL, NULL, NULL,
+        if (pq_derive_keypair("m/44'/9991'/2'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
                               pq_slh_addr, sizeof(pq_slh_addr), NULL, &why) != 0)
             snprintf(pq_slh_addr, sizeof(pq_slh_addr), "error");
     }

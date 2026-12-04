@@ -126,30 +126,35 @@ static void test_wallet_pq_derivation_and_intents(void)
     const char *why = NULL;
 
     // ML-DSA-65 deterministic derivation
-    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", &alg, pk1, &pk_len, sk1, &sk_len, addr1, sizeof(addr1), NULL, &why) == 0,
+    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", &alg, pk1, sizeof(pk1), &pk_len, sk1, sizeof(sk1), &sk_len, addr1,
+                            sizeof(addr1), NULL, &why) == 0,
           "derive ML-DSA-65 (%s)", why ? why : "ok");
     CHECK(alg == PQ_ALG_MLDSA65 && pk_len == PQ_MLDSA65_PK_BYTES && sk_len == PQ_MLDSA65_SK_BYTES, "ML-DSA-65 sizes");
     CHECK(strncmp(addr1, "ibpq1p", 6) == 0, "ML-DSA-65 Bech32m prefix (witver 1 -> 'p'): %s", addr1);
 
     // Same path gives identical keypair
-    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", &alg, pk2, &pk_len, NULL, NULL, addr2, sizeof(addr2), NULL, &why) == 0,
+    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", &alg, pk2, sizeof(pk2), &pk_len, NULL, 0, NULL, addr2, sizeof(addr2),
+                            NULL, &why) == 0,
           "re-derive ML-DSA-65");
     CHECK(memcmp(pk1, pk2, pk_len) == 0 && strcmp(addr1, addr2) == 0, "deterministic keypair");
 
     // Different index gives different keypair
-    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/1'", &alg, pk2, &pk_len, NULL, NULL, addr2, sizeof(addr2), NULL, &why) == 0,
+    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/1'", &alg, pk2, sizeof(pk2), &pk_len, NULL, 0, NULL, addr2, sizeof(addr2),
+                            NULL, &why) == 0,
           "derive index 1");
     CHECK(strcmp(addr1, addr2) != 0, "distinct index -> distinct address");
 
     // SLH-DSA-128s derivation
-    CHECK(pq_derive_keypair("m/44'/9991'/2'/0'/0'", &alg, pk2, &pk_len, NULL, NULL, addr_slh, sizeof(addr_slh), NULL, &why) == 0,
+    CHECK(pq_derive_keypair("m/44'/9991'/2'/0'/0'", &alg, pk2, sizeof(pk2), &pk_len, NULL, 0, NULL, addr_slh,
+                            sizeof(addr_slh), NULL, &why) == 0,
           "derive SLH-DSA-128s (%s)", why ? why : "ok");
     CHECK(alg == PQ_ALG_SLH_SHA2_128S && pk_len == PQ_SLH128S_PK_BYTES, "SLH-DSA-128s sizes");
     CHECK(strncmp(addr_slh, "ibpq1z", 6) == 0, "SLH-DSA-128s Bech32m prefix (witver 2 -> 'z'): %s", addr_slh);
 
     // BIP39 passphrase isolation
     CHECK(wallet_set_passphrase("quantum-cave") == 0, "set passphrase");
-    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", &alg, pk2, &pk_len, NULL, NULL, addr_pass, sizeof(addr_pass), NULL, &why) == 0,
+    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", &alg, pk2, sizeof(pk2), &pk_len, NULL, 0, NULL, addr_pass,
+                            sizeof(addr_pass), NULL, &why) == 0,
           "derive under passphrase");
     CHECK(strcmp(addr1, addr_pass) != 0, "passphrase changes PQ address");
     wallet_set_passphrase("");
@@ -205,8 +210,17 @@ static void test_wallet_pq_derivation_and_intents(void)
     ctrl_req.msg_len = strlen(ok_msg);
     CHECK(pq_build_intent(&ctrl_req, &in, payload, sizeof(payload), &plen, &ctx, &why) == 0,
           "printable PQ message accepted");
-    CHECK(strcmp(in.fields[2].label, "Message") == 0 && in.fields[2].is_address == 0,
-          "PQ message rendered as text (not address-grouped)");
+    CHECK(strcmp(in.fields[2].label, "Message") == 0 && in.fields[2].is_address == 2,
+          "PQ message rendered with byte-exact wrap (is_address == 2)");
+
+    // Leading, trailing, and consecutive spaces refused (no whitespace ambiguity)
+    static const char *ws_bad[] = {" leading", "trailing ", "double  space"};
+    for (size_t i = 0; i < 3; i++) {
+        ctrl_req.msg = (const uint8_t *)ws_bad[i];
+        ctrl_req.msg_len = strlen(ws_bad[i]);
+        CHECK(pq_build_intent(&ctrl_req, &in, payload, sizeof(payload), &plen, &ctx, &why) != 0,
+              "ambiguous whitespace refused: '%s'", ws_bad[i]);
+    }
 
     // Firmware release signing: must take canonical 68-byte IBFW v2 prefix, reject high version bits.
     uint8_t fw_pre[PQ_FW_HEADER_PREFIX_LEN];
@@ -234,17 +248,27 @@ static void test_wallet_pq_derivation_and_intents(void)
     CHECK(pq_build_intent(&fw_req, &in, payload, sizeof(payload), &plen, &ctx, &why) != 0,
           "high version bits rejected");
 
-    // Address-encoding failure must zeroize caller-supplied secret key.
+    // Both late (address-encode) and early (invalid path) failures must zeroize caller-supplied secret key.
     static uint8_t sk_wipe[PQ_MAX_SK_BYTES];
     size_t sk_wipe_len = 999;
     char tiny_addr[1];
-    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, NULL, sk_wipe, &sk_wipe_len,
+    CHECK(pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, 0, NULL, sk_wipe, sizeof(sk_wipe), &sk_wipe_len,
                             tiny_addr, sizeof(tiny_addr), NULL, &why) != 0,
           "tiny address buffer fails");
     uint8_t nz = 0;
     for (size_t i = 0; i < PQ_MLDSA65_SK_BYTES; i++)
         nz |= sk_wipe[i];
     CHECK(nz == 0 && sk_wipe_len == 0, "caller sk zeroized on address-encode failure");
+
+    memset(sk_wipe, 0xA5, sizeof(sk_wipe));
+    sk_wipe_len = 123;
+    CHECK(pq_derive_keypair("m/44'/60'/0'/0/0", NULL, NULL, 0, NULL, sk_wipe, sizeof(sk_wipe), &sk_wipe_len,
+                            addr2, sizeof(addr2), NULL, &why) != 0,
+          "invalid path fails");
+    nz = 0;
+    for (size_t i = 0; i < sizeof(sk_wipe); i++)
+        nz |= sk_wipe[i];
+    CHECK(nz == 0 && sk_wipe_len == 0 && addr2[0] == 0, "caller sk and metadata wiped on early path failure");
 
     // Blind-signing binary bytes must be refused
     uint8_t raw_bin[4] = {0xDE, 0xAD, 0x00, 0xFF};

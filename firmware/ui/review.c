@@ -164,6 +164,38 @@ static void lay_wrapped(layout_t *L, const char *s, int cols, hw_color_t fg, con
     }
 }
 
+// Byte-exact wrap: breaks strictly at `cols` without skipping spaces, so every
+// byte (including spaces at column boundaries) renders at its exact position.
+static void lay_exact(layout_t *L, const char *s, int cols, hw_color_t fg, const char *label)
+{
+    char line[64];
+    size_t len = strlen(s);
+    if (cols > (int)sizeof(line) - 1)
+        cols = sizeof(line) - 1;
+    int lines = len ? (int)((len + (size_t)cols - 1) / (size_t)cols) : 1;
+    uint16_t whole = (uint16_t)((lines + (label ? 1 : 0)) * LINE);
+    if (whole <= L->bottom - L->top)
+        lay_need(L, whole);
+    bool first = true;
+    size_t pos = 0;
+    do {
+        size_t take = len - pos;
+        if ((int)take > cols)
+            take = (size_t)cols;
+        memcpy(line, s + pos, take);
+        line[take] = 0;
+        if (first && label) {
+            lay_need(L, 2 * LINE);
+            lay_text(L, label, 1, C_GREY);
+        } else {
+            lay_need(L, LINE);
+        }
+        lay_text(L, line, 1, fg);
+        first = false;
+        pos += take;
+    } while (pos < len);
+}
+
 int review_draw_page(hw_display_t *d, const intent_t *in, const char *hint, int page)
 {
     int cols = (d->width - 20) / 8;
@@ -182,11 +214,13 @@ int review_draw_page(hw_display_t *d, const intent_t *in, const char *hint, int 
     }
     for (int i = 0; i < in->nfields; i++) {
         const intent_field_t *f = &in->fields[i];
-        if (f->is_address) {
+        if (f->is_address == 1) {
             char grouped[sizeof(f->value) + sizeof(f->value) / 4 + 2];
             group4(grouped, sizeof(grouped), f->value);
             hw_color_t addr_c = strncmp(f->value, "ibpq1", 5) == 0 ? C_PQ : C_GOLD;
             lay_wrapped(&L, grouped, cols, addr_c, f->label);
+        } else if (f->is_address == 2) {
+            lay_exact(&L, f->value, cols, C_WHITE, f->label);
         } else {
             lay_wrapped(&L, f->value, cols, C_WHITE, f->label);
         }

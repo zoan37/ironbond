@@ -179,30 +179,50 @@ int pq_format_address(pq_alg_t alg, const uint8_t *pk, size_t pk_len, char *out,
     return segwit_addr_encode(out, cap, "ibpq", (int)alg, hash, sizeof(hash));
 }
 
-int pq_derive_keypair(const char *path, pq_alg_t *alg_out, uint8_t *pk, size_t *pk_len,
-                      uint8_t *sk, size_t *sk_len, char *addr, size_t addr_cap,
+int pq_derive_keypair(const char *path, pq_alg_t *alg_out,
+                      uint8_t *pk, size_t pk_cap, size_t *pk_len,
+                      uint8_t *sk, size_t sk_cap, size_t *sk_len,
+                      char *addr, size_t addr_cap,
                       uint8_t key_hash[32], const char **why)
 {
-    pq_alg_t alg;
+    uint8_t raw_seed[SLH128S_SEED_BYTES];  // 48 bytes covers both ML-DSA (32) and SLH-DSA (48)
+    uint8_t local_pk[PQ_MAX_PK_BYTES];
+    uint8_t local_sk[PQ_MAX_SK_BYTES];
+    pq_alg_t alg = 0;
     uint32_t acct = 0, idx = 0;
+    int rc = -1;
+
+    // Clear all caller metadata up front so early failures never leave stale outputs.
+    if (alg_out)
+        *alg_out = 0;
+    if (pk_len)
+        *pk_len = 0;
+    if (sk_len)
+        *sk_len = 0;
+    if (addr && addr_cap > 0)
+        addr[0] = 0;
+    if (key_hash)
+        memset(key_hash, 0, 32);
+
     if (!pq_path_parse(path, &alg, &acct, &idx, why))
-        return -1;
+        goto fail;
+
+    size_t plen = pq_pk_len(alg), slen = pq_sk_len(alg);
+    if ((pk && pk_cap < plen) || (sk && sk_cap < slen)) {
+        if (why)
+            *why = "PQ output buffer too small";
+        goto fail;
+    }
 
     char canon[48];
     snprintf(canon, sizeof(canon), "m/44'/9991'/%u'/%u'/%u'", (unsigned)alg, (unsigned)acct, (unsigned)idx);
 
-    uint8_t raw_seed[SLH128S_SEED_BYTES];  // 48 bytes covers both ML-DSA (32) and SLH-DSA (48)
     size_t need = (alg == PQ_ALG_MLDSA65) ? 32 : SLH128S_SEED_BYTES;
-    if (wallet_derive_pq_seed(canon, raw_seed, need, why) != 0) {
-        hw_zeroize(raw_seed, sizeof(raw_seed));
-        return -1;
-    }
+    if (wallet_derive_pq_seed(canon, raw_seed, need, why) != 0)
+        goto fail;
 
-    uint8_t local_pk[PQ_MAX_PK_BYTES];
-    uint8_t local_sk[PQ_MAX_SK_BYTES];
     uint8_t *use_pk = pk ? pk : local_pk;
     uint8_t *use_sk = sk ? sk : local_sk;
-    int rc = -1;
 
     if (alg == PQ_ALG_MLDSA65) {
         rc = pq_mldsa65_keygen(raw_seed, use_pk, use_sk);
@@ -221,7 +241,6 @@ int pq_derive_keypair(const char *path, pq_alg_t *alg_out, uint8_t *pk, size_t *
         goto fail;
     }
 
-    size_t plen = pq_pk_len(alg);
     ct_declassify(use_pk, plen);
     if (addr && addr_cap > 0) {
         if (pq_format_address(alg, use_pk, plen, addr, addr_cap) != 0) {
@@ -237,21 +256,26 @@ int pq_derive_keypair(const char *path, pq_alg_t *alg_out, uint8_t *pk, size_t *
     if (pk_len)
         *pk_len = plen;
     if (sk_len)
-        *sk_len = pq_sk_len(alg);
+        *sk_len = slen;
 
     hw_zeroize(local_pk, sizeof(local_pk));
     hw_zeroize(local_sk, sizeof(local_sk));
     return 0;
 
 fail:
+    hw_zeroize(raw_seed, sizeof(raw_seed));
     hw_zeroize(local_pk, sizeof(local_pk));
     hw_zeroize(local_sk, sizeof(local_sk));
-    if (sk)
-        hw_zeroize(sk, pq_sk_len(alg));
-    if (pk)
-        hw_zeroize(pk, pq_pk_len(alg));
+    if (sk && sk_cap)
+        hw_zeroize(sk, sk_cap);
+    if (pk && pk_cap)
+        hw_zeroize(pk, pk_cap);
+    if (key_hash)
+        memset(key_hash, 0, 32);
     if (addr && addr_cap > 0)
         addr[0] = 0;
+    if (alg_out)
+        *alg_out = 0;
     if (pk_len)
         *pk_len = 0;
     if (sk_len)
@@ -298,15 +322,18 @@ bool pq_verify(pq_alg_t alg, const uint8_t *sig, size_t sig_len, const uint8_t *
 
 // ---- Clear-signing structured PQ intents ------------------------------------
 
-// Strictly printable single-line ASCII (0x20..0x7E) so every byte maps 1-to-1 to
-// its exact glyph in font_8x16 (no control characters collapsing to '?').
+// Strictly printable single-line ASCII (0x20..0x7E) with no leading, trailing,
+// or consecutive spaces. Combined with byte-exact wrapping (is_address == 2 in
+// review.c), every distinct accepted message renders visually distinctly.
 static bool printable_text(const uint8_t *s, size_t n)
 {
-    if (n == 0)
+    if (n == 0 || s[0] == ' ' || s[n - 1] == ' ')
         return false;
     for (size_t i = 0; i < n; i++) {
         uint8_t c = s[i];
         if (c < 0x20 || c > 0x7E)
+            return false;
+        if (c == ' ' && i > 0 && s[i - 1] == ' ')
             return false;
     }
     return true;
@@ -430,7 +457,7 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
         intent_init(intent, badge, 0x00D4FF, "Sign PQ message");
         intent_add(intent, "From", req->signer_addr, 1);
         intent_add(intent, "Path", req->path, 0);
-        intent_add(intent, "Message", text, 0);
+        intent_add(intent, "Message", text, 2);  // 2 = byte-exact wrap (never swallows spaces)
         return intent->overflow ? (*why = "PQ message review overflow", -1) : 0;
     }
 

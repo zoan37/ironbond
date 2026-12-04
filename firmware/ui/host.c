@@ -966,7 +966,8 @@ static void handle_pq_address(bool show)
         respond(ST_BAD_REQUEST, "Malformed PQ address request");
         return;
     }
-    if (pq_derive_keypair(path, &alg, pq_out, &pk_len, NULL, NULL, address, sizeof(address), khash, &why) != 0) {
+    if (pq_derive_keypair(path, &alg, pq_out, sizeof(pq_out), &pk_len, NULL, 0, NULL, address, sizeof(address), khash,
+                          &why) != 0) {
         hw_zeroize(pq_out, sizeof(pq_out));
         respond(ST_REFUSED, why ? why : "PQ key derivation failed");
         return;
@@ -1029,7 +1030,7 @@ static void handle_pq_sign(void)
     }
 
     // Derive signing PQ address BEFORE review so the user always sees and confirms which key signs.
-    if (pq_derive_keypair(path, &alg, NULL, NULL, NULL, NULL, pq_expected_addr, sizeof(pq_expected_addr), NULL,
+    if (pq_derive_keypair(path, &alg, NULL, 0, NULL, NULL, 0, NULL, pq_expected_addr, sizeof(pq_expected_addr), NULL,
                           &why) != 0) {
         refuse(why ? why : "PQ key derivation failed");
         return;
@@ -1258,7 +1259,8 @@ static void finish_signing(flow_result_t res)
         size_t pk_len = 0, sk_len = 0, sig_len = 0;
         pq_alg_t alg = 0;
         const char *why = NULL;
-        if (pq_derive_keypair(path, &alg, pq_pk, &pk_len, pq_sk, &sk_len, address, sizeof(address), NULL, &why) == 0 &&
+        if (pq_derive_keypair(path, &alg, pq_pk, sizeof(pq_pk), &pk_len, pq_sk, sizeof(pq_sk), &sk_len, address,
+                              sizeof(address), NULL, &why) == 0 &&
             pq_expected_addr[0] && strcmp(address, pq_expected_addr) == 0 &&
             pq_sign(alg, pq_out, &sig_len, pq_payload, pq_payload_len, (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_sk,
                     NULL) == 0) {
