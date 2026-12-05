@@ -29,15 +29,19 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import sign_firmware as sf  # noqa: E402
 
 BASE, SIZE, RET = 0x20000000, 2 << 20, 0x30000000
+FW_VALID = 0x6A95C33C
+FLOW_APPROVED = 0x5AC3A55A
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
-SCENARIOS = {  # name: (expected result, functions to fault)
-    "fs_boot_foreign_keys": (0, BOOT_SITES),
-    "fs_boot_one_signature": (0, BOOT_SITES),
-    "fs_boot_tampered": (0, BOOT_SITES),
-    "fs_boot_downgrade": (0, BOOT_SITES),
-    "fs_approve_no_press": (0, FLOW_SITES),
-    "fs_approve_danger_tap": (0, FLOW_SITES),
+SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
+    "fs_boot_foreign_keys": (0, FW_VALID, BOOT_SITES),
+    "fs_boot_one_signature": (0, FW_VALID, BOOT_SITES),
+    "fs_boot_tampered": (0, FW_VALID, BOOT_SITES),
+    "fs_boot_downgrade": (0, FW_VALID, BOOT_SITES),
+    "fs_approve_no_press": (0, FLOW_APPROVED, FLOW_SITES),
+    "fs_approve_danger_tap": (0, FLOW_APPROVED, FLOW_SITES),
+    "fs_approve_refused": (0, FLOW_APPROVED, FLOW_SITES),
+    "fs_approve_short_hold": (0, FLOW_APPROVED, FLOW_SITES),
 }
 
 
@@ -102,8 +106,13 @@ class Sim:
     def __init__(self, image, syms):
         self.image, self.syms = image, syms
 
-    def run(self, func, sites, skip=None, trace=None):
-        """Run func(); return r0, or None if it crashed / hung (a detected fault)."""
+    def run(self, func, sites, skip=None, skip_len=1, r0_glitch=None, trace=None):
+        """Run func(); return r0, or None if it crashed / hung (a detected fault).
+
+        Fault modes:
+          - skip=k, skip_len=m: skip m consecutive executed instructions starting at k.
+          - r0_glitch=(k, val): overwrite R0 with val right before instruction k executes.
+        """
         uc = Uc(UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS)
         uc.ctl_set_cpu_model(UC_CPU_ARM_CORTEX_M33)
         uc.mem_map(BASE, SIZE)
@@ -114,11 +123,15 @@ class Sim:
         state = {"n": 0}
 
         def hook(uc, addr, size, _):
+            cur = state["n"]
+            state["n"] = cur + 1
             if trace is not None:
-                trace.append(addr)
-            if skip is not None and state["n"] == skip:
+                raw = bytes(uc.mem_read(addr, size))
+                trace.append((addr, size, raw))
+            if skip is not None and skip <= cur < skip + skip_len:
                 uc.reg_write(UC_ARM_REG_PC, (addr + size) | 1)
-            state["n"] += 1
+            if r0_glitch is not None and cur == r0_glitch[0]:
+                uc.reg_write(UC_ARM_REG_R0, r0_glitch[1])
 
         for name in sites:
             if name not in self.syms:
@@ -134,6 +147,18 @@ class Sim:
         return uc.reg_read(UC_ARM_REG_R0)
 
 
+def _is_call_insn(size, raw):
+    """True for Thumb/Thumb-2 BL or BLX instructions (where next instruction sees return R0)."""
+    if size == 2 and len(raw) == 2:
+        hw = int.from_bytes(raw, "little")
+        return (hw & 0xFF80) == 0x4780  # BLX Rm
+    if size == 4 and len(raw) == 4:
+        hw1 = int.from_bytes(raw[:2], "little")
+        hw2 = int.from_bytes(raw[2:], "little")
+        return (hw1 & 0xF800) == 0xF000 and (hw2 & 0xD000) == 0xD000  # BL / BLX imm
+    return False
+
+
 _SIM = None
 
 
@@ -143,8 +168,13 @@ def _init(image, syms):
 
 
 def _one(job):
-    name, sites, k = job
-    return k, _SIM.run(name, sites, skip=k)
+    name, sites, mode, arg = job
+    if mode == "skip1":
+        return arg, _SIM.run(name, sites, skip=arg, skip_len=1)
+    if mode == "skip2":
+        return arg, _SIM.run(name, sites, skip=arg, skip_len=2)
+    # r0: arg = (k, val)
+    return arg, _SIM.run(name, sites, r0_glitch=arg)
 
 
 def where(elf, addr):
@@ -157,35 +187,77 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--scenario", action="append", help="only these scenarios")
     ap.add_argument("--fwimage", help="test another version of fwimage.c (e.g. the old one, for before/after)")
+    ap.add_argument("--r0-glitch", action="store_true", help="also test R0 return-value corruption after every BL/BLX")
+    ap.add_argument("--double-skip", action="store_true", help="also test 2-consecutive-instruction skip bursts")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count(), help="parallel runs (default: all cores)")
     args = ap.parse_args()
     with tempfile.TemporaryDirectory() as out:
         elf, image, syms = build(out, args.fwimage)
         sim = Sim(image, syms)
-        assert sim.run("fs_boot_good", BOOT_SITES) == 1, "sanity: the good image must be accepted"
+        assert sim.run("fs_boot_good", BOOT_SITES) == FW_VALID, "sanity: the good image must be accepted"
         print("ok    sanity: good image accepted, the emulator runs the real verifier")
         total_bad = 0
-        for name, (want, sites) in SCENARIOS.items():
+        for name, (want, accept_val, sites) in SCENARIOS.items():
             if args.scenario and name not in args.scenario:
                 continue
             trace = []
             got = sim.run(name, sites, trace=trace)
             assert got == want, f"{name}: golden run returned {got}, want {want}"
+
+            # 1. Single-instruction skip (default)
             bad, crashed = {}, 0
             with multiprocessing.Pool(args.jobs, _init, (image, syms)) as pool:
-                results = pool.map(_one, [(name, sites, k) for k in range(len(trace))], chunksize=16)
+                results = pool.map(_one, [(name, sites, "skip1", k) for k in range(len(trace))], chunksize=16)
             for k, r in results:
-                if r is None:
+                if r is None or (r != want and r != accept_val):
                     crashed += 1
-                elif r != want:
-                    bad.setdefault(trace[k], 0)
-                    bad[trace[k]] += 1
+                elif r == accept_val:
+                    bad.setdefault(trace[k][0], 0)
+                    bad[trace[k][0]] += 1
             total_bad += len(bad)
             print(f"{'FAIL ' if bad else 'ok   '} {name}: {len(trace)} single-instruction skips, "
                   f"{sum(bad.values())} accepted, {crashed} crashed/hung (detected)")
             for addr, n in sorted(bad.items()):
-                print(f"        0x{addr:08x} x{n}  {where(elf, addr)}")
-        print(f"\n{total_bad} weak instruction(s)" if total_bad else "\nno single-glitch weak spots")
+                print(f"        [skip1] 0x{addr:08x} x{n}  {where(elf, addr)}")
+
+            # 2. Optional R0 return-value corruption after every BL/BLX call
+            if args.r0_glitch:
+                call_returns = [k + 1 for k in range(len(trace) - 1) if _is_call_insn(trace[k][1], trace[k][2])]
+                poison_vals = [0, 1, FW_VALID, FLOW_APPROVED]
+                jobs = [(name, sites, "r0", (k, v)) for k in call_returns for v in poison_vals]
+                r0_bad, r0_crashed = {}, 0
+                with multiprocessing.Pool(args.jobs, _init, (image, syms)) as pool:
+                    results = pool.map(_one, jobs, chunksize=16)
+                for (k, v), r in results:
+                    if r is None or (r != want and r != accept_val):
+                        r0_crashed += 1
+                    elif r == accept_val:
+                        r0_bad.setdefault((trace[k][0], v), 0)
+                        r0_bad[(trace[k][0], v)] += 1
+                total_bad += len(r0_bad)
+                print(f"{'FAIL ' if r0_bad else 'ok   '} {name} [r0-glitch]: {len(jobs)} call-return R0 flips, "
+                      f"{sum(r0_bad.values())} accepted, {r0_crashed} crashed/hung")
+                for (addr, v), n in sorted(r0_bad.items()):
+                    print(f"        [r0=0x{v:x}] 0x{addr:08x} x{n}  {where(elf, addr)}")
+
+            # 3. Optional 2-instruction consecutive skip burst
+            if args.double_skip:
+                d_bad, d_crashed = {}, 0
+                with multiprocessing.Pool(args.jobs, _init, (image, syms)) as pool:
+                    results = pool.map(_one, [(name, sites, "skip2", k) for k in range(max(0, len(trace) - 1))], chunksize=16)
+                for k, r in results:
+                    if r is None or (r != want and r != accept_val):
+                        d_crashed += 1
+                    elif r == accept_val:
+                        d_bad.setdefault(trace[k][0], 0)
+                        d_bad[trace[k][0]] += 1
+                total_bad += len(d_bad)
+                print(f"{'FAIL ' if d_bad else 'ok   '} {name} [skip2]: {max(0, len(trace) - 1)} 2-insn burst skips, "
+                      f"{sum(d_bad.values())} accepted, {d_crashed} crashed/hung")
+                for addr, n in sorted(d_bad.items()):
+                    print(f"        [skip2] 0x{addr:08x} x{n}  {where(elf, addr)}")
+
+        print(f"\n{total_bad} weak spot(s)" if total_bad else "\nno glitch weak spots")
         return 1 if total_bad else 0
 
 

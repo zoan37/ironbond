@@ -15,9 +15,11 @@ and cross-checks 1,000+ randomized and boundary inputs across:
 Every valid test case asserts bit-for-bit identical 32-byte signing digests
 between the independent implementations.
 """
+import hashlib
 import json
 import os
 import random
+import struct
 import subprocess
 import sys
 from pathlib import Path
@@ -703,6 +705,353 @@ def test_messages(oracles: OraclePair, rng: random.Random, n: int = 200) -> tupl
     return matched, refused
 
 
+# ---- Independent pure-Python Bitcoin/Dogecoin PSBT + BIP143 / BIP341 / Legacy sighash ----
+
+def _varint(n: int) -> bytes:
+    if n < 0xFD:
+        return bytes([n])
+    if n <= 0xFFFF:
+        return b"\xfd" + struct.pack("<H", n)
+    if n <= 0xFFFFFFFF:
+        return b"\xfe" + struct.pack("<I", n)
+    return b"\xff" + struct.pack("<Q", n)
+
+
+def _sha256d(b: bytes) -> bytes:
+    return hashlib.sha256(hashlib.sha256(b).digest()).digest()
+
+
+def _tagged_hash(tag: str, msg: bytes) -> bytes:
+    th = hashlib.sha256(tag.encode()).digest()
+    return hashlib.sha256(th + th + msg).digest()
+
+
+def _psbt_kv(key: bytes, val: bytes) -> bytes:
+    return _varint(len(key)) + key + _varint(len(val)) + val
+
+
+def _ser_tx(version: int, inputs: list[tuple[bytes, int, bytes, int]], outputs: list[tuple[int, bytes]], locktime: int) -> bytes:
+    out = bytearray(struct.pack("<I", version))
+    out += _varint(len(inputs))
+    for txid, vout, script_sig, seq in inputs:
+        out += txid + struct.pack("<I", vout) + _varint(len(script_sig)) + script_sig + struct.pack("<I", seq)
+    out += _varint(len(outputs))
+    for amt, spk in outputs:
+        out += struct.pack("<Q", amt) + _varint(len(spk)) + spk
+    out += struct.pack("<I", locktime)
+    return bytes(out)
+
+
+def _bip143_sighash(version: int, inputs: list[dict], outputs: list[tuple[int, bytes]], locktime: int, idx: int) -> bytes:
+    hash_prevouts = _sha256d(b"".join(inp["txid"] + struct.pack("<I", inp["vout"]) for inp in inputs))
+    hash_seq = _sha256d(b"".join(struct.pack("<I", inp["seq"]) for inp in inputs))
+    hash_outputs = _sha256d(b"".join(struct.pack("<Q", amt) + _varint(len(spk)) + spk for amt, spk in outputs))
+    inp = inputs[idx]
+    script_code = b"\x19\x76\xa9\x14" + inp["h160"] + b"\x88\xac"
+    preimage = (
+        struct.pack("<I", version)
+        + hash_prevouts
+        + hash_seq
+        + inp["txid"]
+        + struct.pack("<I", inp["vout"])
+        + script_code
+        + struct.pack("<Q", inp["amount"])
+        + struct.pack("<I", inp["seq"])
+        + hash_outputs
+        + struct.pack("<I", locktime)
+        + struct.pack("<I", 1)  # SIGHASH_ALL
+    )
+    return _sha256d(preimage)
+
+
+def _bip341_sighash(version: int, inputs: list[dict], outputs: list[tuple[int, bytes]], locktime: int, idx: int, hashtype: int) -> bytes:
+    sha_prevouts = hashlib.sha256(b"".join(inp["txid"] + struct.pack("<I", inp["vout"]) for inp in inputs)).digest()
+    sha_amounts = hashlib.sha256(b"".join(struct.pack("<Q", inp["amount"]) for inp in inputs)).digest()
+    sha_spks = hashlib.sha256(b"".join(_varint(len(inp["spk"])) + inp["spk"] for inp in inputs)).digest()
+    sha_seqs = hashlib.sha256(b"".join(struct.pack("<I", inp["seq"]) for inp in inputs)).digest()
+    sha_outs = hashlib.sha256(b"".join(struct.pack("<Q", amt) + _varint(len(spk)) + spk for amt, spk in outputs)).digest()
+    msg = (
+        b"\x00"  # epoch 0
+        + bytes([hashtype])
+        + struct.pack("<II", version, locktime)
+        + sha_prevouts
+        + sha_amounts
+        + sha_spks
+        + sha_seqs
+        + sha_outs
+        + b"\x00"  # spend_type = key-path, no annex
+        + struct.pack("<I", idx)
+    )
+    return _tagged_hash("TapSighash", msg)
+
+
+def _legacy_sighash(version: int, inputs: list[dict], outputs: list[tuple[int, bytes]], locktime: int, idx: int) -> bytes:
+    tx_inputs = []
+    for j, inp in enumerate(inputs):
+        sc = inp["spk"] if j == idx else b""
+        tx_inputs.append((inp["txid"], inp["vout"], sc, inp["seq"]))
+    raw = _ser_tx(version, tx_inputs, outputs, locktime) + struct.pack("<I", 1)
+    return _sha256d(raw)
+
+
+def _path_bytes(fp: bytes, path: list[int]) -> bytes:
+    return fp + b"".join(struct.pack("<I", x) for x in path)
+
+
+def test_psbt(oracles: OraclePair, rng: random.Random, n: int = 150) -> tuple[int, int]:
+    H = 0x80000000
+    pub_cache: dict[tuple[int, int, int, int, int], tuple[bytes, bytes, bytes, bytes, bytes]] = {}
+
+    def get_key(purpose: int, coin: int, acct: int, chg: int, idx: int):
+        k = (purpose, coin, acct, chg, idx)
+        if k not in pub_cache:
+            ok, resp = oracles.ask_c(f"BTC_PUB {purpose} {coin} {acct} {chg} {idx}")
+            assert ok, f"BTC_PUB failed for {k}: {resp}"
+            fp_h, pub_h, h160_h, tr_int_h, tr_out_h = resp.split()
+            pub_cache[k] = (
+                bytes.fromhex(fp_h),
+                bytes.fromhex(pub_h),
+                bytes.fromhex(h160_h),
+                bytes.fromhex(tr_int_h),
+                bytes.fromhex(tr_out_h),
+            )
+        return pub_cache[k]
+
+    matched = 0
+    refused = 0
+    modes = [("p2wpkh", 84, 0), ("p2tr", 86, 0), ("doge", 44, 3)]
+
+    for i in range(n):
+        mode, purpose, coin = modes[i % 3]
+        nin = rng.randint(1, 3)
+        version = 2
+        locktime = rng.choice([0, 850000, rng.randint(0, 900000)])
+
+        inputs = []
+        total_in = 0
+        for j in range(nin):
+            idx = rng.randint(0, 9)
+            fp, pub33, h160, tr_int, tr_out = get_key(purpose, coin, 0, 0, idx)
+            path = [purpose | H, coin | H, 0 | H, 0, idx]
+            if mode == "p2wpkh":
+                spk = b"\x00\x14" + h160
+                amt = rng.randint(50_000, 5_000_000)
+            elif mode == "p2tr":
+                spk = b"\x51\x20" + tr_out
+                amt = rng.randint(50_000, 5_000_000)
+            else:
+                spk = b"\x76\xa9\x14" + h160 + b"\x88\xac"
+                amt = rng.randint(500_000_000, 5_000_000_000)
+
+            # Build real previous transaction whose output 0 matches this UTXO
+            prev_tx = _ser_tx(
+                1,
+                [(rng.randbytes(32), j, b"\x00", 0xFFFFFFFF)],
+                [(amt, spk)],
+                0,
+            )
+            txid = _sha256d(prev_tx)
+            hashtype = rng.choice([0, 1]) if mode == "p2tr" else 1
+            inputs.append({
+                "txid": txid,
+                "vout": 0,
+                "seq": rng.choice([0xFFFFFFFD, 0xFFFFFFFE, 0xFFFFFFFF]),
+                "amount": amt,
+                "spk": spk,
+                "prev_tx": prev_tx,
+                "fp": fp,
+                "pub33": pub33,
+                "h160": h160,
+                "tr_int": tr_int,
+                "path": path,
+                "hashtype": hashtype,
+            })
+            total_in += amt
+
+        fee = 2_000 if mode != "doge" else 10_000_000
+        send_amt = (total_in - fee) // 2
+        chg_amt = total_in - fee - send_amt
+
+        # Recipient output
+        if mode == "p2wpkh":
+            recip_spk = b"\x00\x14" + rng.randbytes(20)
+        elif mode == "p2tr":
+            recip_spk = b"\x51\x20" + rng.randbytes(32)
+        else:
+            recip_spk = b"\x76\xa9\x14" + rng.randbytes(20) + b"\x88\xac"
+
+        # Verified change output (ours)
+        chg_idx = rng.randint(0, 4)
+        c_fp, c_pub33, c_h160, c_tr_int, c_tr_out = get_key(purpose, coin, 0, 1, chg_idx)
+        c_path = [purpose | H, coin | H, 0 | H, 1, chg_idx]
+        if mode == "p2wpkh":
+            chg_spk = b"\x00\x14" + c_h160
+        elif mode == "p2tr":
+            chg_spk = b"\x51\x20" + c_tr_out
+        else:
+            chg_spk = b"\x76\xa9\x14" + c_h160 + b"\x88\xac"
+
+        outputs = [(send_amt, recip_spk), (chg_amt, chg_spk)]
+        unsigned = _ser_tx(version, [(x["txid"], x["vout"], b"", x["seq"]) for x in inputs], outputs, locktime)
+
+        # Assemble BIP174 PSBT
+        psbt = bytearray(b"psbt\xff")
+        psbt += _psbt_kv(b"\x00", unsigned) + b"\x00"
+        for inp in inputs:
+            if mode == "p2tr":
+                # WITNESS_UTXO + TAP_BIP32_DERIVATION (key 0x16 || xonly, val = 0x00 || fp || path)
+                wutxo = struct.pack("<Q", inp["amount"]) + _varint(len(inp["spk"])) + inp["spk"]
+                psbt += _psbt_kv(b"\x01", wutxo)
+                psbt += _psbt_kv(b"\x16" + inp["tr_int"], b"\x00" + _path_bytes(inp["fp"], inp["path"]))
+                if inp["hashtype"] != 0:
+                    psbt += _psbt_kv(b"\x03", struct.pack("<I", inp["hashtype"]))
+            else:
+                # NON_WITNESS_UTXO + BIP32_DERIVATION (key 0x06 || pub33)
+                psbt += _psbt_kv(b"\x00", inp["prev_tx"])
+                psbt += _psbt_kv(b"\x06" + inp["pub33"], _path_bytes(inp["fp"], inp["path"]))
+            psbt += b"\x00"
+
+        # Output maps: recipient (empty), change (derivation so C recognizes change)
+        psbt += b"\x00"
+        if mode == "p2tr":
+            psbt += _psbt_kv(b"\x07" + c_tr_int, b"\x00" + _path_bytes(c_fp, c_path)) + b"\x00"
+        else:
+            psbt += _psbt_kv(b"\x02" + c_pub33, _path_bytes(c_fp, c_path)) + b"\x00"
+
+        c_ok, c_val = oracles.ask_c(f"PSBT {psbt.hex()}")
+        assert c_ok, f"C refused valid {mode} PSBT: {c_val}"
+        c_digests = c_val.split(",")
+        assert len(c_digests) == nin
+
+        for j in range(nin):
+            if mode == "p2wpkh":
+                py_d = _bip143_sighash(version, inputs, outputs, locktime, j).hex()
+            elif mode == "p2tr":
+                py_d = _bip341_sighash(version, inputs, outputs, locktime, j, inputs[j]["hashtype"]).hex()
+            else:
+                py_d = _legacy_sighash(version, inputs, outputs, locktime, j).hex()
+            assert c_digests[j] == py_d, (
+                f"PSBT {mode} input {j} sighash MISMATCH!\n  C : {c_digests[j]}\n  PY: {py_d}"
+            )
+            matched += 1
+
+    # Negative 1: SegWit P2WPKH missing NON_WITNESS_UTXO (only WITNESS_UTXO) must be refused (2020 SegWit fee attack!)
+    fp, pub33, h160, _, _ = get_key(84, 0, 0, 0, 0)
+    spk = b"\x00\x14" + h160
+    unsigned = _ser_tx(2, [(rng.randbytes(32), 0, b"", 0xFFFFFFFD)], [(40_000, b"\x00\x14" + rng.randbytes(20))], 0)
+    bad_psbt = (
+        b"psbt\xff"
+        + _psbt_kv(b"\x00", unsigned) + b"\x00"
+        + _psbt_kv(b"\x01", struct.pack("<Q", 50_000) + _varint(len(spk)) + spk)
+        + _psbt_kv(b"\x06" + pub33, _path_bytes(fp, [84 | H, 0 | H, 0 | H, 0, 0])) + b"\x00"
+        + b"\x00"
+    )
+    c_ok, _ = oracles.ask_c(f"PSBT {bad_psbt.hex()}")
+    assert not c_ok, "C must refuse P2WPKH input without full NON_WITNESS_UTXO"
+    refused += 1
+
+    # Negative 2: Non-ALL sighash (SIGHASH_NONE = 2) on Taproot must be refused
+    fp, _, _, tr_int, tr_out = get_key(86, 0, 0, 0, 0)
+    spk = b"\x51\x20" + tr_out
+    unsigned = _ser_tx(2, [(rng.randbytes(32), 0, b"", 0xFFFFFFFD)], [(40_000, b"\x51\x20" + rng.randbytes(32))], 0)
+    bad_tr = (
+        b"psbt\xff"
+        + _psbt_kv(b"\x00", unsigned) + b"\x00"
+        + _psbt_kv(b"\x01", struct.pack("<Q", 50_000) + _varint(len(spk)) + spk)
+        + _psbt_kv(b"\x16" + tr_int, b"\x00" + _path_bytes(fp, [86 | H, 0 | H, 0 | H, 0, 0]))
+        + _psbt_kv(b"\x03", struct.pack("<I", 2)) + b"\x00"
+        + b"\x00"
+    )
+    c_ok, _ = oracles.ask_c(f"PSBT {bad_tr.hex()}")
+    assert not c_ok, "C must refuse SIGHASH_NONE on Taproot"
+    refused += 1
+
+    return matched, refused
+
+
+def _short_u16(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        b = n & 0x7F
+        n >>= 7
+        if n:
+            out.append(b | 0x80)
+        else:
+            out.append(b)
+            return bytes(out)
+
+
+def test_solana(oracles: OraclePair, rng: random.Random, n: int = 100) -> tuple[int, int]:
+    ok, pub_hex = oracles.ask_c("SOL_PUB")
+    assert ok, f"SOL_PUB failed: {pub_hex}"
+    signer = bytes.fromhex(pub_hex)
+    sys_prog = bytes(32)  # System Program = 11111111111111111111111111111111 (32 zero bytes)
+    # ComputeBudget111111111111111111111111111111
+    cb_prog = bytes.fromhex("0306466fe5211732ffecadba72c39be7bc8ce5bbc5f7126b2c439b3a40000000")
+
+    matched = 0
+    refused = 0
+    for i in range(n):
+        recip = rng.randbytes(32)
+        blockhash = rng.randbytes(32)
+        lamports = rng.choice([1, 10**6, 10**9, rng.randint(1, 5 * 10**10)])
+        with_cb = (i % 2 == 1)
+
+        if not with_cb:
+            keys = [signer, recip, sys_prog]
+            ix_data = struct.pack("<IQ", 2, lamports)  # System::Transfer
+            ixs = [(2, bytes([0, 1]), ix_data)]
+            ro_unsigned = 1
+        else:
+            keys = [signer, recip, sys_prog, cb_prog]
+            cu_limit = struct.pack("<BI", 2, rng.choice([200_000, 400_000]))
+            cu_price = struct.pack("<BQ", 3, rng.choice([1_000, 50_000]))
+            ix_data = struct.pack("<IQ", 2, lamports)
+            ixs = [
+                (3, b"", cu_limit),
+                (3, b"", cu_price),
+                (2, bytes([0, 1]), ix_data),
+            ]
+            ro_unsigned = 2
+
+        msg = bytearray([1, 0, ro_unsigned])
+        msg += _short_u16(len(keys))
+        for k in keys:
+            msg += k
+        msg += blockhash
+        msg += _short_u16(len(ixs))
+        for prog_idx, accts, data in ixs:
+            msg.append(prog_idx)
+            msg += _short_u16(len(accts)) + accts
+            msg += _short_u16(len(data)) + data
+
+        c_ok, action = oracles.ask_c(f"SOL {msg.hex()}")
+        assert c_ok, f"C refused valid Solana transfer: {action}"
+        assert "SOL" in action or "Send" in action
+        matched += 1
+
+    # Negative 1: unknown program must be refused
+    bad_prog = rng.randbytes(32)
+    bad_msg = (
+        bytes([1, 0, 1]) + _short_u16(3) + signer + rng.randbytes(32) + bad_prog + rng.randbytes(32)
+        + _short_u16(1) + bytes([2, 2, 0, 1, 4, 1, 2, 3, 4])
+    )
+    c_ok, _ = oracles.ask_c(f"SOL {bad_msg.hex()}")
+    assert not c_ok, "C must refuse unknown Solana program"
+    refused += 1
+
+    # Negative 2: 2 signers must be refused
+    two_sig = (
+        bytes([2, 0, 1]) + _short_u16(3) + signer + rng.randbytes(32) + sys_prog + rng.randbytes(32)
+        + _short_u16(1) + bytes([2, 2, 0, 1]) + _short_u16(12) + struct.pack("<IQ", 2, 1000)
+    )
+    c_ok, _ = oracles.ask_c(f"SOL {two_sig.hex()}")
+    assert not c_ok, "C must refuse multi-signer Solana transaction"
+    refused += 1
+
+    return matched, refused
+
+
 def main() -> int:
     print("=== Building C differential oracle ===")
     build_c_oracle()
@@ -716,6 +1065,8 @@ def main() -> int:
             ("Seaport 1.6 orders (C vs JS)", test_seaport(oracles, rng, 160)),
             ("EIP-1559 EVM txs (3-way C vs JS vs Python)", test_evm(oracles, rng, 200)),
             ("EIP-191 personal_sign & SIWE (C vs JS)", test_messages(oracles, rng, 200)),
+            ("BTC BIP84/BIP86 & DOGE PSBTs (C vs Python)", test_psbt(oracles, rng, 150)),
+            ("Solana System + ComputeBudget (C vs Python)", test_solana(oracles, rng, 100)),
         ]
     finally:
         oracles.close()

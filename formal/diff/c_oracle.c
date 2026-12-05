@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "btc.h"
 #include "evm.h"
 #include "hw/rng.h"
 #include "hw/storage.h"
@@ -25,6 +26,7 @@
 #include "permit.h"
 #include "proto.h"
 #include "seaport.h"
+#include "sol.h"
 #include "wallet.h"
 
 void hw_rng_fill(void *buf, size_t len) { memset(buf, 0x5A, len); }
@@ -268,15 +270,126 @@ static void handle_msg(const char *signer, const char *msg_hex)
     print_ok(digest);
 }
 
+static void print_hex(const uint8_t *p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        printf("%02x", p[i]);
+}
+
+static void handle_btc_pub(const char *args)
+{
+    unsigned purpose = 0, coin = 0, acct = 0, chg = 0, idx = 0;
+    if (sscanf(args, "%u %u %u %u %u", &purpose, &coin, &acct, &chg, &idx) != 5) {
+        print_refuse("bad args");
+        return;
+    }
+    uint32_t fp = 0;
+    if (wallet_fingerprint(&fp) != 0) {
+        print_refuse("no fp");
+        return;
+    }
+    const uint32_t H = 0x80000000u;
+    uint32_t path[5] = {purpose | H, coin | H, acct | H, chg, idx};
+    uint8_t pub[33], h160[20], tr_int[32], tr_out[32];
+    if (wallet_btc_pubkey(path, 5, pub, h160) != 0) {
+        print_refuse("bad btc path");
+        return;
+    }
+    memset(tr_int, 0, sizeof(tr_int));
+    memset(tr_out, 0, sizeof(tr_out));
+    if (purpose == 86)
+        (void)wallet_btc_taproot_keys(path, 5, tr_int, tr_out);
+    printf("OK %08x ", fp);
+    print_hex(pub, 33);
+    putchar(' ');
+    print_hex(h160, 20);
+    putchar(' ');
+    print_hex(tr_int, 32);
+    putchar(' ');
+    print_hex(tr_out, 32);
+    putchar('\n');
+}
+
+static void handle_psbt(const char *psbt_hex)
+{
+    static uint8_t psbt[16384];
+    size_t len = 0;
+    if (hex_decode(psbt_hex, psbt, sizeof(psbt), &len) != 0) {
+        print_refuse("bad hex");
+        return;
+    }
+    uint32_t fp = 0;
+    if (wallet_fingerprint(&fp) != 0) {
+        print_refuse("no fp");
+        return;
+    }
+    static btc_tx_t tx;
+    intent_t in;
+    const char *why = NULL;
+    if (btc_parse_psbt(psbt, len, fp, &tx, &why) != 0 || btc_tx_intent(&tx, &in, &why) != 0) {
+        print_refuse(why);
+        return;
+    }
+    printf("OK ");
+    for (size_t i = 0; i < tx.nin; i++) {
+        uint8_t digest[32];
+        btc_sighash(&tx, i, digest);
+        if (i > 0)
+            putchar(',');
+        print_hex(digest, 32);
+    }
+    putchar('\n');
+}
+
+static void handle_sol_pub(void)
+{
+    uint32_t path[4] = {44u | 0x80000000u, 501u | 0x80000000u, 0x80000000u, 0x80000000u};
+    uint8_t pub[32];
+    if (wallet_sol_pubkey(path, 4, pub) != 0) {
+        print_refuse("no sol key");
+        return;
+    }
+    print_ok(pub);
+}
+
+static void handle_sol(const char *msg_hex)
+{
+    uint8_t msg[2048];
+    size_t len = 0;
+    if (hex_decode(msg_hex, msg, sizeof(msg), &len) != 0) {
+        print_refuse("bad hex");
+        return;
+    }
+    uint32_t path[4] = {44u | 0x80000000u, 501u | 0x80000000u, 0x80000000u, 0x80000000u};
+    uint8_t pub[32];
+    if (wallet_sol_pubkey(path, 4, pub) != 0) {
+        print_refuse("no sol key");
+        return;
+    }
+    intent_t in;
+    const char *why = NULL;
+    if (sol_message_intent(msg, len, pub, NULL, 0, &in, &why) != 0) {
+        print_refuse(why);
+        return;
+    }
+    printf("OK %s\n", in.action);
+}
+
 int main(void)
 {
     wallet_use_test_seed();
-    static char line[16384];
+    static char line[36000];
     while (fgets(line, sizeof(line), stdin)) {
         line[strcspn(line, "\r\n")] = '\0';
+        if (strcmp(line, "SOL_PUB") == 0) {
+            handle_sol_pub();
+            fflush(stdout);
+            continue;
+        }
         char *sp1 = strchr(line, ' ');
         if (!sp1) {
             print_refuse("bad cmd");
+            fflush(stdout);
             continue;
         }
         *sp1 = '\0';
@@ -300,6 +413,12 @@ int main(void)
             if (!sp2) { print_refuse("bad args"); continue; }
             *sp2 = '\0';
             handle_msg(arg1, sp2 + 1);
+        } else if (strcmp(line, "BTC_PUB") == 0) {
+            handle_btc_pub(arg1);
+        } else if (strcmp(line, "PSBT") == 0) {
+            handle_psbt(arg1);
+        } else if (strcmp(line, "SOL") == 0) {
+            handle_sol(arg1);
         } else {
             print_refuse("unknown cmd");
         }

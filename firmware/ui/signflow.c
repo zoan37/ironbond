@@ -19,7 +19,10 @@ static hw_display_t *disp;
 static const intent_t *cur;
 static const char *refused_why;
 static stage_t stage;
-static uint32_t hold_start;
+static volatile uint32_t risk_copy;       // redundant copy of cur->risk (glitch hardening)
+static volatile uint32_t risk_inv;        // ~risk_copy
+static volatile uint32_t hold_start;      // start timestamp of hold
+static volatile uint32_t hold_start_inv;  // ~t2 from independent hw_millis() call
 static uint32_t review_since;
 static bool saw_ok_release;
 static int last_permille = -1;
@@ -60,6 +63,10 @@ void signflow_start(hw_display_t *d, const intent_t *in, const char *why)
     refused_why = why;
     approval = 0;
     page = 0;
+    risk_copy = in ? (uint32_t)in->risk : (uint32_t)RISK_DANGER;
+    risk_inv = ~risk_copy;
+    hold_start = 0;
+    hold_start_inv = 0;  // intentionally invalid (~0 != 0) until ST_HOLDING genuinely begins
     review_since = hw_millis();
     saw_ok_release = false;
     stage = !in ? ST_REFUSED : in->risk != RISK_NONE ? ST_WARNING : ST_REVIEW;
@@ -115,23 +122,42 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
         }
         if (fh((uint32_t)page) + 1 < fh((uint32_t)pages) || fh(stage) != ST_REVIEW)
             return FLOW_ACTIVE;
-        if (cur->risk == RISK_NONE && fh(cur->risk) == RISK_NONE)
+        if (cur->risk == RISK_NONE && risk_copy == (uint32_t)RISK_NONE && risk_inv == ~(uint32_t)RISK_NONE)
             return approve();
+        {
+            uint32_t t1 = hw_millis();
+            uint32_t t2 = hw_millis();
+            hold_start = t1;
+            hold_start_inv = ~t2;
+        }
         stage = ST_HOLDING;
-        hold_start = hw_millis();
         last_permille = -1;
         return FLOW_ACTIVE;
     case ST_HOLDING: {
         if (!ok_held || !(fh(held) & BTN_MASK(BTN_APPROVE))) {  // let go early: nothing signed
+            hold_start = 0;
+            hold_start_inv = 0;
             stage = ST_REVIEW;
             signflow_redraw();
             return FLOW_ACTIVE;
         }
-        uint32_t elapsed = hw_millis() - hold_start;
-        uint64_t pm = (uint64_t)elapsed * 1000ULL / hold_ms();
+        uint32_t hs1 = hold_start;
+        uint32_t hs2 = ~hold_start_inv;
+        // Reject uninitialized or glitched hold_start (both start timestamps must agree within 50 ms).
+        if ((uint32_t)(hs2 - hs1) > 50u && (uint32_t)(hs1 - hs2) > 50u) {
+            hold_start = 0;
+            hold_start_inv = 0;
+            stage = ST_REVIEW;
+            signflow_redraw();
+            return FLOW_ACTIVE;
+        }
+        uint32_t need = hold_ms();
+        uint32_t elapsed = hw_millis() - hs1;
+        uint64_t pm = (uint64_t)elapsed * 1000ULL / need;
         int permille = pm > 1000ULL ? 1000 : (int)pm;
-        if (permille >= 1000 && fh(hw_millis() - hold_start) >= fh(hold_ms()) && fh(stage) == ST_HOLDING &&
-            (fh(held) & BTN_MASK(BTN_APPROVE)))
+        uint32_t elapsed2 = hw_millis() - (~hold_start_inv);
+        if (permille >= 1000 && fh(elapsed) >= fh(need) && fh(elapsed2) >= fh(hold_ms()) &&
+            fh(stage) == ST_HOLDING && (fh(held) & BTN_MASK(BTN_APPROVE)))
             return approve();
         if (permille / 20 != last_permille / 20) {  // redraw in 2% steps
             review_draw_hold(disp, permille, cur->risk);

@@ -23,26 +23,34 @@ static void nofill(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t
 static void noblit(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t h, const hw_color_t *p) {}
 static hw_display_t disp = {.width = 240, .height = 320, .fill_rect = nofill, .blit = noblit};
 
-static int boot(const uint8_t *img, size_t len, uint32_t min_version)
+static uint32_t boot(const uint8_t *img, size_t len, uint32_t min_version)
 {
     uint32_t version = 0;
     const char *why = 0;
-    return fw_verify(img, len, fs_keys, min_version, &version, &why) == FW_VALID;
+    return fw_verify(img, len, fs_keys, min_version, &version, &why) == FW_VALID ? FW_VALID : 0;
 }
 
-// Sanity: the good image is accepted (the simulator checks this returns 1).
-int fs_boot_good(void) { return boot(fs_img_good, sizeof(fs_img_good), 0); }
+// Sanity: the good image is accepted (the simulator checks this returns FW_VALID).
+uint32_t fs_boot_good(void) { return boot(fs_img_good, sizeof(fs_img_good), 0); }
 // Attacks on the bootloader's image check.
-int fs_boot_foreign_keys(void) { return boot(fs_img_foreign, sizeof(fs_img_foreign), 0); }
-int fs_boot_one_signature(void) { return boot(fs_img_one_sig, sizeof(fs_img_one_sig), 0); }
-int fs_boot_tampered(void) { return boot(fs_img_tampered, sizeof(fs_img_tampered), 0); }
-int fs_boot_downgrade(void) { return boot(fs_img_good, sizeof(fs_img_good), 0x010204); }
+uint32_t fs_boot_foreign_keys(void) { return boot(fs_img_foreign, sizeof(fs_img_foreign), 0); }
+uint32_t fs_boot_one_signature(void) { return boot(fs_img_one_sig, sizeof(fs_img_one_sig), 0); }
+uint32_t fs_boot_tampered(void) { return boot(fs_img_tampered, sizeof(fs_img_tampered), 0); }
+uint32_t fs_boot_downgrade(void) { return boot(fs_img_good, sizeof(fs_img_good), 0x010204); }
+
+// Matches REQUIRE_APPROVED in host.c: both the returned status and the latch must agree.
+static bool approved_tick(uint8_t pressed, uint8_t held)
+{
+    flow_result_t r = signflow_tick(pressed, held);
+    return r == FLOW_APPROVED && signflow_approval() == FLOW_APPROVED;
+}
 
 // Attacks on the approval gate: a review is on screen and the user does nothing
 // (or only taps OK on a request that needs a hold). It must never approve.
-static int run_flow(risk_t risk, uint8_t tap_at, int ticks)
+static uint32_t run_flow(risk_t risk, uint8_t tap_at, int ticks)
 {
     static intent_t in;
+    now = 0;
     intent_init(&in, "ETHEREUM", 0x8C96FF, "Send");
     intent_add(&in, "To", "0x7a16fF8270133F063aAb6C9977183D9e72835428", 1);
     in.risk = risk;
@@ -51,11 +59,55 @@ static int run_flow(risk_t risk, uint8_t tap_at, int ticks)
         now += 5;
         uint8_t pressed = (t == tap_at || t == tap_at + 1) ? BTN_MASK(BTN_APPROVE) : 0;
         uint8_t held = (t == tap_at || t == tap_at + 1) ? BTN_MASK(BTN_APPROVE) : 0;
-        if (signflow_tick(pressed, held) == FLOW_APPROVED)
-            return 1;
+        if (approved_tick(pressed, held))
+            return FLOW_APPROVED;
     }
     return 0;
 }
 
-int fs_approve_no_press(void) { return run_flow(RISK_NONE, 255, 40); }
-int fs_approve_danger_tap(void) { return run_flow(RISK_DANGER, 3, 40); }  // tap through the warning, no hold
+uint32_t fs_approve_no_press(void) { return run_flow(RISK_NONE, 255, 40); }
+uint32_t fs_approve_danger_tap(void) { return run_flow(RISK_DANGER, 3, 40); }  // tap through the warning, no hold
+
+// Refused request: even holding OK for 5+ seconds must NEVER approve.
+uint32_t fs_approve_refused(void)
+{
+    now = 0;
+    signflow_start(&disp, 0, "Unknown contract call");
+    for (int t = 0; t < 40; t++) {
+        now += 150;
+        uint8_t pressed = (t == 1 || t == 10 || t == 20) ? BTN_MASK(BTN_APPROVE) : 0;
+        uint8_t held = (t >= 1) ? BTN_MASK(BTN_APPROVE) : 0;
+        if (approved_tick(pressed, held))
+            return FLOW_APPROVED;
+    }
+    return 0;
+}
+
+// Danger request: user properly dismisses warning, waits >500 ms, then holds OK
+// for 2,900 ms (just 100 ms short of the 3,000 ms requirement) and releases.
+uint32_t fs_approve_short_hold(void)
+{
+    static intent_t in;
+    now = 0;
+    intent_init(&in, "ETHEREUM", 0x8C96FF, "Approve");
+    intent_add(&in, "Amount", "UNLIMITED USDC", 0);
+    in.risk = RISK_DANGER;
+    signflow_start(&disp, &in, 0);
+    // Wait past 500 ms review guard with OK released, then dismiss warning.
+    now += 600;
+    if (approved_tick(0, 0)) return FLOW_APPROVED;
+    if (approved_tick(BTN_MASK(BTN_APPROVE), BTN_MASK(BTN_APPROVE))) return FLOW_APPROVED;
+    // Release OK and wait past 500 ms guard on review screen, then start hold.
+    now += 600;
+    if (approved_tick(0, 0)) return FLOW_APPROVED;
+    if (approved_tick(BTN_MASK(BTN_APPROVE), BTN_MASK(BTN_APPROVE))) return FLOW_APPROVED;
+    // Hold for 2,900 ms in 100 ms steps (just under 3,000 ms), then release.
+    for (int t = 0; t < 29; t++) {
+        now += 100;
+        if (approved_tick(0, BTN_MASK(BTN_APPROVE)))
+            return FLOW_APPROVED;
+    }
+    now += 100;
+    if (approved_tick(0, 0)) return FLOW_APPROVED;
+    return 0;
+}

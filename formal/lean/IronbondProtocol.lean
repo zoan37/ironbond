@@ -678,7 +678,7 @@ theorem master_key_requires_all_four_factors
 
 /-! ## 8. Fault-Injection Double-Check Guard (`fwimage.c`) -/
 
-def FW_VALID_CONST : Nat := 0x5A3CC3A5
+def FW_VALID_CONST : Nat := 0x6A95C33C
 
 /-- Exact model of `fw_verify`'s dual-run check (`r1 == FW_VALID && r2 == FW_VALID`). -/
 def dualVerifyCombine (r1 r2 : Nat) : Nat :=

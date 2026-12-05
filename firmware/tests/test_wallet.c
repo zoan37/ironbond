@@ -25,6 +25,7 @@
 #include "hyperliquid.h"
 #include "feeguard.h"
 #include "message.h"
+#include "monero_tx.h"
 #include "monero_wallet.h"
 #include "xmr_vectors.h"
 #include "xmr_ki_vectors.h"
@@ -1498,6 +1499,142 @@ static void test_hl_staking_seaport_nft(void)
           "ERC-20 transferFrom on known USDC decodes with USDC decimals");
 }
 
+static void put_le32_buf(uint8_t **p, uint32_t v)
+{
+    for (int i = 0; i < 4; i++)
+        *(*p)++ = (uint8_t)(v >> (8 * i));
+}
+
+static void put_le64_buf(uint8_t **p, uint64_t v)
+{
+    for (int i = 0; i < 8; i++)
+        *(*p)++ = (uint8_t)(v >> (8 * i));
+}
+
+static void test_monero_tx(void)
+{
+    wallet_use_test_seed();
+    const uint32_t H = BIP32_HARDENED, path[3] = {44 | H, 128 | H, 0 | H};
+
+    // Derive a valid incoming output paid to subaddress (0, 0) of this wallet.
+    uint8_t sp[32], vp[32], rb[32] = {0x17, 0x29}, R[32], deriv[32];
+    xmr_out_t own_in;
+    bignum256modm r;
+    ge25519 ALIGN(16) Rp;
+    xmr_public_keys(path, 3, 0, 0, sp, vp);
+    expand256_modm(r, rb, 32);
+    ge25519_scalarmult_base_wrapper(&Rp, r);
+    ge25519_pack(R, &Rp);
+    xmr_key_derivation(vp, rb, deriv);
+    const uint64_t in_amt = 2000000000000ULL;   // 2.0 XMR
+    const uint64_t send_amt = 1000000000000ULL; // 1.0 XMR
+    const uint64_t fee = 200000000ULL;          // 0.0002 XMR
+    const uint64_t chg_amt = in_amt - send_amt - fee;
+    xmr_output(deriv, 1, sp, in_amt, &own_in);
+
+    // Recipient address (different subaddress of account 1 so it is valid mainnet).
+    const uint32_t other_path[3] = {44 | H, 128 | H, 1 | H};
+    char recip_addr[100];
+    xmr_address(other_path, 3, 0, 0, recip_addr, sizeof(recip_addr));
+    size_t rlen = strlen(recip_addr);
+
+    // Build a valid 16-member ring with our real output at index 5.
+    uint8_t P[XMR_RING][32], Cs[XMR_RING][32];
+    for (int i = 0; i < XMR_RING; i++) {
+        uint8_t k[32] = {(uint8_t)(i + 3), 0x55, 0x01};
+        bignum256modm ks;
+        ge25519 ALIGN(16) K;
+        expand256_modm(ks, k, 32);
+        ge25519_scalarmult_base_wrapper(&K, ks);
+        ge25519_pack(P[i], &K);
+        k[1] = 0x56;
+        expand256_modm(ks, k, 32);
+        ge25519_scalarmult_base_wrapper(&K, ks);
+        ge25519_pack(Cs[i], &K);
+    }
+    memcpy(P[5], own_in.key, 32);
+    memcpy(Cs[5], own_in.commitment, 32);
+
+    // Assemble XMRTX1 upload buffer.
+    static uint8_t buf[4096];
+    uint8_t *w = buf;
+    memcpy(w, "XMRTX1", 6), w += 6;
+    put_le64_buf(&w, fee);
+    *w++ = 2;  // n_out: recipient + change
+    *w++ = 1;  // n_in
+    // Output 0: standard address
+    *w++ = 0;
+    *w++ = (uint8_t)rlen;
+    memcpy(w, recip_addr, rlen), w += rlen;
+    put_le64_buf(&w, send_amt);
+    // Output 1: change to (0, 1)
+    uint8_t *chg_minor_pos = NULL;
+    *w++ = 1;
+    put_le32_buf(&w, 0);
+    chg_minor_pos = w;
+    put_le32_buf(&w, 1);
+    put_le64_buf(&w, chg_amt);
+    // Input 0
+    memcpy(w, R, 32), w += 32;
+    put_le32_buf(&w, 1);  // out_index
+    put_le32_buf(&w, 0);  // major
+    put_le32_buf(&w, 0);  // minor
+    uint8_t *in_amt_pos = w;
+    put_le64_buf(&w, in_amt);
+    *w++ = 0;             // flags (not coinbase)
+    *w++ = XMR_RING;      // ring size = 16
+    *w++ = 5;             // real index
+    uint8_t *off_pos = w;
+    for (int i = 0; i < XMR_RING; i++)
+        put_le64_buf(&w, (uint64_t)(1000 + i * 17));
+    memcpy(w, P, sizeof(P)), w += sizeof(P);
+    memcpy(w, Cs, sizeof(Cs)), w += sizeof(Cs);
+    size_t total_len = (size_t)(w - buf);
+
+    static xmr_tx_t tx;
+    intent_t in;
+    const char *why = NULL;
+    CHECK(xmr_tx_parse(buf, total_len, path, &tx, &in, &why) == 0 && !strcmp(in.network, "MONERO"),
+          "XMRTX1 parse valid RingCT transfer (%s)", why ? why : "ok");
+    CHECK(xmr_tx_build(&tx) == 0 && tx.built && tx.extra_len > 32, "XMRTX1 build outputs + tx extra + prefix hash");
+    uint8_t bp_hash[32];
+    memset(bp_hash, 0xAB, sizeof(bp_hash));
+    xmr_tx_set_bp(&tx, bp_hash);
+    xmr_clsag_t sig;
+    CHECK(xmr_tx_clsag(&tx, 0, &sig) == 0, "XMRTX1 CLSAG sign input 0 succeeds");
+    CHECK(xmr_tx_clsag(&tx, 0, &sig) != 0, "XMRTX1 refuses signing the same input twice");
+    xmr_tx_clear(&tx);
+
+    // Negative 1: change minor >= 200 (outside wallet2 lookahead) must be refused.
+    uint8_t bad[4096];
+    memcpy(bad, buf, total_len);
+    uint8_t *p = bad + (chg_minor_pos - buf);
+    put_le32_buf(&p, 200);
+    CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses change minor >= 200");
+
+    // Negative 2: non-increasing ring offsets must be refused.
+    memcpy(bad, buf, total_len);
+    p = bad + (off_pos - buf) + 8;
+    put_le64_buf(&p, 1000);  // duplicate of offset[0]
+    CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses non-increasing ring offsets");
+
+    // Negative 3: tampered input amount fails commitment verification.
+    memcpy(bad, buf, total_len);
+    p = bad + (in_amt_pos - buf);
+    put_le64_buf(&p, in_amt + 1);
+    CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses mismatched input commitment/amount");
+
+    // Negative 4: trailing garbage byte must be refused.
+    memcpy(bad, buf, total_len);
+    bad[total_len] = 0x00;
+    CHECK(xmr_tx_parse(bad, total_len + 1, path, &tx, &in, &why) != 0, "XMRTX1 refuses trailing garbage byte");
+
+    // Negative 5: bad magic refused.
+    memcpy(bad, buf, total_len);
+    bad[0] = 'Z';
+    CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses bad magic");
+}
+
 int main(void)
 {
     test_wordlist();
@@ -1518,6 +1655,7 @@ int main(void)
     test_monero();
     test_monero_key_images();
     test_monero_spend_primitives();
+    test_monero_tx();
     test_intent_limits();
     test_feeguard();
     test_seedgen();

@@ -3,7 +3,7 @@
 Six complementary programmatic verification layers covering Ironbond's C firmware, host protocol state machine, cross-language digest equivalence, compiled ARM Cortex-M33 machine code, and high-level security protocol:
 
 ## 1. CBMC Bounded Model Checking (`formal/cbmc/`)
-Formally verifies the **actual C firmware source code** (`10 / 10` proofs, `3,595` formal properties, `0` failed) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
+Formally verifies the **actual C firmware source code** (`10 / 10` proofs, `3,601` formal properties, `0` failed) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
 
 - [`proof_rlp.c`](cbmc/proof_rlp.c) → `firmware/wallet/rlp.c`: cursor monotonicity, slice containment, strict single-byte and numeric canonicality.
 - [`proof_proto.c`](cbmc/proof_proto.c) → `firmware/ui/proto.c`: TLV allowlist enforcement, duplicate-tag rejection, printable-ASCII NUL-termination.
@@ -47,12 +47,14 @@ lean formal/lean/IronbondProtocol.lean
 ```
 
 ## 4. 3-Language Differential Equivalence Oracle (`formal/diff/`)
-Cross-checks the **actual shipping C firmware** (`c_oracle.c`) against the **actual shipping Chrome Extension JS** (`extension/src/{eip712,requests,keccak}.js`) and an **independent Python RLP encoder** across `1,030` randomized and boundary vectors (+ refusal checks):
-- All 9 Hyperliquid EIP-712 user actions (`270` vectors)
-- EIP-2612 Permit & Uniswap Permit2 `PermitSingle` (`200` vectors)
-- OpenSea Seaport 1.6 `OrderComponents` (`160` vectors)
+Cross-checks the **actual shipping C firmware** (`c_oracle.c`) against the **actual shipping Chrome Extension JS** (`extension/src/{eip712,requests,keccak}.js`) and **independent Python** encoders/sighash references across `1,424` randomized and boundary vectors (+ `11` refusal checks):
+- All 9 Hyperliquid EIP-712 user actions (`270` vectors, C vs. JS)
+- EIP-2612 Permit & Uniswap Permit2 `PermitSingle` (`200` vectors, C vs. JS)
+- OpenSea Seaport 1.6 `OrderComponents` (`160` vectors, C vs. JS)
 - EIP-1559 EVM transactions (`200` 3-way C vs. JS vs. Python vectors)
-- EIP-191 `personal_sign` & SIWE (`200` vectors)
+- EIP-191 `personal_sign` & SIWE (`200` vectors, C vs. JS)
+- Bitcoin BIP84 SegWit, Bitcoin BIP86 Taproot & Dogecoin BIP44 PSBTs (`294` input sighashes, C vs. independent Python BIP-143/BIP-341/Legacy)
+- Solana System & ComputeBudget transactions (`100` vectors, C vs. Python)
 
 ```sh
 python3 formal/diff/diff_test.py
@@ -66,5 +68,9 @@ python3 formal/diff/diff_test.py
 ./formal/analyze/run_static_analysis.sh
 ```
 
-## 6. Cortex-M33 Single-Glitch Fault Simulation (`tools/faultsim.py`)
-Compiles `fw_verify` and `signflow_tick` for Cortex-M33 and uses Unicorn to skip every single executed instruction one at a time across 6 attack scenarios (`7,344` instruction skips, `0` bypasses).
+## 6. Cortex-M33 Fault-Injection Simulation (`tools/faultsim.py`)
+Compiles `fw_verify` and `signflow_tick` for Cortex-M33 and uses Unicorn across **8 attack scenarios** (4 bootloader attacks + 4 approval UI attacks incl. refused screen & 2,900 ms short hold) under **3 glitch models**: single-instruction skips (`11,284`), call-return `R0` register flips (`2,100`), and 2-instruction burst skips (`11,276`) — **24,660 total glitches, 0 bypasses**. *(Caught and hardened two real Cortex-M33 glitch weak spots in `signflow.c`: register-cached `cur->risk` skip and unverified `hold_start` timestamp skip/`R0`-flip.)*
+
+```sh
+python3 tools/faultsim.py --r0-glitch --double-skip
+```
