@@ -1,0 +1,103 @@
+# Ironbond Security Model & Operational Guide
+
+This document explains how Ironbond generates seeds, prevents seed/key leakage, protects keys with three independent secure elements + MCU hardware binding, handles the 25th word (BIP39 passphrase), and draws clear operational boundaries between a **development breadboard (`RDP Level 1`)** and a **final soldered production PCB (`RDP Level 2`)**.
+
+---
+
+## 1. Seed Generation: 4-Vendor Hardware TRNGs + Mandatory Physical Dice
+
+Ironbond never relies on any single chip — or even on all four chips together — for seed entropy ([`firmware/ui/seedflow.c`](firmware/ui/seedflow.c), [`firmware/wallet/entropy.c`](firmware/wallet/entropy.c)).
+
+1. **Four independent silicon TRNGs (up to 4,096 raw bytes):**
+   - **STM32U585** NIST SP 800-90B hardware TRNG (`"mcu"`, `CONDRST` health-tested, fails closed on any seed/clock error)
+   - **TROPIC01** hardware TRNG over its pinned X25519 + AES-GCM session (`"tropic01"`)
+   - **OPTIGA Trust M** hardware TRNG (`"optiga"`)
+   - **ATECC608B** hardware TRNG (`"atecc608"` — once config-locked; on a brand-new factory-unlocked chip before first PIN setup, the remaining 3 hardware TRNGs = 3,072 bytes + 99+ dice are used)
+   - Every source independently passes NIST SP 800-90B **Repetition Count Test** (RCT, cutoff 11) and **Adaptive Proportion Test** (APT, window 512, cutoff 178). Any hardware error or health-test failure aborts seed creation — **there is no fallback to software PRNG**.
+   - Device entropy is hashed with explicit length-prefixed source names:
+     ```text
+     device = SHA-256("ironbond/device-entropy/v1" || len(name)||name||len(bytes)||bytes ...)
+     ```
+     All raw TRNG sample buffers are immediately zeroized (`hw_zeroize`), and `device` is shown as 24 optional **`DEVICE WORDS`**.
+
+2. **Mandatory physical dice (99+ rolls = ≥ 255.9 bits):**
+   - You must roll physical dice at least **99 times** (up to 159 rolls).
+   - `entropy_dice_sanity()` rejects fake/typed patterns (any face `< 3` times, runs of `8+` identical rolls, or `>50%` ascending `123456...` / descending `654321...` steps).
+   - Final 256-bit BIP39 seed entropy:
+     ```text
+     seed_entropy = SHA-256("ironbond/seed-entropy/v2" || device[32] || u32_be(rolls) || dice_ascii)
+     ```
+   - **Defense-in-depth:** Even if all four silicon TRNGs were compromised, 99 fair dice rolls alone provide ~256 bits of true entropy. Even if dice were biased, any single honest silicon TRNG provides 256 bits of hardware entropy.
+   - **Offline verification:** Run `python3 tools/verify_seed.py` on an air-gapped machine with `DEVICE WORDS` + your dice rolls to confirm the device genuinely mixed your dice into the displayed device words.
+   - **Mandatory backup check:** Before activating the new seed, the device quizzes 4 random word positions and immediately wipes `dice`, `device`, `device_words`, `seed_words`, and raw entropy from RAM.
+
+---
+
+## 2. How the Seed Phrase & Keys Are Prevented from Leaking
+
+- **Zero USB / UART export commands:** [`firmware/ui/host.c`](firmware/ui/host.c) has no command to read the mnemonic, raw seed, `xprv`, or private keys. Host traffic is completely blocked (`host_set_blocked(true)`) while seed creation, PIN entry, restore, or passphrase entry owns the screen.
+- **Never sent to the secure elements:** Neither your PIN nor your seed ever leaves the MCU to the 3 secure elements. Each chip holds an independent 32-byte random secret gated by chained proofs keyed through STM32U585's unreadable **SAES DHUK**:
+  - `K = SAES_DHUK(PBKDF2(PIN, salt))`
+  - `proof_i = HMAC(K, "ironbond/se-pin/v3/<i>" || s_1 || ... || s_{i-1})`
+  - The seed is encrypted locally in Bank 2 flashstore under `ChaCha20-Poly1305` keyed by `HKDF(s_1 || s_2 || s_3 || DHUK(PIN))`.
+  - After 10 wrong PINs, TROPIC01's hardware Mac-and-Destroy slots are spent and all three chips + the encrypted blob are wiped.
+- **Anti-exfiltration on signatures:** Every ECDSA signature (EVM, EIP-712, Hyperliquid, SIWE, Bitcoin) mixes a host-committed random nonce tweak (`R0`) into RFC 6979 and is verified on the host against the host's own digest, closing nonce-based subliminal leak channels.
+- **Constant-time critical paths & explicit zeroization:** BIP39 word lookup/encoding, PIN validation/confirmation, keystore pack/unpack, and P-256/secp256k1/ML-DSA paths are Valgrind constant-time checked (`ctest` `constant_time` + canary test). Temporary secrets are wiped with `hw_zeroize()`, and `fault_detected()` calls `wallet_clear()` before halting.
+
+---
+
+## 3. The 25th Word (BIP39 Passphrase)
+
+Ironbond supports an optional **25th word** (up to 64 printable ASCII characters) entered strictly on the device via `PASSPHRASE` ([`firmware/ui/passflow.c`](firmware/ui/passflow.c)):
+
+- Standard BIP39 `PBKDF2-HMAC-SHA512("mnemonic" || passphrase, 2048)` — protects every chain (EVM, BTC, DOGE, SOL, XMR, ML-DSA-65, SLH-DSA-128s).
+- **Typo protection:** Displays the **8-hex wallet fingerprint** and **first ETH address** before activating so a 1-character typo is caught immediately.
+- **Plausible deniability:**
+  - **Session-only by default** (never written to flash unless you explicitly opt in when setting a PIN).
+  - Neither `MSG_INFO` (`wallet_status()`) nor the plaintext keystore blob header (`blob[5]`) reveals whether a passphrase is active or saved inside the fixed-size encrypted blob.
+- **Isolated policy state:** Known recipient lists and approved Hyperliquid agents are keyed per `wallet_fingerprint()`, so standard and passphrase wallets never cross-contaminate.
+
+---
+
+## 4. SRAM, SWD Debuggers, and RDP Level 1 vs. Level 2 (Read Carefully!)
+
+Like every open-MCU hardware wallet (STM32U585 running auditable C instead of a closed NDA smartcard OS), Ironbond decrypts the seed into MCU **SRAM** *only while unlocked* so the CPU can derive keys and sign across classical and post-quantum curves.
+
+| Device State | Can a PC over USB-C read the seed? | Can a wired SWD debugger read the seed? |
+|---|---|---|
+| **Unplugged / powered off** | No | No — SRAM is volatile (empty) and Flash is blocked by `RDP Level 1` |
+| **Plugged in, LOCKED (PIN screen)** | No | No — SRAM holds no seed and Flash is blocked by `RDP Level 1` |
+| **Plugged in, UNLOCKED, debugger unplugged** | **No** | No — no SWD probe attached |
+| **Plugged in, UNLOCKED, debugger wired (`RDP 1`)** | No | **YES** — per ST RM0456, `RDP Level 1` blocks Flash/SRAM2 over SWD, but still permits debugger reads of general `SRAM1` (`0x20000000`) |
+| **Plugged in, UNLOCKED (final PCB at `RDP 2`)** | No | **No** — SWD/JTAG debug interface is permanently fused off forever |
+
+### Mandatory operational rules on a breadboard (`RDP Level 1`)
+1. **Disconnect the SWD / DAPLink debugger completely** after flashing firmware — **never** generate a real seed, type a real 24-word backup, or unlock a funded wallet while an SWD debugger is wired to `SWDIO`/`SWCLK`.
+2. **Unplug USB-C** (or press `OK lock now` on `SECURITY`) as soon as you finish signing so SRAM is immediately wiped.
+3. **Never ship or fund with `--test-keys`:** Always generate your own offline 2-of-3 hybrid Schnorr + ML-DSA-65 signing keys (`tools/sign_firmware.py keygen`) and build with `-DIRONBOND_BOOT_KEYS_HEADER=...`.
+4. **Dress rehearsal first:** Before sending real funds, test the full lifecycle with a throwaway seed: 99+ dice → Set PIN → power off → unlock → 10 wrong PINs (verify wipe) → restore from 24 words (verify identical addresses).
+
+### One-way silicon fuses intentionally deferred on dev breadboards
+Three irreversible hardware locks are **deliberately left unburned on breadboards** so you can keep flashing and testing without permanently bricking or orphaning chips:
+
+| One-way lock | What it blocks | Why it waits for a final soldered PCB |
+|---|---|---|
+| **STM32U585 `RDP Level 2` (`0xCC`)** | Physical SWD attach, live SRAM debug, glitching | Permanently kills SWD flashing forever |
+| **TROPIC01 `SH0` invalidation** | Physical SPI bus attacker opening factory-key sessions (DoS) | Mass-erasing STM32 on RDP 1 → 0 reflash wipes the MCU's slot-1 key and orphans the TROPIC01 forever |
+| **OPTIGA `LcsO = Operational`** | Physical I2C bus attacker overwriting pairing/policy metadata | Mass-erasing STM32 on reflash wipes the MCU's `E140` pairing secret |
+
+---
+
+## 5. Verification & Audits
+
+Ironbond is audited continuously across multiple independent AI model families (Codex `gpt-6-astra` and Claude Opus 5.5 high-effort reviews) alongside automated verification:
+
+- `ctest --test-dir build/tests` (15 suites: official crypto vectors, Valgrind constant-time + canary, ~5,500 flashstore power-cut tests, bootloader rollback/ECC tests, triple-SE driver tests, extension tests)
+- `python3 tools/sim_protocol_test.py` (end-to-end host protocol + anti-exfil)
+- `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files)
+- `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
+- `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
+
+## Reporting a Vulnerability
+
+Please open a private security advisory on GitHub (`zoan37/ironbond`) or contact the maintainer directly before public disclosure.
