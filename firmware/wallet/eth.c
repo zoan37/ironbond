@@ -30,10 +30,12 @@ void eth_checksum_address(const uint8_t addr[20], char out[ETH_ADDR_STR])
 int eth_address(const uint8_t priv[32], char out[ETH_ADDR_STR])
 {
     const secp256k1_context *ctx = secp_ctx();
+    if (!ctx)
+        return -1;
     secp256k1_pubkey pub;
     uint8_t ser[65], h[32];
     size_t len = sizeof(ser);
-    int ok = ctx && secp256k1_ec_pubkey_create(ctx, &pub, priv);
+    int ok = secp256k1_ec_pubkey_create(ctx, &pub, priv);
     ct_declassify(&ok, sizeof(ok));
     if (!ok)
         return -1;

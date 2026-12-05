@@ -699,4 +699,178 @@ theorem double_check_blocks_glitch_r2 (r2_glitched : Nat) :
     dualVerifyCombine 0 r2_glitched ≠ FW_VALID_CONST := by
   simp [dualVerifyCombine, FW_VALID_CONST]
 
+/-! ## 9. USB Host Protocol State Machine (`host.c`) & BIP-39 Bit Packing (`bip39.c`) -/
+
+inductive HostUIState where
+  | idle
+  | signing
+  | showAddr
+  | aeWait
+  deriving DecidableEq
+
+inductive HostReply where
+  | none
+  | ok
+  | busy
+  | refused
+  | signature
+  | keyImage
+  deriving DecidableEq
+
+structure HostState where
+  blocked   : Bool
+  ui        : HostUIState
+  sigsReady : Bool
+  xmrKiLeft : Nat
+  deriving DecidableEq
+
+inductive HostEvent where
+  | setBlocked (b : Bool)
+  | clearRam
+  | requestSign
+  | approve
+  | reject
+  | fetchSig
+  | fetchKeyImage
+  deriving DecidableEq
+
+/-- Model of `host.c`'s session-cancellation helper (`host_reset_session(true)`). -/
+def resetSession (s : HostState) : HostState :=
+  { s with ui := .idle, sigsReady := false, xmrKiLeft := 0 }
+
+/-- Single step of the USB host protocol state machine (`host.c`). -/
+def hostStep (s : HostState) (e : HostEvent) : HostState × HostReply :=
+  match e with
+  | .setBlocked true  => (resetSession { s with blocked := true }, .none)
+  | .setBlocked false => ({ s with blocked := false }, .none)
+  | .clearRam         => (resetSession s, .none)
+  | .requestSign =>
+      if s.blocked || s.ui == .signing || s.ui == .showAddr then
+        (s, .busy)
+      else
+        ({ s with ui := .signing, sigsReady := false }, .none)
+  | .approve =>
+      if s.blocked then (s, .none)
+      else if s.ui == .signing then
+        ({ s with ui := .idle, sigsReady := true }, .signature)
+      else (s, .none)
+  | .reject =>
+      if s.blocked then (s, .none)
+      else ({ s with ui := .idle }, .refused)
+  | .fetchSig =>
+      if s.blocked then (s, .busy)
+      else if s.sigsReady then ({ s with sigsReady := false }, .signature)
+      else (s, .refused)
+  | .fetchKeyImage =>
+      if s.blocked then (s, .busy)
+      else if s.xmrKiLeft > 0 then
+        ({ s with xmrKiLeft := s.xmrKiLeft - 1 }, .keyImage)
+      else (s, .refused)
+
+/-- Theorem 9.1 (Blocked Always Busy):
+    While `blocked = true`, every incoming host wire request (`requestSign`, `fetchSig`,
+    `fetchKeyImage`) returns `HostReply.busy` and NEVER emits a signature or key image. -/
+theorem host_blocked_always_busy (s : HostState) (hb : s.blocked = true) :
+    (hostStep s .requestSign).2 = .busy ∧
+    (hostStep s .fetchSig).2 = .busy ∧
+    (hostStep s .fetchKeyImage).2 = .busy := by
+  simp [hostStep, hb]
+
+/-- Theorem 9.2 (Lock / Menu Block Cancels Every Pending & Staged Session):
+    Calling `setBlocked true` (matching `host_set_blocked(true)` -> `host_reset_session(true)`)
+    cancels any active signing/address/AE UI state, clears staged PSBT signatures, and zeroes
+    any approved Monero key-image quota. -/
+theorem host_block_cancels_all_sessions (s : HostState) :
+    let s' := (hostStep s (.setBlocked true)).1
+    s'.blocked = true ∧ s'.ui = .idle ∧ s'.sigsReady = false ∧ s'.xmrKiLeft = 0 := by
+  simp [hostStep, resetSession]
+
+/-- Run `n` consecutive `fetchKeyImage` requests and count how many returned `.keyImage`. -/
+def countKeyImages (s : HostState) : Nat -> Nat
+  | 0     => 0
+  | n + 1 =>
+      let (s', r) := hostStep s .fetchKeyImage
+      (if r == .keyImage then 1 else 0) + countKeyImages s' n
+
+/-- Theorem 9.3 (Monero Key-Image Quota Never Exceeded):
+    For ANY number of `MSG_XMR_KEY_IMAGE` requests `n`, the device NEVER emits more
+    key images than the approved `xmrKiLeft` quota. -/
+theorem host_xmr_ki_quota_never_exceeded (n : Nat) :
+    ∀ s : HostState, countKeyImages s n ≤ s.xmrKiLeft := by
+  induction n with
+  | zero =>
+      intro s
+      simp [countKeyImages]
+  | succ k ih =>
+      intro s
+      cases hb : s.blocked
+      · by_cases hpos : s.xmrKiLeft > 0
+        · simp only [countKeyImages, hostStep, hb, hpos, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true]
+          have hsub := ih { s with blocked := false, xmrKiLeft := s.xmrKiLeft - 1 }
+          dsimp only at hsub ⊢
+          omega
+        · simp only [countKeyImages, hostStep, hb, hpos, Bool.false_eq_true, ↓reduceIte]
+          have hsub := ih s
+          simpa using hsub
+      · simp only [countKeyImages, hostStep, hb, ↓reduceIte]
+        have hsub := ih s
+        simpa using hsub
+
+/-- Run a trace of host events and record whether ANY event emitted `.signature`. -/
+def traceEmittedSig (s : HostState) : List HostEvent -> Bool
+  | []      => false
+  | e :: es =>
+      let (s', r) := hostStep s e
+      (r == .signature) || traceEmittedSig s' es
+
+/-- Helper: any single non-`.approve` event from a state with `sigsReady = false`
+    emits a non-`.signature` reply and keeps `sigsReady = false`. -/
+private theorem hostStep_no_sig (s : HostState) (e : HostEvent)
+    (hsr : s.sigsReady = false) (hne : e ≠ .approve) :
+    (hostStep s e).2 ≠ .signature ∧ (hostStep s e).1.sigsReady = false := by
+  cases e with
+  | approve => exact absurd rfl hne
+  | setBlocked b =>
+      cases b <;> simp [hostStep, resetSession, hsr]
+  | clearRam =>
+      simp [hostStep, resetSession]
+  | requestSign =>
+      by_cases h : (s.blocked || s.ui == HostUIState.signing || s.ui == HostUIState.showAddr) = true <;>
+        simp [hostStep, h, hsr]
+  | reject =>
+      cases hb : s.blocked <;> simp [hostStep, hb, hsr]
+  | fetchSig =>
+      cases hb : s.blocked <;> simp [hostStep, hb, hsr]
+  | fetchKeyImage =>
+      cases hb : s.blocked
+      · by_cases hpos : s.xmrKiLeft > 0 <;> simp [hostStep, hb, hpos, hsr]
+      · simp [hostStep, hb, hsr]
+
+/-- Theorem 9.4 (No Signature Without Physical Approval):
+    Starting from an idle session (`sigsReady = false`), NO trace of host events containing
+    zero `HostEvent.approve` steps can EVER emit `HostReply.signature`. -/
+theorem host_no_sig_without_approval (es : List HostEvent)
+    (hno : ∀ e ∈ es, e ≠ .approve) :
+    ∀ s : HostState, s.sigsReady = false -> traceEmittedSig s es = false := by
+  induction es with
+  | nil =>
+      intro _ _
+      rfl
+  | cons e es ih =>
+      intro s hsr
+      have hne : e ≠ .approve := hno e (List.Mem.head _)
+      have hrest : ∀ x ∈ es, x ≠ .approve := fun x hx => hno x (List.Mem.tail _ hx)
+      have ⟨hreply, hsr'⟩ := hostStep_no_sig s e hsr hne
+      have hbeq : ((hostStep s e).2 == .signature) = false := beq_false_of_ne hreply
+      have htail : traceEmittedSig (hostStep s e).1 es = false := ih hrest (hostStep s e).1 hsr'
+      unfold traceEmittedSig
+      simp [hbeq, htail]
+
+/-- Theorem 9.5 (BIP-39 Bit-Packing Exactness):
+    24 words x 11 bits/word = 256 entropy bits + 8 SHA-256 checksum bits (`256 / 32 = 8`),
+    and 12 words x 11 bits/word = 128 entropy bits + 4 checksum bits (`128 / 32 = 4`). -/
+theorem bip39_bit_packing_exact :
+    24 * 11 = 256 + 256 / 32 ∧ 12 * 11 = 128 + 128 / 32 := by
+  decide
+
 end Ironbond

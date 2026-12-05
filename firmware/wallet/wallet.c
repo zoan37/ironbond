@@ -69,7 +69,7 @@ int wallet_set_passphrase(const char *passphrase)
     if (!seed_set)
         return -1;
     char mnemonic[BIP39_MAX_MNEMONIC];
-    strcpy(mnemonic, active_mnemonic);
+    snprintf(mnemonic, sizeof(mnemonic), "%s", active_mnemonic);
     int rc = wallet_set_mnemonic(mnemonic, passphrase);
     hw_zeroize(mnemonic, sizeof(mnemonic));
     return rc;
@@ -86,7 +86,7 @@ int wallet_export(uint8_t entropy[32], uint8_t *entropy_len, char passphrase[WAL
     if (!seed_set || bip39_check(active_mnemonic, entropy, &len))
         return -1;
     *entropy_len = (uint8_t)len;
-    strcpy(passphrase, active_passphrase);
+    snprintf(passphrase, WALLET_MAX_PASSPHRASE + 1, "%s", active_passphrase);
     return 0;
 }
 
@@ -200,7 +200,9 @@ static int pub33(const uint8_t priv[32], uint8_t out[33])
     secp256k1_pubkey pk;
     size_t len = 33;
     const secp256k1_context *c = secp_ctx();
-    int ok = c && secp256k1_ec_pubkey_create(c, &pk, priv);
+    if (!c)
+        return -1;
+    int ok = secp256k1_ec_pubkey_create(c, &pk, priv);
     ct_declassify(&ok, sizeof(ok));
     if (!ok)
         return -1;

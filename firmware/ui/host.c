@@ -98,20 +98,20 @@ static void host_reset_session(bool cancel_ui)
         pq_out_len = 0;
     }
     pq_show_addr = false;
-    if (state == H_AE_WAIT || (cancel_ui && (state == H_SIGNING || state == H_SHOW_ADDRESS))) {
+    if (state == H_AE_WAIT || (cancel_ui && state != H_IDLE)) {
         ae_cancel();
         state = H_IDLE;
     }
 }
 
 // The device is taking the screen (menus, PIN, passphrase): whatever the host had
-// approved ends here, so nothing approved for one wallet runs on another.
+// pending or approved ends here, so nothing from one session runs on another.
 void host_set_blocked(bool b)
 {
     blocked = b;
     if (!b)
         return;
-    host_reset_session(false);
+    host_reset_session(true);
 }
 
 void host_clear_ram(void)
@@ -1308,7 +1308,10 @@ static void handle_ae_reveal(void)
             ok = false;
         } else {
             ok = sign_key(i, priv, &why) == 0 && secp_ae_sign(digests[i], priv, data + 32 * i, r, s, &recid) == 0;
-            memcpy(sigs[i], r, 32), memcpy(sigs[i] + 32, s, 32);
+            if (ok) {
+                memcpy(sigs[i], r, 32);
+                memcpy(sigs[i] + 32, s, 32);
+            }
         }
     }
     hw_zeroize(priv, sizeof(priv));
@@ -1523,6 +1526,9 @@ bool host_tick(uint8_t pressed, uint8_t held)
         handle();
         pressed = 0;  // a button press can't approve the request that just arrived
     }
+
+    if (blocked)
+        return false;
 
     switch (state) {
     case H_IDLE:

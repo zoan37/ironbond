@@ -65,9 +65,11 @@ static int check_ecdsa(const secp256k1_context *c, const uint8_t digest[32], con
 int secp_sign_recoverable(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[32], uint8_t s[32], int *recid)
 {
     const secp256k1_context *c = secp_ctx();
+    if (!c)
+        return -1;
     secp256k1_ecdsa_recoverable_signature sig;
     uint8_t rs[64];
-    int ok = c && secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, NULL, NULL);
+    int ok = secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, NULL, NULL);
     ct_declassify(&ok, sizeof(ok));  // fails only for an invalid key: not a secret
     if (!ok)
         return -1;
@@ -114,9 +116,11 @@ int secp_sign_low_r(const uint8_t digest[32], const uint8_t priv[32], uint8_t r[
 int secp_pubkey33(const uint8_t priv[32], uint8_t out[33])
 {
     const secp256k1_context *c = secp_ctx();
+    if (!c)
+        return -1;
     secp256k1_pubkey pub;
     size_t len = 33;
-    int ok = c && secp256k1_ec_pubkey_create(c, &pub, priv);
+    int ok = secp256k1_ec_pubkey_create(c, &pub, priv);
     ct_declassify(&ok, sizeof(ok));
     if (!ok)
         return -1;

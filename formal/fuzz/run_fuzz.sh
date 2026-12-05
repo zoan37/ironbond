@@ -5,7 +5,7 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 OUT="$ROOT/build/fuzz"
 TIME_SEC="${1:-15}"
 JOBS="${2:-1}"
-mkdir -p "$OUT/corpus_parsers" "$OUT/corpus_storage"
+mkdir -p "$OUT/corpus_parsers" "$OUT/corpus_storage" "$OUT/corpus_host_sm"
 
 CLANG="${CLANG:-clang}"
 SECP="$ROOT/firmware/third_party/secp256k1/upstream"
@@ -23,6 +23,7 @@ COMMON_CFLAGS=(
     -I"$ROOT/firmware/wallet/include"
     -I"$ROOT/firmware/boot/include"
     -I"$ROOT/firmware/ui/include"
+    -I"$ROOT/firmware/lcd/include"
     -I"$ROOT/firmware/hw/include"
     -I"$ROOT/firmware/se/include"
     -I"$SECP/include"
@@ -61,6 +62,9 @@ python3 "$ROOT/formal/fuzz/gen_corpus.py" "$OUT/corpus_parsers"
 echo "=== Building libFuzzer + ASan/UBSan targets ($("$CLANG" --version | head -n1)) ==="
 "$CLANG" "${COMMON_CFLAGS[@]}" "$ROOT/formal/fuzz/fuzz_parsers.c" "${COMMON_SRCS[@]}" -o "$OUT/fuzz_parsers"
 "$CLANG" "${COMMON_CFLAGS[@]}" "$ROOT/formal/fuzz/fuzz_storage.c" "$ROOT/firmware/hw/flashstore.c" "${COMMON_SRCS[@]}" -o "$OUT/fuzz_storage"
+"$CLANG" "${COMMON_CFLAGS[@]}" "$ROOT/formal/fuzz/fuzz_host_sm.c" \
+    "$ROOT/firmware/ui/host.c" "$ROOT/firmware/ui/signflow.c" "$ROOT/firmware/ui/review.c" \
+    "$ROOT/firmware/ui/gfx.c" "$ROOT/firmware/ui/font_8x16.c" "${COMMON_SRCS[@]}" -o "$OUT/fuzz_host_sm"
 
 echo "=== Fuzzing all 8 Ironbond parsers for ${TIME_SEC}s (${JOBS} worker(s)) ==="
 if [ "$JOBS" -gt 1 ]; then
@@ -74,4 +78,11 @@ if [ "$JOBS" -gt 1 ]; then
     (cd "$OUT" && "$OUT/fuzz_storage" "$OUT/corpus_storage" -max_total_time="$TIME_SEC" -max_len=8192 -jobs="$JOBS" -workers="$JOBS" -print_final_stats=1)
 else
     "$OUT/fuzz_storage" "$OUT/corpus_storage" -max_total_time="$TIME_SEC" -max_len=8192 -print_final_stats=1
+fi
+
+echo "=== Fuzzing stateful USB host protocol state machine for ${TIME_SEC}s (${JOBS} worker(s)) ==="
+if [ "$JOBS" -gt 1 ]; then
+    (cd "$OUT" && "$OUT/fuzz_host_sm" "$OUT/corpus_host_sm" -max_total_time="$TIME_SEC" -max_len=2048 -timeout=5 -jobs="$JOBS" -workers="$JOBS" -print_final_stats=1)
+else
+    "$OUT/fuzz_host_sm" "$OUT/corpus_host_sm" -max_total_time="$TIME_SEC" -max_len=2048 -timeout=5 -print_final_stats=1
 fi

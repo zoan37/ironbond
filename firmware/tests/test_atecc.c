@@ -97,6 +97,7 @@ static struct {
     uint8_t out[40], out_len, out_pos;
     int busy;          // NACK this many reads (command executing)
     int cut_after;     // power cut after this many commands (-1: never)
+    bool force_status_zero;  // glitch: reply 1-byte status 0x00 even to data commands
     int commands, checkmacs;
     uint8_t bus[1 << 16];  // every byte on the wire, both directions
     size_t bus_len;
@@ -129,6 +130,8 @@ static void status(uint8_t s) { respond(&s, 1); }
 
 static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8_t dn)
 {
+    if (chip.force_status_zero)
+        return status(0x00);
     uint8_t r[32];
     bool tk_ok = chip.tk_valid;
     chip.tk_valid = op == ATECC_OP_GENDIG && tk_ok;  // most commands consume TempKey
@@ -414,6 +417,18 @@ int main(void)
     CHECK(atc_repair(R2, new_pair) == SE_BOUND, "re-pair with wrong reset key refused");
     CHECK(atc_repair(R, new_pair) == SE_OK && atc_release(B, s, &left) == SE_OK && !memcmp(s, s2, 32),
           "re-pair with R updates slots 1 & 2 and secret still releases");
+
+    // Regression: a 1-byte 0x00 status frame in reply to a 32-byte data command
+    // must NEVER succeed with uninitialized output bytes (caught by Clang Static Analyzer).
+    uint8_t junk[32];
+    memset(junk, 0xCC, sizeof(junk));
+    chip.force_status_zero = true;
+    CHECK(atecc_wake() == ATECC_OK, "status-zero glitch: wake");
+    CHECK(atecc_random(junk) != ATECC_OK, "status-zero glitch: atecc_random fails closed");
+    CHECK(atecc_read32(ATECC_ZONE_DATA, ATC_SLOT_MATCH, junk) != ATECC_OK,
+          "status-zero glitch: atecc_read32 fails closed");
+    atecc_sleep();
+    chip.force_status_zero = false;
 
     // No chip at all.
     memset(&chip, 0, sizeof(chip));

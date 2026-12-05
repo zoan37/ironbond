@@ -85,9 +85,11 @@ atecc_rc_t atecc_command(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *dat
     atecc_rc_t rc = ATECC_BUS_ERROR;
     if (hw_i2c_write(HW_I2C_SE2, ATECC_ADDR, pkt, 8u + data_len) == 0 && receive(frame, &len) == ATECC_OK) {
         uint8_t n = (uint8_t)(len - 3);
-        if (n == 1 && (!resp_len || *resp_len != 1))  // a status byte
+        if (n == 1 && (!resp_len || *resp_len != 1)) {  // a status byte (no data payload)
+            if (resp_len)
+                *resp_len = 0;  // callers expecting data bytes must not mistake a status 0x00 for data
             rc = frame[1] == 0x00 ? ATECC_OK : frame[1] == 0x01 ? ATECC_MISCOMPARE : ATECC_EXEC_ERROR;
-        else if (resp && resp_len && n <= *resp_len) {
+        } else if (resp && resp_len && n <= *resp_len) {
             memcpy(resp, frame + 1, n);
             *resp_len = n;
             rc = ATECC_OK;

@@ -44,14 +44,14 @@ static const char *group_name(char c)
     return c == ' ' ? "space" : "symbols";
 }
 
-static void label(char c, char *out)
+static void label(char c, char *out, size_t cap)
 {
     if (c == 1)
-        strcpy(out, "DONE");
+        snprintf(out, cap, "DONE");
     else if (c == ' ')
-        strcpy(out, "SPC");
+        snprintf(out, cap, "SPC");
     else
-        out[0] = c, out[1] = 0;
+        snprintf(out, cap, "%c", c);
 }
 
 static void draw_passphrase(uint16_t y)
@@ -83,7 +83,7 @@ static void draw_entry(void)
     int cx = disp->width / 2;
     for (int d = -2; d <= 2; d++) {
         char c = RING[(pos + d + RING_LEN) % RING_LEN];
-        label(c, l);
+        label(c, l, sizeof(l));
         if (d == 0) {
             disp->fill_rect(disp, cx - 40, 140, 80, 60, C_GREEN);
             int sc = strlen(l) > 1 ? 2 : 3;

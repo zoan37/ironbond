@@ -1,9 +1,9 @@
-# Ironbond Formal Verification & Fuzzing
+# Ironbond Formal Verification, Fuzzing & Programmatic Hardening
 
-Three complementary verification layers covering Ironbond's C firmware and high-level security protocol:
+Six complementary programmatic verification layers covering Ironbond's C firmware, host protocol state machine, cross-language digest equivalence, compiled ARM Cortex-M33 machine code, and high-level security protocol:
 
 ## 1. CBMC Bounded Model Checking (`formal/cbmc/`)
-Formally verifies the **actual C firmware source code** (no separate model drift) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
+Formally verifies the **actual C firmware source code** (`10 / 10` proofs, `3,595` formal properties, `0` failed) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
 
 - [`proof_rlp.c`](cbmc/proof_rlp.c) → `firmware/wallet/rlp.c`: cursor monotonicity, slice containment, strict single-byte and numeric canonicality.
 - [`proof_proto.c`](cbmc/proof_proto.c) → `firmware/ui/proto.c`: TLV allowlist enforcement, duplicate-tag rejection, printable-ASCII NUL-termination.
@@ -12,24 +12,26 @@ Formally verifies the **actual C firmware source code** (no separate model drift
 - [`proof_boot.c`](cbmc/proof_boot.c) → `firmware/boot/fwimage.c` + `firmware/boot/rollback.c`: 2-of-3 hybrid Schnorr + ML-DSA-65 threshold, pairwise-distinct keys, unused-slot zero check, monotonic downgrade refusal, and Cortex-M33 ARM vector-table bounds.
 - [`proof_entropy.c`](cbmc/proof_entropy.c) → `firmware/wallet/entropy.c`: `< 99` dice refusal, non-`'1'..'6'` refusal, ascending/descending pattern refusal, and fail-closed TRNG source/RCT checks.
 - [`proof_rollback.c`](cbmc/proof_rollback.c) → `firmware/boot/rollback.c`: dual-slot rollback monotonicity, symbolic ECC double-error handling, tampered committed-pair refusal, and trailing-garbage refusal.
-- [`proof_feeguard.c`](cbmc/proof_feeguard.c) → `firmware/wallet/feeguard.c`: 64-bit fee refusal across all 5 chain limit structs, monotonic risk escalation, and warning buffer NUL-termination.
+- [`proof_feeguard.c`](cbmc/proof_feeguard.c) → `firmware/wallet/feeguard.c`: 64-bit fee refusal across all 5 chain limit structs, monotonic risk escalation, and warning buffer NUL-termination. *(Caught real uninitialized stack tail copy in `feeguard.c`.)*
 - [`proof_keystore.c`](cbmc/proof_keystore.c) → `firmware/wallet/keystore.c`: exact 6–16 ASCII digit constant-time PIN validation.
+- [`proof_pq.c`](cbmc/proof_pq.c) → `firmware/wallet/pq.c` + `firmware/wallet/bip32.c`: all-hardened `m/44'/9991'/<1|2>'/<acct>'/<idx>'` path validation, strict algorithm & index bounds (`acct < 100`, `idx < 1000`), and NIST FIPS 204 `ctx_len > 255` fail-closed guard.
 
 ```sh
 ./formal/cbmc/run_cbmc.sh
 ```
 
-## 2. Coverage-Guided Fuzzing (`formal/fuzz/`)
-Seeds a real vector corpus (`gen_corpus.py`) and builds two Clang **libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer** (`-fno-sanitize-recover=all`) targets:
+## 2. Coverage-Guided & Stateful Fuzzing (`formal/fuzz/`)
+Seeds a real vector corpus (`gen_corpus.py`) and builds three Clang **libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer** (`-fno-sanitize-recover=all`) targets:
 - [`fuzz_parsers.c`](fuzz/fuzz_parsers.c): all 8 attack-surface parsers (`proto.c`, `evm.c`/`rlp.c`, `btc.c` PSBT, `sol.c`, `monero_tx.c`, `seaport.c`, `message.c`/SIWE, `rollback.c`/ARM vectors).
-- [`fuzz_storage.c`](fuzz/fuzz_storage.c): `flashstore.c` (corrupted/torn flash + ECC recovery) + `policy.c` (tampered AEAD policy books + passphrase zero-flash).
+- [`fuzz_storage.c`](fuzz/fuzz_storage.c): `flashstore.c` (corrupted/torn flash + ECC recovery) + `policy.c` (tampered AEAD policy books + passphrase zero-flash). *(Caught real misaligned ChaCha20-Poly1305 buffer UB across `policy.c`, `keystore.c`, and `se_secret_store.c`.)*
+- [`fuzz_host_sm.c`](fuzz/fuzz_host_sm.c): **stateful USB host protocol state-machine fuzzer** driving real `host.c` + `signflow.c` + `review.c` + `wallet/*.c` over interleaved wire frames, raw bytes, clock jumps, button presses, `host_set_blocked()`, `host_clear_ram()`, and USB disconnects — asserting live wire-framing, `ST_BUSY`, physical approval + 500 ms review-guard, session-cancellation, and Monero key-image quota invariants. *(Caught real stale-UI state surviving `host_set_blocked(true)` in `host.c`.)*
 
 ```sh
 ./formal/fuzz/run_fuzz.sh 30 16   # fuzz 30s x 16 parallel workers
 ```
 
 ## 3. Lean 4 Protocol Theorems (`formal/lean/`)
-Zero-dependency Lean 4 machine-checked proofs (`27` theorems, `0 sorry`) of Ironbond's high-level security invariants in [`IronbondProtocol.lean`](lean/IronbondProtocol.lean):
+Zero-dependency Lean 4 machine-checked proofs (`33` theorems, `0 sorry`) of Ironbond's high-level security invariants in [`IronbondProtocol.lean`](lean/IronbondProtocol.lean):
 
 - **Bootloader & rollback:** `boot_rejects_downgrade`, `boot_rejects_duplicate_keys`, `boot_pq_resilience`, `boot_rejects_tainted_slot0`, `rollback_monotonic`
 - **Clear-signing UI:** `signflow_refused_never_approves`, `signflow_danger_requires_warning_and_hold`
@@ -38,10 +40,31 @@ Zero-dependency Lean 4 machine-checked proofs (`27` theorems, `0 sorry`) of Iron
 - **4-Chip TRNG + physical dice:** `dice_99_exceeds_255_bits` (`6^99 > 2^255`), `dice_ge_99_exceeds_255_bits`, `framePair_injective`, `seedgen_fails_closed_on_unhealthy_{mcu,tropic,optiga,atecc}`, `seedgen_success_guarantees`, `any_honest_chip_or_dice_changes_seed`
 - **25th-word deniability & extension isolation:** `passphrase_policy_writes_zero_flash`, `extension_wallet_switch_hides_accounts`, `extension_wallet_switch_refuses_signing`, `extension_unapproved_origin_refused`
 - **Glitch double-check immunity:** `double_check_blocks_glitch_r1`, `double_check_blocks_glitch_r2`
+- **USB host protocol state machine & BIP-39:** `host_blocked_always_busy`, `host_block_cancels_all_sessions`, `host_xmr_ki_quota_never_exceeded`, `host_no_sig_without_approval`, `bip39_bit_packing_exact`
 
 ```sh
 lean formal/lean/IronbondProtocol.lean
 ```
 
-## 4. Cortex-M33 Single-Glitch Fault Simulation (`tools/faultsim.py`)
-Compiles `fw_verify` and `signflow_tick` for Cortex-M33 and uses Unicorn to skip every single executed instruction one at a time across 6 attack scenarios (7,344 instruction skips, 0 bypasses).
+## 4. 3-Language Differential Equivalence Oracle (`formal/diff/`)
+Cross-checks the **actual shipping C firmware** (`c_oracle.c`) against the **actual shipping Chrome Extension JS** (`extension/src/{eip712,requests,keccak}.js`) and an **independent Python RLP encoder** across `1,030` randomized and boundary vectors (+ refusal checks):
+- All 9 Hyperliquid EIP-712 user actions (`270` vectors)
+- EIP-2612 Permit & Uniswap Permit2 `PermitSingle` (`200` vectors)
+- OpenSea Seaport 1.6 `OrderComponents` (`160` vectors)
+- EIP-1559 EVM transactions (`200` 3-way C vs. JS vs. Python vectors)
+- EIP-191 `personal_sign` & SIWE (`200` vectors)
+
+```sh
+python3 formal/diff/diff_test.py
+```
+
+## 5. Clang Static Analyzer & ARM Cortex-M33 Stack Budget Audit (`formal/analyze/`)
+- Runs `clang --analyze` (`core,security,unix,deadcode`) over all **58 first-party firmware C files** using exact CMake `compile_commands.json` flags (`0` warnings, `0` errors). *(Caught real uninitialized read bugs in `atecc.c` and `host.c`.)*
+- Builds STM32U585 firmware with `-fstack-usage` and audits all **1,466 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
+
+```sh
+./formal/analyze/run_static_analysis.sh
+```
+
+## 6. Cortex-M33 Single-Glitch Fault Simulation (`tools/faultsim.py`)
+Compiles `fw_verify` and `signflow_tick` for Cortex-M33 and uses Unicorn to skip every single executed instruction one at a time across 6 attack scenarios (`7,344` instruction skips, `0` bypasses).

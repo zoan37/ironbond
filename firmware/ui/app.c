@@ -152,7 +152,6 @@ static void draw_held(void)
 static void draw_status(void)
 {
     char line[48];
-    uint8_t rnd[8];
 
     gfx_clear(disp, C_BG);
 
@@ -203,11 +202,8 @@ static void draw_status(void)
              !hw_rng_is_hardware() ? C_BLACK : C_BLACK,
              !hw_rng_is_hardware() ? C_AMBER : health == ENTROPY_OK ? C_GREEN : C_RED);
 
-    hw_rng_fill(rnd, sizeof(rnd));
     snprintf(line, sizeof(line), "PQ: ML-DSA-65 + SLH-128s");
     gfx_text(disp, 16, y + 46, line, 1, C_PQ, C_PANEL);
-    hw_zeroize(rnd, sizeof(rnd));
-    y += 72;
 
     gfx_text_centered(disp, disp->height - 54, "< > pages   OK refresh", 1, C_GREY, C_BG);
     shown_held = 0xFF;

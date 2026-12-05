@@ -106,8 +106,10 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
     intent_init(in, ch->name, ch->rgb, s);
     if (unlimited)
         snprintf(s, sizeof(s), "UNLIMITED %s", tok->symbol);
-    else if (u256_to_decimal(&amount, tok->decimals, s, sizeof(s) - 8) == 0)
-        strcat(s, " "), strcat(s, tok->symbol);
+    else if (u256_to_decimal(&amount, tok->decimals, s, sizeof(s) - 8) == 0) {
+        size_t slen = strlen(s);
+        snprintf(s + slen, sizeof(s) - slen, " %s", tok->symbol);
+    }
     intent_add(in, "Allowance", s, 0);
     char a[ETH_ADDR_STR];
     eth_checksum_address(p->spender, a);

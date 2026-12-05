@@ -99,10 +99,12 @@ Ironbond is audited continuously across multiple independent AI model families (
 - `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files in `MANIFEST.sha256`)
 - `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
-- `./formal/cbmc/run_cbmc.sh` (9 CBMC bounded model checking proofs directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, and `keystore.c`)
-- `./formal/fuzz/run_fuzz.sh` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers plus `flashstore.c` + AEAD `policy.c`)
-- `lean formal/lean/IronbondProtocol.lean` (27 machine-checked Lean 4 protocol theorems with zero `sorry`)
-- `python3 tools/faultsim.py` (Unicorn Cortex-M33 single-glitch instruction-skipping simulation across `fw_verify` and `signflow_tick`)
+- `./formal/cbmc/run_cbmc.sh` (10 CBMC bounded model checking proofs / 3,595 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, and `pq.c`/`bip32.c`)
+- `./formal/fuzz/run_fuzz.sh` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, and stateful USB `host.c` protocol state-machine invariant fuzzing)
+- `lean formal/lean/IronbondProtocol.lean` (33 machine-checked Lean 4 protocol theorems with zero `sorry`)
+- `python3 formal/diff/diff_test.py` (1,030 randomized 3-language C firmware vs. Chrome Extension JS vs. Python differential digest & refusal checks)
+- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit of 1,466 functions)
+- `python3 tools/faultsim.py` (Unicorn Cortex-M33 single-glitch instruction-skipping simulation across `fw_verify` and `signflow_tick`: 7,344 skips, 0 bypasses)
 
 ## Reporting a Vulnerability
 
