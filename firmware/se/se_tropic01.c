@@ -1,6 +1,7 @@
 #include "se_tropic01.h"
 
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "consteq.h"
@@ -151,6 +152,61 @@ bool tr01_probe(lt_handle_t *h)
     if (ret == LT_OK)
         memcpy(tr01_last_fw, ver, sizeof(ver));
     return ret == LT_OK;
+}
+
+int tr01_selftest_ro(lt_handle_t *h, char *out, size_t cap)
+{
+    static uint8_t c0[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE], c1[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE],
+        c2[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE], c3[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE];
+    struct lt_cert_store_t store = {
+        .certs = {c0, c1, c2, c3},
+        .buf_len = {sizeof(c0), sizeof(c1), sizeof(c2), sizeof(c3)},
+    };
+    uint8_t fw[TR01_L2_GET_INFO_RISCV_FW_SIZE] = {0};
+    uint8_t stpub[TR01_STPUB_LEN] = {0};
+    uint8_t rnd[32] = {0};
+
+    lt_ret_t ret = lt_init(h);
+    if (ret != LT_OK) {
+        snprintf(out, cap, "TR01:init_err(%d)", (int)ret);
+        return -1;
+    }
+    ret = lt_get_info_riscv_fw_ver(h, fw);
+    if (ret != LT_OK) {
+        lt_deinit(h);
+        snprintf(out, cap, "TR01:fw_err(%d)", (int)ret);
+        return -1;
+    }
+    ret = lt_get_info_cert_store(h, &store);
+    if (ret == LT_OK)
+        ret = lt_get_st_pub(&store, stpub);
+    if (ret != LT_OK) {
+        lt_deinit(h);
+        snprintf(out, cap, "TR01:cert_err(%d)", (int)ret);
+        return -1;
+    }
+    ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);
+    if (ret != LT_OK) {
+        lt_deinit(h);
+        snprintf(out, cap, "TR01:sess_err(%d)", (int)ret);
+        return -1;
+    }
+    ret = lt_random_value_get(h, rnd, sizeof(rnd));
+    close_session(h);
+    if (ret != LT_OK) {
+        hw_zeroize(rnd, sizeof(rnd));
+        snprintf(out, cap, "TR01:rng_err(%d)", (int)ret);
+        return -1;
+    }
+    uint8_t or_all = 0, and_all = 0xFF;
+    for (size_t i = 0; i < sizeof(rnd); i++) {
+        or_all |= rnd[i];
+        and_all &= rnd[i];
+    }
+    bool rng_ok = (or_all != 0 && and_all != 0xFF);
+    hw_zeroize(rnd, sizeof(rnd));
+    snprintf(out, cap, "TR01:ok(fw=%u.%u.%u,cert,x25519,rng=%s)", fw[2], fw[1], fw[0], rng_ok ? "ok" : "flat");
+    return rng_ok ? 0 : -1;
 }
 
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])

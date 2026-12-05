@@ -1159,11 +1159,11 @@ static void handle(void)
     }
     switch (req.type) {
     case MSG_INFO: {
-        char text[128];
+        char text[256];
         if (!se_is_simulated(0)) {
-            bool s0 = se_probe(0), s1 = se_probe(1), s2 = se_probe(2);
-            snprintf(text, sizeof(text), "%s on %s, %s [TR01:%s OPTG:%s 608B:%s]", FW_VERSION, hw_port_name(),
-                     wallet_status(), s0 ? "ok" : "-", s1 ? "ok" : "-", s2 ? "ok" : "-");
+            char se_diag[192];
+            (void)se_selftest_ro(se_diag, sizeof(se_diag));
+            snprintf(text, sizeof(text), "%s on %s, %s [%s]", FW_VERSION, hw_port_name(), wallet_status(), se_diag);
         } else {
             snprintf(text, sizeof(text), "%s on %s, %s", FW_VERSION, hw_port_name(), wallet_status());
         }

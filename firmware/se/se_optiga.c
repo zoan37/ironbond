@@ -1,5 +1,6 @@
 #include "se_optiga.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "hmac.h"
@@ -421,4 +422,43 @@ se_rc_t opt_wipe(void)
     se_rc_t rc = write_obj(OPT_OID_SECRET, zero, sizeof(zero)) ? SE_OK : SE_ERROR;
     close_app();
     return rc;
+}
+
+int opt_selftest_ro(char *out, size_t cap)
+{
+    if (!open_app()) {
+        snprintf(out, cap, "OPTG:open_err");
+        return -1;
+    }
+    uint8_t uid[32] = {0}, md[44] = {0}, rnd[32] = {0};
+    uint16_t uid_len = sizeof(uid), md_len = sizeof(md);
+    optiga_lib_status_t r1 = UTIL_PLAIN(optiga_util_read_data(util, 0xE0C2, 0, uid, &uid_len));
+    optiga_lib_status_t r2 = UTIL_PLAIN(optiga_util_read_metadata(util, OPT_OID_BINDING, md, &md_len));
+    optiga_lib_status_t r3 = CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, rnd, sizeof(rnd)));
+    close_app();
+    if (r1 != OPTIGA_LIB_SUCCESS || r2 != OPTIGA_LIB_SUCCESS || r3 != OPTIGA_LIB_SUCCESS) {
+        hw_zeroize(rnd, sizeof(rnd));
+        snprintf(out, cap, "OPTG:err(%04x,%04x,%04x)", (unsigned)r1, (unsigned)r2, (unsigned)r3);
+        return -1;
+    }
+    uint8_t or_all = 0, and_all = 0xFF;
+    for (size_t i = 0; i < sizeof(rnd); i++) {
+        or_all |= rnd[i];
+        and_all &= rnd[i];
+    }
+    bool rng_ok = (or_all != 0 && and_all != 0xFF);
+    hw_zeroize(rnd, sizeof(rnd));
+    // Extract LcsO (tag 0xC0) from E140 metadata if present
+    int lcso = -1;
+    for (uint16_t i = 2; i + 2 < md_len;) {
+        uint8_t tag = md[i], tlen = md[i + 1];
+        if (i + 2u + tlen > md_len)
+            break;
+        if (tag == TAG_LCSO && tlen == 1)
+            lcso = md[i + 2];
+        i = (uint16_t)(i + 2u + tlen);
+    }
+    snprintf(out, cap, "OPTG:ok(uid=%uB,e140_lcso=%02x,rng=%s)", (unsigned)uid_len, (unsigned)(lcso & 0xFF),
+             rng_ok ? "ok" : "flat");
+    return rng_ok ? 0 : -1;
 }

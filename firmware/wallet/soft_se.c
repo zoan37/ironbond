@@ -43,6 +43,13 @@ bool se_probe(int idx)
     return false;
 }
 
+int se_selftest_ro(char *out, size_t cap)
+{
+    if (out && cap)
+        out[0] = '\0';
+    return 0;
+}
+
 static int load(int idx, record_t *r)
 {
     memset(r, 0, sizeof(*r));

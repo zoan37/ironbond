@@ -34,6 +34,7 @@
 se_rc_t opt_pair(void);
 // Non-destructive check that reset_key (or a fresh chip) may re-provision this chip.
 se_rc_t opt_check_reset(const uint8_t reset_key[32]);
+int opt_selftest_ro(char *out, size_t cap);
 // Works on a fresh chip or one set up with the same reset_key (also after a
 // lockout); otherwise SE_BOUND.
 se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32]);

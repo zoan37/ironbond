@@ -1,6 +1,7 @@
 // The keystore's three secure elements on the real chips (se.h): TROPIC01 on SPI,
 // OPTIGA Trust M and ATECC608 on I2C. Linked instead of the software model
 // (wallet/soft_se.c) when IRONBOND_REAL_SE is set (the STM32U585 port).
+#include <stdio.h>
 #include <string.h>
 
 #include "atecc.h"
@@ -52,6 +53,16 @@ bool se_probe(int idx)
     default:
         return false;
     }
+}
+
+int se_selftest_ro(char *out, size_t cap)
+{
+    char b0[64], b1[64], b2[64];
+    int r0 = tr01_selftest_ro(tr01(), b0, sizeof(b0));
+    int r1 = opt_selftest_ro(b1, sizeof(b1));
+    int r2 = atc_selftest_ro(b2, sizeof(b2));
+    snprintf(out, cap, "%s | %s | %s", b0, b1, b2);
+    return (r0 == 0 && r1 == 0 && r2 == 0) ? 0 : -1;
 }
 
 se_rc_t se_check_reset(int idx, const uint8_t reset_key[32])

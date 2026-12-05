@@ -6,6 +6,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define SE_COUNT 3
@@ -28,6 +29,8 @@ const char *se_name(int idx);
 bool se_is_simulated(int idx);
 // Read-only hardware presence probe (never writes, locks, or consumes retries).
 bool se_probe(int idx);
+// Read-only deep silicon self-test across all 3 SEs (sessions, UIDs, lock state, TRNGs; zero writes/locks).
+int se_selftest_ro(char *out, size_t cap);
 // Non-destructive preflight: returns SE_OK if chip idx is fresh or already bound
 // to reset_key, SE_BOUND if bound to different words, SE_ERROR on bus failure.
 se_rc_t se_check_reset(int idx, const uint8_t reset_key[32]);

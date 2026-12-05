@@ -1,5 +1,6 @@
 #include "se_atecc.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #include "atecc.h"
@@ -224,4 +225,28 @@ se_rc_t atc_wipe(void)
     rc = atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, zero) == ATECC_OK ? SE_OK : SE_ERROR;
     end(&s);
     return rc;
+}
+
+int atc_selftest_ro(char *out, size_t cap)
+{
+    if (atecc_wake() != ATECC_OK) {
+        snprintf(out, cap, "608B:wake_err");
+        return -1;
+    }
+    uint8_t sn[9] = {0}, cfg2[32] = {0}, rnd[32] = {0};
+    atecc_rc_t r1 = atecc_read_sn(sn);
+    atecc_rc_t r2 = atecc_read32(ATECC_ZONE_CONFIG, 2u << 3, cfg2);  // bytes 64..95: [22]=LockValue, [23]=LockConfig
+    atecc_rc_t r3 = atecc_random(rnd);
+    atecc_sleep();
+    if (r1 != ATECC_OK || r2 != ATECC_OK || r3 != ATECC_OK) {
+        hw_zeroize(rnd, sizeof(rnd));
+        snprintf(out, cap, "608B:err(%d,%d,%d)", (int)r1, (int)r2, (int)r3);
+        return -1;
+    }
+    // Unlocked ATECC608 returns 0xFF 0xFF 0x00 0x00... fixed pattern for Random per datasheet.
+    bool unlocked_pat = (rnd[0] == 0xFF && rnd[1] == 0xFF && rnd[2] == 0x00 && rnd[3] == 0x00);
+    hw_zeroize(rnd, sizeof(rnd));
+    snprintf(out, cap, "608B:ok(sn=%02x..%02x,lock=%02x/%02x,rng=%s)", sn[0], sn[8], cfg2[23], cfg2[22],
+             unlocked_pat ? "prelock" : "trng");
+    return 0;
 }
