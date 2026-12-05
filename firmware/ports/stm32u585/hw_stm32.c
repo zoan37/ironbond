@@ -343,10 +343,10 @@ static void spi_init(void)
     for (uint8_t n = 13; n <= 15; n++)
         gpio_af(GPIOB, n, 5);
     GPIOA->OSPEEDR = (GPIOA->OSPEEDR & ~((3u << (2 * 5)) | (3u << (2 * 7)))) |
-                     (1u << (2 * 5)) | (1u << (2 * 7));  // medium edges (clean on breadboard jumpers)
+                     (2u << (2 * 5)) | (2u << (2 * 7));  // high speed for 20 MHz LCD SPI
     GPIOB->OSPEEDR = (GPIOB->OSPEEDR & ~((3u << (2 * 12)) | (3u << (2 * 13)) | (3u << (2 * 15)))) |
                      (1u << (2 * 12)) | (1u << (2 * 13)) | (1u << (2 * 15));
-    spi_setup(SPI1, 5000000);   // ST7789: 5 MHz safe over breadboard jumpers
+    spi_setup(SPI1, 20000000);  // ST7789: 20 MHz (~60 ms full redraw)
     spi_setup(SPI2, 1000000);   // TROPIC01: 1 MHz conservative over breadboard jumpers
 }
 

@@ -1,25 +1,23 @@
 // Our OPTIGA Trust M library configuration (replaces upstream's
-// optiga_lib_config_m_v3.h via OPTIGA_LIB_EXTERNAL). Only what the PIN scheme in
-// firmware/se/se_optiga.c needs is compiled in: random numbers, HMAC-verify
-// authorization, and the shielded (encrypted) I2C connection. No ECC/RSA, no
-// logging.
+// optiga_lib_config_m_v3.h via OPTIGA_LIB_EXTERNAL). Uses only primitives
+// present in BOTH OPTIGA Trust M V1 (Adafruit 4351) and V3:
+//   - TRNG, NIST P-256 key generation & ECDH (OPRF PIN gate + Luc counter)
+//   - Protected Update (COSE_Sign1 ECDSA P-256 for counter refill)
+//   - Shielded AES-128-CCM I2C connection
 #pragma once
 
 #define OPTIGA_CRYPT_RANDOM_ENABLED
-#define OPTIGA_CRYPT_GENERATE_AUTH_CODE_ENABLED
-#define OPTIGA_CRYPT_HMAC_VERIFY_ENABLED
-#define OPTIGA_CRYPT_CLEAR_AUTO_STATE_ENABLED
-// Upstream only builds the HMAC-verify path when the symmetric/HMAC family is
-// enabled together (shared types and command code). We don't call these.
-#define OPTIGA_CRYPT_SYM_ENCRYPT_ENABLED
-#define OPTIGA_CRYPT_SYM_DECRYPT_ENABLED
-#define OPTIGA_CRYPT_HMAC_ENABLED
+#define OPTIGA_CRYPT_ECC_GENERATE_KEYPAIR_ENABLED
+#define OPTIGA_CRYPT_ECDH_ENABLED
 
 // Encrypted, authenticated I2C (TLS-PRF + AES-128-CCM, keys from the platform
 // binding secret). Every call that matters asks for full protection explicitly.
+// Reset type 1 = IFX_I2C_SOFT_RESET (reg 0x88): VDD/RST GPIOs are not wired, so
+// soft reset resyncs the IFX-I2C data-link state on every open_app() and after
+// warm MCU resets without power-cycling the OPTIGA.
 #define OPTIGA_COMMS_SHIELDED_CONNECTION
 #define OPTIGA_COMMS_DEFAULT_PROTECTION_LEVEL OPTIGA_COMMS_NO_PROTECTION
-#define OPTIGA_COMMS_DEFAULT_RESET_TYPE (0U)
+#define OPTIGA_COMMS_DEFAULT_RESET_TYPE (1U)
 
 #define OPTIGA_LIB_DEBUG_NULL_CHECK
 #define OPTIGA_CMD_MAX_REGISTRATIONS (0x02)

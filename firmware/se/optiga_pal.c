@@ -30,7 +30,7 @@
 
 pal_i2c_t optiga_pal_i2c_context_0 = {NULL, NULL, NULL, 0x30};
 pal_gpio_t optiga_vdd_0 = {NULL};    // not wired (Adafruit 4351 is always powered)
-pal_gpio_t optiga_reset_0 = {NULL};  // not wired: the library falls back to a warm reset
+pal_gpio_t optiga_reset_0 = {NULL};  // not wired: OPTIGA_COMMS_DEFAULT_RESET_TYPE=1 uses I2C soft reset (reg 0x88)
 
 pal_status_t pal_init(void) { return PAL_STATUS_SUCCESS; }
 pal_status_t pal_deinit(void) { return PAL_STATUS_SUCCESS; }
@@ -124,6 +124,7 @@ void pal_os_event_destroy(pal_os_event_t *e)
 {
     e->callback_registered = NULL;
     e->callback_ctx = NULL;
+    e->is_event_triggered = FALSE;
     event_armed = false;
 }
 

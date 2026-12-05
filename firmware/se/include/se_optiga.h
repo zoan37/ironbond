@@ -1,21 +1,20 @@
-// OPTIGA Trust M driver: one of the three secrets behind the PIN (docs/key-storage.md).
+// OPTIGA Trust M driver (V1 & V3 compatible): one of the three secrets behind the PIN.
 //
-// PIN gating uses the chip's HMAC-verify authorization (Infineon's
-// "hmac_verify_with_authorization_reference" use case, as Trezor Safe 3/5 do):
-//   F1D0  AUTOREF object holding the PIN proof. Execute: Luc(E120) AND Conf(E140),
-//         so every try needs the paired MCU and is limited by the counter.
-//   E120  monotonic counter: value = attempts used, threshold = max attempts. Refilled by
-//         the right PIN; reset by the reset key (recovery words) after a lockout.
-//   F1D2  AUTOREF object holding the reset key (se.h): only its holder can rewrite the
-//         PIN proof, reset the counter, or change the key itself (zeros when fresh).
-//   F1D1  the secret. Read: Auto(F1D0) AND Conf(E140): only after a correct proof,
-//         only over the encrypted connection.
+// PIN gating uses a hardware-counted ECDH-OPRF + ECDSA Protected Update:
+//   E0F1  unexportable NIST P-256 private key d. Execute: Luc(E120) AND Conf(E140),
+//         Change: Conf(E140) (regenerating d can only destroy the secret, never reveal).
+//         On unlock, the MCU maps the PIN proof onto a curve point Q(PIN) and asks
+//         the chip for ECDH(d, Q(PIN)) over the encrypted I2C bus. Every guess burns
+//         one count on E120 in silicon before the result leaves the chip.
+//   E120  hardware monotonic counter: value = attempts used, threshold = max attempts.
+//         Change: Int(E0E8) AND Conf(E140): refilled only by an ECDSA P-256 Protected
+//         Update manifest signed with reset_key (decrypted after a right PIN or 24-word
+//         recovery).
+//   E0E8  Trust Anchor X.509 certificate holding the P-256 public key for reset_key.
+//         Change: Int(E0E8) AND Conf(E140): binds the chip to the owner's recovery words.
+//   F1D0  32-byte check tag SHA-256("ironbond/opt-v1-chk" || ECDH(d, Q(PIN))) so
+//         opt_release distinguishes right vs wrong PIN before vault decryption.
 //   E140  platform binding secret shared with this MCU (keys the shielded connection).
-// The attempt is counted before the proof is checked, so cutting power mid-check
-// doesn't buy a free guess.
-//
-// Compile-only until the chip arrives (no simulator exists): every VERIFY note in
-// se_optiga.c and docs/secure-elements.md must be checked on a spare board first.
 #pragma once
 
 #include <stddef.h>
@@ -23,11 +22,11 @@
 
 #include "se.h"
 
-#define OPT_OID_PROOF 0xF1D0
-#define OPT_OID_SECRET 0xF1D1
+#define OPT_OID_KEY 0xE0F1
+#define OPT_OID_ANCHOR 0xE0E8
+#define OPT_OID_CHECK 0xF1D0
 #define OPT_OID_COUNTER 0xE120
 #define OPT_OID_BINDING 0xE140
-#define OPT_OID_RESET 0xF1D2
 
 // One-time pairing: a fresh 64-byte binding secret, written to the chip and to MCU
 // storage. Do this in a trusted setting (the first write is unencrypted).

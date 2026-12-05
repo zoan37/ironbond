@@ -3,71 +3,62 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "hmac.h"
+#include "consteq.h"
 #include "hw/rng.h"
 #include "hw/time.h"
 #include "hw/zeroize.h"
 #include "optiga_crypt.h"
 #include "optiga_pal.h"
 #include "optiga_util.h"
+#include "p256.h"
 #include "pal_os_datastore.h"
 #include "sha2.h"
 
 #define OP_TIMEOUT_MS 5000
 
-// Access-condition bytes (OPTIGA Trust M Solution Reference Manual, "Access conditions").
-#define AC_NEV 0xFF
+// Access-condition bytes (OPTIGA Trust M Solution Reference Manual).
 #define AC_AND 0xFD
-#define AC_OR 0xFE
 #define AC_CONF 0x20  // + OID: command/response must use the shielded connection keyed by OID
-#define AC_AUTO 0x23  // + OID: only while the auto state for OID is set (after hmac_verify)
+#define AC_INT 0x21   // + OID: integrity-protected update signed by Trust Anchor OID
 #define AC_LUC 0x40   // + OID: only while the counter OID is below its threshold
 #define TAG_LCSO 0xC0
+#define TAG_VERSION 0xC1
 #define LCSO_CREATION 0x01
 #define TAG_CHANGE 0xD0
 #define TAG_READ 0xD1
 #define TAG_EXECUTE 0xD3
 #define TAG_TYPE 0xE8
-#define TYPE_AUTOREF 0x31
-#define OPT_ERR_AUTH_FAIL 0x2Fu  // Infineon OPTIGA Trust M: HMAC/auth verification failed
+#define TYPE_TRUST_ANCHOR 0x11
 
 #define OID(o) (uint8_t)((o) >> 8), (uint8_t)(o)
 #define CONF_BINDING AC_CONF, OID(OPT_OID_BINDING)
-#define AUTO_PROOF AC_AUTO, OID(OPT_OID_PROOF)
-#define AUTO_RESET AC_AUTO, OID(OPT_OID_RESET)
+#define INT_ANCHOR AC_INT, OID(OPT_OID_ANCHOR)
 
-// Development boards: while an object's lifecycle state is "creation", its
-// metadata can be rewritten (VERIFY), so provisioning opens everything to the
-// paired MCU, writes, then sets the final access conditions. Nothing is enforced
-// on such a board; production sets LcsO = operational (irreversible, not done here)
-// after writing the reset-key object as zeros.
-static const uint8_t md_open_autoref[] = {0x20, 0x08, TAG_TYPE, 0x01, TYPE_AUTOREF, TAG_CHANGE, 0x03, CONF_BINDING};
+// Development boards (LcsO = creation) allow rewriting metadata to open objects
+// during bring-up; production chips set LcsO = operational (irreversible, not done here).
 static const uint8_t md_open[] = {0x20, 0x05, TAG_CHANGE, 0x03, CONF_BINDING};
-// Final state:
-//   F1D2 reset key  Execute: Conf. Change: Auto(F1D2) AND Conf (only its holder changes it).
-//   F1D0 PIN proof  Execute: Luc(E120) AND Conf. Change: Auto(F1D2) AND Conf.
-//   F1D1 secret     Read: Auto(F1D0) AND Conf. Change: Conf (can only destroy it).
-//   E120 counter    Change: (Auto(F1D0) AND Conf) OR (Auto(F1D2) AND Conf): refilled by
-//                   the right PIN, or reset by the recovery words after a lockout.
-// VERIFY the operator precedence on hardware (AND binds tighter in the SRM's examples).
-static const uint8_t md_reset[] = {0x20, 0x14, TAG_TYPE, 0x01, TYPE_AUTOREF, TAG_EXECUTE, 0x03, CONF_BINDING,
-                                   TAG_CHANGE, 0x07, AUTO_RESET, AC_AND, CONF_BINDING, TAG_READ, 0x01, AC_NEV};
-static const uint8_t md_proof[] = {0x20, 0x18, TAG_TYPE, 0x01, TYPE_AUTOREF,
-                                   TAG_EXECUTE, 0x07, AC_LUC, OID(OPT_OID_COUNTER), AC_AND, CONF_BINDING,
-                                   TAG_CHANGE, 0x07, AUTO_RESET, AC_AND, CONF_BINDING,
-                                   TAG_READ, 0x01, AC_NEV};
-static const uint8_t md_secret[] = {0x20, 0x0e, TAG_READ, 0x07, AUTO_PROOF, AC_AND, CONF_BINDING,
-                                    TAG_CHANGE, 0x03, CONF_BINDING};
-static const uint8_t md_counter[] = {0x20, 0x11, TAG_CHANGE, 0x0f, AUTO_PROOF, AC_AND, CONF_BINDING, AC_OR,
-                                     AUTO_RESET, AC_AND, CONF_BINDING};
+static const uint8_t md_open_anchor[] = {0x20, 0x08, TAG_CHANGE, 0x03, CONF_BINDING, TAG_TYPE, 0x01, TYPE_TRUST_ANCHOR};
 
-_Static_assert(sizeof(md_reset) == 2 + 0x14 && sizeof(md_proof) == 2 + 0x18 && sizeof(md_secret) == 2 + 0x0e &&
-                   sizeof(md_counter) == 2 + 0x11 && sizeof(md_open_autoref) == 2 + 0x08 && sizeof(md_open) == 2 + 0x05,
+// Final access-condition policy (works identically on OPTIGA Trust M V1 and V3):
+//   E0E8 Trust Anchor   Change: Int(E0E8) AND Conf. Read/Execute: Conf. Type: Trust Anchor.
+//   E0F1 OPRF P-256 key Execute: Luc(E120) AND Conf. Change: Conf (wipe/re-provision only destroys d).
+//   E120 Attempt count  Change: Int(E0E8) AND Conf. Read: Conf.
+//   F1D0 Check tag      Change: Conf. Read: Conf.
+static const uint8_t md_anchor[] = {0x20, 0x16, TAG_CHANGE, 0x07, INT_ANCHOR, AC_AND, CONF_BINDING,
+                                    TAG_READ, 0x03, CONF_BINDING, TAG_EXECUTE, 0x03, CONF_BINDING,
+                                    TAG_TYPE, 0x01, TYPE_TRUST_ANCHOR};
+static const uint8_t md_key[] = {0x20, 0x0E, TAG_CHANGE, 0x03, CONF_BINDING,
+                                 TAG_EXECUTE, 0x07, AC_LUC, OID(OPT_OID_COUNTER), AC_AND, CONF_BINDING};
+static const uint8_t md_counter[] = {0x20, 0x0E, TAG_CHANGE, 0x07, INT_ANCHOR, AC_AND, CONF_BINDING,
+                                     TAG_READ, 0x03, CONF_BINDING};
+static const uint8_t md_check[] = {0x20, 0x0A, TAG_CHANGE, 0x03, CONF_BINDING, TAG_READ, 0x03, CONF_BINDING};
+
+_Static_assert(sizeof(md_anchor) == 2 + 0x16 && sizeof(md_key) == 2 + 0x0E && sizeof(md_counter) == 2 + 0x0E &&
+                   sizeof(md_check) == 2 + 0x0A && sizeof(md_open) == 2 + 0x05 && sizeof(md_open_anchor) == 2 + 0x08,
                "metadata length bytes");
 
-static const uint8_t ZERO_KEY[32];  // the reset-key object on a fresh chip
-static const uint8_t AUTH_LABEL[] = "ironbond/optiga-pin/v1";
-static const uint8_t RESET_LABEL[] = "ironbond/optiga-reset/v1";
+static const char DOM_SEC[] = "ironbond/opt-v1-sec";
+static const char DOM_CHK[] = "ironbond/opt-v1-chk";
 
 // ---- running one library operation to completion -----------------------------------------
 
@@ -145,7 +136,36 @@ static bool write_md(uint16_t oid, const uint8_t *md, uint8_t len)
     return UTIL(optiga_util_write_metadata(util, oid, md, len)) == OPTIGA_LIB_SUCCESS;
 }
 
-// Counter object: 4-byte big-endian value, then 4-byte threshold.
+// ---- metadata parsing helpers ------------------------------------------------------------
+
+static bool metadata_find_tag(const uint8_t *md, uint16_t len, uint8_t want_tag, const uint8_t **val, uint8_t *vlen)
+{
+    if (len < 2 || md[0] != 0x20)
+        return false;
+    uint16_t end = (uint16_t)(2u + md[1]);
+    if (end > len)
+        end = len;
+    for (uint16_t i = 2; i + 2 <= end;) {
+        uint8_t tag = md[i], tlen = md[i + 1];
+        if ((uint16_t)(i + 2 + tlen) > end)
+            break;
+        if (tag == want_tag) {
+            *val = md + i + 2;
+            *vlen = tlen;
+            return true;
+        }
+        i = (uint16_t)(i + 2 + tlen);
+    }
+    return false;
+}
+
+static bool metadata_is_creation(const uint8_t *md, uint16_t len)
+{
+    const uint8_t *v = NULL;
+    uint8_t vlen = 0;
+    return metadata_find_tag(md, len, TAG_LCSO, &v, &vlen) && vlen == 1 && v[0] == LCSO_CREATION;
+}
+
 static bool read_counter(uint8_t *left, uint8_t *max_out)
 {
     uint8_t c[8];
@@ -155,37 +175,250 @@ static bool read_counter(uint8_t *left, uint8_t *max_out)
     uint32_t used = (uint32_t)c[0] << 24 | (uint32_t)c[1] << 16 | (uint32_t)c[2] << 8 | c[3];
     uint32_t max = (uint32_t)c[4] << 24 | (uint32_t)c[5] << 16 | (uint32_t)c[6] << 8 | c[7];
     if (max > 255)
-        return false;  // we never provision more than 255
+        return false;
     *left = used >= max ? 0 : (uint8_t)(max - used);
     if (max_out)
         *max_out = (uint8_t)max;
     return true;
 }
 
-static bool reset_counter(uint8_t max)
+// ---- minimal DER X.509 v3 Trust Anchor certificate & COSE_Sign1 Protected Update ---------
+
+static size_t der_wrap(uint8_t tag, const uint8_t *body, size_t blen, uint8_t *out)
 {
-    const uint8_t c[8] = {0, 0, 0, 0, 0, 0, 0, max};
-    return write_obj(OPT_OID_COUNTER, c, sizeof(c));
+    size_t o = 0;
+    out[o++] = tag;
+    if (blen < 128) {
+        out[o++] = (uint8_t)blen;
+    } else if (blen < 256) {
+        out[o++] = 0x81;
+        out[o++] = (uint8_t)blen;
+    } else {
+        out[o++] = 0x82;
+        out[o++] = (uint8_t)(blen >> 8);
+        out[o++] = (uint8_t)blen;
+    }
+    memcpy(out + o, body, blen);
+    return o + blen;
 }
 
-// Challenge-response against an AUTOREF object: the chip's random r, then
-// HMAC(key, r || label); success sets the chip's auto state for that object.
-static optiga_lib_status_t prove(uint16_t oid, const uint8_t key[32], const uint8_t *label, size_t label_len)
+// Build a deterministic self-signed DER X.509 v3 certificate for P-256 key sk/pub65.
+// OPTIGA parses SubjectPublicKeyInfo from Trust Anchor OID 0xE0E8.
+static size_t build_anchor_cert(const uint8_t sk[32], const uint8_t pub65[65], uint8_t out[320])
 {
-    uint8_t input[32 + 32], mac[32];
-    if (label_len > 32)
-        return OPTIGA_COMMS_ERROR;
-    optiga_lib_status_t v = CRYPT(optiga_crypt_generate_auth_code(crypt, OPTIGA_RNG_TYPE_TRNG, NULL, 0, input, 32));
-    if (v == OPTIGA_LIB_SUCCESS) {
-        memcpy(input + 32, label, label_len);
-        hmac_sha256(key, 32, input, (uint32_t)(32 + label_len), mac);
-        v = CRYPT(optiga_crypt_hmac_verify(crypt, OPTIGA_HMAC_SHA_256, oid, input, (uint32_t)(32 + label_len), mac, sizeof(mac)));
+    // Fixed TBS prefix: v3, serial=1, alg=ecdsa-with-SHA256, issuer="CN=IB", validity=2025..2049, subject="CN=IB"
+    static const uint8_t tbs_hdr[] = {
+        0xA0, 0x03, 0x02, 0x01, 0x02,                                            // [0] v3
+        0x02, 0x01, 0x01,                                                        // serial = 1
+        0x30, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02,  // ecdsa-with-SHA256
+        0x30, 0x0D, 0x31, 0x0B, 0x30, 0x09, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0C, 0x02, 'I', 'B',  // issuer CN=IB
+        0x30, 0x1E,                                                              // validity
+        0x17, 0x0D, '2', '5', '0', '1', '0', '1', '0', '0', '0', '0', '0', '0', 'Z',
+        0x17, 0x0D, '4', '9', '1', '2', '3', '1', '2', '3', '5', '9', '5', '9', 'Z',
+        0x30, 0x0D, 0x31, 0x0B, 0x30, 0x09, 0x06, 0x03, 0x55, 0x04, 0x03, 0x0C, 0x02, 'I', 'B',  // subject CN=IB
+        // SubjectPublicKeyInfo (91 bytes total: 0x30 0x59 + alg 21B + BIT STRING 68B)
+        0x30, 0x59,
+        0x30, 0x13, 0x06, 0x07, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x02, 0x01,
+        0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x03, 0x01, 0x07,
+        0x03, 0x42, 0x00,
+    };
+    static const uint8_t sig_alg[] = {
+        0x30, 0x0A, 0x06, 0x08, 0x2A, 0x86, 0x48, 0xCE, 0x3D, 0x04, 0x03, 0x02,
+    };
+
+    uint8_t tbs_body[sizeof(tbs_hdr) + 65];
+    memcpy(tbs_body, tbs_hdr, sizeof(tbs_hdr));
+    memcpy(tbs_body + sizeof(tbs_hdr), pub65, 65);
+
+    uint8_t tbs[sizeof(tbs_body) + 4];
+    size_t tbs_len = der_wrap(0x30, tbs_body, sizeof(tbs_body), tbs);
+
+    uint8_t digest[32], sig64[64], sig_der[72];
+    sha256_Raw(tbs, tbs_len, digest);
+    if (!p256_ecdsa_sign_digest(sk, digest, sig64))
+        return 0;
+    size_t sig_der_len = p256_sig_to_der(sig64, sig_der);
+
+    uint8_t cert_body[sizeof(tbs) + sizeof(sig_alg) + 76];
+    size_t o = 0;
+    memcpy(cert_body + o, tbs, tbs_len);
+    o += tbs_len;
+    memcpy(cert_body + o, sig_alg, sizeof(sig_alg));
+    o += sizeof(sig_alg);
+    cert_body[o++] = 0x03;  // BIT STRING
+    cert_body[o++] = (uint8_t)(sig_der_len + 1);
+    cert_body[o++] = 0x00;  // 0 unused bits
+    memcpy(cert_body + o, sig_der, sig_der_len);
+    o += sig_der_len;
+
+    hw_zeroize(sig64, sizeof(sig64));
+    return der_wrap(0x30, cert_body, o, out);
+}
+
+// Check if the DER cert in buf[0..len) contains pub65 inside its SPKI BIT STRING.
+static bool cert_matches_pub(const uint8_t *buf, uint16_t len, const uint8_t pub65[65])
+{
+    static const uint8_t marker[] = {0x03, 0x42, 0x00};
+    if (len < sizeof(marker) + 65)
+        return false;
+    for (uint16_t i = 0; i + sizeof(marker) + 65 <= len; i++) {
+        if (memcmp(buf + i, marker, sizeof(marker)) == 0)
+            return consteq(buf + i + sizeof(marker), pub65, 65);
     }
-    hw_zeroize(mac, sizeof(mac));
+    return false;
+}
+
+static size_t cbor_uint(uint8_t *dst, uint16_t v)
+{
+    if (v < 24) {
+        dst[0] = (uint8_t)v;
+        return 1;
+    }
+    if (v < 256) {
+        dst[0] = 0x18;
+        dst[1] = (uint8_t)v;
+        return 2;
+    }
+    dst[0] = 0x19;
+    dst[1] = (uint8_t)(v >> 8);
+    dst[2] = (uint8_t)v;
+    return 3;
+}
+
+// Reset counter OID 0xE120 to {0, 0, 0, 0, 0, 0, 0, max} via COSE_Sign1 Protected Update
+// signed by SK derived from reset_key (verified by OPTIGA against Trust Anchor 0xE0E8).
+static bool protected_reset_counter(const uint8_t reset_key[32], uint8_t max)
+{
+    uint8_t md[64];
+    uint16_t md_len = sizeof(md);
+    if (UTIL(optiga_util_read_metadata(util, OPT_OID_COUNTER, md, &md_len)) != OPTIGA_LIB_SUCCESS)
+        return false;
+    uint16_t ver = 0;
+    const uint8_t *vptr = NULL;
+    uint8_t vlen = 0;
+    if (metadata_find_tag(md, md_len, TAG_VERSION, &vptr, &vlen) && vlen == 2)
+        ver = (uint16_t)(((uint16_t)(vptr[0] & 0x7Fu) << 8) | vptr[1]);
+    if (ver >= 0x7FFFu)
+        return false;
+    ver++;
+
+    const uint8_t payload[8] = {0, 0, 0, 0, 0, 0, 0, max};
+    uint8_t payload_hash[32];
+    sha256_Raw(payload, sizeof(payload), payload_hash);
+
+    // Build OPTIGA Trust M Protected Update CBOR manifest (RFC 8152 COSE_Sign1 payload).
+    uint8_t manifest[80];
+    size_t m = 0;
+    manifest[m++] = 0x86;  // array(6)
+    manifest[m++] = 0x01;  // manifestVersion = 1
+    manifest[m++] = 0xF6;  // NULL
+    manifest[m++] = 0xF6;  // NULL
+    manifest[m++] = 0x84;  // Resources: array(4)
+    manifest[m++] = 0x20;  // payloadType = -1 (Data Object)
+    manifest[m++] = 0x08;  // payloadLength = 8
+    m += cbor_uint(manifest + m, ver);
+    manifest[m++] = 0x82;  // AddInfo: [offset=0, writeType=1 (Write)]
+    manifest[m++] = 0x00;
+    manifest[m++] = 0x01;
+    manifest[m++] = 0x82;  // Processors: array(2)
+    manifest[m++] = 0x82;  // Integrity: [-1, bstr(37)]
+    manifest[m++] = 0x20;
+    manifest[m++] = 0x58;
+    manifest[m++] = 0x25;
+    manifest[m++] = 0x82;  // IFX DigestInfo: [41 (SHA-256), bstr(32)]
+    manifest[m++] = 0x18;
+    manifest[m++] = 0x29;
+    manifest[m++] = 0x58;
+    manifest[m++] = 0x20;
+    memcpy(manifest + m, payload_hash, 32);
+    m += 32;
+    manifest[m++] = 0xF6;  // NULL (no confidentiality wrapper; bus is already AES-CCM shielded)
+    manifest[m++] = 0x82;  // Target: [h'', h'E120']
+    manifest[m++] = 0x40;
+    manifest[m++] = 0x42;
+    manifest[m++] = (uint8_t)(OPT_OID_COUNTER >> 8);
+    manifest[m++] = (uint8_t)OPT_OID_COUNTER;
+
+    // COSE Sig_structure = [h'Signature1', h'A10126', h'', manifest]
+    // Note: OPTIGA Trust M encodes "Signature1" as CBOR bstr (0x4A), not tstr (0x6A).
+    static const uint8_t sig_prefix[] = {
+        0x84, 0x4A, 'S', 'i', 'g', 'n', 'a', 't', 'u', 'r', 'e', '1',
+        0x43, 0xA1, 0x01, 0x26,  // protected = {1: -7 (ES256)}
+        0x40,                    // external_aad = h''
+        0x58,
+    };
+    uint8_t to_sign[sizeof(sig_prefix) + 1 + sizeof(manifest)];
+    size_t ts = 0;
+    memcpy(to_sign + ts, sig_prefix, sizeof(sig_prefix));
+    ts += sizeof(sig_prefix);
+    to_sign[ts++] = (uint8_t)m;
+    memcpy(to_sign + ts, manifest, m);
+    ts += m;
+
+    uint8_t sk[32], digest[32], sig64[64];
+    p256_derive_key(reset_key, sk);
+    sha256_Raw(to_sign, ts, digest);
+    bool signed_ok = p256_ecdsa_sign_digest(sk, digest, sig64);
+    hw_zeroize(sk, sizeof(sk));
+    if (!signed_ok)
+        return false;
+
+    // Assemble COSE_Sign1 = [h'A10126', {4: h'E0E8'}, manifest, sig64]
+    uint8_t cose[160];
+    size_t c = 0;
+    cose[c++] = 0x84;
+    cose[c++] = 0x43; cose[c++] = 0xA1; cose[c++] = 0x01; cose[c++] = 0x26;
+    cose[c++] = 0xA1; cose[c++] = 0x04; cose[c++] = 0x42;
+    cose[c++] = (uint8_t)(OPT_OID_ANCHOR >> 8);
+    cose[c++] = (uint8_t)OPT_OID_ANCHOR;
+    cose[c++] = 0x58;
+    cose[c++] = (uint8_t)m;
+    memcpy(cose + c, manifest, m);
+    c += m;
+    cose[c++] = 0x58;
+    cose[c++] = 0x40;
+    memcpy(cose + c, sig64, 64);
+    c += 64;
+    hw_zeroize(sig64, sizeof(sig64));
+
+    if (UTIL(optiga_util_protected_update_start(util, 0x01, cose, (uint16_t)c)) != OPTIGA_LIB_SUCCESS)
+        return false;
+    op_status = OPTIGA_LIB_BUSY;
+    return finish(optiga_util_protected_update_final(util, payload, sizeof(payload))) == OPTIGA_LIB_SUCCESS;
+}
+
+// ---- ECDH-OPRF helper --------------------------------------------------------------------
+
+static void derive_tagged(const char *domain, const uint8_t raw[32], uint8_t out[32])
+{
+    SHA256_CTX h;
+    sha256_Init(&h);
+    sha256_Update(&h, (const uint8_t *)domain, (uint32_t)strlen(domain));
+    sha256_Update(&h, raw, 32);
+    sha256_Final(&h, out);
+    hw_zeroize(&h, sizeof(h));
+}
+
+// Compute raw_s = x(d_E0F1 * HashToCurve(proof)) on OPTIGA (burns 1 count on E120).
+static optiga_lib_status_t oprf_eval(const uint8_t proof[32], uint8_t raw_s[32])
+{
+    uint8_t der_pt[68];
+    der_pt[0] = 0x03;  // ASN.1 BIT STRING
+    der_pt[1] = 0x42;  // 66 bytes
+    der_pt[2] = 0x00;  // 0 unused bits
+    if (!p256_hash_to_point(proof, der_pt + 3))
+        return OPTIGA_COMMS_ERROR;
+    public_key_from_host_t peer = {
+        .public_key = der_pt,
+        .length = sizeof(der_pt),
+        .key_type = (uint8_t)OPTIGA_ECC_CURVE_NIST_P_256,
+    };
+    optiga_lib_status_t v = CRYPT(optiga_crypt_ecdh(crypt, (optiga_key_id_t)OPT_OID_KEY, &peer, TRUE, raw_s));
+    hw_zeroize(der_pt, sizeof(der_pt));
     return v;
 }
 
-// ---- the PIN scheme ------------------------------------------------------------------------
+// ---- Public driver API -------------------------------------------------------------------
 
 se_rc_t opt_pair(void)
 {
@@ -194,9 +427,6 @@ se_rc_t opt_pair(void)
     if (!open_app())
         return SE_ERROR;
     // Binding secret: SHA-512(MCU TRNG || chip TRNG) - either one being good is enough.
-    // Unprotected: there is no binding secret yet to protect anything with (a
-    // shielded request would start a handshake that needs it). Pairing happens
-    // once, at bring-up, in a trusted setting.
     hw_rng_fill(pbs, sizeof(pbs));
     if (CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, chip, sizeof(chip))) == OPTIGA_LIB_SUCCESS) {
         SHA512_CTX h;
@@ -204,7 +434,6 @@ se_rc_t opt_pair(void)
         sha512_Update(&h, pbs, sizeof(pbs));
         sha512_Update(&h, chip, sizeof(chip));
         sha512_Final(&h, pbs);
-        // VERIFY: E140's default Change AC allows this first, unprotected write.
         if (UTIL_PLAIN(optiga_util_write_data(util, OPT_OID_BINDING, OPTIGA_UTIL_ERASE_AND_WRITE, 0, pbs,
                                               sizeof(pbs))) == OPTIGA_LIB_SUCCESS &&
             pal_os_datastore_write(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs, sizeof(pbs)) == PAL_STATUS_SUCCESS)
@@ -221,73 +450,54 @@ bool opt_policy_metadata(uint16_t oid, const uint8_t **out, size_t *len)
     if (!out || !len)
         return false;
     switch (oid) {
-    case OPT_OID_RESET:
-        *out = md_reset;
-        *len = sizeof(md_reset);
+    case OPT_OID_ANCHOR:
+        *out = md_anchor;
+        *len = sizeof(md_anchor);
         return true;
-    case OPT_OID_PROOF:
-        *out = md_proof;
-        *len = sizeof(md_proof);
-        return true;
-    case OPT_OID_SECRET:
-        *out = md_secret;
-        *len = sizeof(md_secret);
+    case OPT_OID_KEY:
+        *out = md_key;
+        *len = sizeof(md_key);
         return true;
     case OPT_OID_COUNTER:
         *out = md_counter;
         *len = sizeof(md_counter);
+        return true;
+    case OPT_OID_CHECK:
+        *out = md_check;
+        *len = sizeof(md_check);
         return true;
     default:
         return false;
     }
 }
 
-static bool metadata_is_creation(const uint8_t *md, uint16_t len)
-{
-    if (len < 2 || md[0] != 0x20)
-        return false;
-    uint16_t end = (uint16_t)(2u + md[1]);
-    if (end > len)
-        end = len;
-    for (uint16_t i = 2; i + 2 <= end;) {
-        uint8_t tag = md[i], tlen = md[i + 1];
-        if ((uint16_t)(i + 2 + tlen) > end)
-            break;
-        if (tag == TAG_LCSO && tlen == 1)
-            return md[i + 2] == LCSO_CREATION;
-        i = (uint16_t)(i + 2 + tlen);
-    }
-    return false;
-}
-
 se_rc_t opt_check_reset(const uint8_t reset_key[32])
 {
     se_rc_t rc = SE_ERROR;
-    if (!open_app())
+    uint8_t sk[32], pub65[65], cert[320], md[64];
+    p256_derive_key(reset_key, sk);
+    bool pk_ok = p256_public_key(sk, pub65);
+    hw_zeroize(sk, sizeof(sk));
+    if (!pk_ok || !open_app())
         return SE_ERROR;
-    optiga_lib_status_t v = prove(OPT_OID_RESET, reset_key, RESET_LABEL, sizeof(RESET_LABEL) - 1);
+
+    uint16_t cert_len = sizeof(cert);
+    optiga_lib_status_t v = UTIL(optiga_util_read_data(util, OPT_OID_ANCHOR, 0, cert, &cert_len));
     if (v == OPTIGA_LIB_SUCCESS) {
-        CRYPT(optiga_crypt_clear_auto_state(crypt, OPT_OID_RESET));
-        rc = SE_OK;
-        goto out;
+        if (cert_len == 0 || cert_matches_pub(cert, cert_len, pub65)) {
+            rc = SE_OK;
+            goto out;
+        }
+        // Occupied by a different key: allowed only on a dev board (LcsO == creation).
+        uint16_t md_len = sizeof(md);
+        if (UTIL(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len)) == OPTIGA_LIB_SUCCESS)
+            rc = metadata_is_creation(md, md_len) ? SE_OK : SE_BOUND;
+    } else if (v & OPTIGA_DEVICE_ERROR) {
+        // Empty/unwritten anchor or unreadable: check LcsO.
+        uint16_t md_len = sizeof(md);
+        if (UTIL(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len)) == OPTIGA_LIB_SUCCESS)
+            rc = metadata_is_creation(md, md_len) ? SE_OK : SE_BOUND;
     }
-    if (!(v & OPTIGA_DEVICE_ERROR))
-        goto out;
-    v = prove(OPT_OID_RESET, ZERO_KEY, RESET_LABEL, sizeof(RESET_LABEL) - 1);
-    if (v == OPTIGA_LIB_SUCCESS) {
-        CRYPT(optiga_crypt_clear_auto_state(crypt, OPT_OID_RESET));
-        rc = SE_OK;
-        goto out;
-    }
-    if (!(v & OPTIGA_DEVICE_ERROR))
-        goto out;
-    uint8_t md[64];
-    uint16_t md_len = sizeof(md);
-    v = UTIL(optiga_util_read_metadata(util, OPT_OID_RESET, md, &md_len));
-    if (v == OPTIGA_LIB_SUCCESS)
-        rc = metadata_is_creation(md, md_len) ? SE_OK : SE_BOUND;
-    else if (v & OPTIGA_DEVICE_ERROR)
-        rc = SE_BOUND;
 out:
     close_app();
     return rc;
@@ -295,61 +505,108 @@ out:
 
 se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32])
 {
-    uint8_t chip[32], mix[64];
+    uint8_t sk[32], pub65[65], cert[320], existing[320], pub_discard[100], raw_s[32], check_tag[32];
     se_rc_t rc = SE_ERROR;
-    bool dev_board = false;
     hw_zeroize(secret, 32);
     if (max_attempts == 0 || !open_app())
         return SE_ERROR;
-    hw_rng_fill(mix, 32);
-    if (CRYPT(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, chip, sizeof(chip))) != OPTIGA_LIB_SUCCESS)
-        goto out;
-    memcpy(mix + 32, chip, 32);
-    sha256_Raw(mix, sizeof(mix), secret);
 
-    // Who may set this chip up: the holder of its reset key - ours if we set it up
-    // before, zeros on a fresh chip. Proving it unlocks the proof, counter and key.
-    if (prove(OPT_OID_RESET, reset_key, RESET_LABEL, sizeof(RESET_LABEL) - 1) != OPTIGA_LIB_SUCCESS &&
-        prove(OPT_OID_RESET, ZERO_KEY, RESET_LABEL, sizeof(RESET_LABEL) - 1) != OPTIGA_LIB_SUCCESS) {
-        // A development board (metadata still open) can be set up regardless; a
-        // production chip set up with other words can't.
-        dev_board = write_md(OPT_OID_RESET, md_open_autoref, sizeof(md_open_autoref)) &&
-                    write_md(OPT_OID_PROOF, md_open_autoref, sizeof(md_open_autoref)) &&
-                    write_md(OPT_OID_SECRET, md_open, sizeof(md_open)) && write_md(OPT_OID_COUNTER, md_open, sizeof(md_open));
-        if (!dev_board) {
+    p256_derive_key(reset_key, sk);
+    if (!p256_public_key(sk, pub65))
+        goto out;
+
+    // 1. Verify or install Trust Anchor 0xE0E8 bound to reset_key.
+    bool anchor_ready = false;
+    uint16_t ex_len = sizeof(existing);
+    if (UTIL(optiga_util_read_data(util, OPT_OID_ANCHOR, 0, existing, &ex_len)) == OPTIGA_LIB_SUCCESS &&
+        ex_len > 0 && cert_matches_pub(existing, ex_len, pub65)) {
+        anchor_ready = true;
+    }
+    bool dev_setup = false;
+    if (!anchor_ready) {
+        uint8_t md[64];
+        uint16_t md_len = sizeof(md);
+        if (UTIL(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len)) != OPTIGA_LIB_SUCCESS)
+            goto out;
+        if (!metadata_is_creation(md, md_len)) {
             rc = SE_BOUND;
             goto out;
         }
+        size_t cert_len = build_anchor_cert(sk, pub65, cert);
+        if (!cert_len)
+            goto out;
+        if (!write_md(OPT_OID_ANCHOR, md_open_anchor, sizeof(md_open_anchor)) ||
+            !write_obj(OPT_OID_ANCHOR, cert, (uint16_t)cert_len) ||
+            !write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
+            goto out;
+        dev_setup = true;
     }
-    if (write_obj(OPT_OID_RESET, reset_key, 32) && write_obj(OPT_OID_PROOF, proof, 32) &&
-        write_obj(OPT_OID_SECRET, secret, 32) && reset_counter(max_attempts))
-        rc = SE_OK;
-    if (rc == SE_OK && dev_board &&
-        !(write_md(OPT_OID_RESET, md_reset, sizeof(md_reset)) && write_md(OPT_OID_PROOF, md_proof, sizeof(md_proof)) &&
-          write_md(OPT_OID_SECRET, md_secret, sizeof(md_secret)) && write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter))))
-        rc = SE_ERROR;
-    CRYPT(optiga_crypt_clear_auto_state(crypt, OPT_OID_RESET));
+
+    // 2. Ensure E120 counter policy + F1D0 check policy are in place, and reset E120.
+    if (dev_setup) {
+        static const uint8_t reset_ver[] = {0x20, 0x04, TAG_VERSION, 0x02, 0x00, 0x00};
+        const uint8_t init_c[8] = {0, 0, 0, 0, 0, 0, 0, max_attempts};
+        if (!write_md(OPT_OID_COUNTER, md_open, sizeof(md_open)) ||
+            !write_obj(OPT_OID_COUNTER, init_c, sizeof(init_c)) ||
+            !write_md(OPT_OID_COUNTER, reset_ver, sizeof(reset_ver)) ||
+            !write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)) ||
+            !write_md(OPT_OID_CHECK, md_check, sizeof(md_check)) ||
+            !write_md(OPT_OID_KEY, md_open, sizeof(md_open)))
+            goto out;
+    } else {
+        if (!protected_reset_counter(reset_key, max_attempts))
+            goto out;
+    }
+
+    // 3. Generate a fresh unexportable P-256 key d inside 0xE0F1 (discard public key).
+    optiga_key_id_t key_oid = (optiga_key_id_t)OPT_OID_KEY;
+    uint16_t pub_len = sizeof(pub_discard);
+    if (CRYPT(optiga_crypt_ecc_generate_keypair(crypt, OPTIGA_ECC_CURVE_NIST_P_256,
+                                                (uint8_t)OPTIGA_KEY_USAGE_KEY_AGREEMENT, FALSE, &key_oid,
+                                                pub_discard, &pub_len)) != OPTIGA_LIB_SUCCESS)
+        goto out;
+    if (dev_setup && !write_md(OPT_OID_KEY, md_key, sizeof(md_key)))
+        goto out;
+
+    // 4. Evaluate OPRF once for the real PIN, store check_tag, and refill E120 via Protected Update.
+    if (oprf_eval(proof, raw_s) != OPTIGA_LIB_SUCCESS)
+        goto out;
+    derive_tagged(DOM_SEC, raw_s, secret);
+    derive_tagged(DOM_CHK, raw_s, check_tag);
+    if (!write_obj(OPT_OID_CHECK, check_tag, sizeof(check_tag)))
+        goto out;
+    if (!protected_reset_counter(reset_key, max_attempts))
+        goto out;
+    rc = SE_OK;
+
 out:
     if (rc != SE_OK)
         hw_zeroize(secret, 32);
-    hw_zeroize(chip, sizeof(chip));
-    hw_zeroize(mix, sizeof(mix));
+    hw_zeroize(sk, sizeof(sk));
+    hw_zeroize(pub_discard, sizeof(pub_discard));
+    hw_zeroize(raw_s, sizeof(raw_s));
+    hw_zeroize(check_tag, sizeof(check_tag));
     close_app();
     return rc;
 }
 
-// The OPTIGA refills its own counter on a correct PIN (opt_release).
 se_rc_t opt_refill(const uint8_t reset_key[32])
 {
-    (void)reset_key;
-    return SE_OK;
+    uint8_t left = 0, max = 0;
+    se_rc_t rc = SE_ERROR;
+    if (!open_app())
+        return SE_ERROR;
+    if (read_counter(&left, &max) && max > 0 && protected_reset_counter(reset_key, max))
+        rc = SE_OK;
+    close_app();
+    return rc;
 }
 
 se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left)
 {
-    uint8_t left = 0, max = 0;
+    uint8_t left = 0, max = 0, raw_s[32], got_tag[32], want_tag[32];
     se_rc_t rc = SE_ERROR;
-    hw_zeroize(secret, 32);  // on every failure path the caller gets zeros, never stale bytes
+    hw_zeroize(secret, 32);
     if (!open_app())
         goto out;
     if (!read_counter(&left, &max))
@@ -358,47 +615,46 @@ se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
         rc = SE_LOCKED;
         goto out;
     }
-    // md_proof links Execute to counter E120 via AC_LUC, so the chip itself
-    // advances the counter on hmac_verify. Do not manually increment beforehand
-    // (that double-charges attempts and locks out a valid final try).
+
     uint8_t before_left = left;
-    optiga_lib_status_t v = prove(OPT_OID_PROOF, proof, AUTH_LABEL, sizeof(AUTH_LABEL) - 1);
+    // Executes 0xE0F1 (Execute: Luc(E120) AND Conf(E140)): hardware increments E120 before returning.
+    optiga_lib_status_t v = oprf_eval(proof, raw_s);
     if (v != OPTIGA_LIB_SUCCESS) {
         uint8_t after_left = left;
-        bool counter_ok = read_counter(&after_left, NULL);
-        if (counter_ok)
+        bool c_ok = read_counter(&after_left, NULL);
+        if (c_ok)
             left = after_left;
-        if (!(v & OPTIGA_DEVICE_ERROR)) {
-            rc = SE_ERROR;
-        } else if (counter_ok && after_left == 0) {
+        if ((v & OPTIGA_DEVICE_ERROR) && c_ok && after_left == 0)
             rc = SE_LOCKED;
-        } else if ((v & 0xFFu) == OPT_ERR_AUTH_FAIL) {
-            // Explicit HMAC auth failure (0x802F): if rereading E120 failed,
-            // never report the stale pre-attempt count as remaining.
-            if (!counter_ok)
-                left = before_left > 0 ? (uint8_t)(before_left - 1u) : 0u;
-            rc = left ? SE_WRONG_PIN : SE_LOCKED;
-        } else if (counter_ok && after_left < before_left) {
-            rc = left ? SE_WRONG_PIN : SE_LOCKED;
-        } else {
-            rc = SE_ERROR;
-        }
         goto out;
     }
-    uint16_t n = 32;
-    if (UTIL(optiga_util_read_data(util, OPT_OID_SECRET, 0, secret, &n)) == OPTIGA_LIB_SUCCESS && n == 32) {
-        // Right PIN: refill the counter (value 0, same threshold).
-        if (reset_counter(max)) {
-            left = max;
-            rc = SE_OK;
-        }
+
+    uint16_t tlen = sizeof(want_tag);
+    if (UTIL(optiga_util_read_data(util, OPT_OID_CHECK, 0, want_tag, &tlen)) != OPTIGA_LIB_SUCCESS || tlen != 32)
+        goto out;
+    derive_tagged(DOM_CHK, raw_s, got_tag);
+
+    uint8_t after_left = left;
+    if (read_counter(&after_left, NULL))
+        left = after_left;
+    else if (before_left > 0)
+        left = (uint8_t)(before_left - 1u);
+
+    if (consteq(got_tag, want_tag, 32)) {
+        derive_tagged(DOM_SEC, raw_s, secret);
+        rc = SE_OK;
+    } else {
+        rc = left ? SE_WRONG_PIN : SE_LOCKED;
     }
-    CRYPT(optiga_crypt_clear_auto_state(crypt, OPT_OID_PROOF));
+
 out:
     if (rc != SE_OK)
         hw_zeroize(secret, 32);
     if (attempts_left)
         *attempts_left = left;
+    hw_zeroize(raw_s, sizeof(raw_s));
+    hw_zeroize(got_tag, sizeof(got_tag));
+    hw_zeroize(want_tag, sizeof(want_tag));
     close_app();
     return rc;
 }
@@ -414,14 +670,21 @@ se_rc_t opt_attempts_left(uint8_t *left)
 
 se_rc_t opt_wipe(void)
 {
-    // Overwriting the secret needs only the paired MCU (not the PIN): it can only
-    // destroy, never reveal.
+    // Regenerate 0xE0F1 with a fresh key (permanently destroys old d) and zeroize F1D0.
+    // Neither action can reveal the old secret; both require only Conf(E140).
     static const uint8_t zero[32];
+    uint8_t pub_discard[100];
+    uint16_t pub_len = sizeof(pub_discard);
+    optiga_key_id_t key_oid = (optiga_key_id_t)OPT_OID_KEY;
     if (!open_app())
         return SE_ERROR;
-    se_rc_t rc = write_obj(OPT_OID_SECRET, zero, sizeof(zero)) ? SE_OK : SE_ERROR;
+    bool ok = CRYPT(optiga_crypt_ecc_generate_keypair(crypt, OPTIGA_ECC_CURVE_NIST_P_256,
+                                                      (uint8_t)OPTIGA_KEY_USAGE_KEY_AGREEMENT, FALSE, &key_oid,
+                                                      pub_discard, &pub_len)) == OPTIGA_LIB_SUCCESS;
+    ok = write_obj(OPT_OID_CHECK, zero, sizeof(zero)) && ok;
+    hw_zeroize(pub_discard, sizeof(pub_discard));
     close_app();
-    return rc;
+    return ok ? SE_OK : SE_ERROR;
 }
 
 int opt_selftest_ro(char *out, size_t cap)
@@ -448,16 +711,11 @@ int opt_selftest_ro(char *out, size_t cap)
     }
     bool rng_ok = (or_all != 0 && and_all != 0xFF);
     hw_zeroize(rnd, sizeof(rnd));
-    // Extract LcsO (tag 0xC0) from E140 metadata if present
     int lcso = -1;
-    for (uint16_t i = 2; i + 2 < md_len;) {
-        uint8_t tag = md[i], tlen = md[i + 1];
-        if (i + 2u + tlen > md_len)
-            break;
-        if (tag == TAG_LCSO && tlen == 1)
-            lcso = md[i + 2];
-        i = (uint16_t)(i + 2u + tlen);
-    }
+    const uint8_t *v = NULL;
+    uint8_t vlen = 0;
+    if (metadata_find_tag(md, md_len, TAG_LCSO, &v, &vlen) && vlen == 1)
+        lcso = v[0];
     snprintf(out, cap, "OPTG:ok(uid=%uB,e140_lcso=%02x,rng=%s)", (unsigned)uid_len, (unsigned)(lcso & 0xFF),
              rng_ok ? "ok" : "flat");
     return rng_ok ? 0 : -1;

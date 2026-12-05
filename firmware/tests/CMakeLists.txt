@@ -76,8 +76,9 @@ add_executable(tropic01_tests test_tropic01.c)
 target_link_libraries(tropic01_tests se_tr01 tropic tropic_tcp tropic)  # port and library need each other
 target_compile_options(tropic01_tests PRIVATE -Wno-unused-function)
 
-# OPTIGA Trust M driver: PAL crypto vs references, and no-chip behavior (no simulator exists).
+# OPTIGA Trust M driver: PAL crypto vs references, P-256 RFC 6979/H2C/ECDH, and no-chip behavior.
 add_executable(optiga_tests test_optiga.c)
+target_include_directories(optiga_tests PRIVATE ../se)
 target_link_libraries(optiga_tests se_optiga)
 
 # ATECC608 driver: host arithmetic vs cryptoauthlib vectors, PIN scheme vs a fake chip.
