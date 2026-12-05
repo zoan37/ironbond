@@ -82,13 +82,8 @@ static uint32_t ae_since;
 
 static void ae_cancel(void);
 
-// The device is taking the screen (menus, PIN, passphrase): whatever the host had
-// approved ends here, so nothing approved for one wallet runs on another.
-void host_set_blocked(bool b)
+static void host_reset_session(bool cancel_ui)
 {
-    blocked = b;
-    if (!b)
-        return;
     xmr_ki_left = 0;
     if (xmr_tx_ready) {
         xmr_tx_ready = false;
@@ -102,10 +97,21 @@ void host_set_blocked(bool b)
         hw_zeroize(pq_out, sizeof(pq_out));
         pq_out_len = 0;
     }
-    if (state == H_AE_WAIT) {
+    pq_show_addr = false;
+    if (state == H_AE_WAIT || (cancel_ui && (state == H_SIGNING || state == H_SHOW_ADDRESS))) {
         ae_cancel();
         state = H_IDLE;
     }
+}
+
+// The device is taking the screen (menus, PIN, passphrase): whatever the host had
+// approved ends here, so nothing approved for one wallet runs on another.
+void host_set_blocked(bool b)
+{
+    blocked = b;
+    if (!b)
+        return;
+    host_reset_session(false);
 }
 
 void host_init(hw_display_t *d)
@@ -1461,7 +1467,8 @@ bool host_tick(uint8_t pressed, uint8_t held)
     uint8_t buf[64];
     int n = hw_transport_read(buf, sizeof(buf), 0);
     if (n < 0) {
-        proto_rx_init(&rx);  // transport overflow or framing error: drop partial frame
+        proto_rx_init(&rx);  // transport/session discontinuity: drop partial frame & cancel pending session state
+        host_reset_session(true);
         n = 0;
     }
     for (int i = 0; i < n; i++) {

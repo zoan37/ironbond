@@ -141,8 +141,10 @@ async function handle({ method, params }, origin, relayed = null) {
     case 'eth_signTypedData_v4': {
       const denied = ensureAuthorized() ?? await ensureRelayedAccount();
       if (denied) return denied;
+      if (relayed?.address && String(params?.[0] ?? '').toLowerCase() !== relayed.address.toLowerCase())
+        return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, params?.[0]);
-      return toDevice('signTypedData', [params?.[0], params?.[1], chainId]);
+      return toDevice('signTypedData', [params?.[0], params?.[1], chainId, relayed?.address ?? null]);
     }
     case 'eth_sendTransaction': {
       const denied = ensureAuthorized();
@@ -152,8 +154,10 @@ async function handle({ method, params }, origin, relayed = null) {
     case 'personal_sign': {
       const denied = ensureAuthorized() ?? await ensureRelayedAccount();
       if (denied) return denied;
+      if (relayed?.address && String(params?.[1] ?? '').toLowerCase() !== relayed.address.toLowerCase())
+        return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, params?.[1]);
-      return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null]);
+      return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null, relayed?.address ?? null]);
     }
     case 'eth_sign':
       return err(4200, 'Ironbond never supports eth_sign: it signs a raw hash it can\'t show you.');
@@ -176,11 +180,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       chainId: Number(msg.chainId),
       peer: String(msg.peer ?? 'a WalletConnect app'),
       address: typeof msg.address === 'string' ? msg.address : null,
-    }).then(sendResponse);
+    }).then(sendResponse).catch((e) => sendResponse(err(-32603, e?.message || 'Internal WalletConnect handler error')));
     return true;
   }
   if (msg?.kind !== 'rpc') return false;
   // Chrome's sender.origin, not anything the page or content script claims.
-  handle(msg, sender.origin).then(sendResponse);
+  handle(msg, sender.origin).then(sendResponse).catch((e) => sendResponse(err(-32603, e?.message || 'Internal RPC handler error')));
   return true;
 });

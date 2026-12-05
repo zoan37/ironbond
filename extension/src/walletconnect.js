@@ -193,7 +193,10 @@ export class WalletConnectWallet {
       this.ws = ws;
       ws.onopen = () => { this.backoff = 1000; resolve(); };
       ws.onerror = () => reject(new Error('Could not reach the WalletConnect relay.'));
-      ws.onmessage = (e) => this.onRelay(typeof e.data === 'string' ? e.data : td.decode(e.data));
+      ws.onmessage = (e) => {
+        this.onRelay(typeof e.data === 'string' ? e.data : td.decode(e.data))
+          .catch((err) => this.log(`WalletConnect: relay handler error (${err?.message || err})`));
+      };
       ws.onclose = () => {
         for (const p of this.pending.values()) p.reject(new Error('relay connection closed'));
         this.pending.clear();
@@ -269,10 +272,13 @@ export class WalletConnectWallet {
       case 'wc_sessionRequest': {
         const s = this.sessions.get(topic);
         if (!s) return reply(undefined, { code: 6100, message: 'Unknown session' });
-        // Request ids are time-based and increase. After a restart or reconnect a relay
-        // may hand us old requests again: never act on (or answer) one twice.
-        if (p.id <= (s.lastId ?? 0)) return;
-        s.lastId = p.id;
+        // Bounded per-session deduplication by exact request ID (handles out-of-order
+        // delivery within the same millisecond without replaying persisted IDs).
+        const seenIds = Array.isArray(s.seenIds) ? s.seenIds : [];
+        if (seenIds.includes(p.id)) return;
+        seenIds.push(p.id);
+        if (seenIds.length > 256) seenIds.splice(0, seenIds.length - 256);
+        s.seenIds = seenIds;
         await this.save();
         const { request, chainId } = p.params ?? {};
         const now = Date.now() / 1000;
@@ -286,8 +292,13 @@ export class WalletConnectWallet {
         if (!s.namespaces.eip155.chains.includes(chainId)) return reply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
         if (!(s.namespaces.eip155.methods ?? []).includes(request?.method))  // only what the session granted
           return reply(undefined, { code: 5101, message: `${request?.method} is not in this session` });
-        const out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request?.method, params: request?.params, chainId: Number(String(chainId).split(':')[1]) });
-        return reply(out.result, out.error);
+        let out;
+        try {
+          out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request?.method, params: request?.params, chainId: Number(String(chainId).split(':')[1]) });
+        } catch (err) {
+          return reply(undefined, { code: -32603, message: err?.message || 'Internal request handler error' });
+        }
+        return reply(out?.result, out?.error);
       }
       case 'wc_sessionPing':
       case 'wc_pairingPing':

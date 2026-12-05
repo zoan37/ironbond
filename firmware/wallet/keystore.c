@@ -279,9 +279,8 @@ static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], 
             goto out;
         }
         if (r == SE_LOCKED) {
-            keystore_erase();  // a chip has destroyed its secret: the blob can never open again
             *attempts_left = 0;
-            rc = KS_WIPED;
+            rc = keystore_erase() == 0 ? KS_WIPED : KS_ERROR;  // only claim wiped if every SE erase succeeded
             goto out;
         }
         if (r != SE_OK) {

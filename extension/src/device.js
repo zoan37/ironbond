@@ -43,7 +43,14 @@ async function open(port) {
   }
 }
 
-document.getElementById('connect').onclick = async () => open(await navigator.serial.requestPort());
+document.getElementById('connect').onclick = async () => {
+  try {
+    const port = await navigator.serial.requestPort();
+    await open(port);
+  } catch (e) {
+    log(`connect failed: ${e?.message || e}`);
+  }
+};
 
 // Development: the simulator through tools/sim_ws_bridge.mjs. Signatures are still
 // verified (anti-exfil), but a simulator holds a public test seed: never fund it.
@@ -73,7 +80,7 @@ function openSim(url) {
 document.getElementById('sim').onclick = () => openSim('ws://127.0.0.1:7778');
 const simParam = new URLSearchParams(location.search).get('sim');
 if (simParam && /^ws:\/\/127\.0\.0\.1:\d+$/.test(simParam)) openSim(simParam);
-navigator.serial?.getPorts().then((ports) => ports[0] && open(ports[0]));
+navigator.serial?.getPorts().then((ports) => ports[0] && open(ports[0])).catch((e) => log(`serial auto-connect failed: ${e?.message || e}`));
 
 // The device's account, with its public key checked against the address. The address
 // handed on is the one computed here (lowercase), not the device's string, so its
@@ -132,6 +139,9 @@ async function serve(method, params) {
     let req, me, td, digest;
     try {
       me = await account();
+      const sessionAddr = params[3];
+      if (sessionAddr && me.address.toLowerCase() !== String(sessionAddr).toLowerCase())
+        throw new Refused('Connected device account does not match this WalletConnect session.');
       if (String(params[0]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       td = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
       const activeChain = params[2] !== undefined ? Number(params[2]) : null;
@@ -154,6 +164,9 @@ async function serve(method, params) {
     let req, me;
     try {
       me = await account();
+      const sessionAddr = params[4];
+      if (sessionAddr && me.address.toLowerCase() !== String(sessionAddr).toLowerCase())
+        throw new Refused('Connected device account does not match this WalletConnect session.');
       if (String(params[1]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       req = personalSignToRequest(params[0], params[2], DEFAULT_PATH, params[3]);
       if (params[3] && req.bytes && /wants you to sign in/.test(new TextDecoder().decode(req.bytes)))

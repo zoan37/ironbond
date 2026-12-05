@@ -133,11 +133,14 @@ static void close_app(void)
         optiga_crypt_destroy(crypt);
     util = NULL;
     crypt = NULL;
-    session_poisoned = false;
+    // Note: if a timeout poisoned the vendored static comms state, keep session_poisoned
+    // sticky until reboot (fail-closed) rather than touching wedged upstream internals.
 }
 
 static bool open_app(void)
 {
+    if (session_poisoned)
+        return false;
     close_app();
     op_gen++;
     void *ctx = (void *)(uintptr_t)op_gen;

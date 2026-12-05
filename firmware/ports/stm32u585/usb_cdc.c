@@ -182,6 +182,7 @@ static void configure_endpoints(uint8_t cfg)
 {
     usb_config_val = cfg;
     if (cfg == 1) {
+        bool had_data = usb_configured || rx_head != rx_tail;
         fifo_flush_tx(1);
         fifo_flush_tx(2);
         // EP1 OUT: Bulk, 64 B, DATA0
@@ -198,6 +199,9 @@ static void configure_endpoints(uint8_t cfg)
         USB_DEV->DAINTMSK = (1u << 0) | (1u << 1) | (1u << 16) | (1u << 17);
         ep1_in_busy = false;
         ep1_out_armed = false;
+        rx_head = rx_tail = 0;
+        if (had_data)
+            rx_overflow = 1;  // discard queued bytes & signal discontinuity on reconfiguration
         usb_configured = true;
         ep1_out_arm();
     } else {

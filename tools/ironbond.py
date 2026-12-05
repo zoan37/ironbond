@@ -144,10 +144,12 @@ class Device:
                     if len(self.buf) >= 11 + n:
                         body = self.buf[:7 + n]
                         crc, = struct.unpack_from("<I", self.buf, 7 + n)
-                        if crc == zlib.crc32(body) and rseq == self.seq and rtype == (mtype | 0x80):
-                            self.buf = self.buf[11 + n:]
-                            return parse_tlv(body[7:])
-                        self.buf = self.buf[1:]  # not ours / corrupt: resync 1 byte at a time
+                        if crc == zlib.crc32(body):
+                            self.buf = self.buf[11 + n:]  # consume every CRC-valid frame in full
+                            if rseq == self.seq and rtype == (mtype | 0x80):
+                                return parse_tlv(body[7:])
+                            continue
+                        self.buf = self.buf[1:]  # corrupt header/CRC: resync 1 byte at a time
                         continue
             self.buf += self._recv(deadline - time.monotonic())
         raise TimeoutError("no response from device")
@@ -257,11 +259,11 @@ def _rol64(v, n):
 def keccak256(data):
     st = [0] * 25
     rate = 136
-    padded = bytearray(data)
-    padded.append(0x01)
-    while len(padded) % rate != rate - 1:
-        padded.append(0x00)
-    padded.append(0x80)
+    rem = len(data) % rate
+    pad_len = rate - rem
+    padded = bytearray(data) + bytearray(pad_len)
+    padded[len(data)] ^= 0x01
+    padded[-1] ^= 0x80
     for off in range(0, len(padded), rate):
         for i in range(rate // 8):
             st[i] ^= int.from_bytes(padded[off + 8 * i:off + 8 * i + 8], "little")
@@ -632,7 +634,15 @@ def sign_sol(dev, message, path=SOL_PATH, owners=b""):
     return out, resp.get(T_SIG)
 
 
-def pq_download(dev, total_len, chunk=900):
+_PQ_PK_LENS = {1: 1952, 2: 32}
+_PQ_SIG_LENS = {1: 3309, 2: 7856}
+
+
+def pq_download(dev, total_len, expected_len=None, max_len=8192, chunk=900):
+    if total_len <= 0 or total_len > max_len:
+        raise RuntimeError(f"PQ download: invalid total length {total_len}")
+    if expected_len is not None and total_len != expected_len:
+        raise RuntimeError(f"PQ download: length {total_len} does not match expected {expected_len}")
     buf = bytearray()
     off = 0
     while off < total_len:
@@ -641,8 +651,11 @@ def pq_download(dev, total_len, chunk=900):
         r = result(resp)
         if r["status"] != "ok" or T_DATA not in resp:
             raise RuntimeError(f"PQ download failed at {off}: {r}")
-        buf.extend(resp[T_DATA])
-        off += len(resp[T_DATA])
+        piece = resp[T_DATA]
+        if len(piece) != want:
+            raise RuntimeError(f"PQ download chunk mismatch at {off}: got {len(piece)}, want {want}")
+        buf.extend(piece)
+        off += len(piece)
     return bytes(buf)
 
 
@@ -658,7 +671,7 @@ def pq_get_pubkey(dev, path, show=False):
         return out, None
     alg_id = resp[T_PQ_ALG][0]
     total = struct.unpack("<Q", resp[T_LEN])[0]
-    pk = pq_download(dev, total)
+    pk = pq_download(dev, total, expected_len=_PQ_PK_LENS.get(alg_id))
     expect_hash = hashlib.sha256(bytes([alg_id]) + pk).digest()
     if expect_hash != resp[T_HASH]:
         raise RuntimeError("PQ public key hash mismatch after download")
@@ -673,11 +686,12 @@ def pq_sign_message(dev, path, text):
     out = result(resp)
     if out["status"] != "ok":
         return out, None
+    alg_id = resp[T_PQ_ALG][0]
     total = struct.unpack("<Q", resp[T_LEN])[0]
-    sig = pq_download(dev, total)
+    sig = pq_download(dev, total, expected_len=_PQ_SIG_LENS.get(alg_id))
     if hashlib.sha256(sig).digest() != resp[T_HASH]:
         raise RuntimeError("PQ signature hash mismatch after download")
-    out.update(algorithm=PQ_ALGS.get(resp[T_PQ_ALG][0], "?"), sig_len=len(sig),
+    out.update(algorithm=PQ_ALGS.get(alg_id, "?"), sig_len=len(sig),
                sig_sha256=resp[T_HASH].hex(), signature=sig.hex())
     return out, sig
 
@@ -691,11 +705,12 @@ def pq_sign_vault(dev, path, chain, vault, to, asset, amount, nonce):
     out = result(resp)
     if out["status"] != "ok":
         return out, None
+    alg_id = resp[T_PQ_ALG][0]
     total = struct.unpack("<Q", resp[T_LEN])[0]
-    sig = pq_download(dev, total)
+    sig = pq_download(dev, total, expected_len=_PQ_SIG_LENS.get(alg_id))
     if hashlib.sha256(sig).digest() != resp[T_HASH]:
         raise RuntimeError("PQ signature hash mismatch after download")
-    out.update(algorithm=PQ_ALGS.get(resp[T_PQ_ALG][0], "?"), sig_len=len(sig),
+    out.update(algorithm=PQ_ALGS.get(alg_id, "?"), sig_len=len(sig),
                sig_sha256=resp[T_HASH].hex(), signature=sig.hex())
     return out, sig
 
@@ -707,11 +722,12 @@ def pq_sign_fw(dev, path, header_prefix68):
     out = result(resp)
     if out["status"] != "ok":
         return out, None
+    alg_id = resp[T_PQ_ALG][0]
     total = struct.unpack("<Q", resp[T_LEN])[0]
-    sig = pq_download(dev, total)
+    sig = pq_download(dev, total, expected_len=_PQ_SIG_LENS.get(alg_id))
     if hashlib.sha256(sig).digest() != resp[T_HASH]:
         raise RuntimeError("PQ signature hash mismatch after download")
-    out.update(algorithm=PQ_ALGS.get(resp[T_PQ_ALG][0], "?"), sig_len=len(sig),
+    out.update(algorithm=PQ_ALGS.get(alg_id, "?"), sig_len=len(sig),
                sig_sha256=resp[T_HASH].hex(), signature=sig.hex())
     return out, sig
 

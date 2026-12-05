@@ -318,9 +318,11 @@ int fs_init(const flashstore_dev_t *d)
     uint32_t g0 = 0, g1 = 0;
     dev = d;
     cur = -1, gen = 0, tail = 0;
+    bool retire_other = false;
     int s0 = bank_status(0, &g0), s1 = bank_status(1, &g1);
     if (s0 == BANK_VALID && s1 == BANK_VALID) {
         cur = (int32_t)(g0 - g1) > 0 ? 0 : 1;
+        retire_other = true;  // finish retiring superseded bank before accepting any further writes
     } else if (s0 == BANK_VALID) {
         if (s1 == BANK_DAMAGED_M && (int32_t)(g1 - g0) > 0)
             return -1;  // newer bank's primary header was corrupted: refuse rollback to bank 0
@@ -345,6 +347,10 @@ int fs_init(const flashstore_dev_t *d)
     int64_t end = walk(cur, NULL, NULL, &torn_tail);
     if (end < 0) {
         cur = -1;  // damaged bank: fail closed rather than silently rolling back or truncating
+        return -1;
+    }
+    if (retire_other && erase_bank(1 - cur) != 0) {
+        cur = -1;
         return -1;
     }
     tail = torn_tail ? dev->bank_size : (uint32_t)end;  // torn tail: next write compacts cleanly
