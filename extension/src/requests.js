@@ -21,24 +21,45 @@ export class Refused extends Error {
   constructor(msg) { super(msg); this.code = 4200; }
 }
 
-const u64Checked = (v, label = 'number') => {
-  if (typeof v === 'number' && (!Number.isSafeInteger(v) || v < 0))
-    throw new Refused(`Unsafe or negative ${label} in request.`);
-  let x;
-  try {
-    x = BigInt(v);
-  } catch {
-    throw new Refused(`Malformed ${label} in request.`);
+const parseNonNegBigInt = (v, label = 'number') => {
+  if (typeof v === 'bigint') {
+    if (v < 0n) throw new Refused(`Negative ${label} in request.`);
+    return v;
   }
-  if (x < 0n || x >= 1n << 64n)
+  if (typeof v === 'number') {
+    if (!Number.isSafeInteger(v) || v < 0)
+      throw new Refused(`Unsafe or negative ${label} in request.`);
+    return BigInt(v);
+  }
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (!/^(?:0x[0-9a-fA-F]+|[0-9]+)$/.test(s))
+      throw new Refused(`Malformed ${label} in request.`);
+    return BigInt(s);
+  }
+  throw new Refused(`Malformed ${label} in request.`);
+};
+
+const u64Checked = (v, label = 'number') => {
+  const x = parseNonNegBigInt(v, label);
+  if (x >= 1n << 64n)
     throw new Refused(`Unsupported ${label} outside uint64 range.`);
   return u64le(x);
+};
+
+const u8Checked = (v, label = 'uint8') => {
+  const x = parseNonNegBigInt(v, label);
+  if (x > 255n)
+    throw new Refused(`Unsupported ${label} outside uint8 range.`);
+  return u8(Number(x));
 };
 
 // eth_signTypedData_v4 -> SIGN_HL payload, for Hyperliquid user actions only.
 export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
-  const spec = HL_TYPES[td.primaryType];
+  if (!td || typeof td !== 'object')
+    throw new Refused('Malformed typed data request.');
+  const spec = Object.hasOwn(HL_TYPES, td.primaryType) ? HL_TYPES[td.primaryType] : null;
   if (td.domain?.name === 'Exchange')
     throw new Refused('Hyperliquid trading (L1) actions are not signed by the cold key. Approve an agent wallet for trading.');
   if (!spec || td.domain?.name !== 'HyperliquidSignTransaction' || td.domain?.version !== '1')
@@ -81,20 +102,14 @@ export function joinSignature({ r, s, v }) {
 // ---- permits (EIP-2612, Permit2 PermitSingle) ----
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const hexBytes = (h, n) => {
-  const s = String(h).toLowerCase().replace(/^0x/, '');
+  if (typeof h !== 'string') throw new Refused('Malformed address in permit.');
+  const s = h.toLowerCase().replace(/^0x/, '');
   if (!/^[0-9a-f]*$/.test(s) || s.length !== n * 2) throw new Refused('Malformed address in permit.');
   return Uint8Array.from(s.match(/../g).map((b) => parseInt(b, 16)));
 };
 const u256 = (v) => {
-  if (typeof v === 'number' && (!Number.isSafeInteger(v) || v < 0))
-    throw new Refused('Unsafe or negative number in permit.');
-  let x;
-  try {
-    x = BigInt(v);
-  } catch {
-    throw new Refused('Malformed number in permit.');
-  }
-  if (x < 0n || x >= 1n << 256n) throw new Refused('Malformed number in permit.');
+  let x = parseNonNegBigInt(v, 'uint256');
+  if (x >= 1n << 256n) throw new Refused('Malformed number in permit.');
   const out = new Uint8Array(32);
   for (let i = 31; i >= 0; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
   return out;
@@ -151,9 +166,9 @@ export function seaportTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   if (offer.length < 1 || offer.length > 2 || consid.length > 4)
     throw new Refused('Seaport order has too many (or zero) items to clear-sign.');
   const parts = [
-    u64le(BigInt(d.chainId)),
+    u64Checked(d.chainId, 'chainId'),
     hexBytes(m.zone, 20),
-    u8(Number(m.orderType)),
+    u8Checked(m.orderType, 'orderType'),
     u64Safe(m.startTime),
     u64Safe(m.endTime),
     hexBytes(m.zoneHash, 32),
@@ -164,11 +179,13 @@ export function seaportTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
     u8(consid.length),
   ];
   for (const it of offer) {
-    parts.push(u8(Number(it.itemType)), hexBytes(it.token, 20), u256(it.identifierOrCriteria),
+    if (!it || typeof it !== 'object') throw new Refused('Malformed Seaport offer item.');
+    parts.push(u8Checked(it.itemType, 'itemType'), hexBytes(it.token, 20), u256(it.identifierOrCriteria),
       u256(it.startAmount), u256(it.endAmount));
   }
   for (const it of consid) {
-    parts.push(u8(Number(it.itemType)), hexBytes(it.token, 20), u256(it.identifierOrCriteria),
+    if (!it || typeof it !== 'object') throw new Refused('Malformed Seaport consideration item.');
+    parts.push(u8Checked(it.itemType, 'itemType'), hexBytes(it.token, 20), u256(it.identifierOrCriteria),
       u256(it.startAmount), u256(it.endAmount), hexBytes(it.recipient, 20));
   }
   return { type: MSG.SIGN_SEAPORT, payload: concat(tlv(T.PATH, path), tlv(T.RAW, concat(...parts))) };
@@ -191,10 +208,7 @@ export function rlpEncode(item) {
 }
 // Unsigned integers as minimal big-endian bytes (0 -> empty).
 export function intBytes(v) {
-  if (typeof v === 'number' && (!Number.isSafeInteger(v) || v < 0))
-    throw new Refused('Invalid integer value.');
-  let x = BigInt(v);
-  if (x < 0n) throw new Refused('Negative integer is not allowed.');
+  let x = parseNonNegBigInt(v, 'integer');
   const out = [];
   while (x > 0n) { out.unshift(Number(x & 0xffn)); x >>= 8n; }
   return Uint8Array.from(out);
@@ -204,7 +218,8 @@ const hexToBytes = (h, exactBytes = null) => {
     if (exactBytes !== null && exactBytes !== 0) throw new Refused('Malformed hex value.');
     return new Uint8Array(0);
   }
-  const s = String(h);
+  if (typeof h !== 'string') throw new Refused('Malformed hex value.');
+  const s = h;
   if (!/^0x([0-9a-fA-F]{2})*$/.test(s)) throw new Refused('Malformed hex value.');
   const raw = s.slice(2);
   if (exactBytes !== null && raw.length !== exactBytes * 2) throw new Refused('Malformed hex length.');

@@ -100,12 +100,12 @@ Ironbond is audited continuously across multiple independent AI model families (
 - `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
 - `./formal/cbmc/run_cbmc.sh` (10 CBMC bounded model checking proofs / 3,601 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, and `pq.c`/`bip32.c`)
-- `./formal/fuzz/run_fuzz.sh` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, and stateful USB `host.c` protocol state-machine invariant fuzzing)
+- `./formal/fuzz/run_fuzz.sh` & `node formal/fuzz/fuzz_extension.mjs` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, and stateful USB `host.c` protocol state-machine invariant fuzzing, plus adversarial Chrome Extension JS dApp fuzzing across 22 targeted attacks + 25,000 randomized hostile JSON-RPC payloads)
 - `lean formal/lean/IronbondProtocol.lean` (33 machine-checked Lean 4 protocol theorems with zero `sorry`)
 - `python3 formal/diff/diff_test.py` (1,424 randomized 3-language C firmware vs. Chrome Extension JS vs. Python differential digest & refusal checks across 7 ecosystems)
-- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 104 live wipe sites)
+- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 107 live wipe sites)
 - `python3 formal/analyze/test_mutants.py` (security mutation testing: 8/8 lethal security regressions killed by CBMC proofs)
-- `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 10 `fw_verify`, `signflow_tick` & Bellcore `secp.c` attack scenarios: 24,850+ single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
+- `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 11 `fw_verify`, `signflow_tick`, Bellcore `secp.c` & `keystore_unlock` AEAD attack scenarios: 25,150+ single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
 
 ## Reporting a Vulnerability
 

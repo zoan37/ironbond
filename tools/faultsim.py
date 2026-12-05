@@ -32,9 +32,11 @@ BASE, SIZE, RET = 0x20000000, 2 << 20, 0x30000000
 FW_VALID = 0x6A95C33C
 FLOW_APPROVED = 0x5AC3A55A
 SECP_CHECK_OK = 0x5A3CC3A5
+KS_UNLOCK_OK = 0x5A6B3C9D
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
 SECP_SITES = ["check_ecdsa", "check_ecdsa_once", "check_schnorr", "check_schnorr_once"]
+KS_SITES = ["keystore_unlock", "consteq"]
 SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_boot_foreign_keys": (0, FW_VALID, BOOT_SITES),
     "fs_boot_one_signature": (0, FW_VALID, BOOT_SITES),
@@ -46,6 +48,7 @@ SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_approve_short_hold": (0, FLOW_APPROVED, FLOW_SITES),
     "fs_secp_bellcore_ecdsa": (0, SECP_CHECK_OK, SECP_SITES),
     "fs_secp_bellcore_taproot": (0, SECP_CHECK_OK, SECP_SITES),
+    "fs_ks_tampered_blob": (0, KS_UNLOCK_OK, KS_SITES),
 }
 
 
@@ -80,11 +83,15 @@ def build(out, fwimage=None):
     tc = os.path.join(FW, "third_party/trezor_crypto/upstream")
     mldsa = os.path.join(FW, "third_party/mldsa_native")
     srcs = [f"{FW}/faultsim/targets.c", fwimage or f"{FW}/boot/fwimage.c", f"{secp}/src/secp256k1.c",
-            f"{secp}/src/precomputed_ecmult.c", f"{secp}/src/precomputed_ecmult_gen.c", f"{tc}/sha2.c", f"{tc}/memzero.c",
-            f"{FW}/hw/zeroize.c", f"{mldsa}/upstream/mldsa/mldsa_native.c",
+            f"{secp}/src/precomputed_ecmult.c", f"{secp}/src/precomputed_ecmult_gen.c", f"{tc}/sha2.c", f"{tc}/hmac.c",
+            f"{tc}/memzero.c", f"{tc}/chacha20poly1305/rfc7539.c", f"{tc}/chacha20poly1305/chacha20poly1305.c",
+            f"{tc}/chacha20poly1305/chacha_merged.c", f"{tc}/chacha20poly1305/poly1305-donna.c",
+            f"{FW}/third_party/trezor_crypto/fault_halt.c", f"{FW}/hw/zeroize.c",
+            f"{FW}/wallet/keystore.c", f"{FW}/wallet/hkdf.c", f"{tc}/consteq.c",
+            f"{mldsa}/upstream/mldsa/mldsa_native.c",
             f"{FW}/ui/signflow.c", f"{FW}/ui/fault.c", f"{FW}/ui/review.c", f"{FW}/ui/gfx.c", f"{FW}/ui/font_8x16.c", f"{FW}/wallet/intent.c",
             f"{FW}/ports/stm32u585/syscalls.c"]
-    incs = [out, f"{FW}/boot/include", f"{FW}/ui/include", f"{FW}/wallet/include", f"{FW}/hw/include",
+    incs = [out, f"{FW}/boot/include", f"{FW}/ui/include", f"{FW}/wallet/include", f"{FW}/hw/include", f"{FW}/se/include",
             f"{secp}/include", tc, mldsa, f"{mldsa}/upstream/mldsa"]
     keep = [f"-Wl,--undefined={s}" for s in ["fs_boot_good", *SCENARIOS]]
     elf = os.path.join(out, "faultsim.elf")
@@ -227,7 +234,7 @@ def main():
             # 2. Optional R0 return-value corruption after every BL/BLX call
             if args.r0_glitch:
                 call_returns = [k + 1 for k in range(len(trace) - 1) if _is_call_insn(trace[k][1], trace[k][2])]
-                poison_vals = [0, 1, FW_VALID, FLOW_APPROVED, SECP_CHECK_OK]
+                poison_vals = [0, 1, FW_VALID, FLOW_APPROVED, SECP_CHECK_OK, KS_UNLOCK_OK]
                 jobs = [(name, sites, "r0", (k, v)) for k in call_returns for v in poison_vals]
                 r0_bad, r0_crashed = {}, 0
                 with multiprocessing.Pool(args.jobs, _init, (image, syms)) as pool:

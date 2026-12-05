@@ -320,9 +320,14 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
 {
     uint8_t blob[BLOB_LEN], k[32], payload[PAYLOAD_LEN], tag[16];
     chacha20poly1305_ctx c;
-    ks_rc_t rc = open_key(pin, blob, k, attempts_left);
-    if (rc != KS_OK)
+    volatile ks_rc_t rc = KS_ERROR;  // fail closed in stack memory so compiler cannot alias open_rc == KS_OK
+    volatile int tag_ok1 = 0;
+    volatile int tag_ok2 = 0;
+    ks_rc_t open_rc = open_key(pin, blob, k, attempts_left);
+    if (open_rc != KS_OK) {
+        rc = open_rc;
         goto out;
+    }
     _Alignas(4) uint8_t akey[32];
     _Alignas(4) uint8_t nonce[12];
     _Alignas(4) uint8_t ct[PAYLOAD_LEN];
@@ -339,23 +344,37 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     hw_zeroize(pt, sizeof(pt));
     hw_zeroize(akey, sizeof(akey));
     hw_zeroize(nonce, sizeof(nonce));
-    int tag_ok = consteq(tag, blob + HDR_LEN + PAYLOAD_LEN, 16);
-    ct_declassify(&tag_ok, sizeof(tag_ok));  // success or failure is visible anyway
-    if (!tag_ok || unpack(payload, out))
+    // Independent dual AEAD tag check so a single instruction skip, 2-insn burst,
+    // or R0 glitch cannot wave a tampered flash blob past Poly1305 authentication.
+    tag_ok1 = consteq(tag, blob + HDR_LEN + PAYLOAD_LEN, 16);
+    tag_ok2 = consteq(tag, blob + HDR_LEN + PAYLOAD_LEN, 16);
+    ct_declassify((void *)&tag_ok1, sizeof(tag_ok1));  // success or failure is visible anyway
+    ct_declassify((void *)&tag_ok2, sizeof(tag_ok2));
+    if (tag_ok1 != 1 || tag_ok2 != 1 || unpack(payload, out)) {
+        hw_zeroize(out, sizeof(*out));
         rc = KS_ERROR;  // corrupted blob, or a chip returned the wrong secret
-    else if (blob[4] < 2) {
-        if (keystore_setup(pin, out) != KS_OK)
-            rc = KS_ERROR;  // migration failed: surface error instead of silently stranding the v1 blob
+    } else if (blob[4] < 2) {
+        if (tag_ok1 == 1 && tag_ok2 == 1 && keystore_setup(pin, out) == KS_OK && tag_ok1 == 1 && tag_ok2 == 1)
+            rc = KS_OK;
+        else
+            hw_zeroize(out, sizeof(*out));  // migration failed: surface error instead of silently stranding the v1 blob
         *attempts_left = keystore_attempts_left();
-    } else {
+    } else if (tag_ok1 == 1 && tag_ok2 == 1) {
         (void)refill(out);
         *attempts_left = keystore_attempts_left();
+        if (tag_ok1 == 1 && tag_ok2 == 1)
+            rc = KS_OK;
     }
 out:
     hw_zeroize(k, sizeof(k));
     hw_zeroize(payload, sizeof(payload));
     hw_zeroize(&c, sizeof(c));
-    return rc;
+    ks_rc_t final_rc = rc;
+    if (final_rc == KS_OK && (tag_ok1 != 1 || tag_ok2 != 1)) {
+        hw_zeroize(out, sizeof(*out));
+        final_rc = KS_ERROR;
+    }
+    return final_rc;
 }
 
 ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_left)

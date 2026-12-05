@@ -20,14 +20,16 @@ Formally verifies the **actual C firmware source code** (`10 / 10` proofs, `3,60
 ./formal/cbmc/run_cbmc.sh
 ```
 
-## 2. Coverage-Guided & Stateful Fuzzing (`formal/fuzz/`)
-Seeds a real vector corpus (`gen_corpus.py`) and builds three Clang **libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer** (`-fno-sanitize-recover=all`) targets:
+## 2. Coverage-Guided, Stateful & Extension Fuzzing (`formal/fuzz/`)
+Seeds a real vector corpus (`gen_corpus.py`) and builds three Clang **libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer** (`-fno-sanitize-recover=all`) C targets plus an adversarial Chrome Extension JS dApp fuzzer:
 - [`fuzz_parsers.c`](fuzz/fuzz_parsers.c): all 8 attack-surface parsers (`proto.c`, `evm.c`/`rlp.c`, `btc.c` PSBT, `sol.c`, `monero_tx.c`, `seaport.c`, `message.c`/SIWE, `rollback.c`/ARM vectors).
 - [`fuzz_storage.c`](fuzz/fuzz_storage.c): `flashstore.c` (corrupted/torn flash + ECC recovery) + `policy.c` (tampered AEAD policy books + passphrase zero-flash). *(Caught real misaligned ChaCha20-Poly1305 buffer UB across `policy.c`, `keystore.c`, and `se_secret_store.c`.)*
 - [`fuzz_host_sm.c`](fuzz/fuzz_host_sm.c): **stateful USB host protocol state-machine fuzzer** driving real `host.c` + `signflow.c` + `review.c` + `wallet/*.c` over interleaved wire frames, raw bytes, clock jumps, button presses, `host_set_blocked()`, `host_clear_ram()`, and USB disconnects — asserting live wire-framing, `ST_BUSY`, physical approval + 500 ms review-guard, session-cancellation, and Monero key-image quota invariants. *(Caught real stale-UI state surviving `host_set_blocked(true)` in `host.c`.)*
+- [`fuzz_extension.mjs`](fuzz/fuzz_extension.mjs): **adversarial Chrome Extension JS dApp fuzzer** hammering shipping `extension/src/{requests,eip712}.js` with 22 targeted attacks (SIWE userinfo `@`/homoglyph/RTL/port phishing, Hyperliquid L1 `Exchange`, prototype pollution, wrong owner/offerer/contract) + 25,000 randomized hostile JSON-RPC payloads. *(Caught real uncaught `BigInt` / JS coercion / unchecked Seaport `orderType` & `chainId` bugs in `extension/src/requests.js`.)*
 
 ```sh
 ./formal/fuzz/run_fuzz.sh 30 16   # fuzz 30s x 16 parallel workers
+node formal/fuzz/fuzz_extension.mjs
 ```
 
 ## 3. Lean 4 Protocol Theorems (`formal/lean/`)
@@ -63,7 +65,7 @@ python3 formal/diff/diff_test.py
 ## 5. Clang Static Analyzer, ARM Stack Budget, ELF Zeroize Survival & Mutation Testing (`formal/analyze/`)
 - Runs `clang --analyze` (`core,security,unix,deadcode`) over all **58 first-party firmware C files** using exact CMake `compile_commands.json` flags (`0` warnings, `0` errors). *(Caught real uninitialized read bugs in `atecc.c` and `host.c`.)*
 - Builds STM32U585 firmware with `-fstack-usage` and audits all **1,468 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
-- Disassembles the compiled ARM Cortex-M33 `ironbond-app.elf` and verifies all **33 secret-handling functions retain 104 live `hw_zeroize`/`memzero` wipe sites** under `-Os` (never dead-store eliminated).
+- Disassembles the compiled ARM Cortex-M33 `ironbond-app.elf` and verifies all **33 secret-handling functions retain 107 live `hw_zeroize`/`memzero` wipe sites** under `-Os` (never dead-store eliminated).
 - Runs **security mutation testing** (`python3 formal/analyze/test_mutants.py`): injects **8 lethal security regressions** (1-of-3 boot threshold, disabled anti-rollback, 50-roll dice minimum, 100 ms review guard, refused-screen approval, unhardened PQ path, dropped RLP canonicality, 4-digit PIN) and asserts **8 / 8 mutants killed (100%)**.
 
 ```sh
@@ -72,7 +74,7 @@ python3 formal/analyze/test_mutants.py
 ```
 
 ## 6. Cortex-M33 Fault-Injection Simulation (`tools/faultsim.py`)
-Compiles `fw_verify`, `signflow_tick`, and `secp.c`'s Bellcore post-sign verifiers (`check_ecdsa`, `check_schnorr`) for Cortex-M33 and uses Unicorn across **10 attack scenarios** (4 bootloader + 4 approval UI incl. refused screen & 2,900 ms short hold + 2 Bellcore fault-signature ECDSA/Taproot attacks) under **3 glitch models**: single-instruction skips, call-return `R0` register flips, and 2-instruction burst skips — **24,850+ total glitches, 0 bypasses**. *(Caught and hardened 3 real Cortex-M33 glitch weak spots: register-cached `cur->risk` skip and unverified `hold_start` skip/`R0`-flip in `signflow.c`, plus single-check Bellcore `pass()`/`check_ecdsa()` bypasses in `secp.c`.)*
+Compiles `fw_verify`, `signflow_tick`, `secp.c`'s Bellcore post-sign verifiers (`check_ecdsa`, `check_schnorr`), and `keystore_unlock()` AEAD decryption for Cortex-M33 and uses Unicorn across **11 attack scenarios** (4 bootloader + 4 approval UI incl. refused screen & 2,900 ms short hold + 2 Bellcore fault-signature ECDSA/Taproot attacks + 1 tampered keystore Poly1305 AEAD tag attack) under **3 glitch models**: single-instruction skips, call-return `R0` register flips, and 2-instruction burst skips — **25,150+ total glitches, 0 bypasses**. *(Caught and hardened 4 real Cortex-M33 glitch weak spots: register-cached `cur->risk` skip and unverified `hold_start` skip/`R0`-flip in `signflow.c`, single-check Bellcore `pass()`/`check_ecdsa()` bypasses in `secp.c`, and single-check `keystore_unlock()` AEAD tag skip/`R0`-flip/2-insn-burst bypasses in `keystore.c`.)*
 
 ```sh
 python3 tools/faultsim.py --r0-glitch --double-skip
