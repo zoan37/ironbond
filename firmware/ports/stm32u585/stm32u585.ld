@@ -18,6 +18,7 @@ PHDRS
   heap PT_LOAD FLAGS(6);
 }
 
+_sflash = ORIGIN(FLASH);
 _estack = ORIGIN(RAM) + LENGTH(RAM);
 _Min_Heap_Size = 64K;
 _Min_Stack_Size = 64K;
@@ -36,8 +37,13 @@ SECTIONS
 
   _sidata = LOADADDR(.data);
   .data : { . = ALIGN(4); _sdata = .; *(.data) *(.data*) . = ALIGN(4); _edata = .; } > RAM AT> FLASH :data
+  _eflash = ALIGN(_sidata + (_edata - _sdata), 32);
   .bss : { . = ALIGN(4); _sbss = .; __bss_start__ = _sbss; *(.bss) *(.bss*) *(COMMON) . = ALIGN(4);
            _ebss = .; __bss_end__ = _ebss; } > RAM :bss
-  ._user_heap_stack : { . = ALIGN(8); PROVIDE(end = .); PROVIDE(_end = .); . = . + _Min_Heap_Size;
+  ._user_heap_stack : { . = ALIGN(8); PROVIDE(_heap_start = .); PROVIDE(end = .); PROVIDE(_end = .);
+                        . = . + _Min_Heap_Size; . = ALIGN(8);
+                        PROVIDE(_heap_end = .); PROVIDE(_stack_limit = .);
                         . = . + _Min_Stack_Size; . = ALIGN(8); } > RAM :heap
 }
+ASSERT(_eflash <= ORIGIN(FLASH) + LENGTH(FLASH), "Image flash overflow into flashstore")
+ASSERT(_stack_limit + _Min_Stack_Size <= _estack, "RAM overflow: insufficient stack headroom")

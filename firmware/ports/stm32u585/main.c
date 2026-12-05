@@ -7,7 +7,7 @@ void hw_systick_init(void);
 
 int main(void)
 {
-    stm32_mpu_init(64u * 1024u);  // strict W^X (SRAM/peripherals/flashstore XN) + MSPLIM guard
+    stm32_mpu_init();  // strict W^X (Code [_sflash,_eflash) RO+X; SRAM/periph/flashstore XN) + MSPLIM == _stack_limit
     hw_systick_init();
     __enable_irq();
     hw_init();

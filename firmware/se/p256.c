@@ -333,6 +333,21 @@ static void pt_add_rcb(p256_pt_t *r, const p256_pt_t *p, const p256_pt_t *q, con
     fp_mul(a, z3_mid, t4);
     fp_mul(b, f_s, t3);
     fp_add(r->z, a, b);
+
+    hw_zeroize(t0, sizeof(t0));
+    hw_zeroize(t1, sizeof(t1));
+    hw_zeroize(t2, sizeof(t2));
+    hw_zeroize(t3, sizeof(t3));
+    hw_zeroize(t4, sizeof(t4));
+    hw_zeroize(t5, sizeof(t5));
+    hw_zeroize(y3_in, sizeof(y3_in));
+    hw_zeroize(x3_tmp, sizeof(x3_tmp));
+    hw_zeroize(z3_mid, sizeof(z3_mid));
+    hw_zeroize(t1_plus, sizeof(t1_plus));
+    hw_zeroize(f_y, sizeof(f_y));
+    hw_zeroize(f_s, sizeof(f_s));
+    hw_zeroize(a, sizeof(a));
+    hw_zeroize(b, sizeof(b));
 }
 
 // Constant-time scalar multiplication R = k * P (256 iterations, always double+add).
@@ -348,20 +363,28 @@ static void pt_mul(p256_pt_t *r, const u256 k, const p256_pt_t *p, const u256 b_
         pt_cselect(&acc, &tmp, &acc, bit);
     }
     *r = acc;
+    hw_zeroize(&acc, sizeof(acc));
+    hw_zeroize(&tmp, sizeof(tmp));
 }
 
 static bool pt_to_affine(u256 x_out, u256 y_out, const p256_pt_t *p)
 {
     u256 z_plain;
     fp_from_mont(z_plain, p->z);
-    if (u256_is_zero(z_plain))
+    if (u256_is_zero(z_plain)) {
+        hw_zeroize(z_plain, sizeof(z_plain));
         return false;
+    }
     u256 zinv, xm, ym;
     fp_inv(zinv, p->z);
     fp_mul(xm, p->x, zinv);
     fp_mul(ym, p->y, zinv);
     fp_from_mont(x_out, xm);
     fp_from_mont(y_out, ym);
+    hw_zeroize(z_plain, sizeof(z_plain));
+    hw_zeroize(zinv, sizeof(zinv));
+    hw_zeroize(xm, sizeof(xm));
+    hw_zeroize(ym, sizeof(ym));
     return true;
 }
 

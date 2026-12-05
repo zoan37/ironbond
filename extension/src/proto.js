@@ -69,7 +69,9 @@ export function encodeFrame(type, seq, payload) {
 export function parseTlv(payload) {
   const out = new Map();
   for (let i = 0; i < payload.length;) {
+    if (i + 3 > payload.length) throw new Error('truncated TLV header');
     const tag = payload[i], n = payload[i + 1] | (payload[i + 2] << 8);
+    if (i + 3 + n > payload.length) throw new Error('truncated TLV value');
     out.set(tag, payload.slice(i + 3, i + 3 + n));
     i += 3 + n;
   }
@@ -104,10 +106,19 @@ const hex = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).
 
 export function decodeResponse(payload) {
   const t = parseTlv(payload);
-  const out = { status: STATUS[t.get(T.STATUS)?.[0]] ?? 'unknown' };
+  const st = t.get(T.STATUS);
+  const out = { status: (st && st.length === 1 ? STATUS[st[0]] : undefined) ?? 'unknown' };
   if (t.has(T.TEXT)) out.message = dec.decode(t.get(T.TEXT));
   if (t.has(T.ADDRESS)) out.address = dec.decode(t.get(T.ADDRESS));
-  if (t.has(T.R)) { out.r = hex(t.get(T.R)); out.s = hex(t.get(T.S)); out.v = t.get(T.V)[0]; }
+  if (t.has(T.R) || t.has(T.S) || t.has(T.V)) {
+    const r = t.get(T.R), s = t.get(T.S), v = t.get(T.V);
+    if (!r || !s || !v || r.length !== 32 || s.length !== 32 || v.length !== 1) {
+      throw new Error('malformed signature TLV');
+    }
+    out.r = hex(r);
+    out.s = hex(s);
+    out.v = v[0];
+  }
   if (t.has(T.PUBKEY)) out.pubkey = t.get(T.PUBKEY);
   if (t.has(T.AE_R0)) out.r0 = t.get(T.AE_R0);
   return out;
@@ -134,7 +145,14 @@ export class Client {
         const p = this.pending;
         this.pending = null;
         if (p.timer) clearTimeout(p.timer);
-        p.resolve(decodeResponse(f.payload));
+        let decoded;
+        try {
+          decoded = decodeResponse(f.payload);
+        } catch (e) {
+          p.reject(e instanceof Error ? e : new Error(String(e)));
+          continue;
+        }
+        p.resolve(decoded);
       }
     }
   }

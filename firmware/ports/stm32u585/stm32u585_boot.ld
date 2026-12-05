@@ -1,9 +1,12 @@
-/* STM32U585xI Hybrid PQ Bootloader: 0x08000000..0x0801FFFF (128 KB). Zero heap. */
+/* STM32U585xI Hybrid PQ Bootloader:
+     0x08000000..0x0801DFFF (120 KB): bootloader code + rodata
+     0x0801E000..0x0801FFFF (  8 KB): monotonic anti-rollback page (never overwritten by boot .bin)
+   Zero heap. */
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-  FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 128K
+  FLASH (rx) : ORIGIN = 0x08000000, LENGTH = 120K
   RAM   (rw) : ORIGIN = 0x20000000, LENGTH = 768K
 }
 
@@ -14,7 +17,9 @@ PHDRS
   bss  PT_LOAD FLAGS(6);   /* R W */
 }
 
+_sflash = ORIGIN(FLASH);
 _estack = ORIGIN(RAM) + LENGTH(RAM);
+_Min_Stack_Size = 64K;
 
 SECTIONS
 {
@@ -30,6 +35,11 @@ SECTIONS
 
   _sidata = LOADADDR(.data);
   .data : { . = ALIGN(4); _sdata = .; *(.data) *(.data*) . = ALIGN(4); _edata = .; } > RAM AT> FLASH :data
+  _eflash = ALIGN(_sidata + (_edata - _sdata), 32);
   .bss : { . = ALIGN(4); _sbss = .; __bss_start__ = _sbss; *(.bss) *(.bss*) *(COMMON) . = ALIGN(4);
-           _ebss = .; __bss_end__ = _ebss; PROVIDE(end = .); PROVIDE(_end = .); } > RAM :bss
+           _ebss = .; __bss_end__ = _ebss; . = ALIGN(8);
+           PROVIDE(_heap_start = .); PROVIDE(_heap_end = .); PROVIDE(_stack_limit = .);
+           PROVIDE(end = .); PROVIDE(_end = .); } > RAM :bss
 }
+ASSERT(_eflash <= ORIGIN(FLASH) + LENGTH(FLASH), "Bootloader flash overflow into rollback page")
+ASSERT(_stack_limit + _Min_Stack_Size <= _estack, "RAM overflow: insufficient boot stack headroom")

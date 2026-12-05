@@ -67,7 +67,11 @@ def tlv(tag, value):
 def parse_tlv(payload):
     out, i = {}, 0
     while i < len(payload):
+        if i + 3 > len(payload):
+            raise ValueError("truncated TLV header")
         tag, n = struct.unpack_from("<BH", payload, i)
+        if i + 3 + n > len(payload):
+            raise ValueError("truncated TLV value")
         out[tag] = payload[i + 3:i + 3 + n]
         i += 3 + n
     return out
@@ -150,15 +154,16 @@ class Device:
 
 
 def result(resp):
-    out = {"status": STATUS.get(resp.get(T_STATUS, b"\xff")[0], "?")}
+    st_b = resp.get(T_STATUS, b"")
+    out = {"status": STATUS.get(st_b[0], "?") if len(st_b) == 1 else "?"}
     if T_TEXT in resp:
-        out["message"] = resp[T_TEXT].decode()
+        out["message"] = resp[T_TEXT].decode(errors="replace")
     if T_ADDRESS in resp:
-        out["address"] = resp[T_ADDRESS].decode()
-    if T_R in resp:
+        out["address"] = resp[T_ADDRESS].decode(errors="replace")
+    if T_R in resp and T_S in resp:
         out["r"] = "0x" + resp[T_R].hex()
         out["s"] = "0x" + resp[T_S].hex()
-        if T_V in resp:
+        if T_V in resp and len(resp[T_V]) == 1:
             out["v"] = resp[T_V][0]
     return out
 
@@ -217,7 +222,19 @@ def _parse_secp33(b):
     return (x, y)
 
 
-def ae_sign(dev, mtype, payload, v_offset=None):
+def _ecdsa_verify(pubkey_pt, digest32, r_int, s_int, recid=None):
+    z = int.from_bytes(digest32, "big")
+    w = pow(s_int, -1, _SECP_N)
+    u1, u2 = (z * w) % _SECP_N, (r_int * w) % _SECP_N
+    pt = _secp_add(_secp_mul(u1, _SECP_G), _secp_mul(u2, pubkey_pt))
+    if pt is None or (pt[0] % _SECP_N) != r_int:
+        return False
+    if recid is not None and (pt[1] & 1) != (recid & 1):
+        return False
+    return True
+
+
+def ae_sign(dev, mtype, payload, v_offset=None, digest=None, pubkey=None):
     """Run a single ECDSA signing request with host anti-exfil commitment & nonce verification."""
     host_data = os.urandom(32)
     commit = _tagged_hash(b"s2c/ecdsa/data", host_data)
@@ -240,13 +257,27 @@ def ae_sign(dev, mtype, payload, v_offset=None):
     s_int = int.from_bytes(s_b, "big")
     if not (1 <= r_int < _SECP_N and 1 <= s_int <= _SECP_N // 2):
         raise RuntimeError("anti-exfil failed: high-S or out-of-range signature")
-    if v_offset is not None and out.get("v") not in (v_offset, v_offset + 1):
-        raise RuntimeError("anti-exfil failed: invalid recovery id")
+    v_val = None
+    if v_offset is not None:
+        v_b = resp.get(T_V, b"")
+        if len(v_b) != 1 or v_b[0] not in (v_offset, v_offset + 1):
+            raise RuntimeError("anti-exfil failed: invalid recovery id")
+        v_val = v_b[0]
     t = int.from_bytes(_tagged_hash(b"s2c/ecdsa/point", r0_bytes + host_data), "big")
-    R = _secp_add(r0, _secp_mul(t % _SECP_N, _SECP_G))
+    if not (1 <= t < _SECP_N):
+        raise RuntimeError("anti-exfil failed: s2c tweak out of range")
+    R = _secp_add(r0, _secp_mul(t, _SECP_G))
     if R is None or (R[0] % _SECP_N) != r_int:
         raise RuntimeError("anti-exfil failed: signature nonce does not include host randomness")
-    return out
+    if digest is not None and pubkey is not None:
+        pub_pt = _parse_secp33(pubkey)
+        recid = (v_val - v_offset) if (v_val is not None and v_offset is not None) else None
+        if pub_pt is None or not _ecdsa_verify(pub_pt, digest, r_int, s_int, recid=recid):
+            raise RuntimeError("anti-exfil failed: ECDSA signature does not verify against expected key/digest")
+    verified = {"status": "ok", "r": "0x" + r_b.hex(), "s": "0x" + s_b.hex()}
+    if v_val is not None:
+        verified["v"] = v_val
+    return verified
 
 
 def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to="", amount="", token="",

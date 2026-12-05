@@ -3,14 +3,20 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define BANK_MAGIC 0x53465343u  // "CSFS"
-#define REC_MAGIC 0x5243u       // "CR"
-#define FLAG_DELETED 1
+#define BANK_MAGIC       0x53465343u  // "CSFS"
+#define REC_MAGIC        0x5243u      // "CR"
+#define REC_COMMIT_MAGIC 0x434D5431u  // "1TMC"
+#define FLAG_DELETED     1
 
 static const flashstore_dev_t *dev;
-static int cur = -1;            // current bank
+static int cur = -1;            // current bank (-1 = uninitialized or damaged)
 static uint32_t gen;            // its generation
-static uint32_t tail;           // next free offset in it
+static uint32_t tail;           // next free offset in it (bank_size = force compaction)
+
+static bool take_ecc_fault(void)
+{
+    return dev && dev->take_ecc_fault ? dev->take_ecc_fault() : false;
+}
 
 static uint32_t crc32(uint32_t c, const uint8_t *p, size_t n)
 {
@@ -31,13 +37,19 @@ static uint32_t pad16(uint32_t n) { return (n + 15u) & ~15u; }
 static int bank_gen(int b, uint32_t *g)
 {
     const uint8_t *h = bank(b);
-    if (rd32(h) != BANK_MAGIC || rd32(h + 8) != crc32(0, h, 8))
+    (void)take_ecc_fault();
+    uint32_t magic = rd32(h), bg = rd32(h + 4), crc = rd32(h + 8);
+    uint32_t calc = crc32(0, h, 8);
+    if (take_ecc_fault() || magic != BANK_MAGIC || crc != calc)
         return -1;
-    *g = rd32(h + 4);
+    *g = bg;
     return 0;
 }
 
-// Record header: magic u16 | name_len u8 | flags u8 | data_len u32 | crc u32 | reserved u32
+// Record layout (all 16-byte aligned for STM32U585 ECC quad-word programming):
+//   Header (16 B): magic u16 | name_len u8 | flags u8 | data_len u32 | crc u32 | ~crc u32
+//   Body   (pad16(name_len + data_len)): name || data || 0xFF...
+//   Commit (16 B): REC_COMMIT_MAGIC u32 | crc u32 | ~crc u32 | 0xFFFFFFFF
 typedef struct {
     uint32_t off, data_len;
     uint8_t name_len, flags;
@@ -52,28 +64,85 @@ static bool is_erased(const uint8_t *p, size_t n)
     return true;
 }
 
-// Walks bank b from offset 16. Calls fn for each record (valid or torn) until the
-// end of the log; returns the end offset, or -1 if the log is damaged (then the
-// next write compacts into the other bank).
+// Walks bank b from offset 16. Distinguishes a power-cut torn write at the very tail
+// (where all flash bytes after the torn record are erased 0xFF and no commit word
+// landed before body corruption) from actual corruption of committed records or
+// non-tail bytes. Returns end offset (>= 0) if the log is intact, or -1 if damaged.
 typedef void (*rec_fn)(const rec_t *r, void *ctx);
-static int64_t walk(int b, rec_fn fn, void *ctx)
+static int64_t walk(int b, rec_fn fn, void *ctx, bool *torn_tail)
 {
+    if (torn_tail)
+        *torn_tail = false;
     const uint8_t *p = bank(b);
     uint32_t off = 16;
+    (void)take_ecc_fault();
     while (off + 16 <= dev->bank_size) {
         const uint8_t *h = p + off;
-        if (is_erased(h, 16))
-            return off;  // end of the log
+        bool h_erased = is_erased(h, 16);
+        bool h_ecc = take_ecc_fault();
+        if (h_erased && !h_ecc) {
+            bool rest_erased = is_erased(p + off + 16, dev->bank_size - (off + 16));
+            if (!rest_erased || take_ecc_fault())
+                return -1;
+            return off;  // clean end of log
+        }
         rec_t r = {.off = off, .name_len = h[2], .flags = h[3], .data_len = rd32(h + 4)};
-        uint32_t span = 16 + pad16((uint32_t)r.name_len + r.data_len);
-        if ((uint16_t)(h[0] | h[1] << 8) != REC_MAGIC || r.name_len == 0 || r.name_len > FS_NAME_MAX ||
-            r.data_len > FS_DATA_MAX || off + span > dev->bank_size)
+        uint32_t h_crc = rd32(h + 8);
+        uint32_t h_crc_inv = rd32(h + 12);
+        bool hdr_ok = !h_ecc && (uint16_t)(h[0] | h[1] << 8) == REC_MAGIC && r.name_len > 0 &&
+                      r.name_len <= FS_NAME_MAX && r.data_len <= FS_DATA_MAX && h_crc_inv == ~h_crc;
+        uint32_t body_pad = hdr_ok ? pad16((uint32_t)r.name_len + r.data_len) : 0u;
+        uint32_t span = 16u + body_pad + 16u;
+        if (!hdr_ok || off + span > dev->bank_size) {
+            // Torn header from a power cut leaves every byte after this quad-word erased.
+            bool rest_erased = is_erased(p + off + 16, dev->bank_size - (off + 16));
+            if (rest_erased && !take_ecc_fault()) {
+                if (torn_tail)
+                    *torn_tail = true;
+                return off;
+            }
             return -1;
+        }
         uint32_t c = crc32(0, h, 8);
         c = crc32(c, h + 16, (size_t)r.name_len + r.data_len);
-        r.valid = c == rd32(h + 8);
-        fn(&r, ctx);
-        off += span;
+        bool body_ok = !take_ecc_fault() && (c == h_crc);
+
+        const uint8_t *cm = h + 16 + body_pad;
+        bool cm_erased = is_erased(cm, 16);
+        bool cm_ok = (rd32(cm) == REC_COMMIT_MAGIC && rd32(cm + 4) == h_crc &&
+                      rd32(cm + 8) == ~h_crc && rd32(cm + 12) == 0xFFFFFFFFu);
+        if (take_ecc_fault()) {
+            cm_erased = false;
+            cm_ok = false;
+        }
+        if (body_ok && cm_ok) {
+            r.valid = true;
+            if (fn)
+                fn(&r, ctx);
+            off += span;
+            continue;
+        }
+        // Any non-committed record can ONLY be a power-cut torn tail if everything after it is erased.
+        bool at_tail = is_erased(p + off + span, dev->bank_size - (off + span)) && !take_ecc_fault();
+        if (!at_tail)
+            return -1;
+        if (!body_ok && cm_erased) {
+            // Power cut during body write (never reached commit word): discard uncommitted tail.
+            if (torn_tail)
+                *torn_tail = true;
+            return off;
+        }
+        if (body_ok && !cm_ok) {
+            // Power cut during commit word (entire header + body already landed with valid CRC).
+            r.valid = true;
+            if (fn)
+                fn(&r, ctx);
+            if (torn_tail)
+                *torn_tail = true;
+            return off + span;
+        }
+        // Committed record with corrupted body (or non-erased garbage): fail closed.
+        return -1;
     }
     return off;
 }
@@ -115,13 +184,14 @@ static int erase_bank(int b)
     return 0;
 }
 
-// Appends one record to bank b at *at. The header goes first (its CRC covers the
-// name and data), so a record cut short fails its CRC and is skipped by length.
+// Appends one record to bank b at *at in 3 ordered stages: header, padded body,
+// then commit quad-word.
 static int append(int b, uint32_t *at, const char *name, size_t nlen, uint8_t flags, const uint8_t *data, size_t len)
 {
     static uint8_t body[FS_NAME_MAX + FS_DATA_MAX];
-    uint8_t h[16];
-    uint32_t span = 16 + pad16((uint32_t)(nlen + len));
+    uint8_t h[16], cm[16];
+    uint32_t body_pad = pad16((uint32_t)(nlen + len));
+    uint32_t span = 16u + body_pad + 16u;
     if (*at + span > dev->bank_size)
         return -1;
     memcpy(body, name, nlen);
@@ -130,9 +200,16 @@ static int append(int b, uint32_t *at, const char *name, size_t nlen, uint8_t fl
     memset(h, 0xFF, 16);
     h[0] = (uint8_t)REC_MAGIC, h[1] = (uint8_t)(REC_MAGIC >> 8), h[2] = (uint8_t)nlen, h[3] = flags;
     wr32(h + 4, (uint32_t)len);
-    wr32(h + 8, crc32(crc32(0, h, 8), body, nlen + len));
+    uint32_t crc = crc32(crc32(0, h, 8), body, nlen + len);
+    wr32(h + 8, crc);
+    wr32(h + 12, ~crc);
+    memset(cm, 0xFF, 16);
+    wr32(cm, REC_COMMIT_MAGIC);
+    wr32(cm + 4, crc);
+    wr32(cm + 8, ~crc);
     uint32_t base = (uint32_t)b * dev->bank_size;
-    if (dev->program(base + *at, h) || program_bytes(base + *at + 16, body, nlen + len))
+    if (dev->program(base + *at, h) || program_bytes(base + *at + 16, body, nlen + len) ||
+        dev->program(base + *at + 16 + body_pad, cm))
         return -1;
     *at += span;
     return 0;
@@ -163,45 +240,71 @@ static void copy_fn(const rec_t *r, void *ctx)
     if (!r->valid || c->err || (c->skip && r->name_len == c->skip_len && !memcmp(name, c->skip, c->skip_len)))
         return;
     find_t f = {.name = (const char *)name, .nlen = r->name_len};
-    walk(cur, find_fn, &f);  // only the newest record of each name survives
+    if (walk(cur, find_fn, &f, NULL) < 0) {
+        c->err = -1;
+        return;
+    }
     if (!f.found || f.last.off != r->off || (r->flags & FLAG_DELETED))
         return;
     c->err = append(c->to, &c->at, (const char *)name, r->name_len, 0, name + r->name_len, r->data_len);
 }
 
 // Moves the live records (and the new one) into the other bank; its header makes it current.
+// Refuses to compact a damaged current bank so corruption can never be silently laundered.
 static int compact(const char *name, size_t nlen, uint8_t flags, const uint8_t *data, size_t len)
 {
-    int to = cur < 0 ? 0 : 1 - cur;
+    if (cur < 0)
+        return -1;
+    int to = 1 - cur;
     copy_t c = {.to = to, .at = 16, .skip = name, .skip_len = nlen};
+    if (walk(cur, NULL, NULL, NULL) < 0)
+        return -1;
     if (erase_bank(to))
         return -1;
-    if (cur >= 0)
-        walk(cur, copy_fn, &c);
+    if (walk(cur, copy_fn, &c, NULL) < 0)
+        return -1;
     if (c.err || (!(flags & FLAG_DELETED) && append(to, &c.at, name, nlen, flags, data, len)) || write_header(to, gen + 1))
         return -1;
     cur = to, gen++, tail = c.at;
     return 0;
 }
 
-static void noop_fn(const rec_t *r, void *ctx) { (void)r, (void)ctx; }
+int fs_format(const flashstore_dev_t *d)
+{
+    dev = d;
+    cur = -1, gen = 0, tail = 0;
+    if (erase_bank(0) || erase_bank(1) || write_header(0, 1))
+        return -1;
+    cur = 0, gen = 1, tail = 16;
+    return 0;
+}
 
 int fs_init(const flashstore_dev_t *d)
 {
     uint32_t g0, g1;
     dev = d;
+    cur = -1, gen = 0, tail = 0;
     int v0 = bank_gen(0, &g0) == 0, v1 = bank_gen(1, &g1) == 0;
     cur = v0 && (!v1 || (int32_t)(g0 - g1) > 0) ? 0 : v1 ? 1 : -1;
-    if (cur < 0) {  // new device (or nothing valid): format bank 0
-        gen = 0;
+    if (cur < 0) {
+        // Auto-format ONLY demonstrably virgin (all-0xFF) flash; fail closed on corrupted headers.
+        (void)take_ecc_fault();
+        bool virgin = is_erased(bank(0), dev->bank_size) && is_erased(bank(1), dev->bank_size) && !take_ecc_fault();
+        if (!virgin)
+            return -1;
         if (erase_bank(0) || write_header(0, 1))
             return -1;
         cur = 0, gen = 1, tail = 16;
         return 0;
     }
     gen = cur ? g1 : g0;
-    int64_t end = walk(cur, noop_fn, NULL);
-    tail = end < 0 ? dev->bank_size : (uint32_t)end;  // damaged log: the next write compacts
+    bool torn_tail = false;
+    int64_t end = walk(cur, NULL, NULL, &torn_tail);
+    if (end < 0) {
+        cur = -1;  // damaged bank: fail closed rather than silently rolling back or truncating
+        return -1;
+    }
+    tail = torn_tail ? dev->bank_size : (uint32_t)end;  // torn tail: next write compacts cleanly
     return 0;
 }
 
@@ -210,12 +313,18 @@ int fs_read(const char *name, uint8_t *buf, size_t cap)
     find_t f = {.name = name, .nlen = strlen(name)};
     if (cur < 0 || f.nlen == 0 || f.nlen > FS_NAME_MAX)
         return -1;
-    walk(cur, find_fn, &f);
+    if (walk(cur, find_fn, &f, NULL) < 0)
+        return -1;  // HW_STORAGE_ERROR: damaged log
     if (!f.found || (f.last.flags & FLAG_DELETED))
         return -2;  // HW_STORAGE_NOT_FOUND
     if (f.last.data_len > cap)
         return -1;  // HW_STORAGE_ERROR
+    (void)take_ecc_fault();
     memcpy(buf, bank(cur) + f.last.off + 16 + f.last.name_len, f.last.data_len);
+    if (take_ecc_fault()) {
+        memset(buf, 0, cap);
+        return -1;
+    }
     return (int)f.last.data_len;
 }
 
@@ -230,7 +339,7 @@ static int put(const char *name, uint8_t flags, const uint8_t *data, size_t len)
         return 0;
     }
     tail = dev->bank_size;  // a failed program may have left words dirty: never append here again
-    return compact(name, nlen, flags, data, len);  // full (or damaged): move to the other bank
+    return compact(name, nlen, flags, data, len);  // full (or torn tail): move to the other bank
 }
 
 int fs_write(const char *name, const uint8_t *buf, size_t len)
@@ -243,7 +352,8 @@ int fs_erase(const char *name)
     find_t f = {.name = name, .nlen = strlen(name)};
     if (cur < 0)
         return -1;
-    walk(cur, find_fn, &f);
+    if (walk(cur, find_fn, &f, NULL) < 0)
+        return -1;
     if (!f.found || (f.last.flags & FLAG_DELETED))
         return 0;
     return put(name, FLAG_DELETED, NULL, 0);

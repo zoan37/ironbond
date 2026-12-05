@@ -165,8 +165,10 @@ int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
         int extra = fgetc(f);
         int err = ferror(f);
         fclose(f);
-        if (err || extra != EOF)
+        if (err || extra != EOF) {
+            memset(buf, 0, cap);
             return HW_STORAGE_ERROR;
+        }
         return n;
     }
     for (int i = 0; i < SIM_RECORDS; i++)

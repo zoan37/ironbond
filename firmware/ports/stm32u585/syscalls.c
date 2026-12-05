@@ -5,17 +5,17 @@
 #include <stdint.h>
 #include <sys/stat.h>
 
-extern char end;      // from the linker script: start of the heap
-extern char _estack;  // top of RAM; the stack grows down from here
-#define STACK_RESERVE (32 * 1024)
+extern char _heap_start;  // linker script: start of heap
+extern char _heap_end;    // linker script: exclusive end of heap (== _stack_limit == MSPLIM)
 
 void *_sbrk(ptrdiff_t incr)
 {
     // Compared as integers: these are linker addresses, not one C object.
+    // Bounded strictly by _heap_end (identical to MSPLIM) so heap and stack can never overlap.
     static uintptr_t brk;
-    uintptr_t limit = (uintptr_t)&_estack - STACK_RESERVE;
+    uintptr_t limit = (uintptr_t)&_heap_end;
     if (!brk)
-        brk = (uintptr_t)&end;
+        brk = (uintptr_t)&_heap_start;
     if (incr < 0 || brk > limit || (uintptr_t)incr > limit - brk) {
         errno = ENOMEM;
         return (void *)-1;

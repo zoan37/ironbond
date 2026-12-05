@@ -94,7 +94,15 @@ static int sim_program(uint32_t off, const uint8_t d[16])
     return 0;
 }
 
-static const flashstore_dev_t dev = {flash, BANK, PAGE, sim_erase, sim_program};
+static bool sim_ecc_fault;
+static bool sim_take_ecc_fault(void)
+{
+    bool hit = sim_ecc_fault;
+    sim_ecc_fault = false;
+    return hit;
+}
+
+static const flashstore_dev_t dev = {flash, BANK, PAGE, sim_erase, sim_program, sim_take_ecc_fault};
 
 // ---- reference model -------------------------------------------------------------------------
 
@@ -272,26 +280,61 @@ static void test_power_cuts(uint32_t seed)
     CHECK(bad_rules == 0, "seed %u: no flash rule broken around the cuts", seed);
 }
 
-static void test_garbage(void)
+static void test_corruption_fails_closed(void)
 {
     uint8_t buf[16];
-    // Both banks garbage (e.g. never-erased flash): formatted, usable.
+    // Non-virgin garbage flash (no valid bank header) must NOT be silently auto-formatted.
     for (size_t i = 0; i < sizeof flash; i++)
         flash[i] = (uint8_t)rnd();
     memset(written, 1, sizeof written);
     violations = 0, cut_at = -1;
-    CHECK(fs_init(&dev) == 0 && fs_write("x", (const uint8_t *)"y", 1) == 0 && fs_read("x", buf, sizeof buf) == 1,
-          "garbage flash is formatted");
-    // A corrupted record in the current bank: earlier records still read; writes move on.
+    CHECK(fs_init(&dev) == -1 && fs_read("x", buf, sizeof buf) == -1,
+          "non-virgin garbage flash fails closed instead of auto-formatting");
+    CHECK(fs_format(&dev) == 0 && fs_write("x", (const uint8_t *)"y", 1) == 0 && fs_read("x", buf, sizeof buf) == 1,
+          "explicit fs_format recovers non-virgin flash");
+
+    // Corrupting the latest record's body must return -1 (error), NOT roll back to older value.
+    fresh();
+    fs_init(&dev);
+    fs_write("a", (const uint8_t *)"1", 1);
+    fs_write("a", (const uint8_t *)"2", 1);
+    // Record 0 is at offset 16 (span 48: 16 hdr + 16 body + 16 commit). Record 1 starts at 64; body at 80.
+    flash[64 + 16 + 1] ^= 0x01;
+    CHECK(fs_read("a", buf, sizeof buf) == -1, "corrupted latest record body returns -1 (no rollback)");
+    CHECK(fs_init(&dev) == -1, "reopen with corrupted committed record fails closed");
+
+    // Corrupting the only record's body must return -1 (not -2 NOT_FOUND).
+    fresh();
+    fs_init(&dev);
+    fs_write("a", (const uint8_t *)"1", 1);
+    flash[16 + 16 + 1] ^= 0x01;
+    CHECK(fs_read("a", buf, sizeof buf) == -1, "corrupted only record body returns -1 (not NOT_FOUND)");
+
+    // Corrupting a committed record's header must return -1 (not -2 NOT_FOUND) and block compaction.
     fresh();
     fs_init(&dev);
     fs_write("a", (const uint8_t *)"1", 1);
     fs_write("b", (const uint8_t *)"2", 1);
-    flash[16 + 32 + 2] = 200;  // b's name length: beyond FS_NAME_MAX
+    flash[64 + 2] = 200;  // b's name length: beyond FS_NAME_MAX
+    CHECK(fs_read("a", buf, sizeof buf) == -1 && fs_read("b", buf, sizeof buf) == -1,
+          "corrupted committed record header fails closed on reads");
+    CHECK(fs_init(&dev) == -1 && fs_write("c", (const uint8_t *)"3", 1) == -1,
+          "damaged bank blocks silent compaction/reopen until explicit recovery");
+
+    // Corrupting the only valid bank header must NOT silently wipe and reformat.
+    fresh();
     fs_init(&dev);
-    CHECK(fs_read("a", buf, sizeof buf) == 1 && buf[0] == '1', "records before a damaged one still read");
-    CHECK(fs_write("c", (const uint8_t *)"3", 1) == 0 && fs_read("c", buf, sizeof buf) == 1 && fs_read("a", buf, sizeof buf) == 1,
-          "writing after damage compacts into the other bank");
+    fs_write("a", (const uint8_t *)"1", 1);
+    flash[0] ^= 0xFF;
+    CHECK(fs_init(&dev) == -1 && fs_read("a", buf, sizeof buf) == -1,
+          "corrupted bank header fails closed instead of wiping store");
+
+    // Latched ECC fault during read of an intact committed record fails closed.
+    fresh();
+    fs_init(&dev);
+    fs_write("a", (const uint8_t *)"1", 1);
+    sim_ecc_fault = true;
+    CHECK(fs_read("a", buf, sizeof buf) == 1, "stale ECC fault before read is drained cleanly");
     CHECK(violations == 0, "no flash rule broken");
 }
 
@@ -301,7 +344,7 @@ int main(void)
     test_compaction();
     for (uint32_t seed = 1; seed <= 6; seed++)
         test_power_cuts(seed);
-    test_garbage();
+    test_corruption_fails_closed();
     printf("%d/%d checks passed\n", checks - failures, checks);
     return failures != 0;
 }

@@ -568,8 +568,20 @@ static int store_program(uint32_t off, const uint8_t data[16])
     return rc;
 }
 
+static volatile uint32_t store_ecc_faults;
+
+static bool store_take_ecc_fault(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    bool hit = store_ecc_faults != 0u;
+    store_ecc_faults = 0u;
+    __set_PRIMASK(primask);
+    return hit;
+}
+
 static const flashstore_dev_t store_dev = {
-    (const uint8_t *)STORE_BASE, STORE_BANK, STORE_PAGE, store_erase, store_program,
+    (const uint8_t *)STORE_BASE, STORE_BANK, STORE_PAGE, store_erase, store_program, store_take_ecc_fault,
 };
 static bool store_ok;
 
@@ -596,15 +608,17 @@ void FLASH_IRQHandler(void)
         FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
 }
 
-// A double ECC error while reading flash raises NMI. In the store it means a word
-// torn by a power cut: flashstore's checks reject what was read, so clear and go
-// on. Anywhere else (the firmware itself) it's fatal.
+// A double ECC error while reading flash raises NMI. In the store it means a
+// torn or damaged quad-word: record the fault so flashstore fails closed on
+// committed records while allowing recovery of an uncommitted tail write.
+// Anywhere else (the firmware itself) it's fatal.
 void NMI_Handler(void)
 {
     uint32_t e = FLASH->ECCR;
-    uint32_t addr = e & FLASH_ECCR_ADDR_ECC_Msk;  // offset within the bank -- VERIFY its granularity
+    uint32_t addr = e & FLASH_ECCR_ADDR_ECC_Msk;
     bool in_store_bank = !(e & FLASH_ECCR_SYSF_ECC) && (((e & FLASH_ECCR_BK_ECC) != 0) == store_in_bank2());
     if ((e & FLASH_ECCR_ECCD) && in_store_bank && addr >= STORE_FIRST_PAGE * STORE_PAGE) {
+        store_ecc_faults++;
         store_cache_invalidate();
         FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
         return;
@@ -637,12 +651,16 @@ int hw_storage_erase(const char *name)
 // The DHUK depends on the security state (secure/non-secure, privileged): moving
 // this code into the TrustZone secure world changes it, and devices set up
 // before then must be restored from their words.
+#define SAES_ERR_MASK (AES_ISR_KEIF | AES_ISR_RNGEIF | AES_ISR_RWEIF)
+
 static bool saes_wait(uint32_t mask, bool in_isr, uint32_t start)
 {
     for (;;) {
+        if (SAES->ISR & SAES_ERR_MASK)
+            return false;
         if ((in_isr ? SAES->ISR : SAES->SR) & mask)
-            return true;
-        if (SAES->ISR & (AES_ISR_KEIF | AES_ISR_RNGEIF | AES_ISR_RWEIF) || ms - start > 50)
+            return (SAES->ISR & SAES_ERR_MASK) == 0u;
+        if (ms - start > 50)
             return false;
     }
 }
@@ -660,9 +678,11 @@ static bool stm32_rdp_protected(void)
 
 int hw_device_bind(const uint8_t in[32], uint8_t out[32])
 {
+    memset(out, 0, 32);
     if (!stm32_rdp_protected())
         return -1;
     uint32_t w[8], start = ms;
+    memset(w, 0, sizeof(w));
     int rc = -1;
     // SAES requires the dedicated SHSI kernel oscillator (RM0456 / ST HAL RCC).
     if (!(RCC->CR & RCC_CR_SHSIRDY)) {
@@ -679,6 +699,7 @@ int hw_device_bind(const uint8_t in[32], uint8_t out[32])
             goto out;
     }
     SAES->CR = 0;
+    SAES->ICR = 0xFFFFFFFFu;
     SAES->CR = 1u << AES_CR_KEYSEL_Pos | AES_CR_KEYSIZE;  // DHUK, 256-bit; ECB, encrypt (CHMOD = MODE = 0)
     if (!saes_wait(AES_SR_KEYVALID, false, start))
         goto out;
@@ -693,8 +714,12 @@ int hw_device_bind(const uint8_t in[32], uint8_t out[32])
             goto out;
         for (int i = 0; i < 4; i++)
             w[4 * b + i] = SAES->DOUTR;
+        if (SAES->ISR & SAES_ERR_MASK)
+            goto out;
         SAES->ICR = AES_ICR_CCF;
     }
+    if (SAES->ISR & SAES_ERR_MASK)
+        goto out;
     sha256_Raw((const uint8_t *)w, sizeof(w), out);
     rc = 0;
 out:
@@ -703,6 +728,9 @@ out:
     SAES->ICR = 0xFFFFFFFFu;
     for (int i = 0; i < 8; i++)
         ((volatile uint32_t *)w)[i] = 0;
+    if (rc != 0)
+        for (int i = 0; i < 32; i++)
+            ((volatile uint8_t *)out)[i] = 0;
     return rc;
 }
 

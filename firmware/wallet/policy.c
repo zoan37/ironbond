@@ -66,40 +66,41 @@ static void book_mac(const book_t *b, uint8_t out[32])
     hw_zeroize(key, sizeof(key));
 }
 
-// Returns: 1 = loaded valid book, 0 = no book stored yet (fresh), -1 = corrupt/unreadable.
-static int load_status(int kind, book_t *b)
+static void init_empty_book(book_t *b, int kind)
 {
-    char name[16];
-    uint8_t mac[32];
-    memset(b, 0, sizeof(*b));
-    if (book_name(kind, name) != 0)
-        return -1;
-    int got = hw_storage_read(name, (uint8_t *)b, sizeof(*b));
-    if (got == HW_STORAGE_NOT_FOUND) {
-        memset(b, 0, sizeof(*b));
-        memcpy(b->magic, "CSAB", 4);
-        b->version = 2;
-        b->kind = (uint8_t)kind;
-        return 0;
-    }
-    if (got < 0)
-        return -1;
-    if (got == (int)sizeof(*b) && !memcmp(b->magic, "CSAB", 4) && b->version == 2 && b->kind == kind &&
-        b->count <= MAX_ENTRIES) {
-        book_mac(b, mac);
-        if (consteq(mac, b->mac, 32))
-            return 1;
-    }
     memset(b, 0, sizeof(*b));
     memcpy(b->magic, "CSAB", 4);
     b->version = 2;
     b->kind = (uint8_t)kind;
-    return -1;
 }
 
-static void load(int kind, book_t *b)
+// Returns: 1 = loaded valid book, 0 = no book stored yet (fresh), -1 = corrupt/unreadable.
+// Always leaves *b in a sanitized empty state on error; never publishes unvalidated bytes.
+static int load_status(int kind, book_t *b)
 {
-    (void)load_status(kind, b);
+    static book_t raw;
+    char name[16];
+    uint8_t mac[32];
+    init_empty_book(b, kind);
+    if (book_name(kind, name) != 0)
+        return -1;
+    memset(&raw, 0, sizeof(raw));
+    int got = hw_storage_read(name, (uint8_t *)&raw, sizeof(raw));
+    if (got == HW_STORAGE_NOT_FOUND)
+        return 0;
+    if (got == (int)sizeof(raw) && !memcmp(raw.magic, "CSAB", 4) && raw.version == 2 && raw.kind == kind &&
+        raw.count <= MAX_ENTRIES) {
+        book_mac(&raw, mac);
+        if (consteq(mac, raw.mac, 32)) {
+            *b = raw;
+            hw_zeroize(&raw, sizeof(raw));
+            hw_zeroize(mac, sizeof(mac));
+            return 1;
+        }
+    }
+    hw_zeroize(&raw, sizeof(raw));
+    hw_zeroize(mac, sizeof(mac));
+    return -1;
 }
 
 static int save(book_t *b)
@@ -131,7 +132,9 @@ static int lookalike(const uint8_t a[20], const uint8_t b[20])
 recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20])
 {
     static book_t b;
-    load(BOOK_RECIPIENTS, &b);
+    *uses = 0;
+    if (load_status(BOOK_RECIPIENTS, &b) < 0)
+        return RECIPIENT_NEW;
     int i = find(&b, addr);
     *uses = i >= 0 ? b.e[i].uses : 0;
     if (i >= 0)
@@ -193,8 +196,8 @@ static int remember(int kind, const uint8_t a[20])
 {
     static book_t b;
     int st = load_status(kind, &b);
-    if (kind == BOOK_AGENTS && st < 0)
-        return -1;  // never overwrite a corrupt agent denylist silently
+    if (st < 0)
+        return -1;  // never silently overwrite a corrupt/unreadable policy book
     int i = find(&b, a);
     if (i >= 0) {
         if (b.e[i].uses < 0xffff)

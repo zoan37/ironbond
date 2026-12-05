@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "fwimage.h"
+#include "rollback.h"
 #include "secp256k1.h"
 #include "secp256k1_extrakeys.h"
 #include "secp256k1_schnorrsig.h"
@@ -84,6 +85,56 @@ static uint8_t *load(const char *path, size_t *len)
     return b;
 }
 
+static uint8_t rb_sim_page[256];
+static int rb_sim_prog(uint32_t off, const uint8_t q[16])
+{
+    if ((off & 15u) != 0u || off + 16u > sizeof(rb_sim_page))
+        return -1;
+    for (size_t i = 0; i < 16u; i++)
+        if (rb_sim_page[off + i] != 0xFFu)
+            return -1;  // ECC flash: never program an already-written quad-word
+    memcpy(rb_sim_page + off, q, 16u);
+    return 0;
+}
+
+static void test_rollback(void)
+{
+    memset(rb_sim_page, 0xFF, sizeof(rb_sim_page));
+    uint32_t ver = 99, slot = 99;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && ver == 0 && slot == 0,
+          "rollback: virgin page scans as version 0, slot 0");
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010203u, rb_sim_prog) == 0,
+          "rollback: advance 0 -> 0x010203");
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && ver == 0x010203u && slot == 1,
+          "rollback: scans back version 0x010203, slot 1");
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010203u, rb_sim_prog) == 0,
+          "rollback: same version is a no-op");
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && slot == 1,
+          "rollback: same version did not consume another slot");
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010202u, rb_sim_prog) == -1,
+          "rollback: downgrade refused");
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010204u, rb_sim_prog) == 0,
+          "rollback: monotonic upgrade 0x010203 -> 0x010204");
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && ver == 0x010204u && slot == 2,
+          "rollback: version updated to 0x010204, slot 2");
+
+    // Trailing non-erased byte after log end fails closed.
+    rb_sim_page[64] = 0x00;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == -1, "rollback: trailing garbage fails closed");
+    rb_sim_page[64] = 0xFF;
+
+    // Bit-flip in persisted slot fails closed.
+    rb_sim_page[20] ^= 0x01;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == -1, "rollback: corrupted slot fails closed");
+
+    // Full log: same version succeeds, further upgrade fails closed.
+    memset(rb_sim_page, 0xFF, sizeof(rb_sim_page));
+    for (uint32_t i = 1; i <= sizeof(rb_sim_page) / 16u; i++)
+        CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), i, rb_sim_prog) == 0, "rollback: fill slot %u", i);
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 16u, rb_sim_prog) == 0, "rollback: full log allows same version");
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 17u, rb_sim_prog) == -1, "rollback: full log blocks further advance");
+}
+
 int main(int argc, char **argv)
 {
     if (argc != 4) {
@@ -91,6 +142,7 @@ int main(int argc, char **argv)
         return 2;
     }
     test_bip340(argv[1]);
+    test_rollback();
 
     size_t klen = 0;
     uint8_t *kbuf = load(argv[3], &klen);
