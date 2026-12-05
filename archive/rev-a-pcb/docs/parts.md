@@ -9,7 +9,7 @@ the choices behind it, plus what to buy for firmware work and assembly.
 |---|---|---|
 | MCU | STM32U585VIT6 (LQFP-100, LDO variant) | Same family as Trezor Safe 3/5; leaded package can be hand-soldered |
 | Secure element | Infineon OPTIGA Trust M, SLS32AIA010MHUSON10XTMA2 | USON-10; needs a hot plate. Custom footprint in `hardware/lib` |
-| Alt. secure element | Microchip ATECC608B-SSHDA (SOIC-8) | DNP; standalone-SE-style, not supported by trezor-firmware |
+| Alt. secure element | Microchip ATECC608B-SSHDA (SOIC-8) | DNP; standalone I2C driver, not supported by trezor-firmware |
 | SE power switch | AO3401A P-FET + 100 Ω / 10k | Firmware can hard power-cycle the SE (Infineon datasheet Fig. 4) |
 | Display | 2.0" IPS 240x320 ST7789V module on a 1x8 header | Rev B: bare panel on FPC with a constant-current driver |
 | Backlight | DAC1_OUT1 DC level | Never PWM, so no flicker |

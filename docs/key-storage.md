@@ -148,7 +148,7 @@ can never be used to recover the old one.
   oracle). **Driver written;** lockout is permanent on this chip (decision in
   `docs/secure-elements.md`):
   - Encrypted reads with the IO protection key.
-  - `s3` lives in a slot readable only after a CheckMac with `pin_3` (multi-SE hardware wallet
+  - `s3` lives in a slot readable only after a CheckMac with `pin_3` (CheckMac + monotonic-counter
     pattern), with a monotonic counter limiting attempts.
   - **The config zone lock is permanent:** write the config, read it back, compare
     against `docs/atecc608-config.md` (to be written), and only then lock. Use the

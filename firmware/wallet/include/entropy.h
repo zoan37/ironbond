@@ -1,6 +1,6 @@
 // Seed entropy: health checks on raw RNG output, and mixing every source.
 //
-// Lesson from the 2026 commercial hardware wallet incident: a build quietly swapped the hardware
+// Defending against silent RNG fallback: if a build ever swapped the hardware
 // RNG for a weak PRNG, and no statistical test can spot a PRNG. So:
 //   - dice are mandatory: 99 rolls give ~256 bits even if every chip RNG is broken;
 //   - every chip source is mixed in too, and each must pass the health tests;

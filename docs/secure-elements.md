@@ -19,7 +19,7 @@ three calls as the software model (`firmware/wallet/soft_se.c`):
 
 ## How a vendor library gets in
 
-silent-PRNG 2026 bug was the wrong code linked into a device image, so every SE
+Silent RNG-fallback bugs happen when the wrong code gets linked into a device image, so every SE
 library goes through the same steps as the rest of `third_party/`:
 
 1. **Pin a tagged commit at least two weeks old.**
@@ -200,7 +200,7 @@ We reviewed cryptoauthlib v3.8.0 (commit `d49c7d57`, 2026-05-14) and **chose not
   shipped dependency is.
 - **Size:** the subset we'd compile (calib, basic, HAL, host) is about 20k lines, for
   8 commands.
-- **Precedent:** commercial hardware wallet writes its own ATECC608 driver.
+- **Rationale:** writing our own minimal ATECC608 command layer keeps the driver small and auditable.
 
 The review itself found nothing suspicious. Its `rand`/`time` hits were comments and
 timing tables, and allocation goes through `hal_malloc`, which `ATCA_NO_HEAP` disables.
@@ -216,7 +216,7 @@ timing tables, and allocation goes through `hal_malloc`, which `ATCA_NO_HEAP` di
 
 ### PIN scheme (`se_atecc.c`)
 
-This is multi-SE hardware wallet style; the slot map is in `se_atecc.h`.
+This uses encrypted slot reads gated by CheckMac and a monotonic counter; the slot map is in `se_atecc.h`.
 
 **Release:**
 1. Spend counter 0.

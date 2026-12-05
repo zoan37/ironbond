@@ -1,5 +1,5 @@
 // ATECC608 driver: one of the three secrets behind the PIN (docs/key-storage.md),
-// in the multi-SE hardware wallet style, but never bricked by a forgotten PIN. Slot map
+// using CheckMac + monotonic counter, never bricked by a forgotten PIN. Slot map
 // (DRAFT: the config bytes that enforce it are permanent once locked, so
 // docs/secure-elements.md lists what to verify on a spare chip first):
 //   slot 1  pairing key, shared with this MCU (MCU copy in storage "atecc_pair").

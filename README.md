@@ -260,7 +260,7 @@ That request then shows up on the simulator screen for you to approve or reject.
 
 ## Randomness rules
 
-These rules come out of the 2026 commercial hardware wallet incident, where a build quietly used a weak
+These rules defend against silent RNG-fallback bugs, where a firmware build quietly uses a weak
 PRNG for seeds.
 
 - A seed always mixes at least 99 dice rolls with every chip RNG. The dice alone carry ~256 bits.

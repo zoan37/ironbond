@@ -6,7 +6,7 @@ post-quantum secure element silicon.
 
 ## Why the existing hardware is already PQ-ready
 
-Ironbond uses the Trezor Safe 7 split:
+Ironbond uses the Trezor Safe 7 split architecture:
 - **Triple Secure Elements (`TROPIC01` + `OPTIGA Trust M` + `ATECC608`)** enforce PIN
   rate limits and release symmetric 256-bit secrets (`s1`, `s2`, `s3`). They never perform
   chain signatures, so ECC-only SE silicon does not bottleneck post-quantum cryptography.

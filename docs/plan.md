@@ -19,7 +19,7 @@ Handoff from a planning session. Owner: David. Goal: replace a Ledger with a cus
 
 ## 2. Architecture
 
-Trezor Safe 7 model: secure elements guard the secret, the main MCU does parsing, UI, and signing.
+Trezor Safe 7 split-architecture model: secure elements guard the secret, the main MCU does parsing, UI, and signing.
 
 ```
 Chrome extension ──WebHID──▶ STM32U585 (MCU) ──SPI──▶ TROPIC01 (SE #1)
@@ -44,7 +44,7 @@ Chrome extension ──WebHID──▶ STM32U585 (MCU) ──SPI──▶ TROPIC
 
 ### Seed generation
 - Mix entropy from **all** sources: U585 TRNG, TROPIC01 TRNG, ATECC608 RNG, and dice rolls (~120 rolls of regular dice; ~99 rolls = 256 bits with fair dice).
-- Weak seed generation is a real-world failure mode (reported commercial hardware wallet exploit in July 2026 targeted the generation step, not the SEs) — treat it as critical code.
+- Weak seed generation is a real-world failure mode (silent PRNG fallbacks target the generation step, not the SEs) — treat it as critical code.
 - BIP39 24-word seed. One seed for all six chains.
 
 ## 3. Hardware on order
@@ -63,7 +63,7 @@ Chrome extension ──WebHID──▶ STM32U585 (MCU) ──SPI──▶ TROPIC
 ### Already owned
 - ESP32-S3 (N16R8) dev board + 2.8" ILI9341 SPI display (from a Game Boy side project) — **development stand-in only**.
 - 2.8" ILI9341 SPI TFT (240×320) — dev display.
-- 0.96" SSD1306 128×64 I2C OLED (5 pcs) — candidate final display (Ledger Nano S Plus / commercial hardware wallet class).
+- 0.96" SSD1306 128×64 I2C OLED (5 pcs) — candidate compact display (Ledger Nano S Plus class).
 - Soldering iron, jumper wires (incl. Dupont M-M/M-F/F-F), breadboards.
 - Steel seed backup plate (from Keystone; tile-style, reusable). Old Keystone seed holds no funds.
 
@@ -162,7 +162,7 @@ Display must show full addresses (paginate if needed), amounts with correct deci
 
 ## 8. Reference
 
-- Comparable designs: **Trezor Safe 7** (TROPIC01 + OPTIGA Trust M + STM32U5 — closest to ours), **multi-SE hardware wallet** (ATECC608B + DS28C36B dual SE, SE contents encrypted with an MCU-held one-time pad), **Keystone 3 Pro** (3 SEs).
+- Comparable designs: **Trezor Safe 7** (TROPIC01 + OPTIGA Trust M + STM32U5 — closest to ours), **Keystone 3 Pro** (3 SEs).
 - Possible upgrade: swap ATECC608 → Infineon OPTIGA Trust M (EAL6+, NDA-free; exactly Trezor's pairing) — same slot in the design.
 - Tools: ESP-IDF, OpenOCD/pyOCD, VS Code + Cortex-Debug, PulseView, STM32CubeU5 HAL, libtropic, cryptoauthlib, trezor-crypto.
 
@@ -181,7 +181,7 @@ Scaffold an ESP-IDF project for the ESP32-S3 with:
 Full report: `docs/research/hardware-wallet-first-principles.md`. Main finding: no verified 2022–2026
 theft came from extracting a seed out of a genuine device. The real losses came from approving payloads the
 signer couldn't read (Bybit), address poisoning and social engineering, and the device's own
-trust base failing (commercial hardware wallet RNG, CryptoBilis implant). The hardware here is already sound. The
+trust base failing (silent PRNG fallback, CryptoBilis implant). The hardware here is already sound. The
 biggest gains are in firmware. These are candidates, not commitments, ranked by impact:
 
 1. **Decode the dangerous payloads:** approve, Permit/Permit2, setApprovalForAll, EIP-7702 delegations

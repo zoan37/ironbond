@@ -145,7 +145,7 @@ void hw_delay_ms(uint32_t d)
 
 // ---- RNG: fails closed. Programs ST's NIST SP 800-90B configuration via CONDRST
 // (RM0456 / AN4230) and halts on any seeding or clock error instead of returning
-// predictable bytes (the silent-PRNG-2026 lesson). ----
+// predictable bytes (never silently fall back to a weak PRNG). ----
 #define RNG_ERRORS (RNG_SR_SECS | RNG_SR_CECS | RNG_SR_SEIS | RNG_SR_CEIS)
 #define RNG_HTCR_MAGIC 0x17590ABCu
 

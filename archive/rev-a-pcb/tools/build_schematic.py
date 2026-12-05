@@ -393,7 +393,7 @@ def security_sheet(sh):
     sh.conn(at, "5", "SE_SDA")
     sh.conn(at, "6", "SE_SCL")
     C(sh, "100nF", (350, 80), "SE_VCC", "GND", dnp=True)
-    sh.text("SOIC-8: easy to hand-solder, standalone-SE-style.\nTrezor firmware does not drive it: extra work.\n"
+    sh.text("SOIC-8: easy to hand-solder, standalone I2C SE.\nTrezor firmware does not drive it: extra work.\n"
             "Shares the SE bus; addresses do not collide.", (250, 110))
 
     sh.flag("SE_VCC", (200, 40))

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Checks a built device firmware ELF for the silent-PRNG-2026 class of bug: the
+# Checks a built device firmware ELF against silent RNG-fallback bugs: the
 # wrong RNG (or any simulator/test code) linked into a device image. Also
 # checks nothing in the build can burn eFuses (the one real way to brick an S3).
 #   tools/check_firmware.sh firmware/ports/esp32s3/build/ironbond-dev.elf

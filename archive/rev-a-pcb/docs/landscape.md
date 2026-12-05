@@ -22,7 +22,7 @@ So the case is one layer in a stack:
 3. **Clear signing**: "withdraw 500 USDC on Arbitrum", not a hex hash.
 4. **Clear case + per-unit seal fingerprint**: physical tamper evidence.
 
-commercial hardware wallet already sells clear-case editions, so the case alone isn't a differentiator.
+Commercial wallets already sell clear-case editions, so the case alone isn't a differentiator.
 The full stack is.
 
 ## Where mainstream wallets are going

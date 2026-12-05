@@ -2570,7 +2570,7 @@
 		)
 		(uuid "02778461-096f-5363-8101-b1d271698608")
 	)
-	(text "SOIC-8: easy to hand-solder, standalone-SE-style.\nTrezor firmware does not drive it: extra work.\nShares the SE bus; addresses do not collide."
+	(text "SOIC-8: easy to hand-solder, standalone I2C SE.\nTrezor firmware does not drive it: extra work.\nShares the SE bus; addresses do not collide."
 		(exclude_from_sim no)
 		(at 250.19 110.49 0)
 		(effects

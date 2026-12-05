@@ -1,4 +1,4 @@
-// Minimal ATECC608 command layer (our own, like silent-PRNG; not cryptoauthlib).
+// Minimal standalone ATECC608 command layer (our own; not cryptoauthlib).
 //
 // Only the commands the PIN scheme needs: Info, Read, Random, Nonce, GenDig,
 // CheckMac, Write (encrypted), Counter. There is deliberately no Lock command:
