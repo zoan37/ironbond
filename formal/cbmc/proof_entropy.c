@@ -44,6 +44,13 @@ static void prove_dice_min_and_charset(void)
     entropy_err_t rc = entropy_dice_sanity(short_dice);
     assert(rc == ENTROPY_ERR_DICE_FEW || rc == ENTROPY_ERR_DICE_BAD);
 
+    // 1b. Exact boundary: 98 valid rolls (1 short of ENTROPY_MIN_DICE=99) MUST return ENTROPY_ERR_DICE_FEW.
+    char dice98[99];
+    for (int i = 0; i < 98; i++)
+        dice98[i] = (char)('1' + ((i * 5 + 1) % 6));
+    dice98[98] = 0;
+    assert(entropy_dice_sanity(dice98) == ENTROPY_ERR_DICE_FEW);
+
     // 2. A 99-char string with ANY single bad byte at a symbolic index MUST be rejected.
     char dice99[100];
     for (int i = 0; i < 99; i++)

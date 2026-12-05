@@ -60,16 +60,19 @@ Cross-checks the **actual shipping C firmware** (`c_oracle.c`) against the **act
 python3 formal/diff/diff_test.py
 ```
 
-## 5. Clang Static Analyzer & ARM Cortex-M33 Stack Budget Audit (`formal/analyze/`)
+## 5. Clang Static Analyzer, ARM Stack Budget, ELF Zeroize Survival & Mutation Testing (`formal/analyze/`)
 - Runs `clang --analyze` (`core,security,unix,deadcode`) over all **58 first-party firmware C files** using exact CMake `compile_commands.json` flags (`0` warnings, `0` errors). *(Caught real uninitialized read bugs in `atecc.c` and `host.c`.)*
-- Builds STM32U585 firmware with `-fstack-usage` and audits all **1,466 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
+- Builds STM32U585 firmware with `-fstack-usage` and audits all **1,468 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
+- Disassembles the compiled ARM Cortex-M33 `ironbond-app.elf` and verifies all **33 secret-handling functions retain 104 live `hw_zeroize`/`memzero` wipe sites** under `-Os` (never dead-store eliminated).
+- Runs **security mutation testing** (`python3 formal/analyze/test_mutants.py`): injects **8 lethal security regressions** (1-of-3 boot threshold, disabled anti-rollback, 50-roll dice minimum, 100 ms review guard, refused-screen approval, unhardened PQ path, dropped RLP canonicality, 4-digit PIN) and asserts **8 / 8 mutants killed (100%)**.
 
 ```sh
 ./formal/analyze/run_static_analysis.sh
+python3 formal/analyze/test_mutants.py
 ```
 
 ## 6. Cortex-M33 Fault-Injection Simulation (`tools/faultsim.py`)
-Compiles `fw_verify` and `signflow_tick` for Cortex-M33 and uses Unicorn across **8 attack scenarios** (4 bootloader attacks + 4 approval UI attacks incl. refused screen & 2,900 ms short hold) under **3 glitch models**: single-instruction skips (`11,284`), call-return `R0` register flips (`2,100`), and 2-instruction burst skips (`11,276`) — **24,660 total glitches, 0 bypasses**. *(Caught and hardened two real Cortex-M33 glitch weak spots in `signflow.c`: register-cached `cur->risk` skip and unverified `hold_start` timestamp skip/`R0`-flip.)*
+Compiles `fw_verify`, `signflow_tick`, and `secp.c`'s Bellcore post-sign verifiers (`check_ecdsa`, `check_schnorr`) for Cortex-M33 and uses Unicorn across **10 attack scenarios** (4 bootloader + 4 approval UI incl. refused screen & 2,900 ms short hold + 2 Bellcore fault-signature ECDSA/Taproot attacks) under **3 glitch models**: single-instruction skips, call-return `R0` register flips, and 2-instruction burst skips — **24,850+ total glitches, 0 bypasses**. *(Caught and hardened 3 real Cortex-M33 glitch weak spots: register-cached `cur->risk` skip and unverified `hold_start` skip/`R0`-flip in `signflow.c`, plus single-check Bellcore `pass()`/`check_ecdsa()` bypasses in `secp.c`.)*
 
 ```sh
 python3 tools/faultsim.py --r0-glitch --double-skip

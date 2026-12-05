@@ -190,6 +190,53 @@ if over:
     sys.exit(1)
 print(f"PASS: max frame {entries[0][0]} B <= {max_frame} B, 0 unbounded dynamic allocations.")
 PY
+
+    echo "=== [3/3] ARM Cortex-M33 ELF hw_zeroize() Survival Audit ==="
+    python3 - "$build_stack/ironbond-app.elf" <<'PY'
+import re
+import subprocess
+import sys
+
+elf = sys.argv[1]
+dis = subprocess.run(["arm-none-eabi-objdump", "-d", elf], capture_output=True, text=True, check=True).stdout
+funcs = {}
+cur = None
+for line in dis.splitlines():
+    m = re.match(r"^[0-9a-f]+ <([^>]+)>:$", line)
+    if m:
+        cur = m.group(1)
+        funcs[cur] = []
+    elif cur:
+        funcs[cur].append(line)
+
+hz = "\n".join(funcs.get("hw_zeroize", []))
+if "memset" not in hz and "strb" not in hz:
+    print("FAIL: hw_zeroize lost its memory wipe store under -Os!")
+    sys.exit(1)
+
+MUST_WIPE = [
+    "wallet_clear", "wallet_derive_eth_key", "wallet_derive_btc_key", "wallet_derive_sol_key",
+    "wallet_set_mnemonic", "wallet_set_passphrase", "wallet_set_entropy", "wallet_fingerprint",
+    "keystore_unlock", "open_key", "secp_sign_recoverable", "secp_sign_low_r", "secp_ae_sign",
+    "secp_taproot_sign", "secp_ctx", "pq_derive_keypair", "pq_mldsa65_sign", "pq_sign",
+    "host_clear_ram", "passflow_clear_ram", "policy_clear_ram", "app_clear_ram",
+    "hkdf_sha256", "slip10_ed25519_derive", "bip32_derive", "bip32_master", "bip32_child",
+    "bip39_to_seed", "xmr_onetime", "xmr_key_image", "xmr_tx_build", "xmr_tx_clear", "xmr_clsag_sign",
+]
+failed = []
+total_wipes = 0
+for fn in MUST_WIPE:
+    matches = [k for k in funcs if k == fn or k.startswith(fn + ".")]
+    wipes = sum(len(re.findall(r"\bb[l]?(?:\.w)?\s+[0-9a-f]+\s+<(?:hw_zeroize|memzero)", "\n".join(funcs[k]))) for k in matches)
+    total_wipes += wipes
+    if not matches or wipes == 0:
+        failed.append(fn)
+
+if failed:
+    print(f"FAIL: {len(failed)} secret-handling function(s) have 0 live wipe calls in ARM ELF: {failed}")
+    sys.exit(1)
+print(f"PASS: all {len(MUST_WIPE)} secret-handling functions retain live hw_zeroize/memzero calls ({total_wipes} total wipe sites) under ARM -Os.")
+PY
 }
 
 case "$MODE" in

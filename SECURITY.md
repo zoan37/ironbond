@@ -103,8 +103,9 @@ Ironbond is audited continuously across multiple independent AI model families (
 - `./formal/fuzz/run_fuzz.sh` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, and stateful USB `host.c` protocol state-machine invariant fuzzing)
 - `lean formal/lean/IronbondProtocol.lean` (33 machine-checked Lean 4 protocol theorems with zero `sorry`)
 - `python3 formal/diff/diff_test.py` (1,424 randomized 3-language C firmware vs. Chrome Extension JS vs. Python differential digest & refusal checks across 7 ecosystems)
-- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit of 1,466 functions)
-- `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 8 `fw_verify` & `signflow_tick` attack scenarios: 24,660 single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
+- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 104 live wipe sites)
+- `python3 formal/analyze/test_mutants.py` (security mutation testing: 8/8 lethal security regressions killed by CBMC proofs)
+- `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 10 `fw_verify`, `signflow_tick` & Bellcore `secp.c` attack scenarios: 24,850+ single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
 
 ## Reporting a Vulnerability
 

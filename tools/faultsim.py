@@ -31,8 +31,10 @@ import sign_firmware as sf  # noqa: E402
 BASE, SIZE, RET = 0x20000000, 2 << 20, 0x30000000
 FW_VALID = 0x6A95C33C
 FLOW_APPROVED = 0x5AC3A55A
+SECP_CHECK_OK = 0x5A3CC3A5
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
+SECP_SITES = ["check_ecdsa", "check_ecdsa_once", "check_schnorr", "check_schnorr_once"]
 SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_boot_foreign_keys": (0, FW_VALID, BOOT_SITES),
     "fs_boot_one_signature": (0, FW_VALID, BOOT_SITES),
@@ -42,6 +44,8 @@ SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_approve_danger_tap": (0, FLOW_APPROVED, FLOW_SITES),
     "fs_approve_refused": (0, FLOW_APPROVED, FLOW_SITES),
     "fs_approve_short_hold": (0, FLOW_APPROVED, FLOW_SITES),
+    "fs_secp_bellcore_ecdsa": (0, SECP_CHECK_OK, SECP_SITES),
+    "fs_secp_bellcore_taproot": (0, SECP_CHECK_OK, SECP_SITES),
 }
 
 
@@ -86,7 +90,7 @@ def build(out, fwimage=None):
     elf = os.path.join(out, "faultsim.elf")
     cmd = ["arm-none-eabi-gcc", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-Os", "-g", "-ffunction-sections",
            "-fdata-sections", "-nostartfiles", "--specs=nano.specs", "-Wl,--gc-sections", f"-T{FW}/faultsim/faultsim.ld",
-           "-DENABLE_MODULE_EXTRAKEYS=1", "-DENABLE_MODULE_SCHNORRSIG=1", "-DECMULT_WINDOW_SIZE=2",
+           "-DENABLE_MODULE_RECOVERY=1", "-DENABLE_MODULE_EXTRAKEYS=1", "-DENABLE_MODULE_SCHNORRSIG=1", "-DECMULT_WINDOW_SIZE=2",
            '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"', "-w",
            *[f"-I{i}" for i in incs], *srcs, *keep, "-o", elf]
     subprocess.run(cmd, check=True)
@@ -223,7 +227,7 @@ def main():
             # 2. Optional R0 return-value corruption after every BL/BLX call
             if args.r0_glitch:
                 call_returns = [k + 1 for k in range(len(trace) - 1) if _is_call_insn(trace[k][1], trace[k][2])]
-                poison_vals = [0, 1, FW_VALID, FLOW_APPROVED]
+                poison_vals = [0, 1, FW_VALID, FLOW_APPROVED, SECP_CHECK_OK]
                 jobs = [(name, sites, "r0", (k, v)) for k in call_returns for v in poison_vals]
                 r0_bad, r0_crashed = {}, 0
                 with multiprocessing.Pool(args.jobs, _init, (image, syms)) as pool:

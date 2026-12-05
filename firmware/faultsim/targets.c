@@ -11,6 +11,9 @@
 #include "intent.h"
 #include "signflow.h"
 
+void hw_rng_fill(void *b, size_t n) { memset(b, 0x42, n); }
+#include "../wallet/secp.c"
+
 // ---- stubs: no hardware in the emulator ----
 static uint32_t now;
 uint32_t hw_millis(void) { return now; }
@@ -110,4 +113,38 @@ uint32_t fs_approve_short_hold(void)
     now += 100;
     if (approved_tick(0, 0)) return FLOW_APPROVED;
     return 0;
+}
+
+// Bellcore fault-signature attack on ECDSA: a faulty signature (1-bit flipped
+// during signing) must NEVER pass check_ecdsa() even under a second glitch.
+uint32_t fs_secp_bellcore_ecdsa(void)
+{
+    static const uint8_t priv[32] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
+                                     17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+    static const uint8_t digest[32] = {0xAA, 0xBB, 0xCC, 0xDD};
+    const secp256k1_context *c = secp_ctx();
+    secp256k1_ecdsa_recoverable_signature sig;
+    uint8_t rs[64];
+    int recid = 0;
+    if (!c || !secp256k1_ecdsa_sign_recoverable(c, &sig, digest, priv, NULL, NULL))
+        return 0;
+    secp256k1_ecdsa_recoverable_signature_serialize_compact(c, rs, &recid, &sig);
+    rs[0] ^= 1;  // simulated Bellcore fault during signing
+    return check_ecdsa(c, digest, priv, rs, recid);
+}
+
+// Bellcore fault-signature attack on BIP340 Taproot Schnorr.
+uint32_t fs_secp_bellcore_taproot(void)
+{
+    static const uint8_t priv[32] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
+                                     17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+    static const uint8_t msg[32] = {0x11, 0x22, 0x33, 0x44};
+    static const uint8_t aux[32] = {0x55};
+    const secp256k1_context *c = secp_ctx();
+    secp256k1_keypair kp;
+    uint8_t internal[32], tmp[64];
+    if (!c || taproot_keypair(c, priv, &kp, internal) != 0 || !secp256k1_schnorrsig_sign32(c, tmp, msg, &kp, aux))
+        return 0;
+    tmp[0] ^= 1;  // simulated Bellcore fault during signing
+    return check_schnorr(c, tmp, msg, &kp);
 }
