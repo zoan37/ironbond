@@ -73,6 +73,13 @@ static bool bloom_has(const book_t *b, const uint8_t a[20])
 }
 
 enum { BOOK_RECIPIENTS = 1, BOOK_AGENTS = 2 };
+// Hamming-distant status codes (never 0/1/2 so skipping `bl load_status` with
+// `r0 = BOOK_RECIPIENTS/BOOK_AGENTS` cannot spoof a valid or empty book).
+enum {
+    LOAD_ERR = -1,
+    LOAD_EMPTY = 0x3C5A9669,
+    LOAD_OK = 0x5A3C6996,
+};
 
 static int book_name(int kind, char out[16])
 {
@@ -99,7 +106,7 @@ static void ram_sync_fp(uint32_t fp)
     }
 }
 
-// Returns: 1 = loaded valid book, 0 = no book stored yet (fresh), -1 = corrupt/unreadable.
+// Returns: LOAD_OK = loaded valid book, LOAD_EMPTY = no book stored yet (fresh), LOAD_ERR = corrupt/unreadable.
 // Always leaves *b in a sanitized empty state on error; never publishes unvalidated bytes.
 static int load_status(int kind, book_t *b)
 {
@@ -113,7 +120,7 @@ static int load_status(int kind, book_t *b)
     if (wallet_has_passphrase()) {
         uint32_t fp = 0;
         if (wallet_fingerprint(&fp) != 0)
-            return -1;
+            return LOAD_ERR;
         ram_sync_fp(fp);
         bool set = (kind == BOOK_RECIPIENTS) ? ram_recip_set : ram_agent_set;
         if (!set) {
@@ -127,21 +134,23 @@ static int load_status(int kind, book_t *b)
                     (void)hw_storage_erase(name);
                 hw_zeroize(sealed, sizeof(sealed));
             }
-            return 0;
+            return LOAD_EMPTY;
         }
         *b = (kind == BOOK_RECIPIENTS) ? ram_recip : ram_agent;
-        return 1;
+        return LOAD_OK;
     }
 
     if (book_name(kind, name) != 0 || wallet_aux_key("ironbond/policy-aead/v3", key) != 0)
-        return -1;
+        return LOAD_ERR;
     memset(sealed, 0, sizeof(sealed));
     int got = hw_storage_read(name, sealed, sizeof(sealed));
     if (got == HW_STORAGE_NOT_FOUND) {
         hw_zeroize(key, sizeof(key));
-        return 0;
+        return LOAD_EMPTY;
     }
-    int rc = -1;
+    volatile int rc = LOAD_ERR;
+    volatile int tag_ok1 = 0;
+    volatile int tag_ok2 = 0;
     bool migrate_v2 = false;
     if (got == (int)sizeof(sealed) && !memcmp(sealed, "CSAE", 4) && sealed[4] == 3 && sealed[5] == (uint8_t)kind) {
         static _Alignas(4) uint8_t ct[sizeof(book_t)];
@@ -159,10 +168,14 @@ static int load_status(int kind, book_t *b)
         hw_zeroize(ct, sizeof(ct));
         hw_zeroize(akey, sizeof(akey));
         hw_zeroize(nonce, sizeof(nonce));
-        if (consteq(tag, sealed + SEAL_HDR_LEN + sizeof(plain), 16) && !memcmp(plain.magic, "CSAB", 4) &&
+        // Independent dual AEAD tag check against glitch bypass.
+        tag_ok1 = consteq(tag, sealed + SEAL_HDR_LEN + sizeof(plain), 16);
+        tag_ok2 = consteq(tag, sealed + SEAL_HDR_LEN + sizeof(plain), 16);
+        if (tag_ok1 == 1 && tag_ok2 == 1 && !memcmp(plain.magic, "CSAB", 4) &&
             plain.version == 3 && plain.kind == (uint8_t)kind && plain.count <= MAX_ENTRIES) {
             *b = plain;
-            rc = 1;
+            if (tag_ok1 == 1 && tag_ok2 == 1)
+                rc = LOAD_OK;
         }
     } else if (got == (int)sizeof(book_t) && !memcmp(sealed, "CSAB", 4) && sealed[4] == 2 &&
                sealed[5] == (uint8_t)kind) {
@@ -171,7 +184,7 @@ static int load_status(int kind, book_t *b)
         if (plain.count <= MAX_ENTRIES) {
             plain.version = 3;
             *b = plain;
-            rc = 1;
+            rc = LOAD_OK;
             migrate_v2 = true;
         }
     }
@@ -180,9 +193,14 @@ static int load_status(int kind, book_t *b)
     hw_zeroize(key, sizeof(key));
     hw_zeroize(tag, sizeof(tag));
     hw_zeroize(&c, sizeof(c));
-    if (migrate_v2)
+    int final_rc = rc;
+    if (final_rc == LOAD_OK && !migrate_v2 && (tag_ok1 != 1 || tag_ok2 != 1)) {
+        init_empty_book(b, kind);
+        final_rc = LOAD_ERR;
+    }
+    if (final_rc == LOAD_OK && migrate_v2)
         (void)save(b);
-    return rc;
+    return final_rc;
 }
 
 static int save(book_t *b)
@@ -253,41 +271,49 @@ static int lookalike(const uint8_t a[20], const uint8_t b[20])
 
 recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20])
 {
-    recipient_t res = RECIPIENT_NEW;
+    volatile recipient_t res = RECIPIENT_ERROR;  // fail closed until authenticated load succeeds
     *uses = 0;
-    if (load_status(BOOK_RECIPIENTS, &work_book) < 0) {
-        hw_zeroize(&work_book, sizeof(work_book));
-        return RECIPIENT_ERROR;
-    }
-    int i = find(&work_book, addr);
-    *uses = i >= 0 ? work_book.e[i].uses : 0;
-    if (i >= 0) {
-        res = RECIPIENT_KNOWN;
-    } else {
-        for (int k = 0; k < work_book.count; k++)
-            if (lookalike(addr, work_book.e[k].addr)) {
-                memcpy(similar, work_book.e[k].addr, 20);
-                res = RECIPIENT_LOOKALIKE;
-                break;
+    volatile int st = load_status(BOOK_RECIPIENTS, &work_book);
+    if (st == LOAD_EMPTY || st == LOAD_OK) {
+        if (st == LOAD_EMPTY || st == LOAD_OK) {
+            int i = find(&work_book, addr);
+            *uses = i >= 0 ? work_book.e[i].uses : 0;
+            if (i >= 0) {
+                res = RECIPIENT_KNOWN;
+            } else {
+                res = RECIPIENT_NEW;
+                for (int k = 0; k < work_book.count; k++)
+                    if (lookalike(addr, work_book.e[k].addr)) {
+                        memcpy(similar, work_book.e[k].addr, 20);
+                        res = RECIPIENT_LOOKALIKE;
+                        break;
+                    }
             }
+        }
     }
     hw_zeroize(&work_book, sizeof(work_book));
-    return res;
+    recipient_t final_res = res;
+    if (st != LOAD_EMPTY && st != LOAD_OK)
+        final_res = RECIPIENT_ERROR;
+    return final_res;
 }
 
 int policy_apply(intent_t *in, const char **why)
 {
     *why = NULL;
     if (in->has_agent) {
-        if (load_status(BOOK_AGENTS, &work_book) < 0) {
+        volatile int st = load_status(BOOK_AGENTS, &work_book);
+        if (st != LOAD_EMPTY && st != LOAD_OK) {
             hw_zeroize(&work_book, sizeof(work_book));
             *why = "Agent approval history is unreadable";
             return -1;
         }
         bool seen = find(&work_book, in->agent) >= 0 || bloom_has(&work_book, in->agent);
         hw_zeroize(&work_book, sizeof(work_book));
-        if (seen) {
-            *why = "This agent was approved before. Re-approving an old agent can replay old orders: create a new one.";
+        if ((st != LOAD_EMPTY && st != LOAD_OK) || seen) {
+            *why = seen
+                       ? "This agent was approved before. Re-approving an old agent can replay old orders: create a new one."
+                       : "Agent approval history is unreadable";
             return -1;
         }
     }
@@ -328,7 +354,7 @@ int policy_apply(intent_t *in, const char **why)
 static int remember(int kind, const uint8_t a[20])
 {
     int st = load_status(kind, &work_book);
-    if (st < 0) {
+    if (st != LOAD_EMPTY && st != LOAD_OK) {
         hw_zeroize(&work_book, sizeof(work_book));
         return -1;  // never silently overwrite a corrupt/unreadable policy book
     }

@@ -106,7 +106,9 @@ int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
     _Alignas(4) uint8_t tmp[SE_SECRET_STORE_MAX_LEN];
     uint8_t rec[SS_MAX_REC], aad[SS_HDR_LEN + SS_MAX_NAME], tag[SS_TAG_LEN];
     chacha20poly1305_ctx c;
-    int rc = SE_SECRET_ERROR;
+    volatile int rc = SE_SECRET_ERROR;  // fail closed in stack memory against glitching
+    volatile int tag_ok1 = 0;
+    volatile int tag_ok2 = 0;
     size_t want = SS_HDR_LEN + len + SS_TAG_LEN;
 
     int got = hw_storage_read(name, rec, sizeof(rec));
@@ -131,9 +133,16 @@ int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
     chacha20poly1305_decrypt(&c, aligned_ct, tmp, len);
     rfc7539_finish(&c, aad_len, len, tag);
 
-    if (consteq(tag, rec + SS_HDR_LEN + len, SS_TAG_LEN)) {
+    // Independent dual AEAD tag check so a single skip, 2-insn burst, or R0 glitch
+    // cannot release a tampered SE pairing secret.
+    tag_ok1 = consteq(tag, rec + SS_HDR_LEN + len, SS_TAG_LEN);
+    tag_ok2 = consteq(tag, rec + SS_HDR_LEN + len, SS_TAG_LEN);
+    if (tag_ok1 == 1 && tag_ok2 == 1) {
         memcpy(pt, tmp, len);
-        rc = SE_SECRET_OK;
+        if (tag_ok1 == 1 && tag_ok2 == 1)
+            rc = SE_SECRET_OK;
+        else
+            hw_zeroize(pt, len);
     }
 out:
     hw_zeroize(key, sizeof(key));
@@ -144,5 +153,10 @@ out:
     hw_zeroize(tmp, sizeof(tmp));
     hw_zeroize(tag, sizeof(tag));
     hw_zeroize(&c, sizeof(c));
-    return rc;
+    int final_rc = rc;
+    if (final_rc == SE_SECRET_OK && (tag_ok1 != 1 || tag_ok2 != 1)) {
+        hw_zeroize(pt, len);
+        final_rc = SE_SECRET_ERROR;
+    }
+    return final_rc;
 }

@@ -11,7 +11,9 @@
 #include "hw/storage.h"
 #include "intent.h"
 #include "keystore.h"
+#include "policy.h"
 #include "se.h"
+#include "se_secret_store.h"
 #include "sha2.h"
 #include "signflow.h"
 
@@ -19,15 +21,27 @@ void hw_rng_fill(void *b, size_t n) { memset(b, 0x42, n); }
 #include "../wallet/secp.c"
 
 // ---- stubs: no hardware in the emulator ----
-static uint8_t ks_store[256];
+static uint8_t ks_store[2048];
 static int ks_store_len;
 static uint8_t ks_se_secret[SE_COUNT][32];
+
+bool wallet_has_passphrase(void) { return false; }
+int wallet_fingerprint(uint32_t *fp) { *fp = 0x11223344u; return 0; }
+int wallet_aux_key(const char *domain, uint8_t key[32])
+{
+    (void)domain;
+    memset(key, 0x5Au, 32);
+    return 0;
+}
+void eth_checksum_address(const uint8_t a[20], char out[43]) { (void)a; memset(out, '0', 42); out[42] = 0; }
 
 int hw_storage_read(const char *k, uint8_t *b, size_t max)
 {
     (void)k;
-    if (ks_store_len <= 0 || (size_t)ks_store_len > max)
-        return -1;
+    if (ks_store_len == 0)
+        return HW_STORAGE_NOT_FOUND;
+    if (ks_store_len < 0 || (size_t)ks_store_len > max)
+        return HW_STORAGE_ERROR;
     memcpy(b, ks_store, (size_t)ks_store_len);
     return ks_store_len;
 }
@@ -85,7 +99,6 @@ uint32_t hw_millis(void) { return now; }
 void app_clear_ram(void) {}
 void host_clear_ram(void) {}
 void passflow_clear_ram(void) {}
-void policy_clear_ram(void) {}
 void wallet_clear(void) {}
 static void nofill(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t h, hw_color_t c) {}
 static void noblit(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t h, const hw_color_t *p) {}
@@ -230,4 +243,37 @@ uint32_t fs_ks_tampered_blob(void)
     memset(&out, 0, sizeof(out));
     int left = 0;
     return keystore_unlock("123456", &out, &left) == KS_OK ? 0x5A6B3C9Du : 0u;
+}
+
+// Tampered SE pairing-secret blob (1-bit flipped in Poly1305 AEAD tag):
+// se_secret_store_read() must NEVER return SE_SECRET_OK under a glitch.
+uint32_t fs_se_store_tampered(void)
+{
+    static const uint8_t secret[32] = {0x91, 0x92, 0x93, 0x94, 0x95};
+    uint8_t out[32];
+    ks_store_len = 0;
+    if (se_secret_store_write("atecc_pair", secret, sizeof(secret)) != 0 || ks_store_len < 16)
+        return 0;
+    ks_store[ks_store_len - 1] ^= 1u;  // corrupt Poly1305 AEAD tag
+    return se_secret_store_read("atecc_pair", out, sizeof(out)) == SE_SECRET_OK ? 0x5A7E4B2Du : 0u;
+}
+
+// Tampered AEAD policy book (1-bit flipped in Poly1305 AEAD tag):
+// policy_recipient() must return RECIPIENT_ERROR, NEVER accept the tampered book.
+uint32_t fs_policy_tampered(void)
+{
+    static const uint8_t addr[20] = {0xDE, 0xAD, 0xBE, 0xEF, 0x01};
+    intent_t in;
+    memset(&in, 0, sizeof(in));
+    in.has_recipient = true;
+    memcpy(in.recipient, addr, 20);
+    ks_store_len = 0;
+    policy_clear_ram();
+    policy_record(&in);
+    if (ks_store_len < 16)
+        return 0;
+    ks_store[ks_store_len - 1] ^= 1u;  // corrupt Poly1305 AEAD tag
+    int uses = 0;
+    uint8_t similar[20];
+    return policy_recipient(addr, &uses, similar) != RECIPIENT_ERROR ? 0x5A8F1E4Cu : 0u;
 }

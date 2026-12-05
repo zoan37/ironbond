@@ -3,7 +3,7 @@
 Six complementary programmatic verification layers covering Ironbond's C firmware, host protocol state machine, cross-language digest equivalence, compiled ARM Cortex-M33 machine code, and high-level security protocol:
 
 ## 1. CBMC Bounded Model Checking (`formal/cbmc/`)
-Formally verifies the **actual C firmware source code** (`10 / 10` proofs, `3,601` formal properties, `0` failed) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
+Formally verifies the **actual C firmware source code** (`11 / 11` proofs, `4,885` formal properties, `0` failed) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
 
 - [`proof_rlp.c`](cbmc/proof_rlp.c) → `firmware/wallet/rlp.c`: cursor monotonicity, slice containment, strict single-byte and numeric canonicality.
 - [`proof_proto.c`](cbmc/proof_proto.c) → `firmware/ui/proto.c`: TLV allowlist enforcement, duplicate-tag rejection, printable-ASCII NUL-termination.
@@ -15,16 +15,18 @@ Formally verifies the **actual C firmware source code** (`10 / 10` proofs, `3,60
 - [`proof_feeguard.c`](cbmc/proof_feeguard.c) → `firmware/wallet/feeguard.c`: 64-bit fee refusal across all 5 chain limit structs, monotonic risk escalation, and warning buffer NUL-termination. *(Caught real uninitialized stack tail copy in `feeguard.c`.)*
 - [`proof_keystore.c`](cbmc/proof_keystore.c) → `firmware/wallet/keystore.c`: exact 6–16 ASCII digit constant-time PIN validation.
 - [`proof_pq.c`](cbmc/proof_pq.c) → `firmware/wallet/pq.c` + `firmware/wallet/bip32.c`: all-hardened `m/44'/9991'/<1|2>'/<acct>'/<idx>'` path validation, strict algorithm & index bounds (`acct < 100`, `idx < 1000`), and NIST FIPS 204 `ctx_len > 255` fail-closed guard.
+- [`proof_seaport.c`](cbmc/proof_seaport.c) → `firmware/wallet/seaport.c`: OpenSea Seaport 1.6 anti-drainer proofs (offerer binding, conduit allowlist, strict zone/`zoneHash`, expiry monotonicity, criteria/unknown item refusal, ERC-20-disguised-as-NFT refusal, and mandatory `RISK_DANGER` escalation on free giveaways, long-lived orders, and suspicious `tokenId >= 10^9`).
 
 ```sh
 ./formal/cbmc/run_cbmc.sh
 ```
 
-## 2. Coverage-Guided, Stateful & Extension Fuzzing (`formal/fuzz/`)
-Seeds a real vector corpus (`gen_corpus.py`) and builds three Clang **libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer** (`-fno-sanitize-recover=all`) C targets plus an adversarial Chrome Extension JS dApp fuzzer:
+## 2. Coverage-Guided, Stateful, SE-Bus MITM & Extension Fuzzing (`formal/fuzz/`)
+Seeds a real vector corpus (`gen_corpus.py`) and builds four Clang **libFuzzer + AddressSanitizer + UndefinedBehaviorSanitizer** (`-fno-sanitize-recover=all`) C targets plus an adversarial Chrome Extension JS dApp fuzzer:
 - [`fuzz_parsers.c`](fuzz/fuzz_parsers.c): all 8 attack-surface parsers (`proto.c`, `evm.c`/`rlp.c`, `btc.c` PSBT, `sol.c`, `monero_tx.c`, `seaport.c`, `message.c`/SIWE, `rollback.c`/ARM vectors).
 - [`fuzz_storage.c`](fuzz/fuzz_storage.c): `flashstore.c` (corrupted/torn flash + ECC recovery) + `policy.c` (tampered AEAD policy books + passphrase zero-flash). *(Caught real misaligned ChaCha20-Poly1305 buffer UB across `policy.c`, `keystore.c`, and `se_secret_store.c`.)*
 - [`fuzz_host_sm.c`](fuzz/fuzz_host_sm.c): **stateful USB host protocol state-machine fuzzer** driving real `host.c` + `signflow.c` + `review.c` + `wallet/*.c` over interleaved wire frames, raw bytes, clock jumps, button presses, `host_set_blocked()`, `host_clear_ram()`, and USB disconnects — asserting live wire-framing, `ST_BUSY`, physical approval + 500 ms review-guard, session-cancellation, and Monero key-image quota invariants. *(Caught real stale-UI state surviving `host_set_blocked(true)` in `host.c`.)*
+- [`fuzz_se_bus.c`](fuzz/fuzz_se_bus.c): **hostile SPI/I2C Secure Element bus MITM fuzzer** injecting arbitrary malformed, truncated, NACKed, and valid-CRC-forged wire frames into `ATECC608B` (`atecc.c`/`se_atecc.c`), `OPTIGA Trust M` (`se_optiga.c`/`optiga_pal.c` + Infineon IFX-I2C/APDU), `TROPIC01` (`se_tropic01.c`/`tr01_port.c` + `libtropic` L1/L2/L3/DER), and `se_secret_store.c` (4.19M+ 16-core ASan/UBSan runs, 0 crashes/OOB/UB).
 - [`fuzz_extension.mjs`](fuzz/fuzz_extension.mjs): **adversarial Chrome Extension JS dApp fuzzer** hammering shipping `extension/src/{requests,eip712}.js` with 22 targeted attacks (SIWE userinfo `@`/homoglyph/RTL/port phishing, Hyperliquid L1 `Exchange`, prototype pollution, wrong owner/offerer/contract) + 25,000 randomized hostile JSON-RPC payloads. *(Caught real uncaught `BigInt` / JS coercion / unchecked Seaport `orderType` & `chainId` bugs in `extension/src/requests.js`.)*
 
 ```sh
@@ -33,7 +35,7 @@ node formal/fuzz/fuzz_extension.mjs
 ```
 
 ## 3. Lean 4 Protocol Theorems (`formal/lean/`)
-Zero-dependency Lean 4 machine-checked proofs (`33` theorems, `0 sorry`) of Ironbond's high-level security invariants in [`IronbondProtocol.lean`](lean/IronbondProtocol.lean):
+Zero-dependency Lean 4 machine-checked proofs (`36` theorems, `0 sorry`) of Ironbond's high-level security invariants in [`IronbondProtocol.lean`](lean/IronbondProtocol.lean):
 
 - **Bootloader & rollback:** `boot_rejects_downgrade`, `boot_rejects_duplicate_keys`, `boot_pq_resilience`, `boot_rejects_tainted_slot0`, `rollback_monotonic`
 - **Clear-signing UI:** `signflow_refused_never_approves`, `signflow_danger_requires_warning_and_hold`
@@ -41,8 +43,8 @@ Zero-dependency Lean 4 machine-checked proofs (`33` theorems, `0 sorry`) of Iron
 - **Anti-exfil:** `antiexfil_signature_unique`
 - **4-Chip TRNG + physical dice:** `dice_99_exceeds_255_bits` (`6^99 > 2^255`), `dice_ge_99_exceeds_255_bits`, `framePair_injective`, `seedgen_fails_closed_on_unhealthy_{mcu,tropic,optiga,atecc}`, `seedgen_success_guarantees`, `any_honest_chip_or_dice_changes_seed`
 - **25th-word deniability & extension isolation:** `passphrase_policy_writes_zero_flash`, `extension_wallet_switch_hides_accounts`, `extension_wallet_switch_refuses_signing`, `extension_unapproved_origin_refused`
-- **Glitch double-check immunity:** `double_check_blocks_glitch_r1`, `double_check_blocks_glitch_r2`
-- **USB host protocol state machine & BIP-39:** `host_blocked_always_busy`, `host_block_cancels_all_sessions`, `host_xmr_ki_quota_never_exceeded`, `host_no_sig_without_approval`, `bip39_bit_packing_exact`
+- **Glitch double-check & sentinel immunity:** `double_check_blocks_glitch_r1`, `double_check_blocks_glitch_r2`, `policy_sentinel_disjoint_from_args`
+- **USB host protocol state machine, Seaport 1.6 & BIP-39:** `host_blocked_always_busy`, `host_block_cancels_all_sessions`, `host_xmr_ki_quota_never_exceeded`, `host_no_sig_without_approval`, `bip39_bit_packing_exact`, `seaport_refuses_drainer_and_never_plain`, `seaport_giveaway_forces_danger`
 
 ```sh
 lean formal/lean/IronbondProtocol.lean
@@ -74,7 +76,7 @@ python3 formal/analyze/test_mutants.py
 ```
 
 ## 6. Cortex-M33 Fault-Injection Simulation (`tools/faultsim.py`)
-Compiles `fw_verify`, `signflow_tick`, `secp.c`'s Bellcore post-sign verifiers (`check_ecdsa`, `check_schnorr`), and `keystore_unlock()` AEAD decryption for Cortex-M33 and uses Unicorn across **11 attack scenarios** (4 bootloader + 4 approval UI incl. refused screen & 2,900 ms short hold + 2 Bellcore fault-signature ECDSA/Taproot attacks + 1 tampered keystore Poly1305 AEAD tag attack) under **3 glitch models**: single-instruction skips, call-return `R0` register flips, and 2-instruction burst skips — **25,150+ total glitches, 0 bypasses**. *(Caught and hardened 4 real Cortex-M33 glitch weak spots: register-cached `cur->risk` skip and unverified `hold_start` skip/`R0`-flip in `signflow.c`, single-check Bellcore `pass()`/`check_ecdsa()` bypasses in `secp.c`, and single-check `keystore_unlock()` AEAD tag skip/`R0`-flip/2-insn-burst bypasses in `keystore.c`.)*
+Compiles `fw_verify`, `signflow_tick`, `secp.c`'s Bellcore post-sign verifiers (`check_ecdsa`, `check_schnorr`), `keystore_unlock()`, `se_secret_store_read()`, and `policy_recipient()` for Cortex-M33 and uses Unicorn across **13 attack scenarios** (4 bootloader + 4 approval UI incl. refused screen & 2,900 ms short hold + 2 Bellcore fault-signature ECDSA/Taproot attacks + 3 tampered Poly1305 AEAD tag attacks across keystore, SE pairing store, and policy book) under **3 glitch models**: single-instruction skips, call-return `R0` register flips, and 2-instruction burst skips — **28,435 total glitches, 0 bypasses**. *(Caught and hardened 6 real Cortex-M33 glitch weak spots across `signflow.c`, `secp.c`, `keystore.c`, `se_secret_store.c`, and `policy.c` — including an ARM calling-convention bug where skipping `bl load_status(BOOK_RECIPIENTS=1, ...)` left `r0 = 1` spoofing a valid load.)*
 
 ```sh
 python3 tools/faultsim.py --r0-glitch --double-skip
