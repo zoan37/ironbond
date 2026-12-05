@@ -92,6 +92,8 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
         for (int i = 0; i < 26; i++)  // nonce is uint48
             if (p->nonce[i])
                 *why = "Malformed Permit2 nonce";
+        if (p->expiration > 0xffffffffffffull)  // expiration is uint48
+            *why = "Malformed Permit2 expiration";
     }
     if (*why)
         return -1;
@@ -112,7 +114,10 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
     intent_add(in, "Spender", a, 1);
 
     uint64_t until = p->kind == PERMIT2_SINGLE ? p->expiration : p->deadline;
-    format_utc(until, t, sizeof(t));
+    if (p->kind == PERMIT2_SINGLE && until == 0)
+        snprintf(t, sizeof(t), "Same block only");
+    else
+        format_utc(until, t, sizeof(t));
     intent_add(in, p->kind == PERMIT2_SINGLE ? "Allowance expires" : "Permit valid until", t, 0);
     if (p->kind == PERMIT2_SINGLE) {
         format_utc(p->deadline, t, sizeof(t));

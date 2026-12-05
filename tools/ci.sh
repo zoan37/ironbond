@@ -51,7 +51,8 @@ tests() {
 host() { cmake -S firmware/ports/host -B build/host && cmake --build build/host -j"$JOBS"; }
 u585() {
     cmake -S firmware/ports/stm32u585 -B build/u585 \
-        -DCMAKE_TOOLCHAIN_FILE="$root/firmware/ports/stm32u585/toolchain-arm.cmake" &&
+        -DCMAKE_TOOLCHAIN_FILE=firmware/ports/stm32u585/toolchain-arm.cmake \
+        -DIRONBOND_ALLOW_TEST_BOOT_KEYS=ON &&
         cmake --build build/u585 -j"$JOBS" && tools/check_firmware.sh build/u585/ironbond-u585.elf &&
         arm-none-eabi-size build/u585/ironbond-u585.elf
 }

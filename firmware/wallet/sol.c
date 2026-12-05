@@ -207,6 +207,8 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
     intent_init(in, "SOLANA", 0x9945FF, "Send");
     uint64_t cu_limit = 0, cu_price = 0, rent = 0, sol_total = 0;  // sol_total: SOL leaving (for the fee guard)
     int transfers = 0, non_budget = 0, created = 0;
+    const char *created_sym[SOL_MAX_TRANSFERS];
+    const uint8_t *created_owner[SOL_MAX_TRANSFERS];
     bool have_limit = false, have_price = false, unverified = false;
     // Amount in the label, so it's never on a different page than its address.
     // Built full size: a label that doesn't fit makes intent_add refuse, never cut.
@@ -253,14 +255,27 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         } else if (!memcmp(pid, ATA_PROGRAM, 32) && (x->dlen == 0 || (x->dlen == 1 && x->data[0] <= 1)) && x->nacc == 6) {
             // Create / CreateIdempotent: [payer, ata, owner, mint, system, token program]
             const uint8_t *tp = KEY(x->acc[5]), *owner = KEY(x->acc[2]), *mint = KEY(x->acc[3]);
+            const sol_token_t *ctok = NULL;
+            for (size_t t = 0; t < sizeof(SOL_TOKENS) / sizeof(SOL_TOKENS[0]); t++)
+                if (!memcmp(SOL_TOKENS[t].mint, mint, 32))
+                    ctok = &SOL_TOKENS[t];
             uint8_t want[32];
             if (x->acc[0] != 0 || memcmp(KEY(x->acc[4]), SYSTEM_PROGRAM, 32) ||
-                (memcmp(tp, TOKEN_PROGRAM, 32) && memcmp(tp, TOKEN_2022_PROGRAM, 32)) || sol_ata(owner, tp, mint, want) ||
+                memcmp(tp, TOKEN_PROGRAM, 32) || !ctok || sol_ata(owner, tp, mint, want) ||
                 memcmp(want, KEY(x->acc[1]), 32)) {
-                *why = "A token-account creation doesn't match its owner and token";
+                *why = !ctok || memcmp(tp, TOKEN_PROGRAM, 32)
+                           ? "Only classic SPL token accounts for known tokens can be created"
+                           : "A token-account creation doesn't match its owner and token";
                 return -1;
             }
-            rent += 2039280;  // rent-exempt minimum for a 165-byte token account
+            if (created == SOL_MAX_TRANSFERS) {
+                *why = "Too many token-account creations to show in full";
+                return -1;
+            }
+            created_sym[created] = ctok->symbol;
+            created_owner[created] = owner;
+            rent += 2039280;  // rent-exempt minimum for a classic 165-byte SPL token account
+            sol_total += 2039280;
             created++;
         } else if ((!memcmp(pid, TOKEN_PROGRAM, 32) || !memcmp(pid, TOKEN_2022_PROGRAM, 32)) && x->dlen == 10 &&
                    x->data[0] == 12 && x->nacc == 4) {
@@ -283,11 +298,15 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
                 *why = "A token transfer goes to a read-only account or back to the sender";
                 return -1;
             }
-            // Who owns the destination? Created in this transaction, or a host hint we re-derive.
+            // Who owns the destination? On-chain Create/CreateIdempotent proves current owner;
+            // a host-supplied owner hint proves ATA derivation only (legacy SPL authority can be reassigned).
             const uint8_t *owner = NULL;
+            bool owner_proven = false;
             for (uint16_t j = 0; j < ninstr && !owner; j++)
-                if (!memcmp(KEY(ix[j].prog), ATA_PROGRAM, 32) && ix[j].nacc == 6 && ix[j].acc[1] == x->acc[2])
+                if (!memcmp(KEY(ix[j].prog), ATA_PROGRAM, 32) && ix[j].nacc == 6 && ix[j].acc[1] == x->acc[2]) {
                     owner = KEY(ix[j].acc[2]);  // verified when that instruction is decoded
+                    owner_proven = true;
+                }
             for (size_t h = 0; h < n_owners && !owner; h++)
                 if (sol_ata(owners + 32 * h, pid, mint, dest_owner_ata) == 0 && !memcmp(dest_owner_ata, dest, 32))
                     owner = owners + 32 * h;
@@ -300,7 +319,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             snprintf(label, sizeof(label), owner ? "%s to" : "%s to acct", amt);  // acct: unproven owner, warned below
             base58_encode(owner ? owner : dest, 32, addr, sizeof(addr));
             intent_add(in, label, addr, 1);
-            unverified |= !owner;
+            unverified |= !owner_proven;
             transfers++;
         } else {
             *why = !memcmp(pid, SYSTEM_PROGRAM, 32) && x->dlen >= 4 && le(x->data, 4) == 4
@@ -316,6 +335,15 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         return -1;
     }
     if (created) {
+        if (in->nfields + created + 2 > INTENT_MAX_FIELDS) {
+            *why = "Too many transfers to show in full";
+            return -1;
+        }
+        for (int c = 0; c < created; c++) {
+            snprintf(label, sizeof(label), "Create %s acct for", created_sym[c]);
+            base58_encode(created_owner[c], 32, addr, sizeof(addr));
+            intent_add(in, label, addr, 1);
+        }
         sol_format_lamports(rent, amt, sizeof(amt));
         snprintf(label, sizeof(label), "Creates %u token account%s", (unsigned)created % 100u, created > 1 ? "s" : "");
         intent_add(in, label, amt, 0);  // rent paid by this wallet (refundable if closed)

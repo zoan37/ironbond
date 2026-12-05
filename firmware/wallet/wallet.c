@@ -163,10 +163,12 @@ int wallet_derive_eth_key(const char *path, uint8_t priv[32], const char **why)
 
 bool wallet_btc_path_ok(const uint32_t *p, size_t n)
 {
+    if (!p || n != WALLET_BTC_DEPTH)
+        return false;
     const uint32_t H = BIP32_HARDENED;
     bool btc = (p[0] == (84 | H) || p[0] == (86 | H)) && (p[1] == H || p[1] == (1 | H));
     bool doge = p[0] == (44 | H) && p[1] == (3 | H);  // Dogecoin, BIP44 (legacy P2PKH)
-    return n == WALLET_BTC_DEPTH && (btc || doge) && p[2] >= H && p[2] < (100 | H) && p[3] <= 1 && p[4] < 1000000;
+    return (btc || doge) && p[2] >= H && p[2] < (100 | H) && p[3] <= 1 && p[4] < 1000000;
 }
 
 int wallet_derive_btc_key(const uint32_t *path, size_t n, uint8_t priv[32], const char **why)

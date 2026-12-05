@@ -16,6 +16,7 @@ lied about its randomness): don't use that seed.
     verify_seed.py --selftest
 """
 import argparse
+import getpass
 import hashlib
 import os
 import sys
@@ -74,10 +75,19 @@ def main():
         got = " ".join(entropy_to_words(final_entropy(SELFTEST_DEVICE, SELFTEST_DICE), wl))
         print("selftest", "ok" if got == SELFTEST_WORDS else "FAILED: " + got)
         return 0 if got == SELFTEST_WORDS else 1
-    if not args.device_words or not args.dice:
-        ap.error("--device-words and --dice are required")
-    device = words_to_entropy(args.device_words.split(), wl)
-    seed = entropy_to_words(final_entropy(device, args.dice.strip()), wl)
+    if not args.device_words and not args.dice:
+        print("WARNING: device words + dice rolls together reconstruct your full recovery phrase.", file=sys.stderr)
+        print("Run only on an offline machine. Inputs are hidden from screen & shell history.", file=sys.stderr)
+        dev_in = getpass.getpass("24 device words (space-separated): ")
+        dice_in = getpass.getpass("Dice rolls (99+ digits 1-6): ")
+    elif args.device_words and args.dice:
+        print("WARNING: passing secrets via CLI arguments exposes them in shell history/ps; prefer interactive mode.",
+              file=sys.stderr)
+        dev_in, dice_in = args.device_words, args.dice
+    else:
+        ap.error("provide both --device-words and --dice, or omit both for hidden interactive prompts")
+    device = words_to_entropy(dev_in.split(), wl)
+    seed = entropy_to_words(final_entropy(device, dice_in.strip()), wl)
     for i in range(0, 24, 6):
         print("  ".join("%2d. %-8s" % (i + j + 1, w) for j, w in enumerate(seed[i:i + 6])))
     return 0

@@ -288,7 +288,7 @@ static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], 
         }
     }
     rc = derive_key(secrets, P, blob + 6, k) == 0 ? KS_OK : KS_ERROR;
-    *attempts_left = KS_ATTEMPTS;
+    *attempts_left = keystore_attempts_left();
 out:
     hw_zeroize(P, sizeof(P));
     hw_zeroize(K, sizeof(K));
@@ -312,15 +312,13 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     ct_declassify(&tag_ok, sizeof(tag_ok));  // success or failure is visible anyway
     if (!tag_ok || unpack(payload, out))
         rc = KS_ERROR;  // corrupted blob, or a chip returned the wrong secret
-    else if (blob[4] < 2)
-        // v1 (unchained): set the chips up again (chained, v3). v2 blobs stay v2
-        // until the next PIN change: they need no fix, and re-provisioning is not atomic: the chips
-        // get new secrets before the new blob is written, so a power cut in
-        // between means restoring from the recovery words (which re-binds the
-        // chips: same words, same reset keys). The unlock itself has succeeded.
+    else if (blob[4] < 2) {
         keystore_setup(pin, out);
-    else
+        *attempts_left = keystore_attempts_left();
+    } else {
         refill(out);
+        *attempts_left = keystore_attempts_left();
+    }
 out:
     hw_zeroize(k, sizeof(k));
     hw_zeroize(payload, sizeof(payload));
@@ -336,8 +334,10 @@ ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_lef
         rc = keystore_setup(pin, s);  // v1: move to the chained scheme while we have the PIN
     else if (rc == KS_OK && write_blob(blob[4], k, blob + 6, s))
         rc = KS_ERROR;
-    else if (rc == KS_OK)
+    else if (rc == KS_OK) {
         refill(s);
+        *attempts_left = keystore_attempts_left();
+    }
     hw_zeroize(k, sizeof(k));
     return rc;
 }

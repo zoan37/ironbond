@@ -139,6 +139,9 @@ static void respond(uint8_t status, const char *text)
     size_t n = proto_encode(&resp, out, sizeof(out));
     if (n)
         hw_transport_write(out, n);
+    hw_zeroize(out, n);
+    hw_zeroize(resp.payload, resp.len);
+    resp.len = 0;
 }
 
 static void begin_response(void)
@@ -1213,12 +1216,16 @@ static void handle(void)
 
 static void send_signature(const uint8_t r[32], const uint8_t s[32], int recid)
 {
+    if (policy_record(&intent) != 0) {
+        begin_response();
+        respond(ST_REFUSED, "Could not save agent approval record");
+        return;
+    }
     uint8_t v = (uint8_t)(recid + v_offset);
     proto_tlv_add(&resp, T_R, r, 32);
     proto_tlv_add(&resp, T_S, s, 32);
     proto_tlv_add(&resp, T_V, &v, 1);
     respond(ST_OK, NULL);
-    policy_record(&intent);  // now a known recipient / used agent
 }
 
 static void ae_cancel(void)

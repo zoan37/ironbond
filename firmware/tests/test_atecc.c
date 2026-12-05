@@ -77,6 +77,12 @@ int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
     pair_rec_len = (int)len;
     return 0;
 }
+int hw_storage_erase(const char *name)
+{
+    if (strcmp(name, "atecc_pair") == 0)
+        pair_rec_len = -1;
+    return 0;
+}
 
 // ---- the fake ATECC608 ----------------------------------------------------------------------
 

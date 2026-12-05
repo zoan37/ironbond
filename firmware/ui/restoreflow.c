@@ -233,6 +233,8 @@ static restore_result_t cancel(void)
 {
     if (had_prev)
         wallet_set_entropy(prev_entropy, prev_len, prev_pass);
+    else
+        wallet_clear();
     wipe();
     wipe_prev();
     return RESTORE_CANCELLED;

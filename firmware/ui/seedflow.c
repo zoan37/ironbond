@@ -31,6 +31,10 @@ static void wipe(void)
     hw_zeroize(device, sizeof(device));
     hw_zeroize(device_words, sizeof(device_words));
     hw_zeroize(seed_words, sizeof(seed_words));
+    hw_zeroize(check_pos, sizeof(check_pos));
+    hw_zeroize(options, sizeof(options));
+    check_i = 0;
+    opt_sel = 0;
     nrolls = 0;
 }
 
@@ -80,6 +84,8 @@ static void draw_words(const char *words, uint16_t y0, hw_color_t fg)
         uint16_t x = (i < 12) ? 8 : disp->width / 2 + 4;
         gfx_text(disp, x, y0 + (i % 12) * 18, cell, 1, fg, C_BLACK);
     }
+    hw_zeroize(w, sizeof(w));
+    hw_zeroize(cell, sizeof(cell));
 }
 
 static void draw(void)

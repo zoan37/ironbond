@@ -203,6 +203,8 @@ static void configure_endpoints(uint8_t cfg)
         usb_configured = false;
         ep1_in_busy = false;
         ep1_out_armed = false;
+        rx_head = rx_tail = 0;
+        rx_overflow = 1;  // signal discontinuity so protocol parser resets
         USB_DEV->DAINTMSK = (1u << 0) | (1u << 16);
     }
 }
@@ -399,7 +401,7 @@ void OTG_FS_IRQHandler(void)
         ep0_need_zlp = false;
         ep0_out_expect = 0;
         rx_head = rx_tail = 0;
-        rx_overflow = 0;
+        rx_overflow = 1;  // signal discontinuity to foreground reader on USB reset
         USB_DEV->DAINTMSK = (1u << 0) | (1u << 16);
         USB_DEV->DOEPMSK = USB_OTG_DOEPMSK_XFRCM | USB_OTG_DOEPMSK_STUPM;
         USB_DEV->DIEPMSK = USB_OTG_DIEPMSK_XFRCM;
@@ -611,21 +613,26 @@ int usb_cdc_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
     size_t n = 0;
     uint32_t start = hw_millis();
     while (n < max) {
-        if (rx_take_overflow())
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
+        if (rx_overflow) {
+            rx_tail = rx_head;
+            rx_overflow = 0;
+            ep1_out_arm();
+            __set_PRIMASK(primask);
             return -1;
-        uint16_t tail = rx_tail;
-        if (tail != rx_head) {
-            buf[n++] = rx_buf[tail];
-            rx_tail = (uint16_t)((tail + 1u) & (USB_RX_CAP - 1u));
-            if (!ep1_out_armed && rx_free_space() >= EP1_MPS) {
-                uint32_t primask = __get_PRIMASK();
-                __disable_irq();
-                ep1_out_arm();
-                __set_PRIMASK(primask);
-            }
-        } else if (n || hw_millis() - start >= timeout_ms) {
-            break;
         }
+        bool got = false;
+        if (rx_tail != rx_head) {
+            buf[n++] = rx_buf[rx_tail];
+            rx_tail = (uint16_t)((rx_tail + 1u) & (USB_RX_CAP - 1u));
+            if (!ep1_out_armed && rx_free_space() >= EP1_MPS)
+                ep1_out_arm();
+            got = true;
+        }
+        __set_PRIMASK(primask);
+        if (!got && (n || hw_millis() - start >= timeout_ms))
+            break;
     }
     if (rx_take_overflow())
         return -1;

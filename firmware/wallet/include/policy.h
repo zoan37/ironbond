@@ -17,8 +17,9 @@ typedef enum { RECIPIENT_NEW, RECIPIENT_KNOWN, RECIPIENT_LOOKALIKE } recipient_t
 
 // Add warnings/risk to an intent, or refuse it (-1, *why set).
 int policy_apply(intent_t *in, const char **why);
-// After the user approved and the device signed: remember recipient/agent.
-void policy_record(const intent_t *in);
+// After the user approved and before releasing the signature: remember recipient/agent.
+// Returns 0 on success, -1 if durable persistence failed (fail closed for agent denylist).
+int policy_record(const intent_t *in);
 
 // Lower level (also used by tests).
 recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20]);

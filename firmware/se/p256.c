@@ -414,8 +414,11 @@ bool p256_public_key(const uint8_t sk[32], uint8_t pub65[65])
 {
     u256 k, d, b_mont, rx, ry;
     u256_from_be(k, sk);
-    if (u256_is_zero(k) || u256_sub(d, k, P256_N) != 1u)
+    if (u256_is_zero(k) || u256_sub(d, k, P256_N) != 1u) {
+        hw_zeroize(k, sizeof(k));
+        hw_zeroize(d, sizeof(d));
         return false;
+    }
     fp_to_mont(b_mont, P256_B);
     p256_pt_t g, r;
     fp_to_mont(g.x, P256_GX);
@@ -429,6 +432,7 @@ bool p256_public_key(const uint8_t sk[32], uint8_t pub65[65])
         u256_to_be(pub65 + 33, ry);
     }
     hw_zeroize(k, sizeof(k));
+    hw_zeroize(d, sizeof(d));
     hw_zeroize(&r, sizeof(r));
     return ok;
 }
@@ -491,12 +495,16 @@ bool p256_ecdh(const uint8_t sk[32], const uint8_t peer_pub65[65], uint8_t share
 {
     u256 k, d, b_mont, rx, ry;
     u256_from_be(k, sk);
-    if (u256_is_zero(k) || u256_sub(d, k, P256_N) != 1u)
+    if (u256_is_zero(k) || u256_sub(d, k, P256_N) != 1u) {
+        hw_zeroize(k, sizeof(k));
+        hw_zeroize(d, sizeof(d));
         return false;
+    }
     fp_to_mont(b_mont, P256_B);
     p256_pt_t peer, r;
     if (!pt_from_pub65(&peer, peer_pub65, b_mont)) {
         hw_zeroize(k, sizeof(k));
+        hw_zeroize(d, sizeof(d));
         return false;
     }
     pt_mul(&r, k, &peer, b_mont);
@@ -504,6 +512,7 @@ bool p256_ecdh(const uint8_t sk[32], const uint8_t peer_pub65[65], uint8_t share
     if (ok)
         u256_to_be(shared32, rx);
     hw_zeroize(k, sizeof(k));
+    hw_zeroize(d, sizeof(d));
     hw_zeroize(&r, sizeof(r));
     return ok;
 }
@@ -513,8 +522,11 @@ bool p256_ecdsa_sign_digest(const uint8_t sk[32], const uint8_t digest[32], uint
 {
     u256 d_key, tmp, z, b_mont;
     u256_from_be(d_key, sk);
-    if (u256_is_zero(d_key) || u256_sub(tmp, d_key, P256_N) != 1u)
+    if (u256_is_zero(d_key) || u256_sub(tmp, d_key, P256_N) != 1u) {
+        hw_zeroize(d_key, sizeof(d_key));
+        hw_zeroize(tmp, sizeof(tmp));
         return false;
+    }
     u256_from_be(z, digest);
     fn_from_u256(z, z);
 
@@ -572,11 +584,17 @@ bool p256_ecdsa_sign_digest(const uint8_t sk[32], const uint8_t digest[32], uint
                         ok = true;
                         hw_zeroize(k, sizeof(k));
                         hw_zeroize(kinv, sizeof(kinv));
+                        hw_zeroize(rd, sizeof(rd));
+                        hw_zeroize(&rpt, sizeof(rpt));
                         break;
                     }
                 }
             }
+            hw_zeroize(kinv, sizeof(kinv));
+            hw_zeroize(rd, sizeof(rd));
+            hw_zeroize(&rpt, sizeof(rpt));
         }
+        hw_zeroize(k, sizeof(k));
         sep = 0x00;
         hmac_sha256_Init(&hm, K, 32);
         hmac_sha256_Update(&hm, V, 32);
@@ -586,6 +604,7 @@ bool p256_ecdsa_sign_digest(const uint8_t sk[32], const uint8_t digest[32], uint
     }
 
     hw_zeroize(d_key, sizeof(d_key));
+    hw_zeroize(tmp, sizeof(tmp));
     hw_zeroize(V, sizeof(V));
     hw_zeroize(K, sizeof(K));
     hw_zeroize(&hm, sizeof(hm));

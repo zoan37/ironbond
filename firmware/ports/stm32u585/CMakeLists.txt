@@ -45,11 +45,13 @@ add_custom_command(TARGET ironbond-app.elf POST_BUILD
     COMMAND arm-none-eabi-objcopy -O binary ironbond-app.elf ironbond-app.bin)
 
 # 3. Hybrid PQ Bootloader (IBFW v2: 2-of-3 BIP340 Schnorr + NIST FIPS 204 ML-DSA-65)
-set(IRONBOND_BOOT_KEYS_HEADER "" CACHE FILEPATH "Optional C header defining boot_keys[FW_KEYS] for production signing")
+set(IRONBOND_BOOT_KEYS_HEADER "" CACHE FILEPATH "C header defining boot_keys[FW_KEYS] for production signing")
+option(IRONBOND_ALLOW_TEST_BOOT_KEYS "Allow public deterministic --test-keys in ironbond-boot (DEV/CI ONLY)" OFF)
 if(IRONBOND_BOOT_KEYS_HEADER)
     get_filename_component(BOOT_KEYS_DIR "${IRONBOND_BOOT_KEYS_HEADER}" DIRECTORY)
     set(BOOT_KEYS_DEP "${IRONBOND_BOOT_KEYS_HEADER}")
-else()
+elseif(IRONBOND_ALLOW_TEST_BOOT_KEYS)
+    message(WARNING "Building ironbond-boot with PUBLIC --test-keys (DEV/CI ONLY, NEVER SHIP!)")
     set(BOOT_KEYS_DIR "${CMAKE_BINARY_DIR}/gen_boot")
     set(BOOT_KEYS_DEP "${BOOT_KEYS_DIR}/boot_keys.h")
     file(MAKE_DIRECTORY "${BOOT_KEYS_DIR}")
@@ -57,6 +59,11 @@ else()
         COMMAND python3 "${REPO}/tools/sign_firmware.py" header --test-keys "${BOOT_KEYS_DEP}"
         DEPENDS "${REPO}/tools/sign_firmware.py"
         COMMENT "Generating deterministic dev boot_keys.h (--test-keys)")
+else()
+    message(FATAL_ERROR
+        "Refusing to build ironbond-boot with public --test-keys by default. "
+        "Pass -DIRONBOND_BOOT_KEYS_HEADER=/path/to/boot_keys.h for production, "
+        "or -DIRONBOND_ALLOW_TEST_BOOT_KEYS=ON for dev/CI builds.")
 endif()
 
 add_executable(ironbond-boot.elf

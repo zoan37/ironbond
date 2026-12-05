@@ -21,6 +21,7 @@ import hashlib
 import argparse
 import json
 import os
+import select
 import socket
 import struct
 import sys
@@ -90,23 +91,37 @@ class Device:
         if self.sock:
             self.sock.sendall(data)
         else:
-            os.write(self.fd, data)
+            view = memoryview(data)
+            while view:
+                n = os.write(self.fd, view)
+                if n <= 0:
+                    raise ConnectionError("serial write failed")
+                view = view[n:]
 
-    def _recv(self):
+    def _recv(self, remaining):
+        if remaining <= 0:
+            raise TimeoutError("no response from device")
+        fd = self.sock if self.sock else self.fd
+        r, _, _ = select.select([fd], [], [], remaining)
+        if not r:
+            raise TimeoutError("no response from device")
         if self.sock:
             data = self.sock.recv(4096)
             if not data:
                 raise ConnectionError("device closed the connection")
             return data
-        return os.read(self.fd, 4096)
+        data = os.read(self.fd, 4096)
+        if not data:
+            raise ConnectionError("device disconnected")
+        return data
 
     def request(self, mtype, payload=b"", timeout=300):
         self.seq = (self.seq + 1) & 0xFF
         head = struct.pack("<2sBBBH", b"CS", VERSION, mtype, self.seq, len(payload))
         frame = head + payload
         self._send(frame + struct.pack("<I", zlib.crc32(frame)))
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
             i = self.buf.find(b"CS")
             if i < 0:
                 self.buf = self.buf[-1:]
@@ -123,7 +138,7 @@ class Device:
                             return parse_tlv(body[7:])
                         self.buf = self.buf[2:]  # not ours / corrupt: resync
                         continue
-            self.buf += self._recv()
+            self.buf += self._recv(deadline - time.monotonic())
         raise TimeoutError("no response from device")
 
 
@@ -229,8 +244,24 @@ def _der(r, s):
     return b"\x30" + bytes([len(body)]) + body
 
 
+def _parse_map(b, i):
+    """Parse one PSBT key-value map into [(key, val), ...] and return (entries, next_index)."""
+    entries, seen = [], set()
+    while True:
+        kl, i = _varint(b, i)
+        if kl == 0:
+            return entries, i
+        key = b[i:i + kl]
+        if key in seen:
+            raise ValueError("duplicate key in PSBT map")
+        seen.add(key)
+        vl, i = _varint(b, i + kl)
+        entries.append((key, b[i:i + vl]))
+        i += vl
+
+
 def add_partial_sigs(psbt, sigs):
-    """Insert PSBT_IN_PARTIAL_SIG (pubkey -> DER || SIGHASH_ALL) into each input map."""
+    """Insert or replace PSBT_IN_PARTIAL_SIG / PSBT_IN_TAP_KEY_SIG in each input map."""
     # Input count, from the unsigned tx in the global map.
     i, nin = 5, None
     while True:
@@ -244,15 +275,23 @@ def add_partial_sigs(psbt, sigs):
         i += vl
     out, prev = bytearray(psbt[:i]), i
     for k in range(nin):
-        end = _map_end(psbt, prev)
+        entries, end = _parse_map(psbt, prev)
         if sigs[k][0] == "tr":  # PSBT_IN_TAP_KEY_SIG: 64-byte BIP340 sig (+ sighash byte unless DEFAULT)
             _, sig, sighash = sigs[k]
-            val = sig + (bytes([sighash]) if sighash else b"")
-            out += psbt[prev:end - 1] + _enc_varint(1) + b"\x13" + _enc_varint(len(val)) + val + b"\x00"
+            new_key = b"\x13"
+            new_val = sig + (bytes([sighash]) if sighash else b"")
         else:  # PSBT_IN_PARTIAL_SIG: pubkey -> DER || SIGHASH_ALL
             _, pub, r, s_ = sigs[k]
-            sig = _der(r, s_) + b"\x01"
-            out += psbt[prev:end - 1] + _enc_varint(34) + b"\x02" + pub + _enc_varint(len(sig)) + sig + b"\x00"
+            new_key = b"\x02" + pub
+            new_val = _der(r, s_) + b"\x01"
+        replaced = False
+        for key, val in entries:
+            if key == new_key:
+                val, replaced = new_val, True
+            out += _enc_varint(len(key)) + key + _enc_varint(len(val)) + val
+        if not replaced:
+            out += _enc_varint(len(new_key)) + new_key + _enc_varint(len(new_val)) + new_val
+        out += b"\x00"
         prev = end
     return bytes(out + psbt[prev:])
 

@@ -66,31 +66,47 @@ static void book_mac(const book_t *b, uint8_t out[32])
     hw_zeroize(key, sizeof(key));
 }
 
-// Missing or tampered lists load as empty (a tampered list never adds trust).
-static void load(int kind, book_t *b)
+// Returns: 1 = loaded valid book, 0 = no book stored yet (fresh), -1 = corrupt/unreadable.
+static int load_status(int kind, book_t *b)
 {
     char name[16];
     uint8_t mac[32];
     memset(b, 0, sizeof(*b));
-    if (book_name(kind, name) == 0 && hw_storage_read(name, (uint8_t *)b, sizeof(*b)) == (int)sizeof(*b) &&
-        !memcmp(b->magic, "CSAB", 4) && b->version == 2 && b->kind == kind && b->count <= MAX_ENTRIES) {
+    if (book_name(kind, name) != 0)
+        return -1;
+    int got = hw_storage_read(name, (uint8_t *)b, sizeof(*b));
+    if (got < 0) {
+        memset(b, 0, sizeof(*b));
+        memcpy(b->magic, "CSAB", 4);
+        b->version = 2;
+        b->kind = (uint8_t)kind;
+        return 0;
+    }
+    if (got == (int)sizeof(*b) && !memcmp(b->magic, "CSAB", 4) && b->version == 2 && b->kind == kind &&
+        b->count <= MAX_ENTRIES) {
         book_mac(b, mac);
         if (consteq(mac, b->mac, 32))
-            return;
+            return 1;
     }
     memset(b, 0, sizeof(*b));
     memcpy(b->magic, "CSAB", 4);
     b->version = 2;
     b->kind = (uint8_t)kind;
+    return -1;
 }
 
-static void save(book_t *b)
+static void load(int kind, book_t *b)
+{
+    (void)load_status(kind, b);
+}
+
+static int save(book_t *b)
 {
     char name[16];
     if (book_name(b->kind, name))
-        return;
+        return -1;
     book_mac(b, b->mac);
-    hw_storage_write(name, (const uint8_t *)b, sizeof(*b));
+    return hw_storage_write(name, (const uint8_t *)b, sizeof(*b)) == 0 ? 0 : -1;
 }
 
 static int find(const book_t *b, const uint8_t a[20])
@@ -168,10 +184,12 @@ int policy_apply(intent_t *in, const char **why)
     return 0;
 }
 
-static void remember(int kind, const uint8_t a[20])
+static int remember(int kind, const uint8_t a[20])
 {
     static book_t b;
-    load(kind, &b);
+    int st = load_status(kind, &b);
+    if (kind == BOOK_AGENTS && st < 0)
+        return -1;  // never overwrite a corrupt agent denylist silently
     int i = find(&b, a);
     if (i >= 0) {
         if (b.e[i].uses < 0xffff)
@@ -190,16 +208,17 @@ static void remember(int kind, const uint8_t a[20])
     }
     if (kind == BOOK_AGENTS)
         for (int k = 0; k < BLOOM_K; k++) {
-            uint32_t i = bloom_bit(a, k);
-            b.bloom[i / 8] |= (uint8_t)(1u << (i % 8));
+            uint32_t bit = bloom_bit(a, k);
+            b.bloom[bit / 8] |= (uint8_t)(1u << (bit % 8));
         }
-    save(&b);
+    return save(&b);
 }
 
-void policy_record(const intent_t *in)
+int policy_record(const intent_t *in)
 {
     if (in->has_recipient)
-        remember(BOOK_RECIPIENTS, in->recipient);
+        (void)remember(BOOK_RECIPIENTS, in->recipient);
     if (in->has_agent)
-        remember(BOOK_AGENTS, in->agent);
+        return remember(BOOK_AGENTS, in->agent);
+    return 0;
 }

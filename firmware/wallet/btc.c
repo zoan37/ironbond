@@ -54,6 +54,17 @@ static uint64_t rd_varint(rd_t *r)
     return v;
 }
 
+// Read a CompactSize byte-length safely on both 32-bit and 64-bit targets without truncation.
+static size_t rd_len(rd_t *r)
+{
+    uint64_t v = rd_varint(r);
+    if (r->err || v > (uint64_t)(r->end - r->p)) {
+        r->err = true;
+        return 0;
+    }
+    return (size_t)v;
+}
+
 static void dsha256_final(SHA256_CTX *c, uint8_t out[32])
 {
     sha256_Final(c, out);
@@ -138,17 +149,17 @@ static int prev_output(const uint8_t *raw, size_t len, uint32_t vout, uint8_t tx
         return -1;
     for (uint64_t i = 0; i < nin && !r.err; i++) {
         rd_bytes(&r, 36);
-        rd_bytes(&r, (size_t)rd_varint(&r));
+        rd_bytes(&r, rd_len(&r));
         rd_bytes(&r, 4);
     }
     uint64_t nout = rd_varint(&r);
     bool found = false;
     for (uint64_t i = 0; i < nout && !r.err; i++) {
         uint64_t amt = rd_le(&r, 8);
-        uint64_t sl = rd_varint(&r);
-        const uint8_t *s = rd_bytes(&r, (size_t)sl);
+        size_t sl = rd_len(&r);
+        const uint8_t *s = rd_bytes(&r, sl);
         if (i == vout && s) {
-            *amount = amt, *script = s, *script_len = (size_t)sl;
+            *amount = amt, *script = s, *script_len = sl;
             found = true;
         }
     }
@@ -159,7 +170,7 @@ static int prev_output(const uint8_t *raw, size_t len, uint32_t vout, uint8_t tx
         for (uint64_t i = 0; i < nin && !r.err; i++) {
             uint64_t items = rd_varint(&r);
             for (uint64_t k = 0; k < items && !r.err; k++)
-                rd_bytes(&r, (size_t)rd_varint(&r));
+                rd_bytes(&r, rd_len(&r));
         }
     const uint8_t *lock = rd_bytes(&r, 4);
     if (r.err || r.p != r.end)
@@ -178,15 +189,14 @@ typedef struct {
 // Next key-value pair of a map; returns 0 at the map's terminator, 1 for a pair, -1 on error.
 static int next_kv(rd_t *r, kv_t *kv)
 {
-    uint64_t kl = rd_varint(r);
+    size_t kl = rd_len(r);
     if (r->err)
         return -1;
     if (kl == 0)
         return 0;
-    kv->klen = (size_t)kl;
+    kv->klen = kl;
     kv->key = rd_bytes(r, kv->klen);
-    uint64_t vl = rd_varint(r);
-    kv->vlen = (size_t)vl;
+    kv->vlen = rd_len(r);
     kv->val = rd_bytes(r, kv->vlen);
     return r->err ? -1 : 1;
 }
@@ -360,7 +370,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         if (wu) {
             rd_t w = {wu, wu + wu_len, false};
             wu_amount = rd_le(&w, 8);
-            ws_len = (size_t)rd_varint(&w);
+            ws_len = rd_len(&w);
             ws = rd_bytes(&w, ws_len);
             if (w.err || w.p != w.end)
                 goto bad;

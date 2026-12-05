@@ -150,6 +150,7 @@ void xmr_hash_to_scalar(const uint8_t *data, size_t len, uint8_t out[32])
     bignum256modm s;
     hash_to_scalar(s, data, len);
     contract256_modm(out, s);
+    hw_zeroize(s, sizeof(s));
 }
 
 int xmr_hash_to_point(const uint8_t hash[32], uint8_t out[32])
@@ -293,6 +294,7 @@ out:
     hw_zeroize(s0, sizeof(s0));
     hw_zeroize(deriv, sizeof(deriv));
     hw_zeroize(buf, sizeof(buf));
+    hw_zeroize(xb, sizeof(xb));
     if (rc)
         hw_zeroize(x, sizeof(bignum256modm));
     return rc;

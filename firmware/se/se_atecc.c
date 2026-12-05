@@ -12,6 +12,7 @@
 #include "sha2.h"
 
 #define PAIR_NAME "atecc_pair"
+#define INIT_JOURNAL_NAME "atecc_init"
 
 int atc_store_pair(const uint8_t pair[32])
 {
@@ -164,45 +165,61 @@ static se_rc_t atc_init_fresh_chip(void)
         if (atecc_read32(ATECC_ZONE_CONFIG, (uint16_t)(blk << 3), cfg + blk * 32u) != ATECC_OK)
             goto out;
     }
-    if (cfg[87] != 0x55u || cfg[86] != 0x55u)  // must be factory-unlocked
+    bool cfg_locked = (cfg[87] == 0x00u);
+    bool data_locked = (cfg[86] == 0x00u);
+    if (data_locked)  // Data Zone already locked: handled by caller via journal/repair
         goto out;
 
     memcpy(sn, cfg, 4);
     memcpy(sn + 4, cfg + 8, 5);
-    cfg[16] = 0xC0u;
-    cfg[17] = 0x00u;
-    cfg[18] = 0x61u;  // CountMatchEnable=1, CountMatchKey=6
-    cfg[19] = 0x00u;
-    memcpy(cfg + 20, slot_cfg, 32);
-    memcpy(cfg + 52, ctr_init, 8);
-    memcpy(cfg + 60, ctr_init, 8);
-    memset(cfg + 68, 0, 16);
-    cfg[88] = 0xFFu;
-    cfg[89] = 0xFFu;
-    memset(cfg + 90, 0, 6);
-    memcpy(cfg + 96, key_cfg, 32);
 
-    for (uint16_t w = 4u; w < 32u; w++) {
-        if (w == 21u)  // bytes 84..87 are read-only lock bytes
-            continue;
-        if (atecc_command(ATECC_OP_WRITE, ATECC_ZONE_CONFIG, w, cfg + w * 4u, 4, NULL, NULL) != ATECC_OK)
+    // Load or durably journal the pairing key BEFORE any irreversible lock command so a
+    // power cut after Lock(Config) or Lock(Data) can always resume without losing Slot 5.
+    if (se_secret_store_read(INIT_JOURNAL_NAME, pair, sizeof(pair)) != 0) {
+        hw_rng_fill(seed, 32);
+        memcpy(seed + 32, sn, 9);
+        sha256_Raw(seed, sizeof(seed), pair);
+        if (se_secret_store_write(INIT_JOURNAL_NAME, pair, sizeof(pair)) != 0 ||
+            se_secret_store_read(INIT_JOURNAL_NAME, rk, sizeof(rk)) != 0 ||
+            memcmp(pair, rk, sizeof(pair)) != 0)
             goto out;
     }
-    for (uint8_t blk = 0; blk < 4u; blk++) {
-        if (atecc_read32(ATECC_ZONE_CONFIG, (uint16_t)(blk << 3), rb + blk * 32u) != ATECC_OK)
+
+    if (!cfg_locked) {
+        if (cfg[87] != 0x55u || cfg[86] != 0x55u)
+            goto out;
+        cfg[16] = 0xC0u;
+        cfg[17] = 0x00u;
+        cfg[18] = 0x61u;  // CountMatchEnable=1, CountMatchKey=6
+        cfg[19] = 0x00u;
+        memcpy(cfg + 20, slot_cfg, 32);
+        memcpy(cfg + 52, ctr_init, 8);
+        memcpy(cfg + 60, ctr_init, 8);
+        memset(cfg + 68, 0, 16);
+        cfg[88] = 0xFFu;
+        cfg[89] = 0xFFu;
+        memset(cfg + 90, 0, 6);
+        memcpy(cfg + 96, key_cfg, 32);
+
+        for (uint16_t w = 4u; w < 32u; w++) {
+            if (w == 21u)  // bytes 84..87 are read-only lock bytes
+                continue;
+            if (atecc_command(ATECC_OP_WRITE, ATECC_ZONE_CONFIG, w, cfg + w * 4u, 4, NULL, NULL) != ATECC_OK)
+                goto out;
+        }
+        for (uint8_t blk = 0; blk < 4u; blk++) {
+            if (atecc_read32(ATECC_ZONE_CONFIG, (uint16_t)(blk << 3), rb + blk * 32u) != ATECC_OK)
+                goto out;
+        }
+        if (memcmp(rb + 16, cfg + 16, 68) != 0 || memcmp(rb + 88, cfg + 88, 40) != 0)
+            goto out;
+
+        // Lock Config Zone with full 128-byte CRC-16 check (0x17 = Lock, p1 = 0x00 = Config + CRC).
+        uint16_t crc = atecc_crc(rb, 128);
+        if (atecc_command(0x17u, 0x00u, crc, NULL, 0, NULL, NULL) != ATECC_OK)
             goto out;
     }
-    if (memcmp(rb + 16, cfg + 16, 68) != 0 || memcmp(rb + 88, cfg + 88, 40) != 0)
-        goto out;
 
-    // Lock Config Zone with full 128-byte CRC-16 check (0x17 = Lock, p1 = 0x00 = Config + CRC).
-    uint16_t crc = atecc_crc(rb, 128);
-    if (atecc_command(0x17u, 0x00u, crc, NULL, 0, NULL, NULL) != ATECC_OK)
-        goto out;
-
-    hw_rng_fill(seed, 32);
-    memcpy(seed + 32, sn, 9);
-    sha256_Raw(seed, sizeof(seed), pair);
     atc_read_key(pair, rk);
     atc_bootstrap_key(pair, boot);
     if (!atecc_calc_match(32u, mslot))
@@ -236,8 +253,10 @@ static se_rc_t atc_init_fresh_chip(void)
         goto out;
     if (atecc_read32(ATECC_ZONE_CONFIG, 2u << 3, rb) != ATECC_OK || rb[23] != 0x00u || rb[22] != 0x00u)
         goto out;
-    if (atc_store_pair(pair) == 0)
+    if (atc_store_pair(pair) == 0) {
+        hw_storage_erase(INIT_JOURNAL_NAME);
         rc = SE_OK;
+    }
 out:
     atecc_sleep();
     hw_zeroize(seed, sizeof(seed));
@@ -248,8 +267,11 @@ out:
 }
 
 // Ensure atecc_pair is present in MCU flashstore under real hardware binding (RDP >= 1):
-// - Factory-unlocked chip: ready on preflight (!allow_lock), configured & locked on provision.
-// - Already-locked chip (e.g. after MCU mass-erase/reflash): re-pairs via reset_key (atc_repair).
+// - Factory-unlocked or Config-locked/Data-unlocked chip: ready on preflight (!allow_lock),
+//   resumes/completes initialization on provision using the durable INIT_JOURNAL_NAME record.
+// - Already-locked chip with a surviving INIT_JOURNAL_NAME (power cut right after Lock(Data)):
+//   promotes journaled pair into atecc_pair so Slot 5 bootstrap key is never lost.
+// - Already-locked chip after MCU mass-erase/reflash: re-pairs via reset_key (atc_repair).
 static se_rc_t atc_ensure_paired(const uint8_t reset_key[32], bool allow_lock)
 {
     uint8_t pair[32], cfg2[32], mix[64];
@@ -269,10 +291,19 @@ static se_rc_t atc_ensure_paired(const uint8_t reset_key[32], bool allow_lock)
 
     bool cfg_locked = (cfg2[23] == 0x00u);
     bool data_locked = (cfg2[22] == 0x00u);
-    if (!cfg_locked && !data_locked)
+    if (!data_locked && (cfg2[22] == 0x55u) && (cfg_locked || cfg2[23] == 0x55u))
         return allow_lock ? atc_init_fresh_chip() : SE_OK;
     if (!cfg_locked || !data_locked)
         return SE_ERROR;
+
+    // Recover if power cut happened right after Lock(Data) before atc_store_pair() ran.
+    if (se_secret_store_read(INIT_JOURNAL_NAME, pair, sizeof(pair)) == 0) {
+        se_rc_t jrc = atc_store_pair(pair) == 0 ? SE_OK : SE_ERROR;
+        if (jrc == SE_OK)
+            hw_storage_erase(INIT_JOURNAL_NAME);
+        hw_zeroize(pair, sizeof(pair));
+        return jrc;
+    }
 
     hw_rng_fill(mix, 32);
     if (atecc_wake() != ATECC_OK) {

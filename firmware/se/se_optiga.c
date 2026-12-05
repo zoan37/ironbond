@@ -520,6 +520,14 @@ out:
     return rc;
 }
 
+static bool obj_is_creation(uint16_t oid)
+{
+    uint8_t md[64];
+    uint16_t md_len = sizeof(md);
+    return UTIL(optiga_util_read_metadata(util, oid, md, &md_len)) == OPTIGA_LIB_SUCCESS &&
+           metadata_is_creation(md, md_len);
+}
+
 se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32])
 {
     uint8_t sk[32], pub65[65], cert[320], existing[320], pub_discard[100], raw_s[32], check_tag[32];
@@ -539,13 +547,8 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
         ex_len > 0 && cert_matches_pub(existing, ex_len, pub65)) {
         anchor_ready = true;
     }
-    bool dev_setup = false;
     if (!anchor_ready) {
-        uint8_t md[64];
-        uint16_t md_len = sizeof(md);
-        if (UTIL(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len)) != OPTIGA_LIB_SUCCESS)
-            goto out;
-        if (!metadata_is_creation(md, md_len)) {
+        if (!obj_is_creation(OPT_OID_ANCHOR)) {
             rc = SE_BOUND;
             goto out;
         }
@@ -556,24 +559,32 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
             !write_obj(OPT_OID_ANCHOR, cert, (uint16_t)cert_len) ||
             !write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
             goto out;
-        dev_setup = true;
+    } else if (obj_is_creation(OPT_OID_ANCHOR)) {
+        // Reconcile anchor metadata in case an earlier setup was interrupted after writing cert.
+        if (!write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
+            goto out;
     }
 
     // 2. Ensure E120 counter policy + F1D0 check policy are in place, and reset E120.
-    if (dev_setup) {
+    // Never assume completion solely from anchor_ready: reconcile metadata if an earlier
+    // setup was interrupted mid-way.
+    bool counter_reset_ok = anchor_ready && protected_reset_counter(reset_key, max_attempts);
+    if (!counter_reset_ok) {
+        if (!obj_is_creation(OPT_OID_COUNTER))
+            goto out;
         static const uint8_t reset_ver[] = {0x20, 0x04, TAG_VERSION, 0x02, 0x00, 0x00};
         const uint8_t init_c[8] = {0, 0, 0, 0, 0, 0, 0, max_attempts};
         if (!write_md(OPT_OID_COUNTER, md_open, sizeof(md_open)) ||
             !write_obj(OPT_OID_COUNTER, init_c, sizeof(init_c)) ||
             !write_md(OPT_OID_COUNTER, reset_ver, sizeof(reset_ver)) ||
-            !write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)) ||
-            !write_md(OPT_OID_CHECK, md_check, sizeof(md_check)) ||
-            !write_md(OPT_OID_KEY, md_open, sizeof(md_open)))
-            goto out;
-    } else {
-        if (!protected_reset_counter(reset_key, max_attempts))
+            !write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)))
             goto out;
     }
+    if (obj_is_creation(OPT_OID_CHECK) && !write_md(OPT_OID_CHECK, md_check, sizeof(md_check)))
+        goto out;
+    bool key_creation = obj_is_creation(OPT_OID_KEY);
+    if (key_creation && !write_md(OPT_OID_KEY, md_open, sizeof(md_open)))
+        goto out;
 
     // 3. Generate a fresh unexportable P-256 key d inside 0xE0F1 (discard public key).
     optiga_key_id_t key_oid = (optiga_key_id_t)OPT_OID_KEY;
@@ -582,11 +593,31 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
                                                 (uint8_t)OPTIGA_KEY_USAGE_KEY_AGREEMENT, FALSE, &key_oid,
                                                 pub_discard, &pub_len)) != OPTIGA_LIB_SUCCESS)
         goto out;
-    if (dev_setup && !write_md(OPT_OID_KEY, md_key, sizeof(md_key)))
+    // Always enforce Luc(E120) AND Conf(E140) on 0xE0F1 whenever lifecycle permits.
+    if (key_creation && !write_md(OPT_OID_KEY, md_key, sizeof(md_key)))
         goto out;
 
-    // 4. Evaluate OPRF once for the real PIN, store check_tag, and refill E120 via Protected Update.
+    // 4. Evaluate OPRF once for the real PIN, store check_tag, and verify counter consumed 1 unit.
+    uint8_t before_left = 0, after_left = 0;
+    uint8_t cbuf[8];
+    uint16_t clen = sizeof(cbuf);
+    if (UTIL(optiga_util_read_data(util, OPT_OID_COUNTER, 0, cbuf, &clen)) == OPTIGA_LIB_SUCCESS && clen == 8) {
+        uint32_t cur = ((uint32_t)cbuf[0] << 24) | ((uint32_t)cbuf[1] << 16) | ((uint32_t)cbuf[2] << 8) | cbuf[3];
+        uint32_t lim = ((uint32_t)cbuf[4] << 24) | ((uint32_t)cbuf[5] << 16) | ((uint32_t)cbuf[6] << 8) | cbuf[7];
+        before_left = cur < lim ? (uint8_t)(lim - cur) : 0;
+    }
     if (oprf_eval(proof, raw_s) != OPTIGA_LIB_SUCCESS)
+        goto out;
+    clen = sizeof(cbuf);
+    if (UTIL(optiga_util_read_data(util, OPT_OID_COUNTER, 0, cbuf, &clen)) != OPTIGA_LIB_SUCCESS || clen != 8)
+        goto out;
+    {
+        uint32_t cur = ((uint32_t)cbuf[0] << 24) | ((uint32_t)cbuf[1] << 16) | ((uint32_t)cbuf[2] << 8) | cbuf[3];
+        uint32_t lim = ((uint32_t)cbuf[4] << 24) | ((uint32_t)cbuf[5] << 16) | ((uint32_t)cbuf[6] << 8) | cbuf[7];
+        after_left = cur < lim ? (uint8_t)(lim - cur) : 0;
+    }
+    // Fail closed if E0F1 did not actually enforce Luc(E120) counter decrement.
+    if (before_left == 0 || after_left + 1u != before_left)
         goto out;
     derive_tagged(DOM_SEC, raw_s, secret);
     derive_tagged(DOM_CHK, raw_s, check_tag);
