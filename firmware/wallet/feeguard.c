@@ -45,22 +45,49 @@ static void raise_to(intent_t *in, risk_t r, const char *msg, const char *fee_te
     }
 }
 
+#define FEE_REFUSE_OK  0x5A3C6996u
+#define FEE_REFUSE_BAD 0xA5C39669u
+
+// Place `fee` in the exact same ARM EABI register pair (r2:r3) as fee_guard()
+// so the first call reads r2:r3 directly while the second reads the callee-saved
+// copy — defeating even a single prologue `mov rX, r2` register-save skip!
+__attribute__((noinline)) static uint32_t fee_under_limit(const fee_limits_t *lim, uint32_t pad, uint64_t fee)
+{
+    (void)pad;
+    if (!lim || (lim->refuse && fee > lim->refuse))
+        return FEE_REFUSE_BAD;
+    return FEE_REFUSE_OK;
+}
+
 int fee_guard(intent_t *in, uint64_t fee, uint64_t sent, const fee_limits_t *lim, const char *fee_text, const char **why)
 {
-    if (lim->refuse && fee > lim->refuse) {
+    volatile uint32_t ok1 = fee_under_limit(lim, 0u, fee);
+    volatile int rc = -1;
+    volatile uint32_t ok2 = FEE_REFUSE_BAD;
+    ok2 = fee_under_limit(lim, 0u, fee);
+    if (ok1 != FEE_REFUSE_OK || ok2 != FEE_REFUSE_OK) {
         *why = "The network fee is far above normal: this device refuses to sign it (a fee this high is almost "
                "always a mistake). Lower the fee and try again.";
-        return -1;
+        rc = -1;
+    } else if (ok1 == FEE_REFUSE_OK && ok2 == FEE_REFUSE_OK) {
+        if ((lim->danger && fee > lim->danger) || (sent && fee > sent))
+            raise_to(in, RISK_DANGER,
+                     sent && fee > sent ? "The network fee (%s) is MORE than the amount you are sending."
+                                        : "Very high network fee: %s. Fees this high are usually a mistake.",
+                     fee_text);
+        else if ((lim->warn && fee > lim->warn) || (sent && fee > sent / 10))
+            raise_to(in, RISK_WARN,
+                     sent && fee > sent / 10 ? "The network fee (%s) is more than 10%% of the amount you are sending."
+                                             : "High network fee: %s. Check it before you sign.",
+                     fee_text);
+        if (ok1 == FEE_REFUSE_OK && ok2 == FEE_REFUSE_OK)
+            rc = 0;
     }
-    if ((lim->danger && fee > lim->danger) || (sent && fee > sent))
-        raise_to(in, RISK_DANGER,
-                 sent && fee > sent ? "The network fee (%s) is MORE than the amount you are sending."
-                                    : "Very high network fee: %s. Fees this high are usually a mistake.",
-                 fee_text);
-    else if ((lim->warn && fee > lim->warn) || (sent && fee > sent / 10))
-        raise_to(in, RISK_WARN,
-                 sent && fee > sent / 10 ? "The network fee (%s) is more than 10%% of the amount you are sending."
-                                         : "High network fee: %s. Check it before you sign.",
-                 fee_text);
-    return 0;
+    int final_rc = rc;
+    if (final_rc == 0 && (ok1 != FEE_REFUSE_OK || ok2 != FEE_REFUSE_OK || (lim && lim->refuse && fee > lim->refuse))) {
+        *why = "The network fee is far above normal: this device refuses to sign it (a fee this high is almost "
+               "always a mistake). Lower the fee and try again.";
+        final_rc = -1;
+    }
+    return final_rc;
 }

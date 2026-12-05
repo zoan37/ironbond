@@ -31,7 +31,14 @@ export function httpRpc(url, fetchFn = fetch) {
       method: 'POST', headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
     });
-    const body = await res.json();
+    if (res && res.ok === false)
+      throw new RpcError({ code: -32603, message: `RPC HTTP error ${res.status ?? ''}`.trim() });
+    let body;
+    try { body = await res.json(); } catch {
+      throw new RpcError({ code: -32700, message: 'RPC returned invalid JSON.' });
+    }
+    if (!body || typeof body !== 'object' || Array.isArray(body))
+      throw new RpcError({ code: -32603, message: 'RPC returned malformed response.' });
     if (body.error) throw new RpcError(body.error);
     return body.result;
   };
@@ -39,63 +46,82 @@ export function httpRpc(url, fetchFn = fetch) {
 
 const q = (x) => '0x' + BigInt(x).toString(16);
 
-function parseQty(v, name) {
+function parseQty(v, name, maxBits = 256) {
+  const limit = 1n << BigInt(maxBits);
+  let n;
   if (typeof v === 'bigint') {
-    if (v < 0n) throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
-    return v;
-  }
-  if (typeof v === 'number') {
+    n = v;
+  } else if (typeof v === 'number') {
     if (!Number.isSafeInteger(v) || v < 0) throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
-    return BigInt(v);
+    n = BigInt(v);
+  } else if (typeof v === 'string') {
+    if (/^0x[0-9a-fA-F]+$/.test(v) && v.length <= 2 + 64) {
+      n = BigInt(v);
+    } else if (/^[0-9]+$/.test(v) && v.length <= 78) {
+      n = BigInt(v);
+    } else {
+      throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
+    }
+  } else {
+    throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
   }
-  if (typeof v === 'string' && (/^0x[0-9a-fA-F]+$/.test(v) || /^[0-9]+$/.test(v)))
-    return BigInt(v);
-  throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
+  if (n < 0n || n >= limit)
+    throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
+  return n;
 }
 
 // eth_sendTransaction params -> a complete EIP-1559 transaction, or throws.
 // Fields the dapp gave are kept (the device shows them); missing ones come from the RPC.
 export async function fillTx(rpc, tx, from, chainId) {
-  if (!tx || typeof tx !== 'object') throw new RpcError({ code: -32602, message: 'Missing transaction.' });
-  if (!tx.from || String(tx.from).toLowerCase() !== from.toLowerCase())
+  if (!tx || typeof tx !== 'object' || Array.isArray(tx))
+    throw new RpcError({ code: -32602, message: 'Missing transaction.' });
+  if (typeof tx.from !== 'string' || tx.from.toLowerCase() !== from.toLowerCase())
     throw new RpcError({ code: 4100, message: 'Transaction is from a different account.' });
-  if (!tx.to) throw new RpcError({ code: 4200, message: 'Contract deployment is not supported.' });
-  if (!/^0x[0-9a-fA-F]{40}$/.test(String(tx.to)))
+  if (tx.to === undefined || tx.to === null || tx.to === '')
+    throw new RpcError({ code: 4200, message: 'Contract deployment is not supported.' });
+  if (typeof tx.to !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(tx.to))
     throw new RpcError({ code: -32602, message: 'Malformed recipient address.' });
-  if (tx.accessList?.length) throw new RpcError({ code: 4200, message: 'Access lists are not supported.' });
-  if (tx.chainId !== undefined && Number(parseQty(tx.chainId, 'chainId')) !== chainId)
+  if (tx.type !== undefined && parseQty(tx.type, 'type', 8) !== 2n)
+    throw new RpcError({ code: 4200, message: 'Only EIP-1559 (type 2) transactions are supported.' });
+  if (tx.authorizationList !== undefined)
+    throw new RpcError({ code: 4200, message: 'EIP-7702 account delegation is refused by policy.' });
+  if (tx.accessList !== undefined && (!Array.isArray(tx.accessList) || tx.accessList.length > 0))
+    throw new RpcError({ code: 4200, message: 'Access lists are not supported.' });
+  if (tx.chainId !== undefined && parseQty(tx.chainId, 'chainId', 64) !== BigInt(chainId))
     throw new RpcError({ code: 4901, message: 'Transaction is for a different chain.' });
   const data = tx.data ?? tx.input ?? '0x';
   if (typeof data !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(data))
     throw new RpcError({ code: -32602, message: 'Malformed transaction data.' });
-  const out = { chainId: BigInt(chainId), to: tx.to, value: tx.value !== undefined ? parseQty(tx.value, 'value') : 0n, data };
+  const out = { chainId: BigInt(chainId), to: tx.to, value: tx.value !== undefined ? parseQty(tx.value, 'value', 256) : 0n, data };
 
   out.nonce = tx.nonce !== undefined
-    ? parseQty(tx.nonce, 'nonce')
-    : parseQty(await rpc('eth_getTransactionCount', [from, 'pending']), 'nonce');
+    ? parseQty(tx.nonce, 'nonce', 64)
+    : parseQty(await rpc('eth_getTransactionCount', [from, 'pending']), 'nonce', 64);
   if (tx.gas !== undefined || tx.gasLimit !== undefined) {
-    out.gas = parseQty(tx.gas ?? tx.gasLimit, 'gas');
+    out.gas = parseQty(tx.gas ?? tx.gasLimit, 'gas', 64);
   } else {
-    const est = parseQty(await rpc('eth_estimateGas', [{ from, to: tx.to, value: q(out.value), data }]), 'gas');
+    const est = parseQty(await rpc('eth_estimateGas', [{ from, to: tx.to, value: q(out.value), data }]), 'gas', 64);
     out.gas = est + est / 5n;  // 20% headroom; unused gas is not charged
+    if (out.gas >= (1n << 64n)) throw new RpcError({ code: -32602, message: 'Invalid gas.' });
   }
   const hasMax = tx.maxFeePerGas !== undefined;
   const hasTip = tx.maxPriorityFeePerGas !== undefined;
   if (!hasMax && !hasTip && tx.gasPrice !== undefined)
     throw new RpcError({ code: 4200, message: 'Legacy gasPrice transactions are not supported; supply EIP-1559 fees or omit gasPrice.' });
   if (hasMax && hasTip) {
-    out.maxFeePerGas = parseQty(tx.maxFeePerGas, 'maxFeePerGas');
-    out.maxPriorityFeePerGas = parseQty(tx.maxPriorityFeePerGas, 'maxPriorityFeePerGas');
+    out.maxFeePerGas = parseQty(tx.maxFeePerGas, 'maxFeePerGas', 256);
+    out.maxPriorityFeePerGas = parseQty(tx.maxPriorityFeePerGas, 'maxPriorityFeePerGas', 256);
   } else {
-    let tip = hasTip ? parseQty(tx.maxPriorityFeePerGas, 'maxPriorityFeePerGas') : null;
+    let tip = hasTip ? parseQty(tx.maxPriorityFeePerGas, 'maxPriorityFeePerGas', 256) : null;
     if (tip === null) {
-      try { tip = parseQty(await rpc('eth_maxPriorityFeePerGas', []), 'maxPriorityFeePerGas'); } catch { tip = 10n ** 9n; }
+      try { tip = parseQty(await rpc('eth_maxPriorityFeePerGas', []), 'maxPriorityFeePerGas', 256); } catch { tip = 10n ** 9n; }
     }
-    let maxFee = hasMax ? parseQty(tx.maxFeePerGas, 'maxFeePerGas') : null;
+    let maxFee = hasMax ? parseQty(tx.maxFeePerGas, 'maxFeePerGas', 256) : null;
     if (maxFee === null) {
       const block = await rpc('eth_getBlockByNumber', ['latest', false]);
-      const base = parseQty(block?.baseFeePerGas ?? '0x0', 'baseFeePerGas');
+      const base = parseQty(block?.baseFeePerGas ?? '0x0', 'baseFeePerGas', 256);
       maxFee = 2n * base + tip;
+      if (maxFee >= (1n << 256n)) throw new RpcError({ code: -32602, message: 'Invalid maxFeePerGas.' });
     }
     out.maxPriorityFeePerGas = tip;
     out.maxFeePerGas = maxFee;

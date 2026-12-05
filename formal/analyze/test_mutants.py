@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Security Mutation Testing: prove our CBMC proofs & unit tests kill real regressions.
+"""Security Mutation Testing: prove our CBMC proofs kill real security regressions.
 
-Copies Ironbond into a temporary directory, injects 8 targeted security
+Copies Ironbond into a temporary directory, injects 12 targeted security
 regressions (weakened bootloader threshold, disabled rollback check, weakened
 dice entropy minimum, weakened 500 ms review guard, refused-screen approval,
-non-hardened PQ path, dropped RLP canonicality, and reintroduced ATECC status-0
-uninitialized read), and verifies that our formal proofs / unit tests detect and
-kill 100% of mutants.
+non-hardened PQ path, dropped RLP canonicality, weakened 4-digit PIN minimum,
+unknown Seaport conduit, native value attached to EVM contract call, missing
+Solana program-ID check, and dropped raw-hex blind-sign guard), and verifies
+that our formal proofs detect and kill 100% of mutants.
 """
 import os
 import shutil
@@ -36,7 +37,7 @@ MUTANTS = [
         "if (good < 1)",
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
-            "--unwindset", "nonzero_bytes.0:6200,fw_signing_hash.0:165,fw_check.0:4,fw_check.1:4,fw_check.2:4,fw_check_arm_vectors.0:18,prove_fw_verify.0:34,prove_fw_verify.1:4,prove_fw_verify.2:4,prove_fw_verify.3:4,prove_fw_verify.4:4,prove_arm_vectors.0:130",
+            "--unwindset", "nonzero_bytes.0:6200,fw_signing_hash.0:165,fw_check.0:4,fw_check.1:4,fw_check.2:4,fw_check_arm_vectors_once.0:18,prove_fw_verify.0:34,prove_fw_verify.1:4,prove_fw_verify.2:4,prove_fw_verify.3:4,prove_fw_verify.4:4,prove_arm_vectors.0:130",
             "-Dmemcmp=cbmc_fast_memcmp", '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"',
             f"-I{d}/firmware/boot/include", f"-I{d}/firmware/third_party/mldsa_native",
             f"-I{d}/firmware/third_party/mldsa_native/upstream/mldsa",
@@ -54,7 +55,7 @@ MUTANTS = [
         ],
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
-            "--unwindset", "nonzero_bytes.0:6200,fw_signing_hash.0:165,fw_check.0:4,fw_check.1:4,fw_check.2:4,fw_check_arm_vectors.0:18,prove_fw_verify.0:34,prove_fw_verify.1:4,prove_fw_verify.2:4,prove_fw_verify.3:4,prove_fw_verify.4:4,prove_arm_vectors.0:130",
+            "--unwindset", "nonzero_bytes.0:6200,fw_signing_hash.0:165,fw_check.0:4,fw_check.1:4,fw_check.2:4,fw_check_arm_vectors_once.0:18,prove_fw_verify.0:34,prove_fw_verify.1:4,prove_fw_verify.2:4,prove_fw_verify.3:4,prove_fw_verify.4:4,prove_arm_vectors.0:130",
             "-Dmemcmp=cbmc_fast_memcmp", '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"',
             f"-I{d}/firmware/boot/include", f"-I{d}/firmware/third_party/mldsa_native",
             f"-I{d}/firmware/third_party/mldsa_native/upstream/mldsa",
@@ -136,6 +137,61 @@ MUTANTS = [
             f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"-I{d}/firmware/third_party/trezor_crypto/upstream/chacha20poly1305",
             f"{d}/formal/cbmc/proof_keystore.c", f"{d}/firmware/wallet/keystore.c",
+        ],
+    ),
+    (
+        "M9_seaport_allow_unknown_conduit",
+        "firmware/wallet/seaport.c",
+        "if (!direct_conduit && !opensea_conduit)",
+        "if (0 && !direct_conduit && !opensea_conduit)",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
+            "--unwindset", "seaport_parse_raw.0:3,seaport_parse_raw.1:5,seaport_intent.0:3,seaport_intent.1:5,seaport_intent.2:3,seaport_intent.3:5,find_token.0:2,strip_commas.0:4,le64.0:9",
+            "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"{d}/formal/cbmc/proof_seaport.c", f"{d}/firmware/wallet/seaport.c",
+        ],
+    ),
+    (
+        "M10_evm_allow_value_with_call",
+        "firmware/wallet/evm.c",
+        "if (!u256_is_zero(&tx->value))",
+        "if (0 && !u256_is_zero(&tx->value))",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
+            "--unwindset", "evm_chain.0:7,find_token.0:22,decode_intent.1:4",
+            "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"{d}/formal/cbmc/proof_evm.c", f"{d}/firmware/wallet/evm.c",
+        ],
+    ),
+    (
+        "M11_sol_allow_unknown_program",
+        "firmware/wallet/sol.c",
+        "if (!memcmp(pid, SYSTEM_PROGRAM, 32) && x->dlen == 12 && le(x->data, 4) == 2 && x->nacc == 2)",
+        "if (x->dlen == 12 && le(x->data, 4) == 2 && x->nacc == 2)",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
+            "--function", "prove_legacy_system_and_unknown_prog",
+            "--unwindset", "sol_ata.0:2,sol_message_intent.0:5,sol_message_intent.1:2,sol_message_intent.2:4,sol_message_intent.3:4,sol_message_intent.4:2,sol_message_intent.5:2,sol_message_intent.6:2,sol_message_intent.7:2,fmt_units.0:11,fmt_units.1:11,shortvec.0:4,le.0:9",
+            "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"-I{d}/firmware/third_party/trezor_crypto/upstream/ed25519-donna",
+            f"{d}/formal/cbmc/proof_sol.c", f"{d}/firmware/wallet/sol.c",
+        ],
+    ),
+    (
+        "M12_msg_allow_raw_hex_blindsign",
+        "firmware/wallet/message.c",
+        "if (e - s >= 40 && is_hex(m + s, e - s))",
+        "if (0 && e - s >= 40 && is_hex(m + s, e - s))",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "22", "--object-bits", "10",
+            "--function", "prove_bare_hex_refused",
+            "--unwindset", "msg_intent.0:240,msg_intent.1:10,msg_intent.2:10,msg_intent.3:60,msg_intent.4:10,siwe_intent.0:43,siwe_intent.1:4,siwe_intent.2:3,siwe_intent.3:10,add_long.0:2,is_hex.0:44,next_line.0:60,host_of.0:26,host_of.1:26,host_of.2:26,cbmc_fast_memcmp.0:50,prove_bare_hex_refused.0:44,prove_siwe_policy.0:42",
+            "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp", "-Dstrcmp=cbmc_fast_strcmp", "-Dstrlen=cbmc_fast_strlen",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"{d}/formal/cbmc/proof_message.c", f"{d}/firmware/wallet/message.c",
         ],
     ),
 ]

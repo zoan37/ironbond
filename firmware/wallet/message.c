@@ -225,12 +225,14 @@ int msg_intent(const uint8_t *msg, size_t len, const char *signer, intent_t *in,
         return -1;
     }
 
-    size_t first_nl = 0;
-    while (first_nl < len && m[first_nl] != '\n')
-        first_nl++;
-    if (first_nl > sizeof(SIWE_TAIL) - 1 &&
-        !memcmp(m + first_nl - (sizeof(SIWE_TAIL) - 1), SIWE_TAIL, sizeof(SIWE_TAIL) - 1))
-        return siwe_intent(m, len, signer, in, why);
+    if (len > sizeof(SIWE_TAIL) - 1) {
+        size_t first_nl = 0;
+        while (first_nl < len && m[first_nl] != '\n')
+            first_nl++;
+        if (first_nl > sizeof(SIWE_TAIL) - 1 &&
+            !memcmp(m + first_nl - (sizeof(SIWE_TAIL) - 1), SIWE_TAIL, sizeof(SIWE_TAIL) - 1))
+            return siwe_intent(m, len, signer, in, why);
+    }
 
     intent_init(in, "MESSAGE", 0xC8C8C8, "Sign message");
     in->risk = RISK_WARN;
