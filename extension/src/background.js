@@ -48,7 +48,7 @@ async function checkAccount(id, address) {
   toDevice('warn', [warning]);  // shows or clears the banner; not awaited
 }
 
-async function sendTransaction(tx, id, expectedAccount = null) {  // id fixed for the whole request, even if the dapp switches chains
+async function sendTransaction(tx, id, expectedAccount = null, source = null) {  // id fixed for the whole request, even if the dapp switches chains
   const acct = await toDevice('address', []);
   if (acct.error) return acct;
   if (expectedAccount && acct.result.toLowerCase() !== expectedAccount.toLowerCase())
@@ -62,7 +62,7 @@ async function sendTransaction(tx, id, expectedAccount = null) {  // id fixed fo
   }
   // bigint doesn't survive extension messaging; send decimal strings.
   const wire = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
-  const signed = await toDevice('signTransaction', [wire, acct.result]);
+  const signed = await toDevice('signTransaction', [wire, acct.result, source]);
   if (signed.error) return signed;
   try {
     return { result: await rpc(id)('eth_sendRawTransaction', [signed.result]) };
@@ -94,14 +94,6 @@ async function handle({ method, params }, origin, relayed = null) {
       return err(4100, 'Origin not connected: call eth_requestAccounts first.');
     return null;
   };
-  const ensureRelayedAccount = async () => {
-    if (!relayed?.address) return null;
-    const r = await toDevice('address', []);
-    if (r.error) return r;
-    if (r.result.toLowerCase() !== relayed.address.toLowerCase())
-      return err(4100, 'Connected device account does not match this WalletConnect session.');
-    return null;
-  };
   switch (method) {
     case 'eth_chainId':
       return { result: '0x' + chainId.toString(16) };
@@ -130,7 +122,10 @@ async function handle({ method, params }, origin, relayed = null) {
       if (r.error) return r;
       if (relayed?.address && r.result.toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Connected device account does not match this WalletConnect session.');
-      if (!relayed && origin) {
+      if (!relayed && origin && !approvedOrigins.has(origin)) {
+        const decision = await toDevice('approveOrigin', [origin]);
+        if (decision.error) return decision;
+        if (!decision.result) return err(4001, 'User rejected the connection request.');
         approvedOrigins.add(origin);
         persistOriginState();
       }
@@ -139,24 +134,32 @@ async function handle({ method, params }, origin, relayed = null) {
     }
     case 'eth_signTypedData':  // Rabby's name for it over WalletConnect; v3/v4 JSON either way
     case 'eth_signTypedData_v4': {
-      const denied = ensureAuthorized() ?? await ensureRelayedAccount();
+      const denied = ensureAuthorized();
       if (denied) return denied;
+      const acct = await toDevice('address', []);
+      if (acct.error) return acct;
+      if (relayed?.address && acct.result.toLowerCase() !== relayed.address.toLowerCase())
+        return err(4100, 'Connected device account does not match this WalletConnect session.');
       if (relayed?.address && String(params?.[0] ?? '').toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Requested signer does not match this WalletConnect session.');
-      await checkAccount(chainId, params?.[0]);
-      return toDevice('signTypedData', [params?.[0], params?.[1], chainId, relayed?.address ?? null]);
+      await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input
+      return toDevice('signTypedData', [params?.[0], params?.[1], chainId, relayed?.address ?? null, relayed?.peer ?? origin ?? null]);
     }
     case 'eth_sendTransaction': {
       const denied = ensureAuthorized();
       if (denied) return denied;
-      return sendTransaction(params?.[0], chainId, relayed?.address ?? null);
+      return sendTransaction(params?.[0], chainId, relayed?.address ?? null, relayed?.peer ?? origin ?? null);
     }
     case 'personal_sign': {
-      const denied = ensureAuthorized() ?? await ensureRelayedAccount();
+      const denied = ensureAuthorized();
       if (denied) return denied;
+      const acct = await toDevice('address', []);
+      if (acct.error) return acct;
+      if (relayed?.address && acct.result.toLowerCase() !== relayed.address.toLowerCase())
+        return err(4100, 'Connected device account does not match this WalletConnect session.');
       if (relayed?.address && String(params?.[1] ?? '').toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Requested signer does not match this WalletConnect session.');
-      await checkAccount(chainId, params?.[1]);
+      await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input
       return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null, relayed?.address ?? null]);
     }
     case 'eth_sign':
@@ -174,8 +177,22 @@ async function handle({ method, params }, origin, relayed = null) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  const fromDeviceTab = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('device.html'));
+  if (msg?.kind === 'site-origins' || msg?.kind === 'site-revoke') {
+    if (!fromDeviceTab) return false;
+    (async () => {
+      await stateReady;
+      if (msg.kind === 'site-revoke' && typeof msg.origin === 'string') {
+        approvedOrigins.delete(msg.origin);
+        originChains.delete(msg.origin);
+        await persistOriginState();
+      }
+      return { result: [...approvedOrigins] };
+    })().then(sendResponse).catch((e) => sendResponse(err(-32603, e?.message || 'Internal origin manager error')));
+    return true;
+  }
   if (msg?.kind === 'wc-rpc') {  // from our own device tab's WalletConnect bridge only
-    if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL('device.html'))) return false;
+    if (!fromDeviceTab) return false;
     handle(msg, null, {
       chainId: Number(msg.chainId),
       peer: String(msg.peer ?? 'a WalletConnect app'),

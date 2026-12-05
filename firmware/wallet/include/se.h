@@ -31,6 +31,9 @@ bool se_is_simulated(int idx);
 bool se_probe(int idx);
 // Read-only deep silicon self-test across all 3 SEs (sessions, UIDs, lock state, TRNGs; zero writes/locks).
 int se_selftest_ro(char *out, size_t cap);
+// Draw `len` raw bytes from chip idx's hardware TRNG (for multi-vendor seed entropy mixing).
+// Returns SE_OK on success, SE_ERROR if simulated or on bus/chip failure.
+se_rc_t se_random(int idx, uint8_t *out, size_t len);
 // Non-destructive preflight: returns SE_OK if chip idx is fresh or already bound
 // to reset_key, SE_BOUND if bound to different words, SE_ERROR on bus failure.
 se_rc_t se_check_reset(int idx, const uint8_t reset_key[32]);

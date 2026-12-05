@@ -24,6 +24,7 @@
 // The caller sets up h (h->l2.device = port device, h->l3.crypto_ctx = crypto context).
 bool tr01_probe(lt_handle_t *h);
 int tr01_selftest_ro(lt_handle_t *h, char *out, size_t cap);
+se_rc_t tr01_random(lt_handle_t *h, uint8_t *out, size_t len);
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32]);
 se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left);
 se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left);

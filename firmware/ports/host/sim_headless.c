@@ -70,7 +70,7 @@ static int serve(int approve)
             usleep(2000);
             continue;
         }
-        ticks(40);  // let the request draw, like a person reading it
+        ticks(120);  // let the request draw and clear the 500 ms input guard, like a person reading it
         if (!approve) {
             hold(BTN_REJECT, 10);
             continue;
@@ -113,7 +113,7 @@ int main(int argc, char **argv)
         sim_buttons = BTN_MASK(p - "lrxo");
         ticks(hold ? 700 : 10);
         sim_buttons = 0;
-        ticks(10);
+        ticks(110);  // >500 ms between scripted presses so review input guard clears naturally
         if (!marked)
             shot(argv[1], k + 1);
     }

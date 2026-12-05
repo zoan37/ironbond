@@ -163,6 +163,58 @@ static int boot_rb_program16(uint32_t off, const uint8_t data[16])
     return rc;
 }
 
+static volatile uint32_t boot_rb_ecc_faults;
+static volatile uint32_t boot_app_ecc_faults;
+
+static void boot_cache_invalidate(void)
+{
+    if (ICACHE->CR & ICACHE_CR_EN) {
+        ICACHE->CR |= ICACHE_CR_CACHEINV;
+        while (ICACHE->SR & ICACHE_SR_BUSYF) {
+        }
+    }
+}
+
+static bool boot_take_rb_ecc_fault(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    bool hit = boot_rb_ecc_faults != 0u;
+    boot_rb_ecc_faults = 0u;
+    // Clear any single-bit ECCC so future ECCD address capture/NMI is never masked.
+    if (FLASH->ECCR & FLASH_ECCR_ECCC)
+        FLASH->ECCR = FLASH_ECCR_ECCC;
+    __set_PRIMASK(primask);
+    return hit;
+}
+
+// Handle flash ECC double errors (NMI) on the anti-rollback page or app slot so a
+// power-cut torn quad-word during rb_advance() or flashing never hangs the bootloader.
+void NMI_Handler(void)
+{
+    uint32_t e = FLASH->ECCR;
+    if ((e & FLASH_ECCR_ECCD) && !(e & FLASH_ECCR_SYSF_ECC)) {
+        uint32_t off = e & FLASH_ECCR_ADDR_ECC_Msk;
+        bool swap = (FLASH->OPTR & FLASH_OPTR_SWAP_BANK) != 0u;
+        bool phys_bank2 = (e & FLASH_ECCR_BK_ECC) != 0u;
+        bool in_logical_bank1 = (phys_bank2 == swap);
+        uint32_t logical_addr = (in_logical_bank1 ? 0x08000000u : 0x08100000u) + off;
+        if (logical_addr >= RB_PAGE_ADDR && logical_addr < RB_PAGE_ADDR + RB_PAGE_SIZE) {
+            boot_rb_ecc_faults++;
+            boot_cache_invalidate();
+            FLASH->ECCR = FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
+            return;
+        }
+        if (logical_addr >= APP_HDR_ADDR && logical_addr < APP_END_ADDR) {
+            boot_app_ecc_faults++;
+            boot_cache_invalidate();
+            FLASH->ECCR = FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
+            return;
+        }
+    }
+    boot_halt("flash ECC/NMI fault");
+}
+
 static volatile const uint32_t k_boot_valid = FW_VALID;
 static volatile const uint32_t k_boot_valid_inv = ~FW_VALID;
 
@@ -170,23 +222,30 @@ int main(void)
 {
     stm32_boot_mpu_init();
     boot_clock_160mhz();
+    // Clear any latched ECCC so double-error NMI address capture is armed from boot.
+    FLASH->ECCR = FLASH_ECCR_ECCC;
 
     // Read persistent monotonic anti-rollback floor; fail closed if rollback page is corrupted.
     const uint8_t *rb_page = (const uint8_t *)(uintptr_t)RB_PAGE_ADDR;
     uint32_t persisted_ver = 0u, next_slot = 0u;
-    if (rb_scan(rb_page, RB_PAGE_SIZE, &persisted_ver, &next_slot) != 0)
+    if (rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver, &next_slot) != 0)
         boot_halt("rollback state corrupt");
     uint32_t min_ver = persisted_ver > BOOT_MIN_VERSION ? persisted_ver : BOOT_MIN_VERSION;
 
+    boot_app_ecc_faults = 0u;
     const uint8_t *img = (const uint8_t *)(uintptr_t)APP_HDR_ADDR;
     const fw_header_t *hdr = (const fw_header_t *)img;
     uint32_t payload_size = le32((const uint8_t *)&hdr->payload_size);
+    if (boot_app_ecc_faults != 0u)
+        boot_halt("app header ECC error");
     if (payload_size < APP_VT_BYTES || payload_size > APP_MAX_SIZE)
         boot_halt("invalid payload size");
 
     uint32_t ver = 0;
     const char *why = "verify failed";
     volatile uint32_t r = fw_verify(img, (size_t)FW_HEADER_SIZE + payload_size, boot_keys, min_ver, &ver, &why);
+    if (boot_app_ecc_faults != 0u)
+        boot_halt("app flash ECC error");
     if (r != k_boot_valid)
         boot_halt(why);
     if (~r != k_boot_valid_inv)
@@ -198,9 +257,11 @@ int main(void)
     if (fw_check_arm_vectors((const uint8_t *)(uintptr_t)APP_CODE_ADDR, payload_size, APP_CODE_ADDR,
                              APP_VT_WORDS, 0x20000000u, 0x200C0000u, &app_msp, &app_entry, &vwhy) != 0)
         boot_halt(vwhy);
+    if (boot_app_ecc_faults != 0u)
+        boot_halt("app vector ECC error");
 
     // Persist monotonic version floor before handing control to the verified image.
-    if (rb_advance(rb_page, RB_PAGE_SIZE, ver, boot_rb_program16) != 0)
+    if (rb_advance_ex(rb_page, RB_PAGE_SIZE, ver, boot_rb_program16, boot_take_rb_ecc_fault) != 0)
         boot_halt("rollback advance failed");
 
     boot_set_status("BOOT_OK:", "jumping");

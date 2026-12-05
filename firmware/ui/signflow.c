@@ -10,11 +10,18 @@
 
 typedef enum { ST_REFUSED, ST_WARNING, ST_REVIEW, ST_HOLDING } stage_t;
 
+// Ignore OK briefly after a new review screen appears (and require OK to be
+// released first) so dismissing a prior result screen can never accidentally
+// approve a newly arrived 1-page request. Reject (X) always works immediately.
+#define REVIEW_GUARD_MS 500u
+
 static hw_display_t *disp;
 static const intent_t *cur;
 static const char *refused_why;
 static stage_t stage;
 static uint32_t hold_start;
+static uint32_t review_since;
+static bool saw_ok_release;
 static int last_permille = -1;
 static int page, pages;
 static volatile uint32_t approval;  // FLOW_APPROVED only after a genuine approval
@@ -53,6 +60,8 @@ void signflow_start(hw_display_t *d, const intent_t *in, const char *why)
     refused_why = why;
     approval = 0;
     page = 0;
+    review_since = hw_millis();
+    saw_ok_release = false;
     stage = !in ? ST_REFUSED : in->risk != RISK_NONE ? ST_WARNING : ST_REVIEW;
     signflow_redraw();
 }
@@ -60,14 +69,17 @@ void signflow_start(hw_display_t *d, const intent_t *in, const char *why)
 flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
 {
     bool ok_pressed = pressed & BTN_MASK(BTN_APPROVE), ok_held = held & BTN_MASK(BTN_APPROVE);
+    if (!ok_held)
+        saw_ok_release = true;
     if (pressed & BTN_MASK(BTN_REJECT))
         return FLOW_REJECTED;
+    bool ok_ready = saw_ok_release && (hw_millis() - review_since >= REVIEW_GUARD_MS);
 
     switch (stage) {
     case ST_REFUSED:
         return FLOW_ACTIVE;
     case ST_WARNING:
-        if (ok_pressed) {
+        if (ok_pressed && ok_ready) {
             stage = ST_REVIEW;
             signflow_redraw();
         }
@@ -84,7 +96,7 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
             return FLOW_ACTIVE;
         }
         // Every check on the way to approval is made twice (glitch hardening, fault.h).
-        if (!ok_pressed)
+        if (!ok_pressed || !ok_ready)
             return FLOW_ACTIVE;
         if (!(fh(pressed) & BTN_MASK(BTN_APPROVE)))
             return FLOW_ACTIVE;

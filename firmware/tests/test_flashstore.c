@@ -347,6 +347,16 @@ static void test_corruption_fails_closed(void)
     CHECK(fs_init(&dev) == -1 && fs_read("a", buf, sizeof buf) == -1,
           "corrupted bank header fails closed instead of wiping store");
 
+    // Torn first-ever format (cut during primary header or before mirror header) recovers cleanly.
+    for (int cut = 0; cut <= 1; cut++) {
+        fresh();
+        ops = 0, cut_at = cut;
+        CHECK(fs_init(&dev) == -1, "simulated power cut %d mid-first-format fails cleanly", cut);
+        cut_at = -1;
+        CHECK(fs_init(&dev) == 0 && fs_write("a", (const uint8_t *)"ok", 2) == 0 && fs_read("a", buf, sizeof buf) == 2,
+              "torn first-ever format (cut %d) resumes cleanly on next boot", cut);
+    }
+
     // Latched ECC fault during read of an intact committed record fails closed.
     fresh();
     fs_init(&dev);

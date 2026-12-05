@@ -65,6 +65,20 @@ int se_selftest_ro(char *out, size_t cap)
     return (r0 == 0 && r1 == 0 && r2 == 0) ? 0 : -1;
 }
 
+se_rc_t se_random(int idx, uint8_t *out, size_t len)
+{
+    switch (idx) {
+    case 0:
+        return tr01_random(tr01(), out, len);
+    case 1:
+        return opt_random(out, len);
+    case 2:
+        return atc_random(out, len);
+    default:
+        return SE_ERROR;
+    }
+}
+
 se_rc_t se_check_reset(int idx, const uint8_t reset_key[32])
 {
     switch (idx) {

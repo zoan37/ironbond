@@ -55,7 +55,7 @@ static int hexval(char c)
 int eth_parse_address(const char *s, uint8_t out[20])
 {
     int lower = 0, upper = 0;
-    if (s[0] != '0' || (s[1] != 'x' && s[1] != 'X'))
+    if (s[0] != '0' || s[1] != 'x')
         return -1;
     for (int i = 0; i < 40; i++) {
         char c = s[2 + i];

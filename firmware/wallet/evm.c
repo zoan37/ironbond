@@ -29,12 +29,19 @@ const evm_token_t evm_tokens[] = {
     {1, "0xdAC17F958D2ee523a2206206994597C13D831ec7", "USDT", 6},
     {1, "0x6B175474E89094C44Da98b954EedeAC495271d0F", "DAI", 18},
     {1, "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", "WETH", 18},
+    {1, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", "WBTC", 8},
     {42161, "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "USDC", 6},
     {42161, "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "USDT", 6},
     {42161, "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "WETH", 18},
+    {42161, "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f", "WBTC", 8},
     {8453, "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "USDC", 6},
     {8453, "0x4200000000000000000000000000000000000006", "WETH", 18},
+    {8453, "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", "cbBTC", 8},
     {10, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", "USDC", 6},
+    {10, "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58", "USDT", 6},
+    {10, "0x4200000000000000000000000000000000000006", "WETH", 18},
+    {999, "0x5555555555555555555555555555555555555555", "WHYPE", 18},
+    {11155111, "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14", "WETH", 18},
 };
 const size_t evm_token_count = sizeof(evm_tokens) / sizeof(evm_tokens[0]);
 
@@ -258,9 +265,16 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
             add_address(in, "To", to_addr);
             add_fee(in, tx, ch);
             if (sel == SEL_TRANSFER_FROM) {
-                in->risk = RISK_WARN;
-                snprintf(in->warning, sizeof(in->warning),
-                         "transferFrom() is shared by ERC-721 and ERC-20. Verify the contract is the NFT you expect.");
+                if (u256_gte_u64(&third, 1000000000000000ULL)) {
+                    in->risk = RISK_DANGER;
+                    snprintf(in->warning, sizeof(in->warning),
+                             "Suspiciously large Token ID (>= 10^15) in transferFrom(): this could be an unlisted "
+                             "ERC-20 token amount disguised as an NFT!");
+                } else {
+                    in->risk = RISK_WARN;
+                    snprintf(in->warning, sizeof(in->warning),
+                             "transferFrom() is shared by ERC-721 and ERC-20. Verify the contract is the NFT you expect.");
+                }
             }
         }
         in->has_recipient = 1;
@@ -324,7 +338,7 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
     }
 
     if (sel == SEL_APPROVE || sel == SEL_INCREASE_ALLOWANCE) {
-        bool unlimited = u256_is_effectively_unlimited(&amount);
+        bool unlimited = u256_is_effectively_unlimited_dec(&amount, tok->decimals);
         bool revoke = sel == SEL_APPROVE && u256_is_zero(&amount);
         snprintf(s, sizeof(s), "%s %s", revoke ? "Revoke" : "Approve", tok->symbol);
         intent_init(in, ch->name, ch->rgb, s);

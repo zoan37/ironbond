@@ -8,6 +8,7 @@
 #include "entropy.h"
 #include "gfx.h"
 #include "hw/hw.h"
+#include "se.h"
 #include "wallet.h"
 
 #define DONE_CHOICE 7  // after enough rolls, the value picker gains a "DONE" choice
@@ -175,9 +176,15 @@ static void draw(void)
         gfx_text(disp, 8, 60, "Your new seed is active.", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 160, "Never type your 24 words", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 178, "into a computer or phone.", 1, C_WHITE, C_BLACK);
-        gfx_text(disp, 8, 90, "Dev build: kept in RAM", 1, C_AMBER, C_BLACK);
-        gfx_text(disp, 8, 108, "only, gone after power-off.", 1, C_AMBER, C_BLACK);
-        gfx_text(disp, 8, 126, "Throwaway seeds only.", 1, C_AMBER, C_BLACK);
+        if (hw_rng_is_hardware()) {
+            gfx_text(disp, 8, 90, "Set a PIN next to seal it", 1, C_AMBER, C_BLACK);
+            gfx_text(disp, 8, 108, "into the 3 secure chips,", 1, C_AMBER, C_BLACK);
+            gfx_text(disp, 8, 126, "or it clears on power-off.", 1, C_AMBER, C_BLACK);
+        } else {
+            gfx_text(disp, 8, 90, "Simulator RNG: kept in", 1, C_AMBER, C_BLACK);
+            gfx_text(disp, 8, 108, "RAM only. Throwaway", 1, C_AMBER, C_BLACK);
+            gfx_text(disp, 8, 126, "test seeds only.", 1, C_AMBER, C_BLACK);
+        }
         footer("OK done");
         break;
     case S_ERROR:
@@ -231,16 +238,39 @@ static void setup_options(void)
 
 static void make_seed(void)
 {
-    static uint8_t sample[ENTROPY_SAMPLE_LEN];
+    static const char *const se_src_names[SE_COUNT] = {"tropic01", "optiga", "atecc608"};
+    static uint8_t samples[ENTROPY_MAX_SOURCES][ENTROPY_SAMPLE_LEN];
+    entropy_source_t srcs[ENTROPY_MAX_SOURCES];
     uint8_t ent[32];
-    hw_rng_fill(sample, sizeof(sample));
-    entropy_source_t src = {"mcu", sample, sizeof(sample)};
-    // TODO(phase 1): add the TROPIC01, OPTIGA and ATECC608 RNGs as sources.
-    entropy_err_t e = entropy_device(&src, 1, device);
-    hw_zeroize(sample, sizeof(sample));
+    size_t nsrcs = 0;
+
+    header("MIXING RNG", C_AMBER);
+    gfx_text_centered(disp, 110, "Sampling hardware TRNGs...", 1, C_WHITE, C_BLACK);
+
+    hw_rng_fill(samples[0], ENTROPY_SAMPLE_LEN);
+    srcs[nsrcs++] = (entropy_source_t){"mcu", samples[0], ENTROPY_SAMPLE_LEN};
+
+    for (int i = 0; i < SE_COUNT && nsrcs < ENTROPY_MAX_SOURCES; i++) {
+        if (se_is_simulated(i))
+            continue;
+        if (se_random(i, samples[nsrcs], ENTROPY_SAMPLE_LEN) != SE_OK) {
+            hw_zeroize(samples, sizeof(samples));
+            error_msg = i == 0 ? "TROPIC01 TRNG failed"
+                      : i == 1 ? "OPTIGA Trust M TRNG failed"
+                               : "ATECC608 TRNG failed";
+            stage = S_ERROR;
+            return;
+        }
+        srcs[nsrcs] = (entropy_source_t){se_src_names[i], samples[nsrcs], ENTROPY_SAMPLE_LEN};
+        nsrcs++;
+    }
+
+    entropy_err_t e = entropy_device(srcs, nsrcs, device);
+    hw_zeroize(samples, sizeof(samples));
     if (e == ENTROPY_OK)
         e = entropy_final(device, dice, ent);
     if (e != ENTROPY_OK) {
+        hw_zeroize(ent, sizeof(ent));
         error_msg = entropy_strerror(e);
         stage = S_ERROR;
         return;

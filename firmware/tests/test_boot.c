@@ -97,6 +97,14 @@ static int rb_sim_prog(uint32_t off, const uint8_t q[16])
     return 0;
 }
 
+static int rb_ecc_hit_at = -1;
+static int rb_ecc_calls = 0;
+static bool rb_sim_take_ecc(void)
+{
+    int cur = rb_ecc_calls++;
+    return cur == rb_ecc_hit_at;
+}
+
 static void test_rollback(void)
 {
     memset(rb_sim_page, 0xFF, sizeof(rb_sim_page));
@@ -122,6 +130,16 @@ static void test_rollback(void)
     rb_sim_page[2 * RB_PAIR_SIZE + 0] = 0x55;
     CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == 0 && ver == 0x010204u && pair == 3,
           "rollback: torn primary at tail preserves floor and skips pair");
+    // ECC double-error on torn primary (with cleanly erased mirror) also skips pair cleanly.
+    // Call sequence: 0=drain, 1=pair0 s0, 2=pair0 s1, 3=pair0 v0, 4=pair0 v1,
+    //                5=pair1 s0, 6=pair1 s1, 7=pair1 v0, 8=pair1 v1, 9=pair2 s0 (ECC!).
+    rb_ecc_calls = 0, rb_ecc_hit_at = 9;
+    CHECK(rb_scan_ex(rb_sim_page, sizeof(rb_sim_page), rb_sim_take_ecc, &ver, &pair) == 0 && ver == 0x010204u && pair == 3,
+          "rollback: ECC fault on torn primary with erased mirror skips pair cleanly");
+    // ECC double-error on mirror of torn primary fails closed.
+    rb_ecc_calls = 0, rb_ecc_hit_at = 10;
+    CHECK(rb_scan_ex(rb_sim_page, sizeof(rb_sim_page), rb_sim_take_ecc, &ver, &pair) == -1,
+          "rollback: ECC fault on mirror of torn primary fails closed");
     CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010205u, rb_sim_prog) == 0,
           "rollback: recovery advance succeeds into next pair");
 
@@ -232,6 +250,11 @@ int main(int argc, char **argv)
     memcpy(other, keys, sizeof(other));
     other[2].mldsa65[100] ^= 1;
     CHECK(fw_verify(img, len, other, 0, &ver, &why) != FW_VALID, "wrong ML-DSA-65 key refuses image");
+
+    memcpy(other, keys, sizeof(other));
+    other[1] = other[0];
+    CHECK(fw_verify(img, len, other, 0, &ver, &why) != FW_VALID && why && strstr(why, "Duplicate"),
+          "duplicate firmware signing keys are refused");
 
     free(img);
     free(t);

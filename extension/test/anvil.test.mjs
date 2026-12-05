@@ -75,7 +75,13 @@ try {
 
   h = await launch(url);
   const wallet = h.call;
-  const acct = await wallet('eth_requestAccounts');
+  const acctReq = wallet('eth_requestAccounts');
+  for (let i = 0; i < 40; i++) {
+    if (await h.cdp.evaluate(h.dev, `!!document.getElementById('site-approve')`)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await h.cdp.evaluate(h.dev, `document.getElementById('site-approve')?.click()`);
+  const acct = await acctReq;
   check(acct.r?.[0]?.toLowerCase() === ACCOUNT, `eth_requestAccounts -> ${acct.r?.[0] ?? acct.message}`);
   check((await wallet('eth_chainId')).r === '0x1', 'chain: Ethereum mainnet (fork)');
 

@@ -100,8 +100,8 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
 
     u256_t amount;
     u256_from_be(&amount, p->value, 32);
-    // >= 2^128 counts as unlimited (covers uint256 max and Permit2's uint160 max).
-    bool unlimited = u256_is_effectively_unlimited(&amount);
+    // >= 2^128 or >= 10^(decimals+12) counts as unlimited (covers uint256/uint160 max and 2^128-1).
+    bool unlimited = u256_is_effectively_unlimited_dec(&amount, tok->decimals);
     snprintf(s, sizeof(s), "%s %s", p->kind == PERMIT2_SINGLE ? "Permit2" : "Permit", tok->symbol);
     intent_init(in, ch->name, ch->rgb, s);
     if (unlimited)

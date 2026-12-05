@@ -513,3 +513,27 @@ int atc_selftest_ro(char *out, size_t cap)
              unlocked_pat ? "prelock" : "trng");
     return 0;
 }
+
+se_rc_t atc_random(uint8_t *out, size_t len)
+{
+    if (!out || len == 0)
+        return SE_ERROR;
+    if (atecc_wake() != ATECC_OK)
+        return SE_ERROR;
+    se_rc_t rc = SE_OK;
+    uint8_t blk[32];
+    for (size_t off = 0; off < len;) {
+        if (atecc_random(blk) != ATECC_OK) {
+            rc = SE_ERROR;
+            break;
+        }
+        size_t chunk = (len - off > sizeof(blk)) ? sizeof(blk) : (len - off);
+        memcpy(out + off, blk, chunk);
+        off += chunk;
+    }
+    hw_zeroize(blk, sizeof(blk));
+    atecc_sleep();
+    if (rc != SE_OK)
+        hw_zeroize(out, len);
+    return rc;
+}

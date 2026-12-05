@@ -302,7 +302,7 @@ static void finish_demo(flow_result_t res)
         if (derive_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0) {
             snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (demo, not sent)", r[0], r[1], r[2], r[3],
                      recid + demo_recid_offset);
-            policy_record(&demo_intent);
+            // Demo pages never record into the real wallet's address book / policy state.
         }
         hw_zeroize(priv, sizeof(priv));
     }

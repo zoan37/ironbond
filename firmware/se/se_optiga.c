@@ -803,3 +803,36 @@ int opt_selftest_ro(char *out, size_t cap)
              rng_ok ? "ok" : "flat");
     return rng_ok ? 0 : -1;
 }
+
+se_rc_t opt_random(uint8_t *out, size_t len)
+{
+    if (!out || len == 0)
+        return SE_ERROR;
+    if (!open_app())
+        return SE_ERROR;
+    se_rc_t rc = SE_OK;
+    uint8_t tmp[16];
+    for (size_t off = 0; off < len;) {
+        size_t rem = len - off;
+        if (rem >= 8u) {
+            uint16_t chunk = rem > 256u ? 256u : (uint16_t)rem;
+            if (CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, out + off, chunk)) != OPTIGA_LIB_SUCCESS) {
+                rc = SE_ERROR;
+                break;
+            }
+            off += chunk;
+        } else {
+            if (CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, tmp, sizeof(tmp))) != OPTIGA_LIB_SUCCESS) {
+                rc = SE_ERROR;
+                break;
+            }
+            memcpy(out + off, tmp, rem);
+            off += rem;
+        }
+    }
+    hw_zeroize(tmp, sizeof(tmp));
+    close_app();
+    if (rc != SE_OK)
+        hw_zeroize(out, len);
+    return rc;
+}

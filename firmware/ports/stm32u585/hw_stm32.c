@@ -565,7 +565,11 @@ static int flash_begin(void)
         FLASH->NSKEYR = 0x45670123u;
         FLASH->NSKEYR = 0xCDEF89ABu;
     }
-    return flash_wait();  // also clears errors left from before
+    if (flash_wait() != 0) {
+        FLASH->NSCR |= FLASH_NSCR_LOCK;
+        return -1;
+    }
+    return 0;
 }
 
 static void flash_end(void)

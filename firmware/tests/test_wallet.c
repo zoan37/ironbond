@@ -420,9 +420,46 @@ static void test_evm(void)
         CHECK(eth_parse_address(evm_tokens[i].address, a) == 0, "token %s %s: bad EIP-55 address",
               evm_tokens[i].symbol, evm_tokens[i].address);
     }
+    // Every supported EVM chain must list its wrapped-native ERC-20 so Seaport/transferFrom can't disguise it as an NFT.
+    for (size_t i = 0; i < evm_chain_count; i++) {
+        bool has_wrapped = false;
+        for (size_t j = 0; j < evm_token_count; j++)
+            if (evm_tokens[j].chain_id == evm_chains[i].chain_id && evm_tokens[j].symbol[0] == 'W')
+                has_wrapped = true;
+        CHECK(has_wrapped, "chain %s (%llu) lists its wrapped-native ERC-20",
+              evm_chains[i].name, (unsigned long long)evm_chains[i].chain_id);
+    }
     uint8_t a[20];
     CHECK(eth_parse_address("0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96046", a) != 0, "bad checksum accepted");
     CHECK(eth_parse_address("0xd8da6bf26964af9d7eed9e03e53415d37aa96045", a) == 0, "lowercase rejected");
+    CHECK(eth_parse_address("0Xd8da6bf26964af9d7eed9e03e53415d37aa96045", a) != 0, "uppercase 0X prefix rejected");
+
+    // 2^128 - 1 must count as unlimited for 6-decimal and 18-decimal tokens (10^(dec+12) guard).
+    u256_t almost128;
+    memset(almost128.b, 0, 16);
+    memset(almost128.b + 16, 0xFF, 16);
+    CHECK(u256_is_effectively_unlimited_dec(&almost128, 6) && u256_is_effectively_unlimited_dec(&almost128, 18),
+          "2^128 - 1 counts as effectively unlimited");
+    u256_t normal_amt;
+    u256_from_u64(&normal_amt, 1000000000ULL);  // 1,000 USDC
+    CHECK(!u256_is_effectively_unlimited_dec(&normal_amt, 6), "1,000 USDC is not unlimited");
+    CHECK(u256_gte_u64(&almost128, 1000000000000000ULL) && !u256_gte_u64(&normal_amt, 1000000000000000ULL),
+          "u256_gte_u64 threshold check");
+
+    // Hyperliquid spotSend: uppercase/non-hex ID rejected; known USDC ID with spoofed name rejected; unknown ID warns.
+    hl_action_t hl = {.kind = HL_SPOT_SEND, .mainnet = true, .signature_chain_id = 42161, .time_or_nonce = 1760536800000ULL};
+    snprintf(hl.destination, sizeof(hl.destination), "0x7a16ff8270133f063aab6c9977183d9e72835428");
+    snprintf(hl.amount, sizeof(hl.amount), "100");
+    snprintf(hl.token, sizeof(hl.token), "PURR:0xZZZZ3f870c0e9465323c0b6ed28096c2");
+    CHECK(hl_validate(&hl, &why) != 0, "HL spotSend rejects non-hex token ID");
+    snprintf(hl.token, sizeof(hl.token), "PURR:0x6d1e7cde53ba9467b783cb7c530ce054");
+    CHECK(hl_validate(&hl, &why) != 0 && why && strstr(why, "does not match"),
+          "HL spotSend rejects spoofed name on known USDC token ID");
+    snprintf(hl.token, sizeof(hl.token), "USDC:0x6d1e7cde53ba9467b783cb7c530ce054");
+    intent_t hl_in;
+    CHECK(hl_intent(&hl, &hl_in, &why) == 0 && hl_in.risk == RISK_NONE, "HL spotSend accepts canonical USDC token");
+    snprintf(hl.token, sizeof(hl.token), "MYSTERY:0x11111111111111111111111111111111");
+    CHECK(hl_intent(&hl, &hl_in, &why) == 0 && hl_in.risk == RISK_WARN, "HL spotSend warns on unknown spot token ID");
 }
 
 static void test_permits(void)
@@ -1103,7 +1140,7 @@ static void test_hyperliquid(void)
         tohex(s_, 32, sh);
         CHECK(!strcmp(rh, v->r) && !strcmp(sh, v->s) && recid + 27 == v->v, "%s: signature differs from the SDK",
               v->name);
-        CHECK((a.kind == HL_APPROVE_AGENT) == (in.risk == RISK_WARN), "%s: risk", v->name);
+        CHECK((a.kind == HL_APPROVE_AGENT || a.kind == HL_SPOT_SEND) == (in.risk == RISK_WARN), "%s: risk", v->name);
     }
 
     char t[40];

@@ -199,7 +199,8 @@ static void test_keystore(void)
         r = se_release(1, wrong, secret, &chip_left);
     CHECK(r == SE_LOCKED && chip_left == 0, "direct attack locks SE2");
     CHECK(keystore_attempts_left() == 0, "attempts shown as 0 after the chip attack");
-    CHECK(keystore_unlock("13572468", &out, &left) == KS_WIPED, "right PIN can't open after a chip is destroyed");
+    CHECK(keystore_unlock("13572468", &out, &left) == KS_ERROR && keystore_exists(),
+          "right PIN fails closed (KS_ERROR, no wipe) when a non-SE1 chip is locked");
 }
 
 // The keystore's PIN stretch, written out here so a test can act as an attacker.
@@ -261,6 +262,17 @@ static void test_chained(void)
           "different-seed setup while active returns KS_BOUND");
     CHECK(keystore_unlock("2468024680", &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32),
           "after KS_BOUND refusal, original PIN still unlocks existing seed");
+
+    // If SE3 (ATECC608) is locked out while SE1 (TROPIC01) still accepts the right PIN,
+    // unlock must return KS_ERROR and NEVER wipe the vault or SE1.
+    uint8_t saved_se3[128];
+    int saved_se3_len = hw_storage_read("se3", saved_se3, sizeof(saved_se3));
+    CHECK(saved_se3_len > 0 && se_wipe(2) == SE_OK, "prepared SE3 locked state for non-wipe check");
+    CHECK(keystore_unlock("2468024680", &out, &left) == KS_ERROR && keystore_exists() && chip_left(0) == 10,
+          "SE3 SE_LOCKED after SE1 accepts right PIN returns KS_ERROR without wiping vault");
+    CHECK(hw_storage_write("se3", saved_se3, (size_t)saved_se3_len) == 0 &&
+              keystore_unlock("2468024680", &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32),
+          "restored SE3 opens cleanly because vault was preserved");
 
     // Forgotten PIN: 10 wrong ones wipe everything...
     ks_rc_t rc = KS_OK;

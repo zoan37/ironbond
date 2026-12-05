@@ -217,15 +217,23 @@ out:
     return rc;
 }
 
-// After a successful unlock: chips that only refill with the reset key (ATECC608).
-static void refill(const ks_secret_t *s)
+// After a successful unlock: refill any chip whose counter is below KS_ATTEMPTS.
+// Checking attempts_left first avoids unnecessary counter/metadata wear when a chip
+// already refilled itself on release (e.g. TROPIC01) or has no spent tries.
+static bool refill(const ks_secret_t *s)
 {
     uint8_t R[32];
+    bool ok = true;
     for (int i = 0; i < SE_COUNT; i++) {
+        uint8_t left = 0;
+        if (se_attempts_left(i, &left) == SE_OK && left >= KS_ATTEMPTS)
+            continue;
         reset_key(i, s, R);
-        se_refill(i, R);
+        if (se_refill(i, R) != SE_OK)
+            ok = false;
     }
     hw_zeroize(R, sizeof(R));
+    return ok;
 }
 
 int keystore_attempts_left(void)
@@ -269,8 +277,8 @@ static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], 
         uint8_t left = 0;
         proof_for(blob[4], i, K, secrets, proof);
         se_rc_t r = se_release(i, proof, secrets[i], &left);
-        if (r == SE_WRONG_PIN && i > 0 && blob[4] >= 2) {
-            rc = KS_ERROR;  // SE1 accepted the PIN, so a later chip is out of step (or under attack)
+        if ((r == SE_WRONG_PIN || r == SE_LOCKED) && i > 0 && blob[4] >= 2) {
+            rc = KS_ERROR;  // SE1 already accepted the PIN, so a later chip is out of step (or under attack); never wipe
             goto out;
         }
         if (r == SE_WRONG_PIN) {
@@ -314,10 +322,11 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     if (!tag_ok || unpack(payload, out))
         rc = KS_ERROR;  // corrupted blob, or a chip returned the wrong secret
     else if (blob[4] < 2) {
-        keystore_setup(pin, out);
+        if (keystore_setup(pin, out) != KS_OK)
+            rc = KS_ERROR;  // migration failed: surface error instead of silently stranding the v1 blob
         *attempts_left = keystore_attempts_left();
     } else {
-        refill(out);
+        (void)refill(out);
         *attempts_left = keystore_attempts_left();
     }
 out:
@@ -336,7 +345,7 @@ ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_lef
     else if (rc == KS_OK && write_blob(blob[4], k, blob + 6, s))
         rc = KS_ERROR;
     else if (rc == KS_OK) {
-        refill(s);
+        (void)refill(s);
         *attempts_left = keystore_attempts_left();
     }
     hw_zeroize(k, sizeof(k));

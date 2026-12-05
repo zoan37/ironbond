@@ -332,12 +332,21 @@ int fs_init(const flashstore_dev_t *d)
             return -1;  // newer bank's primary header was corrupted: refuse rollback to bank 1
         cur = 1;
     } else {
-        // Auto-format ONLY demonstrably virgin (all-0xFF) flash; fail closed on corrupted headers.
+        // Auto-format ONLY demonstrably virgin (all-0xFF) flash or an interrupted
+        // first-ever format (bank 0 primary header only or torn header, with the
+        // rest of bank 0 and all of bank 1 cleanly erased). Never auto-format if
+        // a mirror header existed or any payload byte is non-erased.
         (void)take_ecc_fault();
-        bool virgin = is_erased(bank(0), dev->bank_size) && is_erased(bank(1), dev->bank_size) && !take_ecc_fault();
-        if (!virgin)
+        bool b1_erased = is_erased(bank(1), dev->bank_size) && !take_ecc_fault();
+        bool virgin = b1_erased && is_erased(bank(0), dev->bank_size) && !take_ecc_fault();
+        bool torn_first_fmt =
+            !virgin && b1_erased && s1 == BANK_NONE && s0 != BANK_DAMAGED_M &&
+            ((s0 == BANK_PARTIAL_P && g0 == 1u &&
+              is_erased(bank(0) + BANK_HDR_SIZE, dev->bank_size - BANK_HDR_SIZE) && !take_ecc_fault()) ||
+             (s0 == BANK_NONE && is_erased(bank(0) + 16u, dev->bank_size - 16u) && !take_ecc_fault()));
+        if (!virgin && !torn_first_fmt)
             return -1;
-        if (erase_bank(0) || write_header(0, 1))
+        if ((torn_first_fmt && erase_bank(0)) || write_header(0, 1))
             return -1;
         cur = 0, gen = 1, tail = BANK_HDR_SIZE;
         return 0;

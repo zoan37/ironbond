@@ -34,6 +34,32 @@ bool u256_is_effectively_unlimited(const u256_t *a)
     return false;
 }
 
+bool u256_is_effectively_unlimited_dec(const u256_t *a, unsigned decimals)
+{
+    if (u256_is_effectively_unlimited(a))
+        return true;
+    if (decimals > 24)
+        return false;
+    u256_t lim;
+    u256_from_u64(&lim, 1000000000000ULL);  // 10^12 whole tokens
+    for (unsigned i = 0; i < decimals; i++) {
+        if (u256_mul_u64(&lim, &lim, 10) != 0)
+            return false;
+    }
+    return memcmp(a->b, lim.b, 32) >= 0;
+}
+
+bool u256_gte_u64(const u256_t *a, uint64_t v)
+{
+    for (int i = 0; i < 24; i++)
+        if (a->b[i])
+            return true;
+    uint64_t lo = 0;
+    for (int i = 24; i < 32; i++)
+        lo = (lo << 8) | a->b[i];
+    return lo >= v;
+}
+
 int u256_mul_u64(u256_t *out, const u256_t *a, uint64_t m)
 {
     // Schoolbook multiply, 32-bit limbs so products fit in 64 bits.

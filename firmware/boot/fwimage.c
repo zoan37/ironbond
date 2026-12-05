@@ -89,6 +89,17 @@ static uint32_t fw_check(const uint8_t *image, size_t len, const fw_key_t keys[F
         return 0;
     }
 
+    // Ensure all FW_KEYS slots hold distinct classical and PQ public keys so 2-of-3 never degrades to 1-of-2.
+    for (int i = 0; i < FW_KEYS; i++) {
+        for (int j = i + 1; j < FW_KEYS; j++) {
+            if (memcmp(keys[i].schnorr, keys[j].schnorr, sizeof(keys[i].schnorr)) == 0 ||
+                memcmp(keys[i].mldsa65, keys[j].mldsa65, sizeof(keys[i].mldsa65)) == 0) {
+                *why = "Duplicate firmware signing keys configured";
+                return 0;
+            }
+        }
+    }
+
     secp256k1_selftest();
     const secp256k1_context *ctx = secp256k1_context_static;
     int good = 0;

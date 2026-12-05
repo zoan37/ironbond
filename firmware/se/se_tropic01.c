@@ -248,6 +248,27 @@ int tr01_selftest_ro(lt_handle_t *h, char *out, size_t cap)
     return rng_ok ? 0 : -1;
 }
 
+se_rc_t tr01_random(lt_handle_t *h, uint8_t *out, size_t len)
+{
+    if (!out || len == 0)
+        return SE_ERROR;
+    if (open_session(h, true) != LT_OK)
+        return SE_ERROR;
+    se_rc_t rc = SE_OK;
+    for (size_t off = 0; off < len;) {
+        uint16_t chunk = (len - off > 255u) ? 255u : (uint16_t)(len - off);
+        if (lt_random_value_get(h, out + off, chunk) != LT_OK) {
+            rc = SE_ERROR;
+            break;
+        }
+        off += chunk;
+    }
+    close_session(h);
+    if (rc != SE_OK)
+        hw_zeroize(out, len);
+    return rc;
+}
+
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
 {
     static const uint8_t zeros[32] = {0};

@@ -50,6 +50,14 @@ int se_selftest_ro(char *out, size_t cap)
     return 0;
 }
 
+se_rc_t se_random(int idx, uint8_t *out, size_t len)
+{
+    (void)idx;
+    if (out && len)
+        hw_zeroize(out, len);
+    return SE_ERROR;  // simulated SE is not an independent hardware RNG
+}
+
 static int load(int idx, record_t *r)
 {
     memset(r, 0, sizeof(*r));

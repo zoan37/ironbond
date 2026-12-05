@@ -39,7 +39,13 @@ try {
   const { cdp, dapp, call } = h;
   check((await cdp.evaluate(dapp, `!!window.ethereum?.isIronbond`)), 'provider injected into the page (EIP-1193)');
   check((await cdp.evaluate(dapp, `new Promise((res) => { window.addEventListener('eip6963:announceProvider', (e) => res(e.detail.info.name)); window.dispatchEvent(new Event('eip6963:requestProvider')); })`)) === 'Ironbond', 'announced via EIP-6963');
-  const acct = await call('eth_requestAccounts');
+  const acctReq = call('eth_requestAccounts');
+  for (let i = 0; i < 40; i++) {
+    if (await cdp.evaluate(h.dev, `!!document.getElementById('site-approve')`)) break;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  await cdp.evaluate(h.dev, `document.getElementById('site-approve')?.click()`);
+  const acct = await acctReq;
   check(acct.r?.[0]?.toLowerCase() === ACCOUNT, `eth_requestAccounts -> ${acct.r?.[0] ?? acct.message}`);
   check((await call('eth_chainId')).r === '0x1', 'eth_chainId');
   check((await call('eth_getBalance', [ACCOUNT, 'latest'])).r === '0xde0b6b3a7640000', 'read-only call forwarded to the RPC');

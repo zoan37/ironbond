@@ -51,6 +51,39 @@ static bool is_decimal(const char *s)
     return digits > 0 && dots <= 1;
 }
 
+static bool is_lower_hex(const char *s, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        char c = s[i];
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')))
+            return false;
+    }
+    return s[n] == '\0';
+}
+
+typedef struct {
+    const char *id;
+    const char *name;
+} hl_spot_token_t;
+
+// Canonical Hyperliquid Mainnet L1 spot token IDs (compiled in so a hostile host
+// cannot pair a known token ID like USDC/HYPE/PURR with a spoofed display name).
+static const hl_spot_token_t hl_mainnet_tokens[] = {
+    {"0x6d1e7cde53ba9467b783cb7c530ce054", "USDC"},
+    {"0x0d01dc56dcaaca66ad901c959b4011ec", "HYPE"},
+    {"0xc1fb593aeffbeb02f85e0308e9956a90", "PURR"},
+};
+
+static const hl_spot_token_t *hl_find_known_token(bool mainnet, const char *id)
+{
+    if (!mainnet)
+        return NULL;
+    for (size_t i = 0; i < sizeof(hl_mainnet_tokens) / sizeof(hl_mainnet_tokens[0]); i++)
+        if (strcmp(hl_mainnet_tokens[i].id, id) == 0)
+            return &hl_mainnet_tokens[i];
+    return NULL;
+}
+
 static bool is_printable(const char *s)
 {
     for (; *s; s++)
@@ -126,9 +159,15 @@ int hl_validate(const hl_action_t *a, const char **why)
             *why = "Bad amount";
         else if (a->kind == HL_SPOT_SEND) {
             const char *colon = strchr(a->token, ':');
-            if (!colon || colon == a->token || strncmp(colon + 1, "0x", 2) || strlen(colon + 3) != 32 ||
-                !is_printable(a->token))
-                *why = "Bad token (expected NAME:0x<32 hex>)";
+            if (!colon || colon == a->token || strncmp(colon + 1, "0x", 2) || !is_lower_hex(colon + 3, 32) ||
+                !is_printable(a->token)) {
+                *why = "Bad token (expected NAME:0x<32 lowercase hex>)";
+            } else {
+                const hl_spot_token_t *known = hl_find_known_token(a->mainnet, colon + 1);
+                size_t nlen = (size_t)(colon - a->token);
+                if (known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))
+                    *why = "Token name does not match known Hyperliquid token ID";
+            }
         }
         break;
     default:
@@ -270,6 +309,7 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
     case HL_SPOT_SEND: {
         const char *colon = strchr(a->token, ':');
         int name_len = (int)(colon - a->token);
+        const hl_spot_token_t *known = hl_find_known_token(a->mainnet, colon + 1);
         snprintf(s, sizeof(s), "Send %.*s", name_len > 20 ? 20 : name_len, a->token);
         intent_init(in, net, rgb, s);
         snprintf(s, sizeof(s), "%s %.*s", a->amount, name_len, a->token);
@@ -277,6 +317,12 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         add_dest(in, "To (Hyperliquid account)", a->destination);
         intent_add(in, "Token ID", colon + 1, 0);
         intent_add(in, "Request time", t, 0);
+        if (!known) {
+            in->risk = RISK_WARN;
+            snprintf(in->warning, sizeof(in->warning),
+                     "Unverified Hyperliquid spot token: verify the Token ID matches the asset you expect "
+                     "(the token name came from the host).");
+        }
         break;
     }
     case HL_APPROVE_AGENT:

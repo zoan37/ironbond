@@ -350,13 +350,19 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
     }
     bool has_variable = false;
     bool has_erc721_offer = false;
+    bool has_suspicious_erc721_offer = false;
     for (uint8_t i = 0; i < o->n_offer; i++) {
         if (validate_item(o->chain_id, &o->offer[i], why) != 0)
             return -1;
         if (memcmp(o->offer[i].start_amount, o->offer[i].end_amount, 32) != 0)
             has_variable = true;
-        if (o->offer[i].item_type == SEAPORT_ERC721)
+        if (o->offer[i].item_type == SEAPORT_ERC721) {
             has_erc721_offer = true;
+            u256_t tid;
+            u256_from_be(&tid, o->offer[i].identifier, 32);
+            if (u256_gte_u64(&tid, 1000000000000000ULL))
+                has_suspicious_erc721_offer = true;
+        }
     }
     bool seller_receives = false;
     for (uint8_t i = 0; i < o->n_consid; i++) {
@@ -421,6 +427,11 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),
                  "YOU RECEIVE NOTHING in this Seaport order! Anyone can take your offered asset(s) for free.");
+    } else if (has_suspicious_erc721_offer) {
+        in->risk = RISK_DANGER;
+        snprintf(in->warning, sizeof(in->warning),
+                 "Suspiciously large NFT Token ID (>= 10^15) in Seaport offer: this could be an unlisted ERC-20 "
+                 "token amount disguised as an ERC-721 NFT!");
     } else if (long_lived) {
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),

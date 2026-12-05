@@ -55,27 +55,41 @@ static void encode_slot(uint8_t q[16], uint32_t magic, uint32_t ver)
     wr32(q + 12, rb_crc32(q, 12u));
 }
 
-int rb_scan(const uint8_t *page, size_t page_size, uint32_t *out_version, uint32_t *out_next_pair)
+static bool rb_take_ecc(rb_ecc_fault_fn fn)
+{
+    return fn ? fn() : false;
+}
+
+int rb_scan_ex(const uint8_t *page, size_t page_size, rb_ecc_fault_fn take_ecc_fault,
+               uint32_t *out_version, uint32_t *out_next_pair)
 {
     if (!page || page_size < RB_PAIR_SIZE || (page_size % RB_PAIR_SIZE) != 0u || !out_version || !out_next_pair)
         return -1;
     uint32_t pairs = (uint32_t)(page_size / RB_PAIR_SIZE);
     uint32_t prev = 0u;
+    (void)rb_take_ecc(take_ecc_fault);
     for (uint32_t i = 0; i < pairs; i++) {
         const uint8_t *s0 = page + (size_t)i * RB_PAIR_SIZE;
         const uint8_t *s1 = s0 + 16u;
         bool e0 = is_erased(s0, 16u);
+        bool ecc0 = rb_take_ecc(take_ecc_fault);
+        if (ecc0)
+            e0 = false;
         bool e1 = is_erased(s1, 16u);
+        bool ecc1 = rb_take_ecc(take_ecc_fault);
+        if (ecc1)
+            e1 = false;
         if (e0 && e1) {
-            if (!is_erased(s1 + 16u, page_size - (size_t)(i + 1u) * RB_PAIR_SIZE))
-                return -1;  // non-erased bytes after log end
+            bool rest_erased = is_erased(s1 + 16u, page_size - (size_t)(i + 1u) * RB_PAIR_SIZE);
+            if (!rest_erased || rb_take_ecc(take_ecc_fault))
+                return -1;  // non-erased bytes or ECC fault after log end
             *out_version = prev;
             *out_next_pair = i;
             return 0;
         }
         uint32_t v0 = 0u, v1 = 0u;
-        bool ok0 = !e0 && slot_valid(s0, RB_MAGIC, prev, &v0);
-        bool ok1 = !e1 && slot_valid(s1, RB_MAGIC2, prev, &v1);
+        bool ok0 = !e0 && !ecc0 && slot_valid(s0, RB_MAGIC, prev, &v0) && !rb_take_ecc(take_ecc_fault);
+        bool ok1 = !e1 && !ecc1 && slot_valid(s1, RB_MAGIC2, prev, &v1) && !rb_take_ecc(take_ecc_fault);
         if (ok0 && ok1) {
             if (v0 != v1)
                 return -1;
@@ -83,17 +97,17 @@ int rb_scan(const uint8_t *page, size_t page_size, uint32_t *out_version, uint32
             continue;
         }
         if (ok0) {
-            // Primary landed validly with monotonic v0; mirror was interrupted or damaged.
+            // Primary landed validly with monotonic v0; mirror was interrupted (including ECC fault) or damaged.
             // Enforce v0 (never allow downgrade) and allow subsequent pairs to advance.
             prev = v0;
             continue;
         }
-        if (!e0 && e1) {
-            // Power cut during primary quad-word write before mirror was ever programmed (s1 == all 0xFF):
-            // skip this uncommitted pair cleanly so the floor stays intact and future advances succeed.
+        if (!e0 && e1 && !ecc1) {
+            // Power cut during primary quad-word write (which may read back with an ECC double error)
+            // before mirror was ever programmed (s1 cleanly all-0xFF): skip this uncommitted pair.
             continue;
         }
-        // Primary invalid while mirror is non-erased: tampered committed pair -> fail closed.
+        // Primary invalid while mirror is non-erased or ECC-faulted: tampered committed pair -> fail closed.
         return -1;
     }
     *out_version = prev;
@@ -101,11 +115,16 @@ int rb_scan(const uint8_t *page, size_t page_size, uint32_t *out_version, uint32
     return 0;
 }
 
-int rb_advance(const uint8_t *page, size_t page_size, uint32_t new_version,
-               int (*program16)(uint32_t off, const uint8_t q[16]))
+int rb_scan(const uint8_t *page, size_t page_size, uint32_t *out_version, uint32_t *out_next_pair)
+{
+    return rb_scan_ex(page, page_size, NULL, out_version, out_next_pair);
+}
+
+int rb_advance_ex(const uint8_t *page, size_t page_size, uint32_t new_version,
+                  int (*program16)(uint32_t off, const uint8_t q[16]), rb_ecc_fault_fn take_ecc_fault)
 {
     uint32_t cur = 0u, next_pair = 0u;
-    if (rb_scan(page, page_size, &cur, &next_pair) != 0)
+    if (rb_scan_ex(page, page_size, take_ecc_fault, &cur, &next_pair) != 0)
         return -1;
     if (new_version < cur)
         return -1;
@@ -118,14 +137,21 @@ int rb_advance(const uint8_t *page, size_t page_size, uint32_t new_version,
     encode_slot(q0, RB_MAGIC, new_version);
     encode_slot(q1, RB_MAGIC2, new_version);
     uint32_t off = next_pair * RB_PAIR_SIZE;
-    if (program16(off, q0) != 0 || memcmp(page + off, q0, 16u) != 0)
+    (void)rb_take_ecc(take_ecc_fault);
+    if (program16(off, q0) != 0 || memcmp(page + off, q0, 16u) != 0 || rb_take_ecc(take_ecc_fault))
         return -1;
-    if (program16(off + 16u, q1) != 0 || memcmp(page + off + 16u, q1, 16u) != 0)
+    if (program16(off + 16u, q1) != 0 || memcmp(page + off + 16u, q1, 16u) != 0 || rb_take_ecc(take_ecc_fault))
         return -1;
     uint32_t check_ver = 0u, check_pair = 0u;
-    if (rb_scan(page, page_size, &check_ver, &check_pair) != 0 || check_ver != new_version)
+    if (rb_scan_ex(page, page_size, take_ecc_fault, &check_ver, &check_pair) != 0 || check_ver != new_version)
         return -1;
     return 0;
+}
+
+int rb_advance(const uint8_t *page, size_t page_size, uint32_t new_version,
+               int (*program16)(uint32_t off, const uint8_t q[16]))
+{
+    return rb_advance_ex(page, page_size, new_version, program16, NULL);
 }
 
 int fw_check_arm_vectors(const uint8_t *payload, size_t payload_size, uint32_t code_base,

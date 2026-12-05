@@ -118,6 +118,66 @@ function deviceError(out) {
   return { error: { code: 4001, message: 'The Ironbond device did not sign.' } };
 }
 
+let pendingSitePrompt = false;
+
+async function refreshSites() {
+  const box = document.getElementById('site-list');
+  if (!box) return;
+  try {
+    const res = await chrome.runtime.sendMessage({ kind: 'site-origins' });
+    const origins = res?.result ?? [];
+    box.textContent = '';
+    if (!origins.length) {
+      box.textContent = 'No websites connected.';
+      return;
+    }
+    for (const origin of origins) {
+      const row = document.createElement('div');
+      row.className = 'site-row';
+      row.textContent = `${origin} `;
+      const b = document.createElement('button');
+      b.textContent = 'Disconnect';
+      b.onclick = async () => {
+        await chrome.runtime.sendMessage({ kind: 'site-revoke', origin });
+        log(`disconnected site: ${origin}`);
+        refreshSites();
+      };
+      row.append(b);
+      box.append(row);
+    }
+  } catch { /* ignore */ }
+}
+
+function promptApproveOrigin(origin) {
+  if (pendingSitePrompt)
+    return Promise.resolve({ error: { code: -32002, message: 'Another website connection prompt is already open in the Ironbond device tab.' } });
+  const box = document.getElementById('site-proposal');
+  if (!box) return Promise.resolve({ result: false });
+  pendingSitePrompt = true;
+  log(`connection request from ${origin}`);
+  return new Promise((resolve) => {
+    box.hidden = false;
+    box.textContent = `${origin} wants to connect to your Ironbond device (view your address and send signing requests). `;
+    const yes = document.createElement('button');
+    const no = document.createElement('button');
+    yes.id = 'site-approve';
+    yes.textContent = 'Approve';
+    no.id = 'site-reject';
+    no.textContent = 'Reject';
+    const finish = (ok) => {
+      pendingSitePrompt = false;
+      box.hidden = true;
+      box.textContent = '';
+      log(`site connection ${ok ? 'approved' : 'rejected'}: ${origin}`);
+      resolve({ result: ok });
+      if (ok) setTimeout(refreshSites, 50);
+    };
+    yes.onclick = () => finish(true);
+    no.onclick = () => finish(false);
+    box.append(yes, ' ', no);
+  });
+}
+
 async function serve(method, params) {
   if (method === 'warn') {  // from the background's account check: text, or null to clear
     const w = document.getElementById('warning');
@@ -125,6 +185,10 @@ async function serve(method, params) {
     w.textContent = params[0] || '';
     w.hidden = !params[0];
     return { result: null };
+  }
+  if (method === 'approveOrigin') {
+    if (!params?.[0]) return { result: false };
+    return promptApproveOrigin(String(params[0]));
   }
   if (!client) return { error: { code: 4900, message: 'Ironbond device is not connected.' } };
   if (method === 'address') {
@@ -137,6 +201,8 @@ async function serve(method, params) {
   }
   if (method === 'signTypedData') {
     let req, me, td, digest;
+    const source = params[4] || 'unknown site';
+    log(`typed-data request from ${source}`);
     try {
       me = await account();
       const sessionAddr = params[3];
@@ -162,6 +228,7 @@ async function serve(method, params) {
   }
   if (method === 'personalSign') {
     let req, me;
+    log(`message signing request from ${params[3] || params[2] || 'unknown site'}`);
     try {
       me = await account();
       const sessionAddr = params[4];
@@ -180,6 +247,8 @@ async function serve(method, params) {
   if (method === 'signTransaction') {
     const tx = params[0];
     const expectedAccount = params[1];
+    const source = params[2] || 'unknown site';
+    log(`transaction request from ${source}`);
     let me;
     try {
       me = await account();
@@ -198,13 +267,17 @@ async function serve(method, params) {
   return { error: { code: 4200, message: 'Unsupported' } };
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  // Only accept device commands from our own background service worker (never content scripts or tabs).
+  if (sender.id !== chrome.runtime.id || sender.tab) return false;
   if (msg?.kind !== 'device') return false;
   serve(msg.method, msg.params)
     .then(sendResponse)
     .catch((e) => sendResponse({ error: { code: -32603, message: e?.message || 'Internal device handler error' } }));
   return true;
 });
+
+refreshSites();
 
 // ---- WalletConnect bridge (Rabby and other apps that sign through WalletConnect) ----
 // Lives here because this tab stays open with the device; a service worker would be
