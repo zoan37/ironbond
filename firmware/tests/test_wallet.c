@@ -434,17 +434,27 @@ static void test_evm(void)
     CHECK(eth_parse_address("0xd8da6bf26964af9d7eed9e03e53415d37aa96045", a) == 0, "lowercase rejected");
     CHECK(eth_parse_address("0Xd8da6bf26964af9d7eed9e03e53415d37aa96045", a) != 0, "uppercase 0X prefix rejected");
 
-    // 2^128 - 1 must count as unlimited for 6-decimal and 18-decimal tokens (10^(dec+12) guard).
+    // 2^128 - 1 and >= 10^(dec+9) count as unlimited; normal amounts do not.
     u256_t almost128;
     memset(almost128.b, 0, 16);
     memset(almost128.b + 16, 0xFF, 16);
     CHECK(u256_is_effectively_unlimited_dec(&almost128, 6) && u256_is_effectively_unlimited_dec(&almost128, 18),
           "2^128 - 1 counts as effectively unlimited");
+    u256_t one_bil_usdc;
+    u256_from_u64(&one_bil_usdc, 1000000000000000ULL);  // 10^15 = 1B USDC (6 dec)
+    CHECK(u256_is_effectively_unlimited_dec(&one_bil_usdc, 6), "1B USDC counts as effectively unlimited");
     u256_t normal_amt;
     u256_from_u64(&normal_amt, 1000000000ULL);  // 1,000 USDC
     CHECK(!u256_is_effectively_unlimited_dec(&normal_amt, 6), "1,000 USDC is not unlimited");
-    CHECK(u256_gte_u64(&almost128, 1000000000000000ULL) && !u256_gte_u64(&normal_amt, 1000000000000000ULL),
-          "u256_gte_u64 threshold check");
+    CHECK(u256_is_effectively_unlimited_dec(&normal_amt, 25), "decimals > 24 fails closed as unlimited");
+    CHECK(u256_gte_u64(&almost128, 1000000000ULL) && u256_gte_u64(&normal_amt, 1000000000ULL),
+          "u256_gte_u64 10^9 threshold check");
+    // Descending sequential dice (654321...) rejected alongside ascending.
+    char desc_dice[103];
+    for (int i = 0; i < 102; i++)
+        desc_dice[i] = (char)('6' - (i % 6));
+    desc_dice[102] = '\0';
+    CHECK(entropy_dice_sanity(desc_dice) == ENTROPY_ERR_DICE_PATTERN, "descending sequential dice rejected");
 
     // Hyperliquid spotSend: uppercase/non-hex ID rejected; known USDC ID with spoofed name rejected; unknown ID warns.
     hl_action_t hl = {.kind = HL_SPOT_SEND, .mainnet = true, .signature_chain_id = 42161, .time_or_nonce = 1760536800000ULL};

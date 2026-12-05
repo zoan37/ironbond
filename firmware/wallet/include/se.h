@@ -17,6 +17,7 @@ typedef enum {
     SE_LOCKED = -2,     // no attempts left: the secret is gone
     SE_ERROR = -3,
     SE_BOUND = -4,      // set up with other recovery words: their reset key is needed
+    SE_NOT_READY = -5,  // factory-unlocked chip not yet configured for hardware TRNG
 } se_rc_t;
 
 // Reset key: derived from the recovery words (keystore.c), stored only inside the

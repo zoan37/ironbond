@@ -2,7 +2,10 @@
 
 #include <stdlib.h>
 
+#include "wallet.h"
+
 void fault_detected(void)
 {
-    abort();  // ESP32: panic + reboot. U585: TODO wipe RAM secrets, then reset.
+    wallet_clear();
+    abort();
 }

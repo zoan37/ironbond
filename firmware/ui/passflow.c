@@ -29,6 +29,7 @@ static char shown_fp[12], shown_addr[ETH_ADDR_STR];
 // anything but "OK use it" puts this one back.
 static char orig[WALLET_MAX_PASSPHRASE + 1];
 static bool have_orig;
+static bool apply_ok;
 
 static const char *group_name(char c)
 {
@@ -130,9 +131,11 @@ static void apply(void)
         wallet_derive_eth_key("m/44'/60'/0'/0/0", priv, &why) == 0) {
         snprintf(shown_fp, sizeof(shown_fp), "%08lx", (unsigned long)fp);
         eth_address(priv, shown_addr);
+        apply_ok = true;
     } else {
         snprintf(shown_fp, sizeof(shown_fp), "error");
         shown_addr[0] = 0;
+        apply_ok = false;
     }
     hw_zeroize(priv, sizeof(priv));
     stage = P_CONFIRM;
@@ -179,7 +182,7 @@ static void spin(int dir)
 passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
 {
     if (stage == P_CONFIRM) {
-        if (pressed & BTN_MASK(BTN_APPROVE)) {
+        if ((pressed & BTN_MASK(BTN_APPROVE)) && apply_ok) {
             finish();
             forget_orig();
             return PASSFLOW_DONE;

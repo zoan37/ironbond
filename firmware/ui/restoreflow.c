@@ -127,6 +127,8 @@ static void draw_word(void)
         gfx_text(disp, 8, 232, buf, 1, C_GREY, C_BLACK);
     }
     bar(prefix[0] ? "< > pick  X del  OK add" : (cur ? "< > pick  X back  OK add" : "< > pick  X quit  OK add"));
+    hw_zeroize(buf, sizeof(buf));
+    hw_zeroize(next, sizeof(next));
 }
 
 static void draw(void)
@@ -164,6 +166,7 @@ static void draw(void)
     case R_CONFIRM:
         break;  // drawn by finish()
     }
+    hw_zeroize(buf, sizeof(buf));
 }
 
 static void build_mnemonic(char *out, size_t cap)

@@ -162,7 +162,7 @@ static int write_blob(int version, const uint8_t k[32], const uint8_t salt[16], 
     uint8_t blob[BLOB_LEN], payload[PAYLOAD_LEN];
     chacha20poly1305_ctx c;
     memcpy(blob, "IBKS", 4);
-    blob[4] = (uint8_t)version, blob[5] = s->passphrase[0] ? 1 : 0;
+    blob[4] = (uint8_t)version, blob[5] = 0;  // reserved flags: never leak passphrase presence in plaintext header
     memcpy(blob + 6, salt, 16);
     hw_rng_fill(blob + 22, 12);  // fresh nonce for every write
     pack(s, payload);

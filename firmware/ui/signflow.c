@@ -81,17 +81,23 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
     case ST_WARNING:
         if (ok_pressed && ok_ready) {
             stage = ST_REVIEW;
+            review_since = hw_millis();
+            saw_ok_release = false;
             signflow_redraw();
         }
         return FLOW_ACTIVE;
     case ST_REVIEW:
         if ((pressed & BTN_MASK(BTN_LEFT)) && page > 0) {
             page--;
+            review_since = hw_millis();
+            saw_ok_release = false;
             signflow_redraw();
             return FLOW_ACTIVE;
         }
         if ((pressed & BTN_MASK(BTN_RIGHT)) && page < pages - 1) {
             page++;
+            review_since = hw_millis();
+            saw_ok_release = false;
             signflow_redraw();
             return FLOW_ACTIVE;
         }
@@ -102,6 +108,8 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
             return FLOW_ACTIVE;
         if (page < pages - 1) {  // OK pages forward; approving needs the last page seen
             page++;
+            review_since = hw_millis();
+            saw_ok_release = false;
             signflow_redraw();
             return FLOW_ACTIVE;
         }

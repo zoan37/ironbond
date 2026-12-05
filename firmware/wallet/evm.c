@@ -30,14 +30,18 @@ const evm_token_t evm_tokens[] = {
     {1, "0x6B175474E89094C44Da98b954EedeAC495271d0F", "DAI", 18},
     {1, "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", "WETH", 18},
     {1, "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", "WBTC", 8},
+    {1, "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8", "PYUSD", 6},
     {42161, "0xaf88d065e77c8cC2239327C5EDb3A432268e5831", "USDC", 6},
+    {42161, "0xFF970A61A04b1cA14834A43f5dE4533eBDDB5CC8", "USDC.e", 6},
     {42161, "0xFd086bC7CD5C481DCC9C85ebE478A1C0b69FCbb9", "USDT", 6},
     {42161, "0x82aF49447D8a07e3bd95BD0d56f35241523fBab1", "WETH", 18},
     {42161, "0x2f2a2543B76A4166549F7aaB2e75Bef0aefC5B0f", "WBTC", 8},
     {8453, "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913", "USDC", 6},
+    {8453, "0xd9aAEc86B65D86f6A7B5B1b0c42FFA531710b6CA", "USDbC", 6},
     {8453, "0x4200000000000000000000000000000000000006", "WETH", 18},
     {8453, "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", "cbBTC", 8},
     {10, "0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85", "USDC", 6},
+    {10, "0x7F5c764cBc14f9669B88837ca1490cCa17c31607", "USDC.e", 6},
     {10, "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58", "USDT", 6},
     {10, "0x4200000000000000000000000000000000000006", "WETH", 18},
     {999, "0x5555555555555555555555555555555555555555", "WHYPE", 18},
@@ -265,10 +269,10 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
             add_address(in, "To", to_addr);
             add_fee(in, tx, ch);
             if (sel == SEL_TRANSFER_FROM) {
-                if (u256_gte_u64(&third, 1000000000000000ULL)) {
+                if (u256_gte_u64(&third, 1000000000ULL)) {
                     in->risk = RISK_DANGER;
                     snprintf(in->warning, sizeof(in->warning),
-                             "Suspiciously large Token ID (>= 10^15) in transferFrom(): this could be an unlisted "
+                             "Suspiciously large Token ID (>= 10^9) in transferFrom(): this could be an unlisted "
                              "ERC-20 token amount disguised as an NFT!");
                 } else {
                     in->risk = RISK_WARN;

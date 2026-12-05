@@ -8,10 +8,13 @@ const originChains = new Map();       // origin -> chainId (isolated per website
 const approvedOrigins = new Set();    // origins that called eth_requestAccounts
 const stateReady = (async () => {
   try {
+    await chrome.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+  } catch { /* ignore */ }
+  try {
     const s = await chrome.storage?.local.get(['approvedOrigins', 'originChains']);
     for (const o of s?.approvedOrigins ?? []) approvedOrigins.add(o);
     for (const [o, cid] of Object.entries(s?.originChains ?? {})) {
-      if (CHAINS[cid]) originChains.set(o, cid);
+      if (CHAINS[cid] && approvedOrigins.has(o)) originChains.set(o, cid);
     }
   } catch { /* ignore */ }
 })();
@@ -35,17 +38,29 @@ const rpc = (id) => (rpcs[id] ??= httpRpc(rpcOverride && /^http:\/\/127\.0\.0\.1
 // before every signature; shown in the device tab, not blocking (some people
 // delegate on purpose to a smart-account contract).
 const codeChecks = new Map();  // `${chain}:${address}` -> { at, warning }
+function activeWarningFor(address) {
+  const suffix = `:${address.toLowerCase()}`;
+  const active = [];
+  for (const [k, v] of codeChecks.entries()) {
+    if (k.endsWith(suffix) && v.warning) active.push(v.warning);
+  }
+  return active.length ? active.join(' ') : null;
+}
+
 async function checkAccount(id, address) {
   if (!/^0x[0-9a-fA-F]{40}$/.test(String(address))) return;
   const key = `${id}:${address.toLowerCase()}`;
   const seen = codeChecks.get(key);
-  if (seen && Date.now() - seen.at < 15000) return;
+  if (seen && Date.now() - seen.at < 15000) {
+    toDevice('warn', [activeWarningFor(address)]);
+    return;
+  }
   let warning = null;
   try {
     warning = codeWarning(await rpc(id)('eth_getCode', [address, 'latest']), address, CHAINS[id]);
   } catch { return; }  // RPC trouble: no verdict either way
   codeChecks.set(key, { at: Date.now(), warning });
-  toDevice('warn', [warning]);  // shows or clears the banner; not awaited
+  toDevice('warn', [activeWarningFor(address)]);  // preserves active warnings on other chains for this address
 }
 
 async function sendTransaction(tx, id, expectedAccount = null, source = null) {  // id fixed for the whole request, even if the dapp switches chains
@@ -82,10 +97,22 @@ async function toDevice(method, params) {
   }
 }
 
+function isAllowedWebOrigin(origin) {
+  if (!origin || origin === 'null') return false;
+  try {
+    const u = new URL(origin);
+    if (u.protocol === 'https:') return true;
+    if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return true;
+  } catch { /* ignore */ }
+  return false;
+}
+
 // relayed: a request from an app connected over WalletConnect (e.g. Rabby): its
 // chain comes with the request, and we can't know which website it is serving.
 async function handle({ method, params }, origin, relayed = null) {
   await stateReady;
+  if (!relayed && !isAllowedWebOrigin(origin))
+    return err(4100, 'Origin not allowed: Ironbond only serves HTTPS or localhost top-level pages.');
   const chainId = relayed ? relayed.chainId : (originChains.get(origin) ?? 1);
   if (relayed && !CHAINS[chainId]) return err(4901, 'Ironbond does not support this chain yet.');
   const ensureAuthorized = () => {
@@ -104,7 +131,7 @@ async function handle({ method, params }, origin, relayed = null) {
       if (!CHAINS[id]) return err(4902, 'Ironbond does not support this chain yet.');
       if (!relayed && origin) {
         originChains.set(origin, id);  // scoped per origin; never alters another site's chain
-        persistOriginState();
+        if (approvedOrigins.has(origin)) persistOriginState();
       }
       return { result: null };
     }
@@ -118,17 +145,17 @@ async function handle({ method, params }, origin, relayed = null) {
       return { result: [r.result] };
     }
     case 'eth_requestAccounts': {
-      const r = await toDevice('address', []);
-      if (r.error) return r;
-      if (relayed?.address && r.result.toLowerCase() !== relayed.address.toLowerCase())
-        return err(4100, 'Connected device account does not match this WalletConnect session.');
-      if (!relayed && origin && !approvedOrigins.has(origin)) {
+      if (!relayed && !approvedOrigins.has(origin)) {
         const decision = await toDevice('approveOrigin', [origin]);
         if (decision.error) return decision;
         if (!decision.result) return err(4001, 'User rejected the connection request.');
         approvedOrigins.add(origin);
         persistOriginState();
       }
+      const r = await toDevice('address', []);
+      if (r.error) return r;
+      if (relayed?.address && r.result.toLowerCase() !== relayed.address.toLowerCase())
+        return err(4100, 'Connected device account does not match this WalletConnect session.');
       await checkAccount(chainId, r.result);
       return { result: [r.result] };
     }
@@ -201,7 +228,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     return true;
   }
   if (msg?.kind !== 'rpc') return false;
-  // Chrome's sender.origin, not anything the page or content script claims.
+  // Top-level web tabs only; Chrome's sender.origin, never anything the page or content script claims.
+  if (!sender.tab || sender.frameId !== 0) {
+    sendResponse(err(4100, 'Ironbond only serves top-level browser tabs.'));
+    return false;
+  }
   handle(msg, sender.origin).then(sendResponse).catch((e) => sendResponse(err(-32603, e?.message || 'Internal RPC handler error')));
   return true;
 });

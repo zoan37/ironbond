@@ -342,10 +342,15 @@ static void draw_passphrase_intro(void)
     uint32_t fp = 0;
     char fps[16];
     intent_init(&in, "PASSPHRASE", 0xF0AA00, wallet_has_passphrase() ? "Passphrase on" : "No passphrase");
+    if (!wallet_has_seed()) {
+        intent_add(&in, "Not ready", "Create or restore a seed first", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
     snprintf(fps, sizeof(fps), wallet_fingerprint(&fp) == 0 ? "%08lx" : "?", (unsigned long)fp);
     intent_add(&in, "Wallet fingerprint", fps, 0);
     intent_add(&in, "What it does", "Adds a secret 25th word: a stolen seed backup alone opens nothing", 0);
-    intent_add(&in, "Typed here", "Never on the computer. Not stored (yet).", 0);
+    intent_add(&in, "Typed here", "Session-only by default (optional encrypted save with PIN).", 0);
     review_draw(disp, &in, "< > pages   OK enter");
 }
 
@@ -487,6 +492,8 @@ void app_tick(void)
         return;  // the next tick picks up the flow
     }
     if (page == PAGE_PASSPHRASE && (pressed & BTN_MASK(BTN_APPROVE))) {
+        if (!wallet_has_seed())
+            return;
         pass_active = true;
         host_set_blocked(true);
         passflow_start(disp);

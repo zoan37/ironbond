@@ -360,7 +360,7 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
             has_erc721_offer = true;
             u256_t tid;
             u256_from_be(&tid, o->offer[i].identifier, 32);
-            if (u256_gte_u64(&tid, 1000000000000000ULL))
+            if (u256_gte_u64(&tid, 1000000000ULL))
                 has_suspicious_erc721_offer = true;
         }
     }
@@ -430,7 +430,7 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
     } else if (has_suspicious_erc721_offer) {
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),
-                 "Suspiciously large NFT Token ID (>= 10^15) in Seaport offer: this could be an unlisted ERC-20 "
+                 "Suspiciously large NFT Token ID (>= 10^9) in Seaport offer: this could be an unlisted ERC-20 "
                  "token amount disguised as an ERC-721 NFT!");
     } else if (long_lived) {
         in->risk = RISK_DANGER;

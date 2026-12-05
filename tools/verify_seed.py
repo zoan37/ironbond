@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
 """Recompute a ironbond seed offline from its two inputs. Standard library only.
 
-During setup the device shows its own randomness as 24 "device words", then you
-enter at least 99 dice rolls. The seed is:
+During setup you enter at least 99 dice rolls, and the device mixes its
+hardware TRNGs into 24 "device words" before hashing both together:
 
     device  = the 32 bytes behind the device words
     entropy = SHA-256("ironbond/seed-entropy/v2" || device || u32_be(rolls) || dice)
     seed    = BIP39 words of entropy (24 words)
 
 Run this on an offline computer with the device words and your dice rolls. If the
-result differs from what the device showed, the device did not use your dice (or
-lied about its randomness): don't use that seed.
+result differs from what the device showed, the device did not mix your dice
+into the displayed device words as claimed: don't use that seed.
 
     verify_seed.py --device-words "word1 ... word24" --dice 3615243...
     verify_seed.py --selftest

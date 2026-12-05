@@ -66,11 +66,14 @@ entropy_err_t entropy_dice_sanity(const char *dice)
     for (int f = 0; f < 6; f++)
         if (counts[f] < 3)
             return ENTROPY_ERR_DICE_PATTERN;
-    // Sequential typing (123456123456...) has no runs and even counts; catch it too.
-    size_t steps = 0, n = strlen(dice);
-    for (size_t i = 1; i < n; i++)
-        steps += (dice[i] - '1') == ((dice[i - 1] - '1' + 1) % 6);
-    if (steps * 2 > n)
+    // Sequential typing (123456123456... or 654321654321...) has no runs and even counts; catch both.
+    size_t up = 0, down = 0, n = strlen(dice);
+    for (size_t i = 1; i < n; i++) {
+        int prev = dice[i - 1] - '1', cur = dice[i] - '1';
+        up += cur == (prev + 1) % 6;
+        down += cur == (prev + 5) % 6;
+    }
+    if (up * 2 > n || down * 2 > n)
         return ENTROPY_ERR_DICE_PATTERN;
     return ENTROPY_OK;
 }

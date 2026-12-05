@@ -339,6 +339,9 @@ int fs_init(const flashstore_dev_t *d)
         (void)take_ecc_fault();
         bool b1_erased = is_erased(bank(1), dev->bank_size) && !take_ecc_fault();
         bool virgin = b1_erased && is_erased(bank(0), dev->bank_size) && !take_ecc_fault();
+        // Drain any ECC fault tripped while scanning bank(0)[0..15] in `virgin` above
+        // (short-circuit on a torn quad-word leaves the fault latched).
+        (void)take_ecc_fault();
         bool torn_first_fmt =
             !virgin && b1_erased && s1 == BANK_NONE && s0 != BANK_DAMAGED_M &&
             ((s0 == BANK_PARTIAL_P && g0 == 1u &&

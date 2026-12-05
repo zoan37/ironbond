@@ -95,7 +95,9 @@ static void draw(void)
     switch (stage) {
     case S_DICE: {
         header("DICE", C_AMBER);
-        if (nrolls >= ENTROPY_MIN_DICE)
+        if (nrolls + 1 >= (int)sizeof(dice))
+            snprintf(line, sizeof(line), "%d rolls: max reached (pick DONE)", nrolls);
+        else if (nrolls >= ENTROPY_MIN_DICE)
             snprintf(line, sizeof(line), "%d rolls: enough (more is fine)", nrolls);
         else
             snprintf(line, sizeof(line), "Roll %d of %d", nrolls + 1, ENTROPY_MIN_DICE);
@@ -176,12 +178,12 @@ static void draw(void)
         gfx_text(disp, 8, 60, "Your new seed is active.", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 160, "Never type your 24 words", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 178, "into a computer or phone.", 1, C_WHITE, C_BLACK);
-        if (hw_rng_is_hardware()) {
+        if (hw_rng_is_hardware() && !se_is_simulated(0)) {
             gfx_text(disp, 8, 90, "Set a PIN next to seal it", 1, C_AMBER, C_BLACK);
             gfx_text(disp, 8, 108, "into the 3 secure chips,", 1, C_AMBER, C_BLACK);
             gfx_text(disp, 8, 126, "or it clears on power-off.", 1, C_AMBER, C_BLACK);
         } else {
-            gfx_text(disp, 8, 90, "Simulator RNG: kept in", 1, C_AMBER, C_BLACK);
+            gfx_text(disp, 8, 90, "Dev/sim build: kept in", 1, C_AMBER, C_BLACK);
             gfx_text(disp, 8, 108, "RAM only. Throwaway", 1, C_AMBER, C_BLACK);
             gfx_text(disp, 8, 126, "test seeds only.", 1, C_AMBER, C_BLACK);
         }
@@ -253,7 +255,14 @@ static void make_seed(void)
     for (int i = 0; i < SE_COUNT && nsrcs < ENTROPY_MAX_SOURCES; i++) {
         if (se_is_simulated(i))
             continue;
-        if (se_random(i, samples[nsrcs], ENTROPY_SAMPLE_LEN) != SE_OK) {
+        se_rc_t sr = se_random(i, samples[nsrcs], ENTROPY_SAMPLE_LEN);
+        if (sr == SE_NOT_READY && i == 2) {
+            // Fresh factory-unlocked ATECC608 cannot generate hardware TRNG until first PIN setup locks config;
+            // STM32U585 + TROPIC01 + OPTIGA (3,072 bytes) + 99+ dice still provide full multi-vendor entropy.
+            hw_zeroize(samples[nsrcs], ENTROPY_SAMPLE_LEN);
+            continue;
+        }
+        if (sr != SE_OK) {
             hw_zeroize(samples, sizeof(samples));
             error_msg = i == 0 ? "TROPIC01 TRNG failed"
                       : i == 1 ? "OPTIGA Trust M TRNG failed"
@@ -263,6 +272,18 @@ static void make_seed(void)
         }
         srcs[nsrcs] = (entropy_source_t){se_src_names[i], samples[nsrcs], ENTROPY_SAMPLE_LEN};
         nsrcs++;
+    }
+
+    for (size_t i = 0; i < nsrcs; i++) {
+        if (entropy_health_check(srcs[i].data, srcs[i].len) != ENTROPY_OK) {
+            hw_zeroize(samples, sizeof(samples));
+            error_msg = strcmp(srcs[i].name, "mcu") == 0        ? "MCU TRNG failed health test"
+                      : strcmp(srcs[i].name, "tropic01") == 0   ? "TROPIC01 TRNG failed health test"
+                      : strcmp(srcs[i].name, "optiga") == 0     ? "OPTIGA TRNG failed health test"
+                                                                : "ATECC608 TRNG failed health test";
+            stage = S_ERROR;
+            return;
+        }
     }
 
     entropy_err_t e = entropy_device(srcs, nsrcs, device);

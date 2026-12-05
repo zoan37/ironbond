@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "buttons.h"
+#include "consteq.h"
 #include "gfx.h"
 #include "hw/hw.h"
 #include "keystore.h"
@@ -174,11 +175,15 @@ bool security_tick(uint8_t pressed, uint8_t held)
         ks_rc_t rc = keystore_unlock(pinflow_pin(), &s, &left);
         pinflow_wipe();
         if (rc == KS_OK) {
-            wallet_set_entropy(s.entropy, s.entropy_len, s.passphrase);
+            int set_rc = wallet_set_entropy(s.entropy, s.entropy_len, s.passphrase);
             hw_zeroize(&s, sizeof(s));
-            stored_active = true;
-            state = S_IDLE;
-            return false;
+            if (set_rc == 0) {
+                stored_active = true;
+                state = S_IDLE;
+                return false;
+            }
+            message("ERROR", C_RED, "Decrypted seed was invalid.", "Restore from your 24-word backup.", NULL, S_UNLOCK);
+            return true;
         }
         hw_zeroize(&s, sizeof(s));
         if (rc == KS_WRONG_PIN) {
@@ -222,7 +227,9 @@ bool security_tick(uint8_t pressed, uint8_t held)
         }
         if (r != PINFLOW_DONE)
             return true;
-        bool same = !strcmp(first, pinflow_pin());
+        const char *second = pinflow_pin();
+        size_t l1 = strlen(first), l2 = strlen(second);
+        bool same = l1 == l2 && consteq((const uint8_t *)first, (const uint8_t *)second, l1);
         pinflow_wipe();
         if (!same) {
             hw_zeroize(first, sizeof(first));

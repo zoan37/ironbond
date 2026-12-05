@@ -32,8 +32,9 @@ const char *wallet_status(void)
     if (!seed_set)
         return "no seed";
     if (seed_is_test)
-        return has_passphrase ? "test seed + passphrase" : "test seed";
-    return has_passphrase ? "seed + passphrase (RAM)" : "seed in RAM";
+        return "test seed";
+    // Never reveal passphrase usage over MSG_INFO (preserves hidden-wallet deniability).
+    return "seed active";
 }
 
 void wallet_use_test_seed(void)

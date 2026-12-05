@@ -44,16 +44,18 @@ void xmr_format_amount(uint64_t v, char *out, size_t cap)
     snprintf(out, cap, "%llu.%s XMR", (unsigned long long)(v / 1000000000000ULL), frac);
 }
 
-// A secret scalar: Hs(domain || hardware randomness || context). Hedged, so neither
-// a weak RNG alone nor a repeated request exposes it.
-static void secret_scalar(uint8_t out[32], const char *domain, const uint8_t ctx[32], uint32_t i)
+// A secret scalar: Hs(domain || hardware randomness || wallet secret || context || i).
+// Hedged with the wallet's private view key so neither a weak RNG alone nor a
+// repeated request exposes tx keys or pseudo-output masks.
+static void secret_scalar(uint8_t out[32], const char *domain, const uint8_t secret[32], const uint8_t ctx[32], uint32_t i)
 {
-    uint8_t buf[32 + 32 + 32 + 4];
+    uint8_t buf[32 + 32 + 32 + 32 + 4];
     memset(buf, 0, 32);
     memcpy(buf, domain, strlen(domain) < 32 ? strlen(domain) : 32);
     hw_rng_fill(buf + 32, 32);
-    memcpy(buf + 64, ctx, 32);
-    memcpy(buf + 96, &i, 4);
+    memcpy(buf + 64, secret, 32);
+    memcpy(buf + 96, ctx, 32);
+    memcpy(buf + 128, &i, 4);
     xmr_hash_to_scalar(buf, sizeof(buf), out);
     hw_zeroize(buf, sizeof(buf));
 }
@@ -271,8 +273,11 @@ int xmr_tx_build(xmr_tx_t *tx)
     }
     bool need_additional = n_sub > 0 && (n_std > 0 || n_sub > 1);
 
+    if (xmr_view_key(tx->path, 3, view_sec))
+        goto out;
+
     // Transaction key r; R = r*G, or r*D for a single subaddress destination.
-    secret_scalar(r, "ironbond/xmr-tx-key", ctx, 0);
+    secret_scalar(r, "ironbond/xmr-tx-key", view_sec, ctx, 0);
     {
         bignum256modm rs;
         ge25519 ALIGN(16) Rp, D;
@@ -285,8 +290,6 @@ int xmr_tx_build(xmr_tx_t *tx)
         ge25519_pack(tx->R, &Rp);
         hw_zeroize(rs, sizeof(rs));
     }
-    if (xmr_view_key(tx->path, 3, view_sec))
-        goto out;
 
     for (size_t j = 0; j < tx->n_out; j++) {
         xmr_dest_t *d = &tx->dst[j];
@@ -295,7 +298,7 @@ int xmr_tx_build(xmr_tx_t *tx)
         if (need_additional) {  // per-output key: r_j*G, or r_j*D for a subaddress
             bignum256modm rjs;
             ge25519 ALIGN(16) Ap, D;
-            secret_scalar(rj, "ironbond/xmr-tx-key-extra", ctx, (uint32_t)j + 1);
+            secret_scalar(rj, "ironbond/xmr-tx-key-extra", view_sec, ctx, (uint32_t)j + 1);
             expand256_modm(rjs, rj, 32);
             if (d->addr.kind == XMR_ADDR_SUBADDRESS && !d->change) {
                 ge25519_unpack_vartime(&D, d->addr.spend);
@@ -374,7 +377,7 @@ int xmr_tx_build(xmr_tx_t *tx)
         }
         for (size_t i = 0; i < tx->n_in; i++) {
             if (i + 1 < tx->n_in) {
-                secret_scalar(tx->in[i].pseudo_mask, "ironbond/xmr-pseudo-mask", ctx, (uint32_t)i);
+                secret_scalar(tx->in[i].pseudo_mask, "ironbond/xmr-pseudo-mask", view_sec, ctx, (uint32_t)i);
                 expand256_modm(a, tx->in[i].pseudo_mask, 32);
                 add256_modm(sum_a, sum_a, a);
             } else {

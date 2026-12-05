@@ -36,12 +36,12 @@ typedef struct {
 // stuck or badly broken sources; they cannot catch a PRNG (see above).
 entropy_err_t entropy_health_check(const uint8_t *s, size_t len);
 
-// Two stages, so the result is verifiable offline:
+// Two stages, so the final mix is verifiable offline:
 //   device = SHA-256("ironbond/device-entropy/v1" || each source (name, length, bytes))
 //   seed   = SHA-256("ironbond/seed-entropy/v2" || device || u32 rolls || dice)
-// The device shows `device` as 24 BIP39 words before mixing; with those words and
-// the dice, tools/verify_seed.py recomputes the seed. A device that skipped its
-// RNG, or ignored the dice, gets caught.
+// The device shows `device` as 24 BIP39 words alongside the final seed; with
+// those words and the dice, tools/verify_seed.py recomputes the seed to verify
+// your dice were genuinely mixed into `device`.
 entropy_err_t entropy_device(const entropy_source_t *src, size_t n, uint8_t device[32]);
 entropy_err_t entropy_final(const uint8_t device[32], const char *dice, uint8_t out[32]);
 

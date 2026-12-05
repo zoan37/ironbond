@@ -39,12 +39,12 @@ bool u256_is_effectively_unlimited_dec(const u256_t *a, unsigned decimals)
     if (u256_is_effectively_unlimited(a))
         return true;
     if (decimals > 24)
-        return false;
+        return true;  // fail closed for unusual high-decimal tokens
     u256_t lim;
-    u256_from_u64(&lim, 1000000000000ULL);  // 10^12 whole tokens
+    u256_from_u64(&lim, 1000000000ULL);  // 10^9 whole tokens (1 billion)
     for (unsigned i = 0; i < decimals; i++) {
         if (u256_mul_u64(&lim, &lim, 10) != 0)
-            return false;
+            return true;
     }
     return memcmp(a->b, lim.b, 32) >= 0;
 }

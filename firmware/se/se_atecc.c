@@ -520,6 +520,17 @@ se_rc_t atc_random(uint8_t *out, size_t len)
         return SE_ERROR;
     if (atecc_wake() != ATECC_OK)
         return SE_ERROR;
+    uint8_t cfg2[32] = {0};
+    if (atecc_read32(ATECC_ZONE_CONFIG, 2u << 3, cfg2) != ATECC_OK) {
+        atecc_sleep();
+        return SE_ERROR;
+    }
+    // Factory-unlocked ATECC608 (LockConfig != 0x00) outputs a fixed 0xFFFF0000...
+    // test pattern from Random instead of real TRNG bytes until first PIN setup locks it.
+    if (cfg2[23] != 0x00u) {
+        atecc_sleep();
+        return SE_NOT_READY;
+    }
     se_rc_t rc = SE_OK;
     uint8_t blk[32];
     for (size_t off = 0; off < len;) {
