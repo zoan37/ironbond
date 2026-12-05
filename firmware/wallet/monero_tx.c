@@ -129,9 +129,9 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
             d->change = true;
             d->major = le32(q);
             d->minor = le32(q + 4);
-            // Keep change inside standard wallet2 subaddress lookahead (50 accounts x 200 subaddresses)
+            // Keep change inside standard wallet2 subaddress lookahead (50 accounts x 200 subaddresses: 0..49, 0..199)
             // so a malicious host cannot strand change at an unscanned subaddress.
-            if (d->major > 50 || d->minor > 200 ||
+            if (d->major >= 50 || d->minor >= 200 ||
                 xmr_public_keys(path, 3, d->major, d->minor, d->addr.spend, d->addr.view)) {
                 *why = "Change must go to a scanned subaddress of this account";
                 return -1;

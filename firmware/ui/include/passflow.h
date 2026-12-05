@@ -12,3 +12,4 @@ typedef enum { PASSFLOW_ACTIVE, PASSFLOW_DONE, PASSFLOW_CANCELLED } passflow_res
 
 void passflow_start(hw_display_t *d);
 passflow_result_t passflow_tick(uint8_t pressed, uint8_t held);
+void passflow_clear_ram(void);

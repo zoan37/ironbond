@@ -6,12 +6,18 @@ import { codeWarning } from './requests.js';
 const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 999: 'HyperEVM', 8453: 'Base', 42161: 'Arbitrum', 11155111: 'Sepolia' };
 const originChains = new Map();       // approved origin -> chainId (isolated per website)
 const approvedOrigins = new Map();    // approved origin -> lowercase device address (prevents linking decoy & hidden wallets)
+// Keep site->address bindings in RAM-only chrome.storage.session (never written
+// to disk) so hidden 25th-word wallet addresses never leave a trace in the browser profile.
+const sessionStore = chrome.storage?.session;
 const stateReady = (async () => {
   try {
     await chrome.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+    await sessionStore?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
+    // Scrub any legacy on-disk site/WalletConnect records left by older extension builds.
+    await chrome.storage?.local?.remove?.(['approvedOrigins', 'originChains', 'wc']);
   } catch { /* ignore */ }
   try {
-    const s = await chrome.storage?.local.get(['approvedOrigins', 'originChains']);
+    const s = await sessionStore?.get(['approvedOrigins', 'originChains']);
     if (s?.approvedOrigins && !Array.isArray(s.approvedOrigins) && typeof s.approvedOrigins === 'object') {
       for (const [o, addr] of Object.entries(s.approvedOrigins)) {
         if (typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr))
@@ -23,7 +29,7 @@ const stateReady = (async () => {
     }
   } catch { /* ignore */ }
 })();
-const persistOriginState = () => chrome.storage?.local.set({
+const persistOriginState = () => sessionStore?.set({
   approvedOrigins: Object.fromEntries(approvedOrigins),
   originChains: Object.fromEntries(originChains),
 });
@@ -132,10 +138,12 @@ async function handle({ method, params }, origin, relayed = null) {
     case 'net_version':
       return { result: String(chainId) };
     case 'wallet_switchEthereumChain': {
+      const denied = ensureAuthorized();
+      if (denied) return denied;
       const id = parseInt(params?.[0]?.chainId, 16);
       if (!CHAINS[id]) return err(4902, 'Ironbond does not support this chain yet.');
-      if (!relayed && origin && approvedOrigins.has(origin)) {
-        originChains.set(origin, id);  // only persist chain choice for approved sites (never leak unapproved history)
+      if (!relayed && origin) {
+        originChains.set(origin, id);
         persistOriginState();
       }
       return { result: null };
@@ -163,7 +171,7 @@ async function handle({ method, params }, origin, relayed = null) {
         return err(4100, 'Connected device account does not match this WalletConnect session.');
       if (!relayed && existing && existing !== r.result.toLowerCase()) {
         // Active device wallet changed since this site was approved: require explicit re-approval before linking!
-        const decision = await toDevice('approveOrigin', [origin]);
+        const decision = await toDevice('approveOrigin', [origin, true]);
         if (decision.error) return decision;
         if (!decision.result) return err(4001, 'User rejected connecting the active wallet to this site.');
       }

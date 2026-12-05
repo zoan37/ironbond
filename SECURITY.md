@@ -41,8 +41,9 @@ Ironbond never relies on any single chip — or even on all four chips together 
   - `proof_i = HMAC(K, "ironbond/se-pin/v3/<i>" || s_1 || ... || s_{i-1})`
   - The seed is encrypted locally in Bank 2 flashstore under `ChaCha20-Poly1305` keyed by `HKDF(s_1 || s_2 || s_3 || DHUK(PIN))`.
   - After 10 wrong PINs, TROPIC01's hardware Mac-and-Destroy slots are spent and all three chips + the encrypted blob are wiped.
-- **Anti-exfiltration on signatures:** Every ECDSA signature (EVM, EIP-712, Hyperliquid, SIWE, Bitcoin) mixes a host-committed random nonce tweak (`R0`) into RFC 6979 and is verified on the host against the host's own digest, closing nonce-based subliminal leak channels.
-- **Constant-time critical paths & explicit zeroization:** BIP39 word lookup/encoding, PIN validation/confirmation, keystore pack/unpack, and P-256/secp256k1/ML-DSA paths are Valgrind constant-time checked (`ctest` `constant_time` + canary test). Temporary secrets are wiped with `hw_zeroize()`, and `fault_detected()` calls `wallet_clear()` before halting.
+  - *Initial provisioning boundary:* Factory I2C pairing writes the ATECC608B (`pair`/`rk`/`boot`) and OPTIGA (`E140`) pairing secrets in plaintext on the I2C bus during first-time setup (and OPTIGA re-pairs after an MCU mass-erase). Always perform initial device setup in a trusted physical environment.
+- **Anti-exfiltration on signatures:** Ironbond's browser extension and CLI (`tools/ironbond.py`) enforce sign-to-contract (`s2c`) ECDSA anti-exfiltration across EVM, EIP-712, Hyperliquid, SIWE, and non-Taproot Bitcoin/Dogecoin PSBTs: each ECDSA signature mixes a host-committed random nonce tweak (`R0`) into RFC 6979, and the host verifies the full `(r, s)` signature and expected pubkey against its own locally computed digest. (At the raw wire protocol level, anti-exfil is host-requested; PSBTs containing Taproot BIP340 Schnorr inputs disable ECDSA s2c anti-exfil with an explicit CLI warning.)
+- **Constant-time critical paths & explicit zeroization:** BIP39 word lookup/encoding, PIN validation/confirmation, keystore pack/unpack, and P-256/secp256k1/ML-DSA paths are Valgrind constant-time checked (`ctest` `constant_time` + canary test). Temporary secrets are wiped with `hw_zeroize()`, and both `"OK lock now"` and `fault_detected()` wipe wallet keys, policy books, passphrase previews, and host session buffers from RAM.
 
 ---
 
@@ -53,9 +54,10 @@ Ironbond supports an optional **25th word** (up to 64 printable ASCII characters
 - Standard BIP39 `PBKDF2-HMAC-SHA512("mnemonic" || passphrase, 2048)` — protects every chain (EVM, BTC, DOGE, SOL, XMR, ML-DSA-65, SLH-DSA-128s).
 - **Typo protection:** Displays the **8-hex wallet fingerprint** and **first ETH address** before activating so a 1-character typo is caught immediately.
 - **Plausible deniability:**
-  - **Session-only by default** (never written to flash unless you explicitly opt in when setting a PIN).
+  - **Session-only by default** (never written to flash unless you explicitly opt in on the guarded `"Remember passphrase?"` screen when setting a PIN).
   - Neither `MSG_INFO` (`wallet_status()`) nor the plaintext keystore blob header (`blob[5]`) reveals whether a passphrase is active or saved inside the fixed-size encrypted blob.
-- **Isolated policy state:** Known recipient lists and approved Hyperliquid agents are keyed per `wallet_fingerprint()`, so standard and passphrase wallets never cross-contaminate.
+  - The Chrome extension stores site-to-wallet approvals and WalletConnect sessions strictly in RAM-only `chrome.storage.session` (never written to the browser profile on disk), so hidden-wallet addresses are not persisted on your computer.
+- **Isolated policy state (deniability tradeoff):** Base-wallet recipient lists and approved Hyperliquid agents are AEAD-encrypted (`ChaCha20-Poly1305`) in flash per `wallet_fingerprint()`. For 25th-word passphrase wallets, both recipient lists and approved Hyperliquid agents are kept **strictly in RAM (session-only)** so signing from a hidden wallet writes zero flash records — trading cross-reboot Hyperliquid agent-replay refusal for zero-flash deniability.
 
 ---
 
@@ -92,9 +94,9 @@ Three irreversible hardware locks are **deliberately left unburned on breadboard
 
 Ironbond is audited continuously across multiple independent AI model families (Codex `gpt-6-astra` and Claude Opus 5.5 high-effort reviews) alongside automated verification:
 
-- `ctest --test-dir build/tests` (15 suites: official crypto vectors, Valgrind constant-time + canary, ~5,500 flashstore power-cut tests, bootloader rollback/ECC tests, triple-SE driver tests, extension tests)
+- `ctest --test-dir build/tests` (15 default suites + optional `tropic01_model` with `TVL_VENV`, 16 registered targets total: official crypto vectors, Valgrind constant-time + canary, ~5,500 flashstore power-cut tests, bootloader rollback/ECC tests, triple-SE driver tests, extension tests)
 - `python3 tools/sim_protocol_test.py` (end-to-end host protocol + anti-exfil)
-- `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files)
+- `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files in `MANIFEST.sha256`)
 - `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
 

@@ -267,7 +267,14 @@ export class WalletConnectWallet {
       TAGS[p.method]?.[1] ?? 1109, TTL.short).catch((e) => this.log(`WalletConnect: reply failed (${e.message})`));
     switch (p.method) {
       case 'wc_sessionPropose': {
-        if (!this.pairings.has(topic)) return;
+        const pair = this.pairings.get(topic);
+        if (!pair) return;
+        if (!(pair.expiry > Date.now() / 1000)) {
+          this.pairings.delete(topic);
+          this.keys.delete(topic);
+          await this.save();
+          return;
+        }
         this.proposals.set(p.id, { params: p.params, pairingTopic: topic });
         const e = p.params?.optionalNamespaces?.eip155 ?? {}, r = p.params?.requiredNamespaces?.eip155 ?? {};
         this.onProposal?.({ id: p.id, peer: p.params?.proposer?.metadata ?? {}, chains: [...(r.chains ?? []), ...(e.chains ?? [])] });

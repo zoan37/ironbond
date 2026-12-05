@@ -160,6 +160,15 @@ static void forget_orig(void)
     have_orig = false;
 }
 
+void passflow_clear_ram(void)
+{
+    finish();
+    forget_orig();
+    hw_zeroize(shown_fp, sizeof(shown_fp));
+    hw_zeroize(shown_addr, sizeof(shown_addr));
+    apply_ok = false;
+}
+
 void passflow_start(hw_display_t *d)
 {
     disp = d;

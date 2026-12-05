@@ -391,10 +391,11 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     if (rc != SE_OK)
         return rc;
     // Bind (or confirm) the reset key: slot 5 is written with its current value,
-    // which is ours if we set this chip up before, or the bootstrap key if it's
-    // fresh. The bootstrap key comes from the pairing key (never on the bus), so
-    // someone recording the bus during this first write can't decrypt it; a
-    // public value here (zeros) would hand them the reset key.
+    // which is ours if we set this chip up before, or the per-device bootstrap key
+    // written during initial factory setup (must happen in a trusted environment,
+    // since factory slot writes before locking are plaintext on I2C). Using a
+    // derived bootstrap key instead of zeros prevents a later observer from
+    // knowing the slot-5 write key without having captured initial factory setup.
     uint8_t boot[32];
     atc_bootstrap_key(s.pair, boot);
     bool bound = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key) == ATECC_OK ||

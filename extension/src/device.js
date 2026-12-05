@@ -148,16 +148,18 @@ async function refreshSites() {
   } catch { /* ignore */ }
 }
 
-function promptApproveOrigin(origin) {
+function promptApproveOrigin(origin, walletChanged = false) {
   if (pendingSitePrompt)
     return Promise.resolve({ error: { code: -32002, message: 'Another website connection prompt is already open in the Ironbond device tab.' } });
   const box = document.getElementById('site-proposal');
   if (!box) return Promise.resolve({ result: false });
   pendingSitePrompt = true;
-  log(`connection request from ${origin}`);
+  log(walletChanged ? `wallet changed: re-approval requested for ${origin}` : `connection request from ${origin}`);
   return new Promise((resolve) => {
     box.hidden = false;
-    box.textContent = `${origin} wants to connect to your Ironbond device (view your address and send signing requests). `;
+    box.textContent = walletChanged
+      ? `Active wallet changed: ${origin} was previously connected to a different wallet. Connect the current wallet to ${origin}? `
+      : `${origin} wants to connect to your Ironbond device (view your address and send signing requests). `;
     const yes = document.createElement('button');
     const no = document.createElement('button');
     yes.id = 'site-approve';
@@ -188,7 +190,7 @@ async function serve(method, params) {
   }
   if (method === 'approveOrigin') {
     if (!params?.[0]) return { result: false };
-    return promptApproveOrigin(String(params[0]));
+    return promptApproveOrigin(String(params[0]), Boolean(params[1]));
   }
   if (!client) return { error: { code: 4900, message: 'Ironbond device is not connected.' } };
   if (method === 'address') {
@@ -284,7 +286,13 @@ refreshSites();
 // suspended and drop the relay connection. Requests go through the same background
 // handler (and device review) as a website's.
 const CHAIN_IDS = [1, 10, 999, 8453, 42161, 11155111];
-const wcStore = { get: async (k) => (await chrome.storage.local.get(k))[k], set: (k, v) => chrome.storage.local.set({ [k]: v }) };
+// RAM-only session storage: WalletConnect session addresses (including hidden 25th-word
+// wallets) are never written to browser profile disk.
+const wcMem = new Map();
+const wcStore = {
+  get: async (k) => chrome.storage?.session ? (await chrome.storage.session.get(k))[k] : wcMem.get(k),
+  set: (k, v) => chrome.storage?.session ? chrome.storage.session.set({ [k]: v }) : (wcMem.set(k, v), Promise.resolve()),
+};
 const $ = (id) => document.getElementById(id);
 let wc = null;
 
@@ -325,7 +333,14 @@ function showProposal(p) {
       done(`WalletConnect: connected to ${p.peer.name ?? 'app'}`);
     } catch (e) { done(`WalletConnect: could not connect (${e.message})`); }
   };
-  no.onclick = () => wc.reject(p.id).then(() => done('WalletConnect: rejected'));
+  no.onclick = async () => {
+    try {
+      await wc.reject(p.id);
+      done('WalletConnect: rejected');
+    } catch (e) {
+      done(`WalletConnect: rejected locally (${e?.message || 'relay error'})`);
+    }
+  };
   box.append(yes, ' ', no);
 }
 

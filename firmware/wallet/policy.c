@@ -41,14 +41,17 @@ _Static_assert(SEAL_LEN <= 2048u, "policy book must fit inside FS_DATA_MAX (2048
 // Passphrase (25th-word) wallets keep policy books strictly in RAM so signing
 // from a hidden wallet leaves zero flashstore fingerprint or record (plausible
 // deniability + prevents typo'd passphrases from exhausting flashstore).
-static book_t ram_recip, ram_agent;
+static book_t ram_recip, ram_agent, work_book;
 static bool ram_recip_set, ram_agent_set;
 static uint32_t ram_fp;
+
+static int save(book_t *b);
 
 void policy_clear_ram(void)
 {
     hw_zeroize(&ram_recip, sizeof(ram_recip));
     hw_zeroize(&ram_agent, sizeof(ram_agent));
+    hw_zeroize(&work_book, sizeof(work_book));
     ram_recip_set = false;
     ram_agent_set = false;
     ram_fp = 0;
@@ -113,8 +116,19 @@ static int load_status(int kind, book_t *b)
             return -1;
         ram_sync_fp(fp);
         bool set = (kind == BOOK_RECIPIENTS) ? ram_recip_set : ram_agent_set;
-        if (!set)
+        if (!set) {
+            // Scrub any legacy plaintext v2 book left by earlier firmware,
+            // writing nothing to flash when no legacy record exists.
+            if (book_name(kind, name) == 0) {
+                memset(sealed, 0, sizeof(sealed));
+                int legacy = hw_storage_read(name, sealed, sizeof(sealed));
+                if (legacy == (int)sizeof(book_t) && !memcmp(sealed, "CSAB", 4) && sealed[4] == 2 &&
+                    sealed[5] == (uint8_t)kind)
+                    (void)hw_storage_erase(name);
+                hw_zeroize(sealed, sizeof(sealed));
+            }
             return 0;
+        }
         *b = (kind == BOOK_RECIPIENTS) ? ram_recip : ram_agent;
         return 1;
     }
@@ -128,6 +142,7 @@ static int load_status(int kind, book_t *b)
         return 0;
     }
     int rc = -1;
+    bool migrate_v2 = false;
     if (got == (int)sizeof(sealed) && !memcmp(sealed, "CSAE", 4) && sealed[4] == 3 && sealed[5] == (uint8_t)kind) {
         size_t nlen = strlen(name);
         rfc7539_init(&c, key, sealed + 6);
@@ -140,12 +155,24 @@ static int load_status(int kind, book_t *b)
             *b = plain;
             rc = 1;
         }
+    } else if (got == (int)sizeof(book_t) && !memcmp(sealed, "CSAB", 4) && sealed[4] == 2 &&
+               sealed[5] == (uint8_t)kind) {
+        // Legacy plaintext v2 book from earlier firmware: upgrade in place to AEAD v3.
+        memcpy(&plain, sealed, sizeof(plain));
+        if (plain.count <= MAX_ENTRIES) {
+            plain.version = 3;
+            *b = plain;
+            rc = 1;
+            migrate_v2 = true;
+        }
     }
     hw_zeroize(sealed, sizeof(sealed));
     hw_zeroize(&plain, sizeof(plain));
     hw_zeroize(key, sizeof(key));
     hw_zeroize(tag, sizeof(tag));
     hw_zeroize(&c, sizeof(c));
+    if (migrate_v2)
+        (void)save(b);
     return rc;
 }
 
@@ -208,32 +235,40 @@ static int lookalike(const uint8_t a[20], const uint8_t b[20])
 
 recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20])
 {
-    static book_t b;
+    recipient_t res = RECIPIENT_NEW;
     *uses = 0;
-    if (load_status(BOOK_RECIPIENTS, &b) < 0)
+    if (load_status(BOOK_RECIPIENTS, &work_book) < 0) {
+        hw_zeroize(&work_book, sizeof(work_book));
         return RECIPIENT_ERROR;
-    int i = find(&b, addr);
-    *uses = i >= 0 ? b.e[i].uses : 0;
-    if (i >= 0)
-        return RECIPIENT_KNOWN;
-    for (int k = 0; k < b.count; k++)
-        if (lookalike(addr, b.e[k].addr)) {
-            memcpy(similar, b.e[k].addr, 20);
-            return RECIPIENT_LOOKALIKE;
-        }
-    return RECIPIENT_NEW;
+    }
+    int i = find(&work_book, addr);
+    *uses = i >= 0 ? work_book.e[i].uses : 0;
+    if (i >= 0) {
+        res = RECIPIENT_KNOWN;
+    } else {
+        for (int k = 0; k < work_book.count; k++)
+            if (lookalike(addr, work_book.e[k].addr)) {
+                memcpy(similar, work_book.e[k].addr, 20);
+                res = RECIPIENT_LOOKALIKE;
+                break;
+            }
+    }
+    hw_zeroize(&work_book, sizeof(work_book));
+    return res;
 }
 
 int policy_apply(intent_t *in, const char **why)
 {
     *why = NULL;
     if (in->has_agent) {
-        static book_t ag;
-        if (load_status(BOOK_AGENTS, &ag) < 0) {
+        if (load_status(BOOK_AGENTS, &work_book) < 0) {
+            hw_zeroize(&work_book, sizeof(work_book));
             *why = "Agent approval history is unreadable";
             return -1;
         }
-        if (find(&ag, in->agent) >= 0 || bloom_has(&ag, in->agent)) {
+        bool seen = find(&work_book, in->agent) >= 0 || bloom_has(&work_book, in->agent);
+        hw_zeroize(&work_book, sizeof(work_book));
+        if (seen) {
             *why = "This agent was approved before. Re-approving an old agent can replay old orders: create a new one.";
             return -1;
         }
@@ -274,32 +309,35 @@ int policy_apply(intent_t *in, const char **why)
 
 static int remember(int kind, const uint8_t a[20])
 {
-    static book_t b;
-    int st = load_status(kind, &b);
-    if (st < 0)
+    int st = load_status(kind, &work_book);
+    if (st < 0) {
+        hw_zeroize(&work_book, sizeof(work_book));
         return -1;  // never silently overwrite a corrupt/unreadable policy book
-    int i = find(&b, a);
+    }
+    int i = find(&work_book, a);
     if (i >= 0) {
-        if (b.e[i].uses < 0xffff)
-            b.e[i].uses++;
+        if (work_book.e[i].uses < 0xffff)
+            work_book.e[i].uses++;
     } else {
-        if (b.count == MAX_ENTRIES) {  // full: drop the least-used entry
+        if (work_book.count == MAX_ENTRIES) {  // full: drop the least-used entry
             int lo = 0;
-            for (int k = 1; k < b.count; k++)
-                if (b.e[k].uses < b.e[lo].uses)
+            for (int k = 1; k < work_book.count; k++)
+                if (work_book.e[k].uses < work_book.e[lo].uses)
                     lo = k;
-            b.e[lo] = b.e[--b.count];
+            work_book.e[lo] = work_book.e[--work_book.count];
         }
-        memcpy(b.e[b.count].addr, a, 20);
-        b.e[b.count].uses = 1;
-        b.count++;
+        memcpy(work_book.e[work_book.count].addr, a, 20);
+        work_book.e[work_book.count].uses = 1;
+        work_book.count++;
     }
     if (kind == BOOK_AGENTS)
         for (int k = 0; k < BLOOM_K; k++) {
             uint32_t bit = bloom_bit(a, k);
-            b.bloom[bit / 8] |= (uint8_t)(1u << (bit % 8));
+            work_book.bloom[bit / 8] |= (uint8_t)(1u << (bit % 8));
         }
-    return save(&b);
+    int rc = save(&work_book);
+    hw_zeroize(&work_book, sizeof(work_book));
+    return rc;
 }
 
 int policy_record(const intent_t *in)

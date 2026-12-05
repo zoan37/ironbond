@@ -114,6 +114,27 @@ void host_set_blocked(bool b)
     host_reset_session(false);
 }
 
+void host_clear_ram(void)
+{
+    host_reset_session(true);
+    hw_zeroize(&intent, sizeof(intent));
+    hw_zeroize(digests, sizeof(digests));
+    hw_zeroize(&btx, sizeof(btx));
+    hw_zeroize(upload, sizeof(upload));
+    upload_len = 0;
+    hw_zeroize(sol_msg, sizeof(sol_msg));
+    sol_len = 0;
+    hw_zeroize(pq_payload, sizeof(pq_payload));
+    pq_payload_len = 0;
+    hw_zeroize(pq_ctx, sizeof(pq_ctx));
+    hw_zeroize(pq_expected_addr, sizeof(pq_expected_addr));
+    hw_zeroize(pq_show_hash, sizeof(pq_show_hash));
+    hw_zeroize(path, sizeof(path));
+    hw_zeroize(address, sizeof(address));
+    hw_zeroize(&req, sizeof(req));
+    hw_zeroize(&resp, sizeof(resp));
+}
+
 void host_init(hw_display_t *d)
 {
     disp = d;
@@ -1065,7 +1086,7 @@ static void handle_pq_address(bool show)
     intent_add(&intent, "Address", address, 1);
     intent_add(&intent, "Path", path, 0);
     intent_add(&intent, "Scheme", pq_alg_name(alg), 0);
-    review_draw(disp, &intent, "X mismatch   OK match");
+    show_address_screen();
     state = H_SHOW_ADDRESS;
 }
 

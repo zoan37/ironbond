@@ -292,7 +292,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         const uint8_t *nwu = NULL, *wu = NULL;
         size_t nwu_len = 0, wu_len = 0;
         int mine = 0, tap_mine = 0;
-        bool have_sighash = false, have_internal = false;
+        bool have_sighash = false, have_internal = false, have_tap_deriv = false;
         uint32_t sighash = 0;
         uint8_t internal[32], tap_xonly[32];
         uint32_t tap_path[5];
@@ -338,6 +338,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
                 int ours = our_tap_derivation(&kv, fp, tap_xonly, tap_path);
                 if (ours < 0)
                     goto bad;
+                have_tap_deriv = true;
                 tap_mine += ours;
                 break;
             }
@@ -400,6 +401,10 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         if (is_p2wpkh(script, script_len) && mine == 1) {
             uint8_t h160[20], pub[33];
             in->kind = BTC_P2WPKH;
+            if (have_internal || have_tap_deriv) {
+                *why = "Non-Taproot input contains Taproot fields";
+                return -1;
+            }
             if (have_sighash && sighash != 1) {
                 *why = "Only SIGHASH_ALL is supported";
                 return -1;
@@ -438,6 +443,10 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         } else if (is_p2pkh(script, script_len) && mine == 1 && nwu) {  // Dogecoin (legacy)
             uint8_t h160[20], pub[33];
             in->kind = BTC_P2PKH;
+            if (have_internal || have_tap_deriv) {
+                *why = "Non-Taproot input contains Taproot fields";
+                return -1;
+            }
             if (have_sighash && sighash != 1) {
                 *why = "Only SIGHASH_ALL is supported";
                 return -1;

@@ -6,8 +6,10 @@
 #include "buttons.h"
 #include "consteq.h"
 #include "gfx.h"
+#include "host.h"
 #include "hw/hw.h"
 #include "keystore.h"
+#include "passflow.h"
 #include "pinflow.h"
 #include "policy.h"
 #include "review.h"
@@ -20,6 +22,9 @@ static hw_display_t *disp;
 static state_t state;
 static state_t after_message;  // where OK on a message screen goes
 static char first[KS_PIN_MAX + 1], note[40];
+static uint32_t remember_since;
+static bool remember_released;
+#define REMEMBER_GUARD_MS 500u
 
 static void message(const char *title, hw_color_t color, const char *l1, const char *l2, const char *l3,
                     state_t next)
@@ -109,6 +114,8 @@ void security_page_ok(void)
     if (keystore_exists() && (stored_active || !wallet_has_seed())) {
         wallet_clear();  // forget everything in RAM; the stored seed needs the PIN again
         policy_clear_ram();
+        passflow_clear_ram();
+        host_clear_ram();
         stored_active = false;
         start_unlock();
     } else if (wallet_has_seed()) {
@@ -250,6 +257,8 @@ bool security_tick(uint8_t pressed, uint8_t held)
             uint16_t bar = disp->height - 36;
             disp->fill_rect(disp, 0, bar, disp->width, 36, C_DARK);
             gfx_text_centered(disp, bar + 10, "X no   OK remember", 1, C_GREY, C_DARK);
+            remember_since = hw_millis();
+            remember_released = false;
             state = S_REMEMBER;
             return true;
         }
@@ -258,8 +267,14 @@ bool security_tick(uint8_t pressed, uint8_t held)
     }
 
     case S_REMEMBER:
-        if (pressed & (BTN_MASK(BTN_APPROVE) | BTN_MASK(BTN_REJECT)))
-            save(pressed & BTN_MASK(BTN_APPROVE));
+        if (!(held & BTN_MASK(BTN_APPROVE)))
+            remember_released = true;
+        if (pressed & BTN_MASK(BTN_REJECT)) {
+            save(false);
+        } else if ((pressed & BTN_MASK(BTN_APPROVE)) && remember_released &&
+                   hw_millis() - remember_since >= REMEMBER_GUARD_MS) {
+            save(true);
+        }
         return true;
     }
     return false;

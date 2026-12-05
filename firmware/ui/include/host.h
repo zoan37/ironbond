@@ -19,3 +19,6 @@ void host_set_blocked(bool blocked);
 
 // True while a request waits for the user (for the simulator's auto-approve mode).
 bool host_waiting_for_user(void);
+
+// Wipe all RAM-resident host session buffers (addresses, intents, uploads, digests).
+void host_clear_ram(void);

@@ -600,11 +600,103 @@ def add_partial_sigs(psbt, sigs):
     return bytes(out + psbt[prev:])
 
 
+def _dsha256(data):
+    return hashlib.sha256(hashlib.sha256(data).digest()).digest()
+
+
+def _ripemd160(msg):
+    """Pure-Python RIPEMD-160 (works even when OpenSSL 3 disables the legacy provider)."""
+    r1 = [0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15, 7,4,13,1,10,6,15,3,12,0,9,5,2,14,11,8,
+          3,10,14,4,9,15,8,1,2,7,0,6,13,11,5,12, 1,9,11,10,0,8,12,4,13,3,7,15,14,5,6,2,
+          4,0,5,9,7,12,2,10,14,1,3,8,11,6,15,13]
+    r2 = [5,14,7,0,9,2,11,4,13,6,15,8,1,10,3,12, 6,11,3,7,0,13,5,10,14,15,8,12,4,9,1,2,
+          15,5,1,3,7,14,6,9,11,8,12,2,10,0,4,13, 8,6,4,1,3,11,15,0,5,12,2,13,9,7,10,14,
+          12,15,10,4,1,5,8,7,6,2,13,14,0,3,9,11]
+    s1 = [11,14,15,12,5,8,7,9,11,13,14,15,6,7,9,8, 7,6,8,13,11,9,7,15,7,12,15,9,11,7,13,12,
+          11,13,6,7,14,9,13,15,14,8,13,6,5,12,7,5, 11,12,14,15,14,15,9,8,9,14,5,6,8,6,5,12,
+          9,15,5,11,6,8,13,12,5,12,13,14,11,8,5,6]
+    s2 = [8,9,9,11,13,15,15,5,7,7,8,11,14,14,12,6, 9,13,15,7,12,8,9,11,7,7,12,7,6,15,13,11,
+          9,7,15,11,8,6,6,14,12,13,5,14,13,13,7,5, 15,5,8,11,14,14,6,14,6,9,12,9,12,5,15,8,
+          8,5,12,9,12,5,14,6,8,13,6,5,15,13,11,11]
+    k1 = [0x00000000, 0x5A827999, 0x6ED9EBA1, 0x8F1BBCDC, 0xA953FD4E]
+    k2 = [0x50A28BE6, 0x5C4DD124, 0x6D703EF3, 0x7A6D76E9, 0x00000000]
+    rol = lambda x, n: ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
+    def f(j, x, y, z):
+        if j < 16: return x ^ y ^ z
+        if j < 32: return (x & y) | (~x & z)
+        if j < 48: return (x | (~y & 0xFFFFFFFF)) ^ z
+        if j < 64: return (x & z) | (y & ~z)
+        return x ^ (y | (~z & 0xFFFFFFFF))
+    ml = len(msg) * 8
+    padded = msg + b"\x80" + b"\x00" * ((55 - len(msg)) % 64) + struct.pack("<Q", ml)
+    h0, h1, h2, h3, h4 = 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0
+    for off in range(0, len(padded), 64):
+        X = struct.unpack_from("<16I", padded, off)
+        a1, b1, c1, d1, e1 = h0, h1, h2, h3, h4
+        a2, b2, c2, d2, e2 = h0, h1, h2, h3, h4
+        for j in range(80):
+            t = (rol((a1 + f(j, b1, c1, d1) + X[r1[j]] + k1[j // 16]) & 0xFFFFFFFF, s1[j]) + e1) & 0xFFFFFFFF
+            a1, e1, d1, c1, b1 = e1, d1, rol(c1, 10), b1, t
+            t = (rol((a2 + f(79 - j, b2, c2, d2) + X[r2[j]] + k2[j // 16]) & 0xFFFFFFFF, s2[j]) + e2) & 0xFFFFFFFF
+            a2, e2, d2, c2, b2 = e2, d2, rol(c2, 10), b2, t
+        t = (h1 + c1 + d2) & 0xFFFFFFFF
+        h1 = (h2 + d1 + e2) & 0xFFFFFFFF
+        h2 = (h3 + e1 + a2) & 0xFFFFFFFF
+        h3 = (h4 + a1 + b2) & 0xFFFFFFFF
+        h4 = (h0 + b1 + c2) & 0xFFFFFFFF
+        h0 = t
+    return struct.pack("<5I", h0, h1, h2, h3, h4)
+
+
+def _hash160(data):
+    return _ripemd160(hashlib.sha256(data).digest())
+
+
+def _parse_prev_tx_output(raw, vout, expected_txid):
+    """Parse a previous transaction (legacy or SegWit), verify its txid, and return (amount, spk)."""
+    if len(raw) < 10:
+        raise ValueError("truncated non-witness UTXO transaction")
+    ver = raw[:4]
+    i = 4
+    segwit = raw[i:i + 2] == b"\x00\x01"
+    if segwit:
+        i += 2
+    body_start = i
+    nin, i = _varint(raw, i)
+    for _ in range(nin):
+        i += 36
+        sl, i = _varint(raw, i)
+        i += sl + 4
+    nout, i = _varint(raw, i)
+    found = None
+    for idx in range(nout):
+        amt, = struct.unpack_from("<Q", raw, i)
+        i += 8
+        sl, i = _varint(raw, i)
+        spk = raw[i:i + sl]
+        i += sl
+        if idx == vout:
+            found = (amt, spk)
+    body_end = i
+    if segwit:
+        for _ in range(nin):
+            items, i = _varint(raw, i)
+            for _ in range(items):
+                wl, i = _varint(raw, i)
+                i += wl
+    if i + 4 != len(raw) or found is None:
+        raise ValueError("malformed non-witness UTXO transaction")
+    lock = raw[i:i + 4]
+    if _dsha256(ver + raw[body_start:body_end] + lock) != expected_txid:
+        raise ValueError("non-witness UTXO txid mismatch")
+    return found
+
+
 def _psbt_scan(psbt):
-    """Return (nin, has_taproot) by parsing global unsigned tx + input maps."""
+    """Parse PSBT unsigned tx + input maps, compute local ECDSA sighashes, and return (inputs_info, has_taproot)."""
     if not psbt.startswith(b"psbt\xff"):
         raise ValueError("not a PSBT")
-    i, nin = 5, None
+    i, raw_tx = 5, None
     while True:
         kl, i = _varint(psbt, i)
         if kl == 0:
@@ -612,53 +704,147 @@ def _psbt_scan(psbt):
         key = psbt[i:i + kl]
         vl, i = _varint(psbt, i + kl)
         if key == b"\x00":
-            nin, _ = _varint(psbt, i + 4)
+            raw_tx = psbt[i:i + vl]
         i += vl
-    if nin is None or nin <= 0:
-        raise ValueError("PSBT missing unsigned tx or has zero inputs")
+    if not raw_tx or len(raw_tx) < 10:
+        raise ValueError("PSBT missing unsigned tx")
+    # Parse unsigned tx (non-witness per BIP174).
+    tpos = 4
+    tx_ver = raw_tx[:4]
+    nin, tpos = _varint(raw_tx, tpos)
+    if nin <= 0:
+        raise ValueError("PSBT has zero inputs")
+    tx_ins = []
+    for _ in range(nin):
+        prevout = raw_tx[tpos:tpos + 36]
+        tpos += 36
+        sl, tpos = _varint(raw_tx, tpos)
+        tpos += sl
+        seq = raw_tx[tpos:tpos + 4]
+        tpos += 4
+        tx_ins.append((prevout, seq))
+    nout, tpos = _varint(raw_tx, tpos)
+    tx_outs = []
+    for _ in range(nout):
+        amt_b = raw_tx[tpos:tpos + 8]
+        tpos += 8
+        sl, tpos = _varint(raw_tx, tpos)
+        spk = raw_tx[tpos:tpos + sl]
+        tpos += sl
+        tx_outs.append((amt_b, spk))
+    if tpos + 4 != len(raw_tx):
+        raise ValueError("malformed unsigned tx in PSBT")
+    tx_lock = raw_tx[tpos:tpos + 4]
+
+    hash_prevouts = _dsha256(b"".join(p for p, _ in tx_ins))
+    hash_sequences = _dsha256(b"".join(s for _, s in tx_ins))
+    hash_outputs = _dsha256(b"".join(a + _enc_varint(len(s)) + s for a, s in tx_outs))
+
+    inputs_info = []
     has_taproot = False
     pos = i
-    for _ in range(nin):
+    for k in range(nin):
         entries, pos = _parse_map(psbt, pos)
+        nwu, wu, has_tap_field, bip32_pubs, sighash = None, None, False, [], None
         for key, val in entries:
             kt = key[0]
-            if kt in (0x16, 0x17):  # PSBT_IN_TAP_BIP32_DERIVATION / PSBT_IN_TAP_INTERNAL_KEY
-                has_taproot = True
-            elif kt == 0x01 and len(val) >= 9:  # PSBT_IN_WITNESS_UTXO: amount(8) + varint(spk_len) + spk
-                spk_len, off = _varint(val, 8)
-                spk = val[off:off + spk_len]
-                if len(spk) == 34 and spk[0] == 0x51 and spk[1] == 0x20:
-                    has_taproot = True
-    return nin, has_taproot
+            if kt == 0x00 and len(key) == 1:
+                nwu = val
+            elif kt == 0x01 and len(key) == 1:
+                wu = val
+            elif kt == 0x03 and len(key) == 1 and len(val) == 4:
+                sighash, = struct.unpack("<I", val)
+            elif kt == 0x06 and len(key) == 34 and key[1] in (2, 3):
+                bip32_pubs.append(key[1:])
+            elif kt in (0x16, 0x17):
+                has_tap_field = True
+        prevout, seq = tx_ins[k]
+        vout, = struct.unpack_from("<I", prevout, 32)
+        if nwu is not None:
+            amount, spk = _parse_prev_tx_output(nwu, vout, prevout[:32])
+        elif wu is not None and len(wu) >= 9:
+            amount, = struct.unpack_from("<Q", wu, 0)
+            spk_len, off = _varint(wu, 8)
+            spk = wu[off:off + spk_len]
+        else:
+            raise ValueError(f"PSBT input {k} missing UTXO")
+
+        if len(spk) == 34 and spk[0] == 0x51 and spk[1] == 0x20:
+            has_taproot = True
+            inputs_info.append({"kind": "p2tr", "sighash": None, "expected_pubkeys": set(), "pkh": None})
+        elif len(spk) == 22 and spk[0] == 0x00 and spk[1] == 0x14:
+            if has_tap_field:
+                raise ValueError(f"PSBT non-Taproot input {k} contains stray Taproot fields")
+            if sighash is not None and sighash != 1:
+                raise ValueError(f"PSBT input {k}: only SIGHASH_ALL is supported")
+            pkh = spk[2:]
+            expected_pubs = {pk for pk in bip32_pubs if _hash160(pk) == pkh}
+            if not expected_pubs:
+                raise ValueError(f"PSBT input {k} missing BIP32 derivation matching UTXO key hash")
+            script_code = b"\x19\x76\xa9\x14" + pkh + b"\x88\xac"
+            preimage = (tx_ver + hash_prevouts + hash_sequences + prevout + script_code +
+                        struct.pack("<Q", amount) + seq + hash_outputs + tx_lock + struct.pack("<I", 1))
+            inputs_info.append({"kind": "p2wpkh", "sighash": _dsha256(preimage), "expected_pubkeys": expected_pubs, "pkh": pkh})
+        elif len(spk) == 25 and spk[:3] == b"\x76\xa9\x14" and spk[23:] == b"\x88\xac":
+            if has_tap_field:
+                raise ValueError(f"PSBT non-Taproot input {k} contains stray Taproot fields")
+            if sighash is not None and sighash != 1:
+                raise ValueError(f"PSBT input {k}: only SIGHASH_ALL is supported")
+            pkh = spk[3:23]
+            expected_pubs = {pk for pk in bip32_pubs if _hash160(pk) == pkh}
+            if not expected_pubs:
+                raise ValueError(f"PSBT input {k} missing BIP32 derivation matching UTXO key hash")
+            pre = bytearray(tx_ver + _enc_varint(nin))
+            for j, (po, sq) in enumerate(tx_ins):
+                pre += po + (_enc_varint(len(spk)) + spk if j == k else b"\x00") + sq
+            pre += _enc_varint(nout)
+            for a, s in tx_outs:
+                pre += a + _enc_varint(len(s)) + s
+            pre += tx_lock + struct.pack("<I", 1)
+            inputs_info.append({"kind": "p2pkh", "sighash": _dsha256(bytes(pre)), "expected_pubkeys": expected_pubs, "pkh": pkh})
+        else:
+            raise ValueError(f"PSBT input {k}: unsupported scriptPubKey")
+    return inputs_info, has_taproot
 
 
-def _ae_verify_r(r0_33, host_data, r_bytes, s_bytes):
-    """Verify s2c ECDSA anti-exfil commitment (r == x(R0 + t*G) mod n) and low-S."""
+def _verify_psbt_ecdsa(inp, pub_bytes, r_bytes, s_bytes, r0_33=None, host_data=None):
+    """Verify PSBT ECDSA pubkey, low-S, optional s2c nonce commitment, and full ECDSA signature against local sighash."""
+    if len(pub_bytes) != 33 or pub_bytes not in inp["expected_pubkeys"]:
+        raise RuntimeError("anti-exfil: device returned unexpected pubkey for PSBT input")
+    pub_pt = _parse_secp33(pub_bytes)
+    if pub_pt is None:
+        raise RuntimeError("anti-exfil: invalid device pubkey for PSBT input")
     if len(r_bytes) != 32 or len(s_bytes) != 32:
         raise RuntimeError("anti-exfil: non-canonical r/s length in PSBT signature")
     r_int = int.from_bytes(r_bytes, "big")
     s_int = int.from_bytes(s_bytes, "big")
     if not (1 <= r_int < _SECP_N and 1 <= s_int <= _SECP_N // 2):
         raise RuntimeError("anti-exfil: invalid or non-low-S PSBT signature")
-    R0 = _parse_secp33(r0_33)
-    if R0 is None:
-        raise RuntimeError("anti-exfil: invalid device R0 point")
-    t = int.from_bytes(_tagged_hash(b"s2c/ecdsa/point", r0_33 + host_data), "big")
-    if not (1 <= t < _SECP_N):
-        raise RuntimeError("anti-exfil: s2c tweak out of range")
-    R = _secp_add(R0, _secp_mul(t, _SECP_G))
-    if R is None or (R[0] % _SECP_N) != r_int:
-        raise RuntimeError("ANTI-EXFIL FAILED: device PSBT signature did not use the committed nonce tweak")
+    if r0_33 is not None:
+        R0 = _parse_secp33(r0_33)
+        if R0 is None:
+            raise RuntimeError("anti-exfil: invalid device R0 point")
+        t = int.from_bytes(_tagged_hash(b"s2c/ecdsa/point", r0_33 + host_data), "big")
+        if not (1 <= t < _SECP_N):
+            raise RuntimeError("anti-exfil: s2c tweak out of range")
+        R = _secp_add(R0, _secp_mul(t, _SECP_G))
+        if R is None or (R[0] % _SECP_N) != r_int:
+            raise RuntimeError("ANTI-EXFIL FAILED: device PSBT signature did not use the committed nonce tweak")
+    if not _ecdsa_verify(pub_pt, inp["sighash"], r_int, s_int):
+        raise RuntimeError("ANTI-EXFIL FAILED: PSBT ECDSA signature does not verify against input sighash/pubkey")
 
 
 def sign_psbt(dev, psbt, chunk=900):
-    nin, has_taproot = _psbt_scan(psbt)
+    inputs_info, has_taproot = _psbt_scan(psbt)
+    nin = len(inputs_info)
     for off in range(0, len(psbt), chunk):
         r = result(dev.request(MSG_UPLOAD, tlv(T_OFFSET, struct.pack("<Q", off)) + tlv(T_DATA, psbt[off:off + chunk])))
         if r["status"] != "ok":
             return r, None
     payload = tlv(T_LEN, struct.pack("<Q", len(psbt))) + tlv(T_HASH, hashlib.sha256(psbt).digest())
     use_ae = not has_taproot
+    if has_taproot:
+        sys.stderr.write("Warning: PSBT contains Taproot (P2TR) input(s); ECDSA s2c anti-exfil is disabled for this PSBT.\n")
     host_datas, r0s = [], []
     if use_ae:
         host_datas = [os.urandom(32) for _ in range(nin)]
@@ -681,13 +867,22 @@ def sign_psbt(dev, psbt, chunk=900):
         resp = dev.request(MSG_PSBT_SIG, tlv(T_INDEX, bytes([k])))
         if result(resp)["status"] != "ok":
             break
+        if k >= nin:
+            raise RuntimeError("anti-exfil: device returned more signatures than PSBT inputs")
+        inp = inputs_info[k]
         if T_SIG in resp:
-            sigs.append(("tr", resp[T_SIG], resp[T_V][0]))
+            if use_ae or inp["kind"] != "p2tr":
+                raise RuntimeError("anti-exfil: unexpected Taproot signature reply for non-Taproot input")
+            sig_b = resp[T_SIG]
+            v_b = resp.get(T_V, b"")
+            if len(sig_b) != 64 or len(v_b) != 1 or v_b[0] > 1:
+                raise RuntimeError("invalid Taproot signature reply from device")
+            sigs.append(("tr", sig_b, v_b[0]))
         else:
-            if use_ae:
-                if k >= nin:
-                    raise RuntimeError("anti-exfil: device returned more signatures than PSBT inputs")
-                _ae_verify_r(r0s[k], host_datas[k], resp[T_R], resp[T_S])
+            if inp["kind"] == "p2tr":
+                raise RuntimeError("unexpected ECDSA signature reply for Taproot input")
+            _verify_psbt_ecdsa(inp, resp.get(T_PUBKEY, b""), resp.get(T_R, b""), resp.get(T_S, b""),
+                               r0s[k] if use_ae else None, host_datas[k] if use_ae else None)
             sigs.append(("ecdsa", resp[T_PUBKEY], resp[T_R], resp[T_S]))
         k += 1
     if k != nin:

@@ -625,6 +625,37 @@ static void test_btc(void)
         CHECK(rc == 0, "%s decodes: %s", v->name, why ? why : "");
         if (rc)
             continue;
+        if (i == 0 && tx.in[0].kind == BTC_P2WPKH) {
+            // Inject a stray TAP_INTERNAL_KEY (0x17) into input 0's map (right before its 0x00 terminator)
+            // and verify firmware refuses non-Taproot inputs carrying Taproot fields.
+            static uint8_t mutated[4096];
+            size_t pos = 5;
+            while (pos < len) {  // skip global map
+                uint8_t kl = psbt[pos++];
+                if (!kl) break;
+                pos += kl;
+                uint64_t vl = psbt[pos++];
+                if (vl == 0xfd) { vl = (uint64_t)psbt[pos] | ((uint64_t)psbt[pos + 1] << 8); pos += 2; }
+                pos += (size_t)vl;
+            }
+            while (pos < len) {  // walk input 0 map to its 0x00 separator
+                uint8_t kl = psbt[pos];
+                if (!kl) break;
+                pos += 1 + kl;
+                uint64_t vl = psbt[pos++];
+                if (vl == 0xfd) { vl = (uint64_t)psbt[pos] | ((uint64_t)psbt[pos + 1] << 8); pos += 2; }
+                pos += (size_t)vl;
+            }
+            uint8_t stray[35] = {1, 0x17, 32};
+            memcpy(mutated, psbt, pos);
+            memcpy(mutated + pos, stray, sizeof(stray));
+            memcpy(mutated + pos + sizeof(stray), psbt + pos, len - pos);
+            static btc_tx_t bad_tx;
+            const char *bwhy = NULL;
+            CHECK(btc_parse_psbt(mutated, len + sizeof(stray), fp, &bad_tx, &bwhy) != 0 && bwhy &&
+                      strstr(bwhy, "Non-Taproot"),
+                  "P2WPKH input with stray TAP_INTERNAL_KEY (0x17) refused");
+        }
         const char *risk = in.risk == RISK_NONE ? "OK" : in.risk == RISK_WARN ? "WARN" : "DANGER";
         CHECK(!strcmp(risk, v->expect), "%s risk %s, want %s", v->name, risk, v->expect);
         CHECK((int)tx.nin == v->nsigs, "%s: %d inputs", v->name, v->nsigs);

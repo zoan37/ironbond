@@ -488,6 +488,38 @@ static void test_policy(void)
     memcpy(in.recipient, friend, 20);
     in.has_recipient = true;
     CHECK(policy_apply(&in, &why) != 0 && why, "policy_apply refuses when recipient history is corrupted");
+
+    // Legacy plaintext v2 CSAB books: base wallet migrates in-place to AEAD v3 CSAE;
+    // passphrase wallet scrubs any legacy plaintext v2 record from flash.
+    typedef struct {
+        uint8_t magic[4];
+        uint8_t version, kind, count, pad;
+        struct { uint8_t addr[20]; uint16_t uses; } e[64];
+        uint8_t bloom[512];
+    } legacy_book_t;
+    static legacy_book_t v2;
+    memset(&v2, 0, sizeof(v2));
+    memcpy(v2.magic, "CSAB", 4);
+    v2.version = 2;
+    v2.kind = 1;
+    v2.count = 1;
+    memcpy(v2.e[0].addr, friend, 20);
+    v2.e[0].uses = 3;
+    hw_storage_write(name, (const uint8_t *)&v2, sizeof(v2));
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_KNOWN && uses == 3,
+          "legacy v2 base policy book loads and preserves recipient count");
+    int mig_n = hw_storage_read(name, buf, sizeof(buf));
+    CHECK(mig_n > (int)sizeof(v2) && !memcmp(buf, "CSAE", 4) && buf[4] == 3,
+          "legacy v2 base policy book migrated in-place to AEAD v3 CSAE");
+
+    wallet_set_passphrase("TREZOR");
+    policy_clear_ram();
+    hw_storage_write(pass_name, (const uint8_t *)&v2, sizeof(v2));
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_NEW,
+          "passphrase wallet ignores legacy plaintext v2 book");
+    CHECK(hw_storage_read(pass_name, dummy, sizeof(dummy)) == HW_STORAGE_NOT_FOUND,
+          "passphrase wallet scrubs legacy plaintext v2 book from flash");
+    wallet_set_passphrase("");
 }
 
 int main(void)
