@@ -63,10 +63,17 @@ static bool rb_take_ecc(rb_ecc_fault_fn fn)
 int rb_scan_ex(const uint8_t *page, size_t page_size, rb_ecc_fault_fn take_ecc_fault,
                uint32_t *out_version, uint32_t *out_next_pair)
 {
+    // Fail closed immediately so a skipped store or bypassed exit can never
+    // leave the caller with a zeroed (downgraded) anti-rollback floor.
+    if (out_version)
+        *out_version = UINT32_MAX;
+    if (out_next_pair)
+        *out_next_pair = 0u;
     if (!page || page_size < RB_PAIR_SIZE || (page_size % RB_PAIR_SIZE) != 0u || !out_version || !out_next_pair)
         return -1;
     uint32_t pairs = (uint32_t)(page_size / RB_PAIR_SIZE);
-    uint32_t prev = 0u;
+    volatile uint32_t prev = 0u;
+    volatile uint32_t prev_dup = 0u;
     (void)rb_take_ecc(take_ecc_fault);
     for (uint32_t i = 0; i < pairs; i++) {
         const uint8_t *s0 = page + (size_t)i * RB_PAIR_SIZE;
@@ -80,11 +87,20 @@ int rb_scan_ex(const uint8_t *page, size_t page_size, rb_ecc_fault_fn take_ecc_f
         if (ecc1)
             e1 = false;
         if (e0 && e1) {
+            // Re-verify both slots are genuinely erased (guards against a 2-insn burst
+            // glitch skipping `if (e0 && e1)` on a committed slot to zero the floor).
+            if (!is_erased(s0, 16u) || !is_erased(s1, 16u))
+                return -1;
             bool rest_erased = is_erased(s1 + 16u, page_size - (size_t)(i + 1u) * RB_PAIR_SIZE);
             if (!rest_erased || rb_take_ecc(take_ecc_fault))
                 return -1;  // non-erased bytes or ECC fault after log end
-            *out_version = prev;
+            uint32_t final_v = prev;
+            *out_version = final_v;
             *out_next_pair = i;
+            if (*(volatile uint32_t *)out_version != prev || *(volatile uint32_t *)out_version != prev_dup) {
+                *out_version = UINT32_MAX;
+                return -1;
+            }
             return 0;
         }
         uint32_t v0 = 0u, v1 = 0u;
@@ -94,12 +110,18 @@ int rb_scan_ex(const uint8_t *page, size_t page_size, rb_ecc_fault_fn take_ecc_f
             if (v0 != v1)
                 return -1;
             prev = v0;
+            prev_dup = v0;
+            if (prev != v0 || prev_dup != v0)
+                return -1;
             continue;
         }
         if (ok0) {
             // Primary landed validly with monotonic v0; mirror was interrupted (including ECC fault) or damaged.
             // Enforce v0 (never allow downgrade) and allow subsequent pairs to advance.
             prev = v0;
+            prev_dup = v0;
+            if (prev != v0 || prev_dup != v0)
+                return -1;
             continue;
         }
         if (!e0 && e1 && !ecc1) {
@@ -110,14 +132,25 @@ int rb_scan_ex(const uint8_t *page, size_t page_size, rb_ecc_fault_fn take_ecc_f
         // Primary invalid while mirror is non-erased or ECC-faulted: tampered committed pair -> fail closed.
         return -1;
     }
-    *out_version = prev;
+    uint32_t final_v = prev;
+    *out_version = final_v;
     *out_next_pair = pairs;
+    if (*(volatile uint32_t *)out_version != prev || *(volatile uint32_t *)out_version != prev_dup) {
+        *out_version = UINT32_MAX;
+        return -1;
+    }
     return 0;
 }
 
 int rb_scan(const uint8_t *page, size_t page_size, uint32_t *out_version, uint32_t *out_next_pair)
 {
-    return rb_scan_ex(page, page_size, NULL, out_version, out_next_pair);
+    if (out_version)
+        *out_version = UINT32_MAX;
+    if (out_next_pair)
+        *out_next_pair = 0u;
+    volatile int rc = -1;
+    rc = rb_scan_ex(page, page_size, NULL, out_version, out_next_pair);
+    return rc;
 }
 
 int rb_advance_ex(const uint8_t *page, size_t page_size, uint32_t new_version,
@@ -154,19 +187,21 @@ int rb_advance(const uint8_t *page, size_t page_size, uint32_t new_version,
     return rb_advance_ex(page, page_size, new_version, program16, NULL);
 }
 
-int fw_check_arm_vectors(const uint8_t *payload, size_t payload_size, uint32_t code_base,
-                         uint32_t vt_words, uint32_t ram_base, uint32_t ram_end,
-                         uint32_t *out_msp, uint32_t *out_entry, const char **why)
+#define VT_CHECK_OK 0x5A3C9669u
+
+static uint32_t fw_check_arm_vectors_once(const uint8_t *payload, size_t payload_size, uint32_t code_base,
+                                          uint32_t vt_words, uint32_t ram_base, uint32_t ram_end,
+                                          uint32_t *out_msp, uint32_t *out_entry, const char **why)
 {
     if (why)
         *why = "invalid vectors";
     if (!payload || vt_words < 16u || vt_words > 256u)
-        return -1;
+        return 0u;
     uint32_t vt_bytes = vt_words * 4u;
     if (payload_size < vt_bytes || payload_size > (size_t)(UINT32_MAX - code_base)) {
         if (why)
             *why = "invalid payload size";
-        return -1;
+        return 0u;
     }
     uint32_t app_limit = code_base + (uint32_t)payload_size;
     uint32_t code_min = code_base + vt_bytes;
@@ -176,18 +211,18 @@ int fw_check_arm_vectors(const uint8_t *payload, size_t payload_size, uint32_t c
     if (app_msp <= ram_base || app_msp > ram_end || (app_msp & 7u) != 0u) {
         if (why)
             *why = "invalid app MSP";
-        return -1;
+        return 0u;
     }
     if ((app_entry & 1u) == 0u) {
         if (why)
             *why = "invalid app entry";
-        return -1;
+        return 0u;
     }
     uint32_t entry_addr = app_entry & ~1u;
     if (entry_addr < code_min || entry_addr >= app_limit || (app_limit - entry_addr) < 2u) {
         if (why)
             *why = "app entry out of payload";
-        return -1;
+        return 0u;
     }
     for (uint32_t i = 2u; i < vt_words; i++) {
         uint32_t v = rd32(payload + (size_t)i * 4u);
@@ -196,20 +231,57 @@ int fw_check_arm_vectors(const uint8_t *payload, size_t payload_size, uint32_t c
         if ((v & 1u) == 0u) {
             if (why)
                 *why = "invalid app vector";
-            return -1;
+            return 0u;
         }
         uint32_t addr = v & ~1u;
         if (addr < code_min || addr >= app_limit || (app_limit - addr) < 2u) {
             if (why)
                 *why = "app vector out of payload";
-            return -1;
+            return 0u;
         }
     }
     if (out_msp)
         *out_msp = app_msp;
     if (out_entry)
         *out_entry = app_entry;
+    return VT_CHECK_OK;
+}
+
+int fw_check_arm_vectors(const uint8_t *payload, size_t payload_size, uint32_t code_base,
+                         uint32_t vt_words, uint32_t ram_base, uint32_t ram_end,
+                         uint32_t *out_msp, uint32_t *out_entry, const char **why)
+{
+    // Dual independent vector-table verification with Hamming-distant sentinel
+    // so a single skip, 2-insn burst, or R0 flip cannot accept an SRAM entry.
+    volatile int rc = -1;
+    uint32_t msp1 = 0u, entry1 = 0u, msp2 = 0u, entry2 = 0u;
+    if (out_msp)
+        *out_msp = 0u;
+    if (out_entry)
+        *out_entry = 0u;
     if (why)
-        *why = NULL;
-    return 0;
+        *why = "invalid vectors";
+    volatile uint32_t ok1 = fw_check_arm_vectors_once(payload, payload_size, code_base, vt_words,
+                                                      ram_base, ram_end, &msp1, &entry1, why);
+    volatile uint32_t ok2 = fw_check_arm_vectors_once(payload, payload_size, code_base, vt_words,
+                                                      ram_base, ram_end, &msp2, &entry2, why);
+    if (ok1 == VT_CHECK_OK && ok2 == VT_CHECK_OK && msp1 == msp2 && entry1 == entry2) {
+        if (out_msp)
+            *out_msp = msp1;
+        if (out_entry)
+            *out_entry = entry1;
+        if (why)
+            *why = NULL;
+        if (ok1 == VT_CHECK_OK && ok2 == VT_CHECK_OK)
+            rc = 0;
+    }
+    int final_rc = rc;
+    if (final_rc == 0 && (ok1 != VT_CHECK_OK || ok2 != VT_CHECK_OK || msp1 != msp2 || entry1 != entry2)) {
+        if (out_msp)
+            *out_msp = 0u;
+        if (out_entry)
+            *out_entry = 0u;
+        final_rc = -1;
+    }
+    return final_rc;
 }

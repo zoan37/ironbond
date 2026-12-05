@@ -25,7 +25,7 @@ const stateReady = (async () => {
       }
     }
     for (const [o, cid] of Object.entries(s?.originChains ?? {})) {
-      if (CHAINS[cid] && approvedOrigins.has(o)) originChains.set(o, cid);
+      if (Object.hasOwn(CHAINS, cid) && approvedOrigins.has(o)) originChains.set(o, cid);
     }
   } catch { /* ignore */ }
 })();
@@ -109,9 +109,10 @@ async function toDevice(method, params) {
 }
 
 function isAllowedWebOrigin(origin) {
-  if (!origin || origin === 'null') return false;
+  if (typeof origin !== 'string' || !origin || origin === 'null') return false;
   try {
     const u = new URL(origin);
+    if (u.origin !== origin) return false;
     if (u.protocol === 'https:') return true;
     if (u.protocol === 'http:' && (u.hostname === '127.0.0.1' || u.hostname === 'localhost')) return true;
   } catch { /* ignore */ }
@@ -125,7 +126,7 @@ async function handle({ method, params }, origin, relayed = null) {
   if (!relayed && !isAllowedWebOrigin(origin))
     return err(4100, 'Origin not allowed: Ironbond only serves HTTPS or localhost top-level pages.');
   const chainId = relayed ? relayed.chainId : (originChains.get(origin) ?? 1);
-  if (relayed && !CHAINS[chainId]) return err(4901, 'Ironbond does not support this chain yet.');
+  if (relayed && !Object.hasOwn(CHAINS, chainId)) return err(4901, 'Ironbond does not support this chain yet.');
   const ensureAuthorized = () => {
     if (relayed) return null;
     if (!origin || !approvedOrigins.has(origin))
@@ -140,8 +141,11 @@ async function handle({ method, params }, origin, relayed = null) {
     case 'wallet_switchEthereumChain': {
       const denied = ensureAuthorized();
       if (denied) return denied;
-      const id = parseInt(params?.[0]?.chainId, 16);
-      if (!CHAINS[id]) return err(4902, 'Ironbond does not support this chain yet.');
+      const rawCid = params?.[0]?.chainId;
+      if (typeof rawCid !== 'string' || !/^0x[0-9a-fA-F]{1,16}$/.test(rawCid))
+        return err(-32602, 'Invalid chainId parameter.');
+      const id = Number.parseInt(rawCid, 16);
+      if (!Object.hasOwn(CHAINS, id)) return err(4902, 'Ironbond does not support this chain yet.');
       if (!relayed && origin) {
         originChains.set(origin, id);
         persistOriginState();

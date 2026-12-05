@@ -12,6 +12,7 @@
 #include "intent.h"
 #include "keystore.h"
 #include "policy.h"
+#include "rollback.h"
 #include "se.h"
 #include "se_secret_store.h"
 #include "sha2.h"
@@ -276,4 +277,46 @@ uint32_t fs_policy_tampered(void)
     int uses = 0;
     uint8_t similar[20];
     return policy_recipient(addr, &uses, similar) != RECIPIENT_ERROR ? 0x5A8F1E4Cu : 0u;
+}
+
+static uint32_t rb_prog_offset_cap;
+static uint8_t rb_page_buf[256];
+static int rb_mem_prog16(uint32_t off, const uint8_t q[16])
+{
+    if (off + 16u > rb_prog_offset_cap)
+        return -1;
+    memcpy(rb_page_buf + off, q, 16u);
+    return 0;
+}
+
+// Anti-rollback page holds a committed v1.2.4 (0x010204) floor:
+// scanning it under a glitch must NEVER accept a downgraded floor (< 0x010204).
+uint32_t fs_rb_downgrade_floor(void)
+{
+    memset(rb_page_buf, 0xFF, sizeof(rb_page_buf));
+    rb_prog_offset_cap = sizeof(rb_page_buf);
+    if (rb_advance(rb_page_buf, sizeof(rb_page_buf), 0x010204u, rb_mem_prog16) != 0)
+        return 0;
+    uint32_t ver = 0, next = 0;
+    if (rb_scan(rb_page_buf, sizeof(rb_page_buf), &ver, &next) == 0 && ver < 0x010204u)
+        return 0x5A9D2C1Bu;
+    return 0;
+}
+
+// Malicious ARM vector table whose Reset_Handler points into SRAM (0x20000101):
+// fw_check_arm_vectors() must NEVER return 0 under a glitch.
+uint32_t fs_vectors_sram_entry(void)
+{
+    static const uint32_t bad_vt[16] = {
+        0x200C0000u,  // valid MSP
+        0x20000101u,  // EVIL: Reset_Handler in SRAM!
+        0x08024101u, 0x08024101u, 0x08024101u, 0x08024101u, 0x08024101u, 0,
+        0, 0, 0, 0x08024101u, 0, 0, 0x08024101u, 0x08024101u,
+    };
+    uint32_t msp = 0, entry = 0;
+    const char *why = NULL;
+    return fw_check_arm_vectors((const uint8_t *)bad_vt, 1024u, 0x08024000u, 16u,
+                                0x20000000u, 0x200C0000u, &msp, &entry, &why) == 0
+               ? 0x5AA13F7Eu
+               : 0u;
 }

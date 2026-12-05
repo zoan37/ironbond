@@ -42,7 +42,8 @@ export function base58(bytes) {
 // ---- pairing link ----------------------------------------------------------------------
 
 export function parsePairingUri(uri) {
-  const m = /^wc:([0-9a-f]{64})@2\?(.+)$/i.exec(String(uri).trim());
+  if (typeof uri !== 'string') throw new Error('Not a WalletConnect v2 link (wc:…@2?…).');
+  const m = /^wc:([0-9a-f]{64})@2\?(.+)$/i.exec(uri.trim());
   if (!m) throw new Error('Not a WalletConnect v2 link (wc:…@2?…).');
   const q = new URLSearchParams(m[2]);
   const symKey = q.get('symKey') ?? '';
@@ -70,12 +71,16 @@ export function encodeEnvelope(key, obj, iv = crypto.getRandomValues(new Uint8Ar
 
 // null for anything we can't open (wrong key, tampered, or a type we don't use).
 export function decodeEnvelope(key, message) {
+  if (typeof message !== 'string') return null;
   let bytes;
   try { bytes = unb64(message); } catch { return null; }
   if (bytes.length < 13 + 16 || bytes[0] !== 0) return null;
   const plain = open(key, bytes.subarray(1, 13), bytes.subarray(13));
   if (!plain) return null;
-  try { return JSON.parse(td.decode(plain)); } catch { return null; }
+  try {
+    const parsed = JSON.parse(td.decode(plain));
+    return parsed !== null && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : null;
+  } catch { return null; }
 }
 
 // ---- keys --------------------------------------------------------------------------------
@@ -121,20 +126,41 @@ const EVENTS = ['chainChanged', 'accountsChanged'];
 
 export const payloadId = () => Date.now() * 1000 + Math.floor(Math.random() * 1000);
 
+const isPlainObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const strList = (v, label) => {
+  if (v === undefined) return [];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === 'string'))
+    throw Object.assign(new Error(`Malformed ${label}`), { code: 5000 });
+  return v;
+};
+
 // What we can offer for a proposal: the eip155 chains and methods both sides have.
 // Throws (with the code to reject with) if a required part is missing.
 export function sessionNamespaces(params, address, chainIds) {
-  const req = params.requiredNamespaces ?? {}, opt = params.optionalNamespaces ?? {};
+  if (!isPlainObject(params)) throw Object.assign(new Error('Malformed session proposal'), { code: 5000 });
+  const req = params.requiredNamespaces === undefined ? {} : params.requiredNamespaces;
+  const opt = params.optionalNamespaces === undefined ? {} : params.optionalNamespaces;
+  if (!isPlainObject(req) || !isPlainObject(opt))
+    throw Object.assign(new Error('Malformed namespaces'), { code: 5000 });
   for (const ns of Object.keys(req)) if (ns !== 'eip155') throw Object.assign(new Error(`Unsupported namespace ${ns}`), { code: 5104 });
-  const want = (k) => [...(req.eip155?.[k] ?? []), ...(opt.eip155?.[k] ?? [])];
+  if (req.eip155 !== undefined && !isPlainObject(req.eip155))
+    throw Object.assign(new Error('Malformed required eip155 namespace'), { code: 5000 });
+  if (opt.eip155 !== undefined && !isPlainObject(opt.eip155))
+    throw Object.assign(new Error('Malformed optional eip155 namespace'), { code: 5000 });
+  const reqChains = strList(req.eip155?.chains, 'required chains');
+  const optChains = strList(opt.eip155?.chains, 'optional chains');
+  const reqMethods = strList(req.eip155?.methods, 'required methods');
+  const optMethods = strList(opt.eip155?.methods, 'optional methods');
+  const wantChains = [...reqChains, ...optChains];
+  const wantMethods = [...reqMethods, ...optMethods];
   const ours = chainIds.map((c) => `eip155:${c}`);
-  const chains = ours.filter((c) => want('chains').includes(c));
-  const missing = (req.eip155?.chains ?? []).filter((c) => !ours.includes(c));
+  const chains = ours.filter((c) => wantChains.includes(c));
+  const missing = reqChains.filter((c) => !ours.includes(c));
   if (missing.length) throw Object.assign(new Error(`Unsupported chains ${missing.join(', ')}`), { code: 5100 });
-  const badMethods = (req.eip155?.methods ?? []).filter((m) => !SUPPORTED_METHODS.includes(m));
+  const badMethods = reqMethods.filter((m) => !SUPPORTED_METHODS.includes(m));
   if (badMethods.length) throw Object.assign(new Error(`Unsupported methods ${badMethods.join(', ')}`), { code: 5101 });
   if (!chains.length) throw Object.assign(new Error('No chain in common'), { code: 5100 });
-  const methods = [...new Set([...SUPPORTED_METHODS.filter((m) => want('methods').includes(m)), ...(req.eip155?.methods ?? [])])];
+  const methods = [...new Set([...SUPPORTED_METHODS.filter((m) => wantMethods.includes(m)), ...reqMethods])];
   return { eip155: { chains, methods, events: EVENTS, accounts: chains.map((c) => `${c}:${address}`) } };
 }
 
@@ -259,12 +285,14 @@ export class WalletConnectWallet {
     const key = this.keys.get(topic);
     const p = key && decodeEnvelope(key, message);
     if (!p) return;
-    if (p.method === undefined) return;  // a response (to our settle): nothing to do
+    if (typeof p.method !== 'string') return;  // response (no method) or malformed non-string method
+    if (typeof p.id !== 'number' && typeof p.id !== 'string') return;
     const seenKey = `${topic}:${p.id}`;
     if (this.seen.has(seenKey)) return;
     this.seen.add(seenKey);
+    const replyTag = Object.hasOwn(TAGS, p.method) ? TAGS[p.method][1] : 1109;
     const reply = (result, error) => this.publish(topic, error ? { id: p.id, jsonrpc: '2.0', error } : { id: p.id, jsonrpc: '2.0', result },
-      TAGS[p.method]?.[1] ?? 1109, TTL.short).catch((e) => this.log(`WalletConnect: reply failed (${e.message})`));
+      replyTag, TTL.short).catch((e) => this.log(`WalletConnect: reply failed (${e.message})`));
     switch (p.method) {
       case 'wc_sessionPropose': {
         const pair = this.pairings.get(topic);
@@ -275,9 +303,14 @@ export class WalletConnectWallet {
           await this.save();
           return;
         }
+        if (!isPlainObject(p.params)) return reply(undefined, { code: 5000, message: 'Malformed session proposal' });
         this.proposals.set(p.id, { params: p.params, pairingTopic: topic });
-        const e = p.params?.optionalNamespaces?.eip155 ?? {}, r = p.params?.requiredNamespaces?.eip155 ?? {};
-        this.onProposal?.({ id: p.id, peer: p.params?.proposer?.metadata ?? {}, chains: [...(r.chains ?? []), ...(e.chains ?? [])] });
+        const e = isPlainObject(p.params.optionalNamespaces?.eip155) ? p.params.optionalNamespaces.eip155 : {};
+        const r = isPlainObject(p.params.requiredNamespaces?.eip155) ? p.params.requiredNamespaces.eip155 : {};
+        const rChains = Array.isArray(r.chains) ? r.chains.filter((c) => typeof c === 'string') : [];
+        const eChains = Array.isArray(e.chains) ? e.chains.filter((c) => typeof c === 'string') : [];
+        const peerMeta = isPlainObject(p.params.proposer?.metadata) ? p.params.proposer.metadata : {};
+        this.onProposal?.({ id: p.id, peer: peerMeta, chains: [...rChains, ...eChains] });
         return;
       }
       case 'wc_sessionRequest': {
@@ -291,21 +324,28 @@ export class WalletConnectWallet {
         if (seenIds.length > 256) seenIds.splice(0, seenIds.length - 256);
         s.seenIds = seenIds;
         await this.save();
-        const { request, chainId } = p.params ?? {};
+        if (!isPlainObject(p.params) || !isPlainObject(p.params.request))
+          return reply(undefined, { code: -32602, message: 'Malformed session request' });
+        const { request, chainId } = p.params;
         const now = Date.now() / 1000;
         if (!(s.expiry > now)) {  // sessions are only pruned on load: a long-open tab must check here
           await reply(undefined, { code: 6100, message: 'Session expired' });
           return this.forget(topic);
         }
         // sign-client 2.x puts the request's deadline in request.expiryTimestamp (seconds).
-        const deadline = Number(request?.expiryTimestamp ?? p.params?.expiryTimestamp ?? 0);
-        if (deadline && deadline < now) return reply(undefined, { code: 8000, message: 'Request expired' });
-        if (!s.namespaces.eip155.chains.includes(chainId)) return reply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
-        if (!(s.namespaces.eip155.methods ?? []).includes(request?.method))  // only what the session granted
-          return reply(undefined, { code: 5101, message: `${request?.method} is not in this session` });
+        const rawDeadline = request.expiryTimestamp !== undefined ? request.expiryTimestamp : p.params.expiryTimestamp;
+        if (rawDeadline !== undefined && rawDeadline !== null) {
+          if (typeof rawDeadline !== 'number' || !Number.isFinite(rawDeadline) || rawDeadline <= 0)
+            return reply(undefined, { code: 8000, message: 'Invalid request expiryTimestamp' });
+          if (rawDeadline < now) return reply(undefined, { code: 8000, message: 'Request expired' });
+        }
+        if (typeof chainId !== 'string' || !s.namespaces.eip155.chains.includes(chainId))
+          return reply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
+        if (typeof request.method !== 'string' || !(s.namespaces.eip155.methods ?? []).includes(request.method))  // only what the session granted
+          return reply(undefined, { code: 5101, message: `${request.method} is not in this session` });
         let out;
         try {
-          out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request?.method, params: request?.params, chainId: Number(String(chainId).split(':')[1]) });
+          out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request.method, params: request.params, chainId: Number(chainId.split(':')[1]) });
         } catch (err) {
           return reply(undefined, { code: -32603, message: err?.message || 'Internal request handler error' });
         }
@@ -315,9 +355,11 @@ export class WalletConnectWallet {
       case 'wc_pairingPing':
         return reply(true);
       case 'wc_sessionDelete':
+        if (!this.sessions.has(topic)) return reply(undefined, { code: 6100, message: 'Unknown session' });
         await reply(true);
         return this.forget(topic);
       case 'wc_pairingDelete':
+        if (!this.pairings.has(topic)) return reply(undefined, { code: 6100, message: 'Unknown pairing' });
         await reply(true);
         this.pairings.delete(topic);
         this.keys.delete(topic);
@@ -346,8 +388,11 @@ export class WalletConnectWallet {
       await this.publish(prop.pairingTopic, { id, jsonrpc: '2.0', error: { code: e.code ?? 5000, message: e.message } }, REJECT_TAG, TTL.short);
       throw e;
     }
+    const peerKey = prop.params?.proposer?.publicKey;
+    if (typeof peerKey !== 'string' || !/^[0-9a-f]{64}$/i.test(peerKey))
+      throw new Error('Proposal missing valid X25519 proposer publicKey');
     const me = await x25519KeyPair();
-    const symKey = await deriveSymKey(me.privateKey, prop.params.proposer.publicKey);
+    const symKey = await deriveSymKey(me.privateKey, peerKey);
     const topic = await topicOf(symKey);
     const expiry = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
     this.keys.set(topic, symKey);

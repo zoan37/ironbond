@@ -3,7 +3,7 @@
 Six complementary programmatic verification layers covering Ironbond's C firmware, host protocol state machine, cross-language digest equivalence, compiled ARM Cortex-M33 machine code, and high-level security protocol:
 
 ## 1. CBMC Bounded Model Checking (`formal/cbmc/`)
-Formally verifies the **actual C firmware source code** (`11 / 11` proofs, `4,885` formal properties, `0` failed) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
+Formally verifies the **actual C firmware source code** (`12 / 12` proofs, `6,142` formal properties, `0` failed) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, and custom security assertions over **all** symbolic inputs:
 
 - [`proof_rlp.c`](cbmc/proof_rlp.c) → `firmware/wallet/rlp.c`: cursor monotonicity, slice containment, strict single-byte and numeric canonicality.
 - [`proof_proto.c`](cbmc/proof_proto.c) → `firmware/ui/proto.c`: TLV allowlist enforcement, duplicate-tag rejection, printable-ASCII NUL-termination.
@@ -16,6 +16,7 @@ Formally verifies the **actual C firmware source code** (`11 / 11` proofs, `4,88
 - [`proof_keystore.c`](cbmc/proof_keystore.c) → `firmware/wallet/keystore.c`: exact 6–16 ASCII digit constant-time PIN validation.
 - [`proof_pq.c`](cbmc/proof_pq.c) → `firmware/wallet/pq.c` + `firmware/wallet/bip32.c`: all-hardened `m/44'/9991'/<1|2>'/<acct>'/<idx>'` path validation, strict algorithm & index bounds (`acct < 100`, `idx < 1000`), and NIST FIPS 204 `ctx_len > 255` fail-closed guard.
 - [`proof_seaport.c`](cbmc/proof_seaport.c) → `firmware/wallet/seaport.c`: OpenSea Seaport 1.6 anti-drainer proofs (offerer binding, conduit allowlist, strict zone/`zoneHash`, expiry monotonicity, criteria/unknown item refusal, ERC-20-disguised-as-NFT refusal, and mandatory `RISK_DANGER` escalation on free giveaways, long-lived orders, and suspicious `tokenId >= 10^9`).
+- [`proof_evm.c`](cbmc/proof_evm.c) → `firmware/wallet/evm.c`: core "never blind-sign" EVM proofs (EIP-7702 & non-EIP-1559 refusal, allowlisted chains/no deployments/no access lists, strict 7-selector allowlist, zero ETH value on contract calls, and mandatory `RISK_DANGER` escalation on `setApprovalForAll(true)`, unlimited ERC-20 approvals, and suspicious `transferFrom` `tokenId >= 10^9`).
 
 ```sh
 ./formal/cbmc/run_cbmc.sh
@@ -28,10 +29,12 @@ Seeds a real vector corpus (`gen_corpus.py`) and builds four Clang **libFuzzer +
 - [`fuzz_host_sm.c`](fuzz/fuzz_host_sm.c): **stateful USB host protocol state-machine fuzzer** driving real `host.c` + `signflow.c` + `review.c` + `wallet/*.c` over interleaved wire frames, raw bytes, clock jumps, button presses, `host_set_blocked()`, `host_clear_ram()`, and USB disconnects — asserting live wire-framing, `ST_BUSY`, physical approval + 500 ms review-guard, session-cancellation, and Monero key-image quota invariants. *(Caught real stale-UI state surviving `host_set_blocked(true)` in `host.c`.)*
 - [`fuzz_se_bus.c`](fuzz/fuzz_se_bus.c): **hostile SPI/I2C Secure Element bus MITM fuzzer** injecting arbitrary malformed, truncated, NACKed, and valid-CRC-forged wire frames into `ATECC608B` (`atecc.c`/`se_atecc.c`), `OPTIGA Trust M` (`se_optiga.c`/`optiga_pal.c` + Infineon IFX-I2C/APDU), `TROPIC01` (`se_tropic01.c`/`tr01_port.c` + `libtropic` L1/L2/L3/DER), and `se_secret_store.c` (4.19M+ 16-core ASan/UBSan runs, 0 crashes/OOB/UB).
 - [`fuzz_extension.mjs`](fuzz/fuzz_extension.mjs): **adversarial Chrome Extension JS dApp fuzzer** hammering shipping `extension/src/{requests,eip712}.js` with 22 targeted attacks (SIWE userinfo `@`/homoglyph/RTL/port phishing, Hyperliquid L1 `Exchange`, prototype pollution, wrong owner/offerer/contract) + 25,000 randomized hostile JSON-RPC payloads. *(Caught real uncaught `BigInt` / JS coercion / unchecked Seaport `orderType` & `chainId` bugs in `extension/src/requests.js`.)*
+- [`fuzz_wc_bg.mjs`](fuzz/fuzz_wc_bg.mjs): **adversarial WalletConnect v2 fuzzer** hammering shipping `extension/src/walletconnect.js` with 51 targeted attacks (non-object JSON envelopes, non-iterable namespace crashes, prototype-chain `TAGS[method]`, malformed `expiryTimestamp` bypass, cross-topic `wc_sessionDelete`/`wc_pairingDelete` isolation, `null`-proto URI handling) + 15,000 randomized hostile payloads. *(Caught and fixed real bugs across `walletconnect.js` and `background.js`.)*
 
 ```sh
 ./formal/fuzz/run_fuzz.sh 30 16   # fuzz 30s x 16 parallel workers
 node formal/fuzz/fuzz_extension.mjs
+node formal/fuzz/fuzz_wc_bg.mjs
 ```
 
 ## 3. Lean 4 Protocol Theorems (`formal/lean/`)
@@ -76,7 +79,7 @@ python3 formal/analyze/test_mutants.py
 ```
 
 ## 6. Cortex-M33 Fault-Injection Simulation (`tools/faultsim.py`)
-Compiles `fw_verify`, `signflow_tick`, `secp.c`'s Bellcore post-sign verifiers (`check_ecdsa`, `check_schnorr`), `keystore_unlock()`, `se_secret_store_read()`, and `policy_recipient()` for Cortex-M33 and uses Unicorn across **13 attack scenarios** (4 bootloader + 4 approval UI incl. refused screen & 2,900 ms short hold + 2 Bellcore fault-signature ECDSA/Taproot attacks + 3 tampered Poly1305 AEAD tag attacks across keystore, SE pairing store, and policy book) under **3 glitch models**: single-instruction skips, call-return `R0` register flips, and 2-instruction burst skips — **28,435 total glitches, 0 bypasses**. *(Caught and hardened 6 real Cortex-M33 glitch weak spots across `signflow.c`, `secp.c`, `keystore.c`, `se_secret_store.c`, and `policy.c` — including an ARM calling-convention bug where skipping `bl load_status(BOOK_RECIPIENTS=1, ...)` left `r0 = 1` spoofing a valid load.)*
+Compiles `fw_verify`, `rb_scan`/`rb_scan_ex`, `fw_check_arm_vectors`, `signflow_tick`, `secp.c`'s Bellcore post-sign verifiers (`check_ecdsa`, `check_schnorr`), `keystore_unlock()`, `se_secret_store_read()`, and `policy_recipient()` for Cortex-M33 and uses Unicorn across **15 attack scenarios** (4 bootloader + 2 rollback floor & ARM vector table + 4 approval UI incl. refused screen & 2,900 ms short hold + 2 Bellcore fault-signature ECDSA/Taproot attacks + 3 tampered Poly1305 AEAD tag attacks across keystore, SE pairing store, and policy book) under **3 glitch models**: single-instruction skips, call-return `R0` register flips, and 2-instruction burst skips — **39,465 total glitches, 0 bypasses**. *(Caught and hardened 8 real Cortex-M33 glitch weak spots across `signflow.c`, `secp.c`, `keystore.c`, `se_secret_store.c`, `policy.c`, and `rollback.c`.)*
 
 ```sh
 python3 tools/faultsim.py --r0-glitch --double-skip

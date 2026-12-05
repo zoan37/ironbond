@@ -225,10 +225,13 @@ int main(void)
     // Clear any latched ECCC so double-error NMI address capture is armed from boot.
     FLASH->ECCR = FLASH_ECCR_ECCC;
 
-    // Read persistent monotonic anti-rollback floor; fail closed if rollback page is corrupted.
+    // Read persistent monotonic anti-rollback floor twice (fail closed with UINT32_MAX).
     const uint8_t *rb_page = (const uint8_t *)(uintptr_t)RB_PAGE_ADDR;
-    uint32_t persisted_ver = 0u, next_slot = 0u;
-    if (rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver, &next_slot) != 0)
+    uint32_t persisted_ver = UINT32_MAX, persisted_ver2 = UINT32_MAX, next_slot = 0u, next_slot2 = 0u;
+    volatile int rb_rc1 = rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver, &next_slot);
+    volatile int rb_rc2 = rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver2, &next_slot2);
+    if (rb_rc1 != 0 || rb_rc2 != 0 || persisted_ver != persisted_ver2 || next_slot != next_slot2 ||
+        persisted_ver == UINT32_MAX)
         boot_halt("rollback state corrupt");
     uint32_t min_ver = persisted_ver > BOOT_MIN_VERSION ? persisted_ver : BOOT_MIN_VERSION;
 
@@ -251,11 +254,14 @@ int main(void)
     if (~r != k_boot_valid_inv)
         boot_halt("fault check");
 
-    // Validate full 142-word STM32U585 vector table strictly inside the authenticated payload.
-    uint32_t app_msp = 0u, app_entry = 0u;
+    // Validate full 142-word STM32U585 vector table strictly inside the authenticated payload (checked twice).
+    uint32_t app_msp = 0u, app_entry = 0u, app_msp2 = 0u, app_entry2 = 0u;
     const char *vwhy = "invalid vectors";
-    if (fw_check_arm_vectors((const uint8_t *)(uintptr_t)APP_CODE_ADDR, payload_size, APP_CODE_ADDR,
-                             APP_VT_WORDS, 0x20000000u, 0x200C0000u, &app_msp, &app_entry, &vwhy) != 0)
+    volatile int vrc1 = fw_check_arm_vectors((const uint8_t *)(uintptr_t)APP_CODE_ADDR, payload_size, APP_CODE_ADDR,
+                                             APP_VT_WORDS, 0x20000000u, 0x200C0000u, &app_msp, &app_entry, &vwhy);
+    volatile int vrc2 = fw_check_arm_vectors((const uint8_t *)(uintptr_t)APP_CODE_ADDR, payload_size, APP_CODE_ADDR,
+                                             APP_VT_WORDS, 0x20000000u, 0x200C0000u, &app_msp2, &app_entry2, &vwhy);
+    if (vrc1 != 0 || vrc2 != 0 || app_msp != app_msp2 || app_entry != app_entry2)
         boot_halt(vwhy);
     if (boot_app_ecc_faults != 0u)
         boot_halt("app vector ECC error");

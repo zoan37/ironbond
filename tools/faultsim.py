@@ -35,12 +35,16 @@ SECP_CHECK_OK = 0x5A3CC3A5
 KS_UNLOCK_OK = 0x5A6B3C9D
 SE_STORE_OK = 0x5A7E4B2D
 POLICY_ACCEPT = 0x5A8F1E4C
+RB_DOWNGRADE = 0x5A9D2C1B
+VT_ACCEPT = 0x5AA13F7E
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
 SECP_SITES = ["check_ecdsa", "check_ecdsa_once", "check_schnorr", "check_schnorr_once"]
 KS_SITES = ["keystore_unlock", "consteq"]
 SE_STORE_SITES = ["se_secret_store_read", "consteq"]
 POLICY_SITES = ["policy_recipient", "load_status", "consteq"]
+RB_SITES = ["rb_scan", "rb_scan_ex", "is_erased", "slot_valid"]
+VT_SITES = ["fw_check_arm_vectors", "fw_check_arm_vectors_once"]
 SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_boot_foreign_keys": (0, FW_VALID, BOOT_SITES),
     "fs_boot_one_signature": (0, FW_VALID, BOOT_SITES),
@@ -55,6 +59,8 @@ SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_ks_tampered_blob": (0, KS_UNLOCK_OK, KS_SITES),
     "fs_se_store_tampered": (0, SE_STORE_OK, SE_STORE_SITES),
     "fs_policy_tampered": (0, POLICY_ACCEPT, POLICY_SITES),
+    "fs_rb_downgrade_floor": (0, RB_DOWNGRADE, RB_SITES),
+    "fs_vectors_sram_entry": (0, VT_ACCEPT, VT_SITES),
 }
 
 
@@ -88,7 +94,7 @@ def build(out, fwimage=None):
     secp = os.path.join(FW, "third_party/secp256k1/upstream")
     tc = os.path.join(FW, "third_party/trezor_crypto/upstream")
     mldsa = os.path.join(FW, "third_party/mldsa_native")
-    srcs = [f"{FW}/faultsim/targets.c", fwimage or f"{FW}/boot/fwimage.c", f"{secp}/src/secp256k1.c",
+    srcs = [f"{FW}/faultsim/targets.c", fwimage or f"{FW}/boot/fwimage.c", f"{FW}/boot/rollback.c", f"{secp}/src/secp256k1.c",
             f"{secp}/src/precomputed_ecmult.c", f"{secp}/src/precomputed_ecmult_gen.c", f"{tc}/sha2.c", f"{tc}/hmac.c",
             f"{tc}/memzero.c", f"{tc}/chacha20poly1305/rfc7539.c", f"{tc}/chacha20poly1305/chacha20poly1305.c",
             f"{tc}/chacha20poly1305/chacha_merged.c", f"{tc}/chacha20poly1305/poly1305-donna.c",
@@ -241,7 +247,7 @@ def main():
             # 2. Optional R0 return-value corruption after every BL/BLX call
             if args.r0_glitch:
                 call_returns = [k + 1 for k in range(len(trace) - 1) if _is_call_insn(trace[k][1], trace[k][2])]
-                poison_vals = [0, 1, FW_VALID, FLOW_APPROVED, SECP_CHECK_OK, KS_UNLOCK_OK, SE_STORE_OK, POLICY_ACCEPT]
+                poison_vals = [0, 1, FW_VALID, FLOW_APPROVED, SECP_CHECK_OK, KS_UNLOCK_OK, SE_STORE_OK, POLICY_ACCEPT, RB_DOWNGRADE, VT_ACCEPT]
                 jobs = [(name, sites, "r0", (k, v)) for k in call_returns for v in poison_vals]
                 r0_bad, r0_crashed = {}, 0
                 with multiprocessing.Pool(args.jobs, _init, (image, syms)) as pool:
