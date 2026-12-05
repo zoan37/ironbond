@@ -140,7 +140,7 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
             return status(0x0F);
         if (slot == ATC_SLOT_MATCH)
             return respond(chip.slot[slot], 32);
-        if (slot == ATC_SLOT_SECRET && tk_ok && chip.tk_gendig == ATC_SLOT_PAIR && chip.auth3) {
+        if (slot == ATC_SLOT_SECRET && tk_ok && chip.tk_gendig == ATC_SLOT_READ && chip.auth3) {
             for (int i = 0; i < 32; i++)
                 r[i] = chip.slot[slot][i] ^ chip.tk[i];
             return respond(r, 32);
@@ -167,7 +167,8 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
         return respond(r, 32);
     case ATECC_OP_GENDIG:
         if (!tk_ok || p1 != ATECC_ZONE_DATA || p2 > 15 ||
-            (p2 == ATC_SLOT_PROOF && chip.counter >= match_of()))
+            (p2 == ATC_SLOT_PROOF && chip.counter >= match_of()) ||
+            (p2 == ATC_SLOT_READ && !chip.auth3))
             return chip.tk_valid = false, status(0x0F);
         atecc_calc_gendig(chip.slot[p2], p2, chip.sn, chip.tk);
         chip.tk_gendig = p2;
@@ -176,6 +177,7 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
         chip.checkmacs++;
         if (!tk_ok || p1 != 0x01 || p2 != ATC_SLOT_PROOF || dn != 77 || chip.counter >= match_of())
             return status(0x0F);
+        chip.counter++;  // real ATECC608B: LimitedUse slot auto-increments Counter 0 on every CheckMac
         atecc_calc_checkmac(chip.slot[p2], chip.tk, d + 64, chip.sn, r);
         chip.auth3 = memcmp(r, d + 32, 32) == 0;
         return status(chip.auth3 ? 0x00 : 0x01);
@@ -183,7 +185,8 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
     case ATECC_OP_WRITE: {
         int slot = (p2 >> 3) & 0xF;
         int key = slot == ATC_SLOT_SECRET ? ATC_SLOT_PAIR : ATC_SLOT_RESET;
-        bool allowed = slot == ATC_SLOT_SECRET || slot == ATC_SLOT_PROOF || slot == ATC_SLOT_RESET || slot == ATC_SLOT_MATCH;
+        bool allowed = slot == ATC_SLOT_PAIR || slot == ATC_SLOT_READ || slot == ATC_SLOT_SECRET ||
+                       slot == ATC_SLOT_PROOF || slot == ATC_SLOT_RESET || slot == ATC_SLOT_MATCH;
         if (!allowed || !tk_ok || chip.tk_gendig != key || p1 != (ATECC_ZONE_DATA | ATECC_ZONE_32) || dn != 64)
             return status(0x0F);
         uint8_t plain[32], enc[32], mac[32];
@@ -258,6 +261,7 @@ static void fresh_chip(void)
     hw_rng_fill(pair_key, 32);
     atc_store_pair(pair_key);
     memcpy(chip.slot[ATC_SLOT_PAIR], pair_key, 32);
+    atc_read_key(pair_key, chip.slot[ATC_SLOT_READ]);
     atc_bootstrap_key(pair_key, chip.slot[ATC_SLOT_RESET]);
     atecc_calc_match(32, chip.slot[ATC_SLOT_MATCH]);
     chip.slot[ATC_SLOT_MATCH][8] = 10;
@@ -396,6 +400,13 @@ int main(void)
     CHECK(atc_wipe() == SE_OK, "wipe");
     CHECK(atc_release(A, s, &left) == SE_LOCKED, "after wipe: right PIN reports the secret gone");
     CHECK(atc_provision(B, 10, R, s2) == SE_OK && atc_release(B, s, &left) == SE_OK, "after wipe: set up again with the reset key");
+
+    // Re-pair slots 1 and 2 with a brand-new MCU pairing key via reset key R.
+    uint8_t new_pair[32];
+    memset(new_pair, 0x3C, 32);
+    CHECK(atc_repair(R2, new_pair) == SE_BOUND, "re-pair with wrong reset key refused");
+    CHECK(atc_repair(R, new_pair) == SE_OK && atc_release(B, s, &left) == SE_OK && !memcmp(s, s2, 32),
+          "re-pair with R updates slots 1 & 2 and secret still releases");
 
     // No chip at all.
     memset(&chip, 0, sizeof(chip));

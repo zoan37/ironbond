@@ -1,31 +1,33 @@
 // ATECC608 driver: one of the three secrets behind the PIN (docs/key-storage.md),
-// using CheckMac + monotonic counter, never bricked by a forgotten PIN. Slot map
-// (DRAFT: the config bytes that enforce it are permanent once locked, so
-// docs/secure-elements.md lists what to verify on a spare chip first):
-//   slot 1  pairing key, shared with this MCU (MCU copy in storage "atecc_pair").
-//           Keys encrypted reads, and writes that can only destroy (the secret).
-//   slot 3  PIN proof. Used only by CheckMac with a random nonce; LimitedUse, so it
-//           stops working once counter 0 reaches the match value. Written with the
-//           reset key (WriteKey = 5).
-//   slot 4  the secret. Encrypted read (ReadKey = 1), and only after CheckMac on
-//           slot 3 succeeded (ReqAuth, AuthKey = 3). Written with the pairing key.
+// using CheckMac + monotonic counter, never bricked by a forgotten PIN.
+// Exact 128-byte config zone layout: docs/atecc608-config.md.
+//   slot 1  pairing write key (MCU copy in storage "atecc_pair"). Keys encrypted
+//           writes to slot 4 (provision and wipe). No ReqAuth so wipe works even
+//           when locked out. Writable with reset key (slot 5) for MCU re-pairing.
+//   slot 2  pairing read key = atc_read_key(pair). Keys encrypted reads of slot 4.
+//           KeyConfig.ReqAuth = 1, AuthKey = 3: GenDig(slot 2) succeeds ONLY after
+//           CheckMac on slot 3 passed. Writable with reset key (slot 5).
+//   slot 3  PIN proof. Used by CheckMac with a random nonce; LimitedUse = 1, so it
+//           stops working once counter 0 reaches the match value in slot 6.
+//           Written with the reset key (WriteKey = 5).
+//   slot 4  the secret. Encrypted read (ReadKey = 2, gated by slot 2 ReqAuth);
+//           encrypted write (WriteKey = 1, pairing key).
 //   slot 5  reset key, derived from the recovery words (se.h). Never readable;
-//           written with its own current value, so only the words the chip was
-//           set up with can set it up again. A fresh chip holds the bootstrap key
-//           (atc_bootstrap_key: from the pairing key, written at bring-up with it),
-//           not zeros: the first encrypted write must not be readable off the bus.
+//           written with its own current value (WriteKey = 5), so only the words
+//           the chip was set up with can set it up or re-pair it again. A fresh
+//           chip holds atc_bootstrap_key(pair), never zeros.
 //   slot 6  counter-match value (multiple of 32), followed by our max attempts.
-//           Written with the reset key: refilled after each unlock (the keystore
-//           has the seed then), and raised again when re-provisioning after a lockout.
-// attempts left = match - counter0. With the keystore's chained proofs, wrong PINs
-// never reach this chip (only TROPIC01 can tell a PIN guess is right).
+//           Cleartext readable; written with the reset key (WriteKey = 5).
+// attempts left = match - counter0.
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 
 #include "se.h"
 
 #define ATC_SLOT_PAIR 1
+#define ATC_SLOT_READ 2
 #define ATC_SLOT_PROOF 3
 #define ATC_SLOT_SECRET 4
 #define ATC_SLOT_RESET 5
@@ -33,6 +35,12 @@
 
 // Store the 32-byte pairing key authenticated under the MCU's hardware device key.
 int atc_store_pair(const uint8_t pair[32]);
+// Derive the slot 2 read key from the pairing key.
+void atc_read_key(const uint8_t pair[32], uint8_t out[32]);
+// What bring-up writes to slot 5 (before the data zone is locked).
+void atc_bootstrap_key(const uint8_t pair[32], uint8_t out[32]);
+// Re-pair slots 1 and 2 to a fresh MCU pairing key using the current slot 5 reset key.
+se_rc_t atc_repair(const uint8_t reset_key[32], const uint8_t new_pair[32]);
 // Non-destructive check that reset_key (or a fresh chip) may re-provision this chip.
 se_rc_t atc_check_reset(const uint8_t reset_key[32]);
 int atc_selftest_ro(char *out, size_t cap);
@@ -44,5 +52,3 @@ se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
 se_rc_t atc_refill(const uint8_t reset_key[32]);
 se_rc_t atc_attempts_left(uint8_t *left);
 se_rc_t atc_wipe(void);
-// What bring-up writes to slot 5 (with the pairing key, before the data zone is locked).
-void atc_bootstrap_key(const uint8_t pair[32], uint8_t out[32]);

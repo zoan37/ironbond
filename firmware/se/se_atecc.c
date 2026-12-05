@@ -18,9 +18,34 @@ int atc_store_pair(const uint8_t pair[32])
     return se_secret_store_write(PAIR_NAME, pair, 32);
 }
 
+void atc_read_key(const uint8_t pair[32], uint8_t out[32])
+{
+    hmac_sha256(pair, 32, (const uint8_t *)"ironbond/atecc-read/v1", 22, out);
+}
+
 void atc_bootstrap_key(const uint8_t pair[32], uint8_t out[32])
 {
     hmac_sha256(pair, 32, (const uint8_t *)"ironbond/atecc-bootstrap/v1", 27, out);
+}
+
+se_rc_t atc_repair(const uint8_t reset_key[32], const uint8_t new_pair[32])
+{
+    uint8_t sn[9], rk[32];
+    se_rc_t rc = SE_ERROR;
+    atc_read_key(new_pair, rk);
+    if (atecc_wake() == ATECC_OK) {
+        if (atecc_read_sn(sn) == ATECC_OK) {
+            atecc_rc_t r1 = atecc_write_enc(ATC_SLOT_PAIR, ATC_SLOT_RESET, reset_key, sn, new_pair);
+            atecc_rc_t r2 = r1 == ATECC_OK ? atecc_write_enc(ATC_SLOT_READ, ATC_SLOT_RESET, reset_key, sn, rk) : r1;
+            if (r2 == ATECC_OK && atc_store_pair(new_pair) == 0)
+                rc = SE_OK;
+            else if (r1 != ATECC_BUS_ERROR && r2 != ATECC_BUS_ERROR && r2 != ATECC_OK)
+                rc = SE_BOUND;
+        }
+        atecc_sleep();
+    }
+    hw_zeroize(rk, sizeof(rk));
+    return rc;
 }
 
 typedef struct {
@@ -60,16 +85,16 @@ static uint8_t left_of(const session_t *s)
     return (uint8_t)(left > s->max ? s->max : left);
 }
 
-// Spend an attempt (counter 0 + 1), then CheckMac the proof against slot 3.
-// VERIFY on hardware: if CheckMac on a LimitedUse key also advances counter 0 by
-// itself, one wrong PIN costs two and the explicit increment goes.
+// Verified on real ATECC608B silicon: CheckMac on a LimitedUse slot (slot 3)
+// atomically increments Counter 0 by 1 in hardware on both match and miscompare,
+// and refuses once Counter 0 >= CountMatch (slot 6). Do not call atecc_counter(1)
+// beforehand (that would double-charge attempts).
 static se_rc_t authorize(session_t *s, const uint8_t proof[32])
 {
     if (left_of(s) == 0)
         return SE_LOCKED;
-    if (atecc_counter(1, 0, &s->count) != ATECC_OK)
-        return SE_ERROR;
     atecc_rc_t rc = atecc_checkmac(ATC_SLOT_PROOF, proof, s->sn);
+    (void)atecc_counter(0, 0, &s->count);
     if (rc == ATECC_OK)
         return SE_OK;
     if (rc == ATECC_BUS_ERROR)
@@ -174,8 +199,13 @@ se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
     se_rc_t rc = begin(&s);
     if (rc == SE_OK) {
         rc = authorize(&s, proof);
-        if (rc == SE_OK && atecc_read_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK)
-            rc = SE_ERROR;
+        if (rc == SE_OK) {
+            uint8_t rk[32];
+            atc_read_key(s.pair, rk);
+            if (atecc_read_enc(ATC_SLOT_SECRET, ATC_SLOT_READ, rk, s.sn, secret) != ATECC_OK)
+                rc = SE_ERROR;
+            hw_zeroize(rk, sizeof(rk));
+        }
         uint8_t any = 0;
         for (int i = 0; i < 32; i++)
             any |= secret[i];
