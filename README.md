@@ -1,5 +1,7 @@
 # Ironbond
 
+![Ironbond v1 breadboard prototype: STM32U585CIU6 + 2.0" ST7789V display + TROPIC01 + OPTIGA Trust M + ATECC608B + 4 tactile buttons](docs/ironbond-v1-breadboard.jpg)
+
 An open-source **post-quantum hardware wallet** that never blind-signs. Built on an
 **STM32U585** (USB-only, zero radios) + **triple secure elements** (`TROPIC01` +
 `OPTIGA Trust M` + `ATECC608`), combining classical multi-chain custody with
