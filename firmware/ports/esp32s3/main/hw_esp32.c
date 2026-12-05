@@ -251,8 +251,13 @@ static nvs_handle_t nvs;
 
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 {
+    if (!nvs)
+        return HW_STORAGE_ERROR;
     size_t len = cap;
-    return nvs && nvs_get_blob(nvs, name, buf, &len) == ESP_OK ? (int)len : -1;
+    esp_err_t err = nvs_get_blob(nvs, name, buf, &len);
+    if (err == ESP_OK)
+        return (int)len;
+    return err == ESP_ERR_NVS_NOT_FOUND ? HW_STORAGE_NOT_FOUND : HW_STORAGE_ERROR;
 }
 
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len)

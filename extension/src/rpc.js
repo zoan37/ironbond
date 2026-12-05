@@ -39,6 +39,20 @@ export function httpRpc(url, fetchFn = fetch) {
 
 const q = (x) => '0x' + BigInt(x).toString(16);
 
+function parseQty(v, name) {
+  if (typeof v === 'bigint') {
+    if (v < 0n) throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
+    return v;
+  }
+  if (typeof v === 'number') {
+    if (!Number.isSafeInteger(v) || v < 0) throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
+    return BigInt(v);
+  }
+  if (typeof v === 'string' && (/^0x[0-9a-fA-F]+$/.test(v) || /^[0-9]+$/.test(v)))
+    return BigInt(v);
+  throw new RpcError({ code: -32602, message: `Invalid ${name}.` });
+}
+
 // eth_sendTransaction params -> a complete EIP-1559 transaction, or throws.
 // Fields the dapp gave are kept (the device shows them); missing ones come from the RPC.
 export async function fillTx(rpc, tx, from, chainId) {
@@ -46,29 +60,45 @@ export async function fillTx(rpc, tx, from, chainId) {
   if (!tx.from || String(tx.from).toLowerCase() !== from.toLowerCase())
     throw new RpcError({ code: 4100, message: 'Transaction is from a different account.' });
   if (!tx.to) throw new RpcError({ code: 4200, message: 'Contract deployment is not supported.' });
+  if (!/^0x[0-9a-fA-F]{40}$/.test(String(tx.to)))
+    throw new RpcError({ code: -32602, message: 'Malformed recipient address.' });
   if (tx.accessList?.length) throw new RpcError({ code: 4200, message: 'Access lists are not supported.' });
-  if (tx.chainId !== undefined && Number(BigInt(tx.chainId)) !== chainId)
+  if (tx.chainId !== undefined && Number(parseQty(tx.chainId, 'chainId')) !== chainId)
     throw new RpcError({ code: 4901, message: 'Transaction is for a different chain.' });
   const data = tx.data ?? tx.input ?? '0x';
-  const out = { chainId: BigInt(chainId), to: tx.to, value: BigInt(tx.value ?? 0), data };
+  if (typeof data !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(data))
+    throw new RpcError({ code: -32602, message: 'Malformed transaction data.' });
+  const out = { chainId: BigInt(chainId), to: tx.to, value: tx.value !== undefined ? parseQty(tx.value, 'value') : 0n, data };
 
-  out.nonce = BigInt(tx.nonce ?? await rpc('eth_getTransactionCount', [from, 'pending']));
-  if (tx.gas ?? tx.gasLimit) out.gas = BigInt(tx.gas ?? tx.gasLimit);
-  else {
-    const est = BigInt(await rpc('eth_estimateGas', [{ from, to: tx.to, value: q(out.value), data }]));
+  out.nonce = tx.nonce !== undefined
+    ? parseQty(tx.nonce, 'nonce')
+    : parseQty(await rpc('eth_getTransactionCount', [from, 'pending']), 'nonce');
+  if (tx.gas !== undefined || tx.gasLimit !== undefined) {
+    out.gas = parseQty(tx.gas ?? tx.gasLimit, 'gas');
+  } else {
+    const est = parseQty(await rpc('eth_estimateGas', [{ from, to: tx.to, value: q(out.value), data }]), 'gas');
     out.gas = est + est / 5n;  // 20% headroom; unused gas is not charged
   }
-  if (tx.maxFeePerGas !== undefined && tx.maxPriorityFeePerGas !== undefined) {
-    out.maxFeePerGas = BigInt(tx.maxFeePerGas);
-    out.maxPriorityFeePerGas = BigInt(tx.maxPriorityFeePerGas);
+  const hasMax = tx.maxFeePerGas !== undefined;
+  const hasTip = tx.maxPriorityFeePerGas !== undefined;
+  if (!hasMax && !hasTip && tx.gasPrice !== undefined)
+    throw new RpcError({ code: 4200, message: 'Legacy gasPrice transactions are not supported; supply EIP-1559 fees or omit gasPrice.' });
+  if (hasMax && hasTip) {
+    out.maxFeePerGas = parseQty(tx.maxFeePerGas, 'maxFeePerGas');
+    out.maxPriorityFeePerGas = parseQty(tx.maxPriorityFeePerGas, 'maxPriorityFeePerGas');
   } else {
-    // Legacy gasPrice from a dapp is replaced by EIP-1559 fees.
-    const block = await rpc('eth_getBlockByNumber', ['latest', false]);
-    const base = BigInt(block?.baseFeePerGas ?? 0);
-    let tip;
-    try { tip = BigInt(await rpc('eth_maxPriorityFeePerGas', [])); } catch { tip = 10n ** 9n; }
+    let tip = hasTip ? parseQty(tx.maxPriorityFeePerGas, 'maxPriorityFeePerGas') : null;
+    if (tip === null) {
+      try { tip = parseQty(await rpc('eth_maxPriorityFeePerGas', []), 'maxPriorityFeePerGas'); } catch { tip = 10n ** 9n; }
+    }
+    let maxFee = hasMax ? parseQty(tx.maxFeePerGas, 'maxFeePerGas') : null;
+    if (maxFee === null) {
+      const block = await rpc('eth_getBlockByNumber', ['latest', false]);
+      const base = parseQty(block?.baseFeePerGas ?? '0x0', 'baseFeePerGas');
+      maxFee = 2n * base + tip;
+    }
     out.maxPriorityFeePerGas = tip;
-    out.maxFeePerGas = 2n * base + tip;
+    out.maxFeePerGas = maxFee;
   }
   if (out.maxPriorityFeePerGas > out.maxFeePerGas)
     throw new RpcError({ code: -32602, message: 'Priority fee is above the max fee.' });

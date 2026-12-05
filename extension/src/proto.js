@@ -121,21 +121,48 @@ export class Client {
     this.seq = 0;
     this.pending = null;
   }
+  abort(reason = 'device disconnected') {
+    if (!this.pending) return;
+    const p = this.pending;
+    this.pending = null;
+    if (p.timer) clearTimeout(p.timer);
+    p.reject(new Error(reason));
+  }
   onData(bytes) {
     for (const f of this.reader.push(bytes)) {
       if (this.pending && f.type === (this.pending.type | 0x80) && f.seq === this.pending.seq) {
         const p = this.pending;
         this.pending = null;
+        if (p.timer) clearTimeout(p.timer);
         p.resolve(decodeResponse(f.payload));
       }
     }
   }
-  request(type, payload = new Uint8Array(0)) {
+  request(type, payload = new Uint8Array(0), timeoutMs = 300000) {
     if (this.pending) return Promise.reject(new Error('a request is already in flight'));
-    this.seq = (this.seq + 1) & 0xff;
-    return new Promise((resolve) => {
-      this.pending = { type, seq: this.seq, resolve };
-      this.write(encodeFrame(type, this.seq, payload));
+    const nextSeq = (this.seq + 1) & 0xff;
+    let frame;
+    try {
+      frame = encodeFrame(type, nextSeq, payload);
+    } catch (e) {
+      return Promise.reject(e);
+    }
+    this.seq = nextSeq;
+    return new Promise((resolve, reject) => {
+      const timer = timeoutMs > 0 ? setTimeout(() => {
+        if (this.pending?.seq === nextSeq) {
+          this.pending = null;
+          reject(new Error('device request timed out'));
+        }
+      }, timeoutMs) : null;
+      this.pending = { type, seq: nextSeq, resolve, reject, timer };
+      Promise.resolve().then(() => this.write(frame)).catch((e) => {
+        if (this.pending?.seq === nextSeq) {
+          this.pending = null;
+          if (timer) clearTimeout(timer);
+          reject(e instanceof Error ? e : new Error(String(e)));
+        }
+      });
     });
   }
 }

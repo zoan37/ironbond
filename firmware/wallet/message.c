@@ -32,7 +32,7 @@ static int add_long(intent_t *in, const char *label, const char *v, size_t len)
         memcpy(chunk, v, take);
         chunk[take] = 0;
         snprintf(cont, sizeof(cont), "%.19s (cont.)", label);
-        intent_add(in, first ? label : cont, chunk, 0);
+        intent_add(in, first ? label : cont, chunk, 2);  // exact wrapping preserves whitespace
         v += take, len -= take, first = false;
     } while (len);
     return 0;
@@ -240,10 +240,8 @@ int msg_intent(const uint8_t *msg, size_t len, const char *signer, intent_t *in,
     int n = 0;
     line_t l;
     while (next_line(m, len, &pos, &l)) {
-        if (pos > len && l.len == 0 && n)
-            break;  // the message ends with a newline
-        char label[28];
-        snprintf(label, sizeof(label), "Line %d", ++n);
+        char label[32];
+        snprintf(label, sizeof(label), "Line %d (%u B)", ++n, (unsigned)l.len);
         if (add_long(in, label, l.p, l.len)) {
             *why = "Message too long to show in full";
             return -1;

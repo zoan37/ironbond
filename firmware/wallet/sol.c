@@ -209,7 +209,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
     int transfers = 0, non_budget = 0, created = 0;
     const char *created_sym[SOL_MAX_TRANSFERS];
     const uint8_t *created_owner[SOL_MAX_TRANSFERS];
-    bool have_limit = false, have_price = false, unverified = false;
+    bool have_limit = false, have_price = false, unverified = false, hinted_owner = false;
     // Amount in the label, so it's never on a different page than its address.
     // Built full size: a label that doesn't fit makes intent_add refuse, never cut.
     char amt[40], label[64], addr[64];
@@ -319,7 +319,10 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             snprintf(label, sizeof(label), owner ? "%s to" : "%s to acct", amt);  // acct: unproven owner, warned below
             base58_encode(owner ? owner : dest, 32, addr, sizeof(addr));
             intent_add(in, label, addr, 1);
-            unverified |= !owner_proven;
+            if (!owner)
+                unverified = true;
+            else if (!owner_proven)
+                hinted_owner = true;
             transfers++;
         } else {
             *why = !memcmp(pid, SYSTEM_PROGRAM, 32) && x->dlen >= 4 && le(x->data, 4) == 4
@@ -366,6 +369,10 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         in->risk = RISK_WARN;
         snprintf(in->warning, sizeof(in->warning),
                  "The recipient is shown as a token account: the device couldn't confirm which wallet owns it.");
+    } else if (hinted_owner) {
+        in->risk = RISK_WARN;
+        snprintf(in->warning, sizeof(in->warning),
+                 "Recipient wallet was derived from a host hint (not CreateIdempotent): legacy SPL token accounts can be reassigned.");
     }
     // Fee guard (feeguard.h): compute-unit prices can make the fee absurd; those are refused.
     if (fee_guard(in, fee, sol_total, &FEE_SOL, amt, why))

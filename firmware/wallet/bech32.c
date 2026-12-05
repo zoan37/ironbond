@@ -112,7 +112,7 @@ int segwit_addr_decode(int *witver, uint8_t *prog, size_t *prog_len, const char 
         data[i] = (uint8_t)(p - CHARSET);
         chk = polymod_step(chk) ^ data[i];
     }
-    if (dlen < 7)
+    if (dlen < 7 || dlen - 7 > 64)  // max 40-byte witness program = 64 five-bit symbols
         return -1;
     *witver = data[0];
     if (*witver > 16 || chk != (uint32_t)(*witver == 0 ? BECH32 : BECH32M))

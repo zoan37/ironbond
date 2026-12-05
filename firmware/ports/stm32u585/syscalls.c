@@ -16,7 +16,7 @@ void *_sbrk(ptrdiff_t incr)
     uintptr_t limit = (uintptr_t)&_estack - STACK_RESERVE;
     if (!brk)
         brk = (uintptr_t)&end;
-    if (incr < 0 || (uintptr_t)incr > limit - brk) {
+    if (incr < 0 || brk > limit || (uintptr_t)incr > limit - brk) {
         errno = ENOMEM;
         return (void *)-1;
     }

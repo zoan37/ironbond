@@ -10,13 +10,17 @@ import { WalletConnectWallet } from './walletconnect.js';
 const statusEl = document.getElementById('status');
 const logEl = document.getElementById('log');
 let client = null;
+let connGen = 0;
 
 const log = (line) => { logEl.textContent = `${new Date().toLocaleTimeString()}  ${line}\n` + logEl.textContent; };
 
 async function open(port) {
+  const gen = ++connGen;
+  client?.abort('replaced by a new device connection');
   await port.open({ baudRate: 115200 });
   const writer = port.writable.getWriter();
-  client = new Client((bytes) => writer.write(bytes));
+  const localClient = new Client((bytes) => writer.write(bytes));
+  client = localClient;
   statusEl.textContent = 'Connected';
   log('device connected');
   const reader = port.readable.getReader();
@@ -24,12 +28,18 @@ async function open(port) {
     for (;;) {
       const { value, done } = await reader.read();
       if (done) break;
-      client.onData(value);
+      localClient.onData(value);
     }
   } finally {
-    client = null;
-    statusEl.textContent = 'Disconnected';
-    log('device disconnected');
+    localClient.abort('device disconnected');
+    try { reader.releaseLock(); } catch { /* ignore */ }
+    try { writer.releaseLock(); } catch { /* ignore */ }
+    try { await port.close(); } catch { /* ignore */ }
+    if (connGen === gen) {
+      client = null;
+      statusEl.textContent = 'Disconnected';
+      log('device disconnected');
+    }
   }
 }
 
@@ -38,18 +48,26 @@ document.getElementById('connect').onclick = async () => open(await navigator.se
 // Development: the simulator through tools/sim_ws_bridge.mjs. Signatures are still
 // verified (anti-exfil), but a simulator holds a public test seed: never fund it.
 function openSim(url) {
+  const gen = ++connGen;
+  client?.abort('replaced by a new simulator connection');
   const ws = new WebSocket(url);
   ws.binaryType = 'arraybuffer';
+  let localClient = null;
   ws.onopen = () => {
-    client = new Client((bytes) => ws.send(bytes));
+    if (connGen !== gen) { ws.close(); return; }
+    localClient = new Client((bytes) => ws.send(bytes));
+    client = localClient;
     statusEl.textContent = `Connected to simulator (${url})`;
     log('simulator connected (development only)');
   };
-  ws.onmessage = (e) => client?.onData(new Uint8Array(e.data));
+  ws.onmessage = (e) => localClient?.onData(new Uint8Array(e.data));
   ws.onclose = () => {
-    client = null;
-    statusEl.textContent = 'Disconnected';
-    log(`simulator disconnected (is tools/sim_ws_bridge.mjs running?)`);
+    localClient?.abort('simulator disconnected');
+    if (connGen === gen) {
+      client = null;
+      statusEl.textContent = 'Disconnected';
+      log(`simulator disconnected (is tools/sim_ws_bridge.mjs running?)`);
+    }
   };
 }
 document.getElementById('sim').onclick = () => openSim('ws://127.0.0.1:7778');
@@ -116,7 +134,11 @@ async function serve(method, params) {
       me = await account();
       if (String(params[0]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       td = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
-      req = td?.domain?.name === 'HyperliquidSignTransaction' || td?.domain?.name === 'Exchange'
+      const activeChain = params[2] !== undefined ? Number(params[2]) : null;
+      const isHL = td?.domain?.name === 'HyperliquidSignTransaction' || td?.domain?.name === 'Exchange';
+      if (!isHL && activeChain !== null && td?.domain?.chainId !== undefined && Number(BigInt(td.domain.chainId)) !== activeChain)
+        throw new Refused(`Typed-data chainId (${td.domain.chainId}) does not match active chain (${activeChain}).`);
+      req = isHL
         ? hlTypedDataToRequest(td)
         : td?.domain?.name === 'Seaport'
           ? seaportTypedDataToRequest(td, me.address)
@@ -224,9 +246,9 @@ async function startWalletConnect() {
     log,
     onChange: renderSessions,
     onProposal: showProposal,
-    onRequest: async ({ method, params, chainId, peer }) => {
+    onRequest: async ({ method, params, chainId, peer, address }) => {
       log(`WalletConnect: ${peer?.name ?? 'app'} asks ${method} on chain ${chainId}`);
-      const out = await chrome.runtime.sendMessage({ kind: 'wc-rpc', method, params, chainId, peer: peer?.name ?? peer?.url });
+      const out = await chrome.runtime.sendMessage({ kind: 'wc-rpc', method, params, chainId, peer: peer?.name ?? peer?.url, address });
       return out ?? { error: { code: -32603, message: 'No answer from the extension' } };
     },
   });

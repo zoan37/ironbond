@@ -218,6 +218,14 @@ static se_rc_t atc_init_fresh_chip(void)
         uint16_t crc = atecc_crc(rb, 128);
         if (atecc_command(0x17u, 0x00u, crc, NULL, 0, NULL, NULL) != ATECC_OK)
             goto out;
+    } else {
+        // Resuming a Config-locked/Data-unlocked chip: verify immutable Config policy matches Ironbond.
+        static const uint8_t expected_hdr[4] = {0xC0u, 0x00u, 0x61u, 0x00u};
+        static const uint8_t zeros[16] = {0};
+        if (memcmp(cfg + 16, expected_hdr, 4) != 0 || memcmp(cfg + 20, slot_cfg, 32) != 0 ||
+            memcmp(cfg + 68, zeros, 16) != 0 || cfg[88] != 0xFFu || cfg[89] != 0xFFu ||
+            memcmp(cfg + 90, zeros, 6) != 0 || memcmp(cfg + 96, key_cfg, 32) != 0)
+            goto out;
     }
 
     atc_read_key(pair, rk);

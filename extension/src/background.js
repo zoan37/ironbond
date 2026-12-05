@@ -4,7 +4,21 @@ import { READ_ONLY, RPC_URLS, RpcError, fillTx, httpRpc } from './rpc.js';
 import { codeWarning } from './requests.js';
 
 const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 999: 'HyperEVM', 8453: 'Base', 42161: 'Arbitrum', 11155111: 'Sepolia' };
-let currentChain = 1;  // the page-facing provider's chain (wallet_switchEthereumChain)
+const originChains = new Map();       // origin -> chainId (isolated per website)
+const approvedOrigins = new Set();    // origins that called eth_requestAccounts
+const stateReady = (async () => {
+  try {
+    const s = await chrome.storage?.local.get(['approvedOrigins', 'originChains']);
+    for (const o of s?.approvedOrigins ?? []) approvedOrigins.add(o);
+    for (const [o, cid] of Object.entries(s?.originChains ?? {})) {
+      if (CHAINS[cid]) originChains.set(o, cid);
+    }
+  } catch { /* ignore */ }
+})();
+const persistOriginState = () => chrome.storage?.local.set({
+  approvedOrigins: [...approvedOrigins],
+  originChains: Object.fromEntries(originChains),
+});
 
 const err = (code, message) => ({ error: { code, message } });
 const rpcs = {};
@@ -34,9 +48,11 @@ async function checkAccount(id, address) {
   toDevice('warn', [warning]);  // shows or clears the banner; not awaited
 }
 
-async function sendTransaction(tx, id = currentChain) {  // id fixed for the whole request, even if the dapp switches chains
+async function sendTransaction(tx, id, expectedAccount = null) {  // id fixed for the whole request, even if the dapp switches chains
   const acct = await toDevice('address', []);
   if (acct.error) return acct;
+  if (expectedAccount && acct.result.toLowerCase() !== expectedAccount.toLowerCase())
+    return err(4100, 'Connected device account does not match this WalletConnect session.');
   await checkAccount(id, acct.result);
   let full;
   try {
@@ -69,8 +85,23 @@ async function toDevice(method, params) {
 // relayed: a request from an app connected over WalletConnect (e.g. Rabby): its
 // chain comes with the request, and we can't know which website it is serving.
 async function handle({ method, params }, origin, relayed = null) {
-  const chainId = relayed ? relayed.chainId : currentChain;
+  await stateReady;
+  const chainId = relayed ? relayed.chainId : (originChains.get(origin) ?? 1);
   if (relayed && !CHAINS[chainId]) return err(4901, 'Ironbond does not support this chain yet.');
+  const ensureAuthorized = () => {
+    if (relayed) return null;
+    if (!origin || !approvedOrigins.has(origin))
+      return err(4100, 'Origin not connected: call eth_requestAccounts first.');
+    return null;
+  };
+  const ensureRelayedAccount = async () => {
+    if (!relayed?.address) return null;
+    const r = await toDevice('address', []);
+    if (r.error) return r;
+    if (r.result.toLowerCase() !== relayed.address.toLowerCase())
+      return err(4100, 'Connected device account does not match this WalletConnect session.');
+    return null;
+  };
   switch (method) {
     case 'eth_chainId':
       return { result: '0x' + chainId.toString(16) };
@@ -79,24 +110,51 @@ async function handle({ method, params }, origin, relayed = null) {
     case 'wallet_switchEthereumChain': {
       const id = parseInt(params?.[0]?.chainId, 16);
       if (!CHAINS[id]) return err(4902, 'Ironbond does not support this chain yet.');
-      if (!relayed) currentChain = id;  // over WalletConnect the chain travels with each request
+      if (!relayed && origin) {
+        originChains.set(origin, id);  // scoped per origin; never alters another site's chain
+        persistOriginState();
+      }
       return { result: null };
     }
-    case 'eth_accounts':
+    case 'eth_accounts': {
+      if (!relayed && (!origin || !approvedOrigins.has(origin))) return { result: [] };
+      const r = await toDevice('address', []);
+      if (r.error) return r;
+      if (relayed?.address && r.result.toLowerCase() !== relayed.address.toLowerCase())
+        return { result: [] };
+      await checkAccount(chainId, r.result);
+      return { result: [r.result] };
+    }
     case 'eth_requestAccounts': {
       const r = await toDevice('address', []);
-      if (!r.error) await checkAccount(chainId, r.result);
-      return r.error ? r : { result: [r.result] };
+      if (r.error) return r;
+      if (relayed?.address && r.result.toLowerCase() !== relayed.address.toLowerCase())
+        return err(4100, 'Connected device account does not match this WalletConnect session.');
+      if (!relayed && origin) {
+        approvedOrigins.add(origin);
+        persistOriginState();
+      }
+      await checkAccount(chainId, r.result);
+      return { result: [r.result] };
     }
     case 'eth_signTypedData':  // Rabby's name for it over WalletConnect; v3/v4 JSON either way
-    case 'eth_signTypedData_v4':
+    case 'eth_signTypedData_v4': {
+      const denied = ensureAuthorized() ?? await ensureRelayedAccount();
+      if (denied) return denied;
       await checkAccount(chainId, params?.[0]);
-      return toDevice('signTypedData', params);
-    case 'eth_sendTransaction':
-      return sendTransaction(params?.[0], chainId);
-    case 'personal_sign':
+      return toDevice('signTypedData', [params?.[0], params?.[1], chainId]);
+    }
+    case 'eth_sendTransaction': {
+      const denied = ensureAuthorized();
+      if (denied) return denied;
+      return sendTransaction(params?.[0], chainId, relayed?.address ?? null);
+    }
+    case 'personal_sign': {
+      const denied = ensureAuthorized() ?? await ensureRelayedAccount();
+      if (denied) return denied;
       await checkAccount(chainId, params?.[1]);
       return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null]);
+    }
     case 'eth_sign':
       return err(4200, 'Ironbond never supports eth_sign: it signs a raw hash it can\'t show you.');
     case 'eth_signTransaction':
@@ -114,7 +172,11 @@ async function handle({ method, params }, origin, relayed = null) {
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.kind === 'wc-rpc') {  // from our own device tab's WalletConnect bridge only
     if (sender.id !== chrome.runtime.id || !sender.url?.startsWith(chrome.runtime.getURL('device.html'))) return false;
-    handle(msg, null, { chainId: Number(msg.chainId), peer: String(msg.peer ?? 'a WalletConnect app') }).then(sendResponse);
+    handle(msg, null, {
+      chainId: Number(msg.chainId),
+      peer: String(msg.peer ?? 'a WalletConnect app'),
+      address: typeof msg.address === 'string' ? msg.address : null,
+    }).then(sendResponse);
     return true;
   }
   if (msg?.kind !== 'rpc') return false;

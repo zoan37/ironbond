@@ -67,7 +67,7 @@ bool hw_rng_is_hardware(void)
 }
 
 // The wallet library now links the keystore, which needs storage and binding.
-int hw_storage_read(const char *name, uint8_t *buf, size_t cap) { (void)name, (void)buf, (void)cap; return -1; }
+int hw_storage_read(const char *name, uint8_t *buf, size_t cap) { (void)name, (void)buf, (void)cap; return HW_STORAGE_NOT_FOUND; }
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len) { (void)name, (void)buf, (void)len; return -1; }
 int hw_storage_erase(const char *name) { (void)name; return 0; }
 int hw_device_bind(const uint8_t in[32], uint8_t out[32]) { memcpy(out, in, 32); return 0; }

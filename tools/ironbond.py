@@ -30,8 +30,11 @@ import time
 import zlib
 
 VERSION = 1
+MAX_PAYLOAD = 1024
 MSG_INFO, MSG_GET_ADDRESS, MSG_SHOW_ADDRESS, MSG_SIGN_EVM_TX, MSG_SIGN_HL = 0x01, 0x02, 0x03, 0x10, 0x11
+MSG_AE_REVEAL = 0x13
 T_PATH, T_RAW = 0x01, 0x02
+T_AE_COMMIT, T_AE_DATA, T_AE_R0 = 0x40, 0x41, 0x42
 MSG_SIGN_MESSAGE, MSG_SIGN_SEAPORT, T_MSG = 0x14, 0x15, 0x50
 MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB, MSG_DOWNLOAD = 0x20, 0x21, 0x22, 0x23, 0x24
 MSG_PQ_GET_PUBKEY, MSG_PQ_SHOW_ADDRESS, MSG_PQ_SIGN = 0x50, 0x51, 0x52
@@ -116,6 +119,8 @@ class Device:
         return data
 
     def request(self, mtype, payload=b"", timeout=300):
+        if len(payload) > MAX_PAYLOAD:
+            raise ValueError(f"payload too large ({len(payload)} > {MAX_PAYLOAD})")
         self.seq = (self.seq + 1) & 0xFF
         head = struct.pack("<2sBBBH", b"CS", VERSION, mtype, self.seq, len(payload))
         frame = head + payload
@@ -129,14 +134,16 @@ class Device:
                 self.buf = self.buf[i:]
                 if len(self.buf) >= 7:
                     _, ver, rtype, rseq, n = struct.unpack_from("<2sBBBH", self.buf)
+                    if ver != VERSION or n > MAX_PAYLOAD:
+                        self.buf = self.buf[1:]
+                        continue
                     if len(self.buf) >= 11 + n:
                         body = self.buf[:7 + n]
                         crc, = struct.unpack_from("<I", self.buf, 7 + n)
-                        if ver == VERSION and crc == zlib.crc32(body) and rseq == self.seq \
-                                and rtype == (mtype | 0x80):
+                        if crc == zlib.crc32(body) and rseq == self.seq and rtype == (mtype | 0x80):
                             self.buf = self.buf[11 + n:]
                             return parse_tlv(body[7:])
-                        self.buf = self.buf[2:]  # not ours / corrupt: resync
+                        self.buf = self.buf[1:]  # not ours / corrupt: resync 1 byte at a time
                         continue
             self.buf += self._recv(deadline - time.monotonic())
         raise TimeoutError("no response from device")
@@ -156,6 +163,92 @@ def result(resp):
     return out
 
 
+# ---- Anti-exfiltration (secp256k1 ecdsa_s2c host commitment + nonce verification) ----
+_SECP_P = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEFFFFFC2F
+_SECP_N = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEBAAEDCE6AF48A03BBFD25E8CD0364141
+_SECP_G = (
+    0x79BE667EF9DCBBAC55A06295CE870B07029BFCDB2DCE28D959F2815B16F81798,
+    0x483ADA7726A3C4655DA4FBFC0E1108A8FD17B448A68554199C47D08FFB10D4B8,
+)
+
+
+def _tagged_hash(tag, data):
+    t = hashlib.sha256(tag).digest()
+    return hashlib.sha256(t + t + data).digest()
+
+
+def _secp_add(p, q):
+    if p is None:
+        return q
+    if q is None:
+        return p
+    if p[0] == q[0]:
+        if (p[1] + q[1]) % _SECP_P == 0:
+            return None
+        m = (3 * p[0] * p[0] * pow(2 * p[1], -1, _SECP_P)) % _SECP_P
+    else:
+        m = ((q[1] - p[1]) * pow(q[0] - p[0], -1, _SECP_P)) % _SECP_P
+    x = (m * m - p[0] - q[0]) % _SECP_P
+    return (x, (m * (p[0] - x) - p[1]) % _SECP_P)
+
+
+def _secp_mul(k, p):
+    r, a = None, p
+    while k:
+        if k & 1:
+            r = _secp_add(r, a)
+        a = _secp_add(a, a)
+        k >>= 1
+    return r
+
+
+def _parse_secp33(b):
+    if len(b) != 33 or b[0] not in (2, 3):
+        return None
+    x = int.from_bytes(b[1:], "big")
+    if x >= _SECP_P:
+        return None
+    y2 = (pow(x, 3, _SECP_P) + 7) % _SECP_P
+    y = pow(y2, (_SECP_P + 1) // 4, _SECP_P)
+    if (y * y) % _SECP_P != y2:
+        return None
+    if (y & 1) != (b[0] & 1):
+        y = _SECP_P - y
+    return (x, y)
+
+
+def ae_sign(dev, mtype, payload, v_offset=None):
+    """Run a single ECDSA signing request with host anti-exfil commitment & nonce verification."""
+    host_data = os.urandom(32)
+    commit = _tagged_hash(b"s2c/ecdsa/data", host_data)
+    first = dev.request(mtype, payload + tlv(T_AE_COMMIT, commit))
+    out1 = result(first)
+    if out1["status"] != "ok":
+        return out1
+    r0_bytes = first.get(T_AE_R0)
+    r0 = _parse_secp33(r0_bytes) if r0_bytes else None
+    if r0 is None:
+        raise RuntimeError("anti-exfil failed: device skipped or sent invalid R0")
+    resp = dev.request(MSG_AE_REVEAL, tlv(T_AE_DATA, host_data))
+    out = result(resp)
+    if out["status"] != "ok":
+        return out
+    r_b, s_b = resp.get(T_R, b""), resp.get(T_S, b"")
+    if len(r_b) != 32 or len(s_b) != 32:
+        raise RuntimeError("anti-exfil failed: non-canonical r/s length")
+    r_int = int.from_bytes(r_b, "big")
+    s_int = int.from_bytes(s_b, "big")
+    if not (1 <= r_int < _SECP_N and 1 <= s_int <= _SECP_N // 2):
+        raise RuntimeError("anti-exfil failed: high-S or out-of-range signature")
+    if v_offset is not None and out.get("v") not in (v_offset, v_offset + 1):
+        raise RuntimeError("anti-exfil failed: invalid recovery id")
+    t = int.from_bytes(_tagged_hash(b"s2c/ecdsa/point", r0_bytes + host_data), "big")
+    R = _secp_add(r0, _secp_mul(t % _SECP_N, _SECP_G))
+    if R is None or (R[0] % _SECP_N) != r_int:
+        raise RuntimeError("anti-exfil failed: signature nonce does not include host randomness")
+    return out
+
+
 def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to="", amount="", token="",
             agent="", agent_name="", time_ms=None, wei=None, flag=None):
     p = tlv(T_PATH, path) + tlv(T_HL_KIND, bytes([HL_KINDS[kind]])) + tlv(T_HL_MAINNET, bytes([int(mainnet)]))
@@ -170,7 +263,7 @@ def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to=""
         p += tlv(T_HL_WEI, struct.pack("<Q", int(wei)))
     if flag is not None:
         p += tlv(T_HL_FLAG, bytes([1 if flag else 0]))
-    return result(dev.request(MSG_SIGN_HL, p))
+    return ae_sign(dev, MSG_SIGN_HL, p, v_offset=27)
 
 
 def _hex_fixed(h, n):
@@ -207,7 +300,7 @@ def encode_seaport_order(chain_id, zone, order_type, start_time, end_time, zone_
 
 
 def sign_seaport(dev, raw_order, path=DEFAULT_PATH):
-    return result(dev.request(MSG_SIGN_SEAPORT, tlv(T_PATH, path) + tlv(T_RAW, raw_order)))
+    return ae_sign(dev, MSG_SIGN_SEAPORT, tlv(T_PATH, path) + tlv(T_RAW, raw_order), v_offset=27)
 
 
 # ---- Bitcoin ----
@@ -485,7 +578,7 @@ def main():
         out = result(dev.request(MSG_SHOW_ADDRESS if args.show else MSG_GET_ADDRESS, tlv(T_PATH, args.path)))
     elif args.cmd == "sign-eth":
         raw = bytes.fromhex(args.raw[2:] if args.raw.startswith("0x") else args.raw)
-        out = result(dev.request(MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw)))
+        out = ae_sign(dev, MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw), v_offset=0)
     elif args.cmd == "btc-xpub":
         resp = dev.request(MSG_GET_XPUB, tlv(T_PATH, args.path))
         out = result(resp)
@@ -517,7 +610,7 @@ def main():
             out["view_key"] = resp[T_XMR_VIEW].hex()
     elif args.cmd == "sign-message":
         text = args.text.replace("\\n", "\n").encode()
-        out = result(dev.request(MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text)))
+        out = ae_sign(dev, MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text), v_offset=27)
     elif args.cmd == "pq-address":
         out, _ = pq_get_pubkey(dev, pq_path(args.alg, args.account, args.index), show=args.show)
     elif args.cmd == "pq-sign-msg":

@@ -50,8 +50,10 @@ static int find(const char *n)
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 {
     int i = find(name);
-    if (i < 0 || (size_t)rec[i].len > cap)
-        return -1;
+    if (i < 0)
+        return HW_STORAGE_NOT_FOUND;
+    if ((size_t)rec[i].len > cap)
+        return HW_STORAGE_ERROR;
     memcpy(buf, rec[i].data, rec[i].len);
     return rec[i].len;
 }

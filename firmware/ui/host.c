@@ -1214,18 +1214,19 @@ static void handle(void)
             fault_detected();                                 \
     } while (0)
 
-static void send_signature(const uint8_t r[32], const uint8_t s[32], int recid)
+static bool send_signature(const uint8_t r[32], const uint8_t s[32], int recid)
 {
     if (policy_record(&intent) != 0) {
         begin_response();
         respond(ST_REFUSED, "Could not save agent approval record");
-        return;
+        return false;
     }
     uint8_t v = (uint8_t)(recid + v_offset);
     proto_tlv_add(&resp, T_R, r, 32);
     proto_tlv_add(&resp, T_S, s, 32);
     proto_tlv_add(&resp, T_V, &v, 1);
     respond(ST_OK, NULL);
+    return true;
 }
 
 static void ae_cancel(void)
@@ -1271,17 +1272,20 @@ static void handle_ae_reveal(void)
         }
     }
     hw_zeroize(priv, sizeof(priv));
+    bool released = false;
     if (ok && !is_psbt) {
-        send_signature(r, s, recid);
+        ok = send_signature(r, s, recid);
+        released = ok;
     } else if (ok) {
         sigs_ready = true;
         respond(ST_OK, NULL);
+        released = true;
     } else {
         hw_zeroize(sigs, sizeof(sigs));
         respond(ST_REFUSED, why ? why : "Signing failed");
     }
     ae_cancel();
-    review_draw_result(disp, ok, ok ? "Signature sent to your computer." : "Nothing was signed.");
+    review_draw_result(disp, released, released ? "Signature sent to your computer." : "Signature was not released.");
     state = H_RESULT;
 }
 
@@ -1432,8 +1436,12 @@ static void finish_signing(flow_result_t res)
         int recid = 0;
         const char *why = NULL;
         if (wallet_derive_eth_key(path, priv, &why) == 0 && secp_sign_recoverable(digest, priv, r, s, &recid) == 0) {
-            send_signature(r, s, recid);
-            snprintf(detail, sizeof(detail), "Signature sent to your computer.");
+            if (send_signature(r, s, recid)) {
+                snprintf(detail, sizeof(detail), "Signature sent to your computer.");
+            } else {
+                res = FLOW_REJECTED;
+                snprintf(detail, sizeof(detail), "Signature was not released.");
+            }
         } else {
             respond(ST_REFUSED, why ? why : "Signing failed");
             res = FLOW_REJECTED;

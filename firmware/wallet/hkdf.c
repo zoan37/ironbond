@@ -8,6 +8,11 @@
 void hkdf_sha256(const uint8_t *salt, size_t salt_len, const uint8_t *ikm, size_t ikm_len, const uint8_t *info,
                  size_t info_len, uint8_t *out, size_t out_len)
 {
+    if (out_len > 255u * 32u || salt_len > UINT32_MAX || ikm_len > UINT32_MAX || info_len > UINT32_MAX) {
+        if (out && out_len)
+            hw_zeroize(out, out_len);
+        return;
+    }
     uint8_t prk[32], t[32];
     static const uint8_t zero_salt[32];
     if (!salt || !salt_len)

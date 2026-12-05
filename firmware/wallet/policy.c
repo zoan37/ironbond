@@ -75,13 +75,15 @@ static int load_status(int kind, book_t *b)
     if (book_name(kind, name) != 0)
         return -1;
     int got = hw_storage_read(name, (uint8_t *)b, sizeof(*b));
-    if (got < 0) {
+    if (got == HW_STORAGE_NOT_FOUND) {
         memset(b, 0, sizeof(*b));
         memcpy(b->magic, "CSAB", 4);
         b->version = 2;
         b->kind = (uint8_t)kind;
         return 0;
     }
+    if (got < 0)
+        return -1;
     if (got == (int)sizeof(*b) && !memcmp(b->magic, "CSAB", 4) && b->version == 2 && b->kind == kind &&
         b->count <= MAX_ENTRIES) {
         book_mac(b, mac);
@@ -147,7 +149,10 @@ int policy_apply(intent_t *in, const char **why)
     *why = NULL;
     if (in->has_agent) {
         static book_t ag;
-        load(BOOK_AGENTS, &ag);
+        if (load_status(BOOK_AGENTS, &ag) < 0) {
+            *why = "Agent approval history is unreadable";
+            return -1;
+        }
         if (find(&ag, in->agent) >= 0 || bloom_has(&ag, in->agent)) {
             *why = "This agent was approved before. Re-approving an old agent can replay old orders: create a new one.";
             return -1;

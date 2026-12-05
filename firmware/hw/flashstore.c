@@ -211,8 +211,10 @@ int fs_read(const char *name, uint8_t *buf, size_t cap)
     if (cur < 0 || f.nlen == 0 || f.nlen > FS_NAME_MAX)
         return -1;
     walk(cur, find_fn, &f);
-    if (!f.found || (f.last.flags & FLAG_DELETED) || f.last.data_len > cap)
-        return -1;
+    if (!f.found || (f.last.flags & FLAG_DELETED))
+        return -2;  // HW_STORAGE_NOT_FOUND
+    if (f.last.data_len > cap)
+        return -1;  // HW_STORAGE_ERROR
     memcpy(buf, bank(cur) + f.last.off + 16 + f.last.name_len, f.last.data_len);
     return (int)f.last.data_len;
 }

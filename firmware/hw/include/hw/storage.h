@@ -4,10 +4,15 @@
 #include <stddef.h>
 #include <stdint.h>
 
+enum {
+    HW_STORAGE_ERROR = -1,
+    HW_STORAGE_NOT_FOUND = -2,
+};
+
 // Small named records in persistent storage (flash). Nothing stored here is a
 // plaintext secret: the seed blob is encrypted, SE models hold only what a
 // real secure element would keep inside itself.
-int hw_storage_read(const char *name, uint8_t *buf, size_t cap);  // length, or -1 if absent
+int hw_storage_read(const char *name, uint8_t *buf, size_t cap);  // length >= 0, HW_STORAGE_NOT_FOUND, or HW_STORAGE_ERROR
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len);
 int hw_storage_erase(const char *name);
 

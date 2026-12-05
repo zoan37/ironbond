@@ -173,18 +173,28 @@ export function rlpEncode(item) {
 }
 // Unsigned integers as minimal big-endian bytes (0 -> empty).
 export function intBytes(v) {
+  if (typeof v === 'number' && (!Number.isSafeInteger(v) || v < 0))
+    throw new Refused('Invalid integer value.');
   let x = BigInt(v);
+  if (x < 0n) throw new Refused('Negative integer is not allowed.');
   const out = [];
   while (x > 0n) { out.unshift(Number(x & 0xffn)); x >>= 8n; }
   return Uint8Array.from(out);
 }
-const hexToBytes = (h) => {
-  const s = String(h ?? '').replace(/^0x/, '');
-  return Uint8Array.from((s.length % 2 ? '0' + s : s).match(/../g) || [], (b) => parseInt(b, 16));
+const hexToBytes = (h, exactBytes = null) => {
+  if (h === undefined || h === null || h === '' || h === '0x') {
+    if (exactBytes !== null && exactBytes !== 0) throw new Refused('Malformed hex value.');
+    return new Uint8Array(0);
+  }
+  const s = String(h);
+  if (!/^0x([0-9a-fA-F]{2})*$/.test(s)) throw new Refused('Malformed hex value.');
+  const raw = s.slice(2);
+  if (exactBytes !== null && raw.length !== exactBytes * 2) throw new Refused('Malformed hex length.');
+  return Uint8Array.from(raw.match(/../g) || [], (b) => parseInt(b, 16));
 };
 function fields(tx) {
   return [intBytes(tx.chainId), intBytes(tx.nonce), intBytes(tx.maxPriorityFeePerGas), intBytes(tx.maxFeePerGas),
-    intBytes(tx.gas), hexToBytes(tx.to), intBytes(tx.value ?? 0), hexToBytes(tx.data), []];
+    intBytes(tx.gas), hexToBytes(tx.to, 20), intBytes(tx.value ?? 0), hexToBytes(tx.data), []];
 }
 // 0x02 || rlp([...]): what the device decodes and signs.
 export function unsignedTx(tx) {

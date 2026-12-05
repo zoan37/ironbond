@@ -2,6 +2,7 @@
 // the front end, no secure elements, and a pseudo-random "TRNG".
 #include <arpa/inet.h>
 #include <errno.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -159,19 +160,23 @@ int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
     if (path_for(name, path, sizeof(path)) == 0) {
         FILE *f = fopen(path, "rb");
         if (!f)
-            return -1;
+            return errno == ENOENT ? HW_STORAGE_NOT_FOUND : HW_STORAGE_ERROR;
         int n = (int)fread(buf, 1, cap, f);
+        int extra = fgetc(f);
+        int err = ferror(f);
         fclose(f);
+        if (err || extra != EOF)
+            return HW_STORAGE_ERROR;
         return n;
     }
     for (int i = 0; i < SIM_RECORDS; i++)
         if (ram[i].len > 0 && !strcmp(ram[i].name, name)) {
             if ((size_t)ram[i].len > cap)
-                return -1;
+                return HW_STORAGE_ERROR;
             memcpy(buf, ram[i].data, ram[i].len);
             return ram[i].len;
         }
-    return -1;
+    return HW_STORAGE_NOT_FOUND;
 }
 
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len)

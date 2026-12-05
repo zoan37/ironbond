@@ -144,6 +144,8 @@ static int matches(const val_t *v, const char *name)
 {
     uint8_t buf[160];
     int n = fs_read(name, buf, sizeof buf);
+    if (v->len < 0)
+        return n < 0;
     return n == v->len && (n <= 0 || !memcmp(buf, v->d, (size_t)n));
 }
 
@@ -161,7 +163,7 @@ static void test_basic(void)
     uint8_t buf[64];
     fresh();
     CHECK(fs_init(&dev) == 0, "init formats an empty store");
-    CHECK(fs_read("pin", buf, sizeof buf) == -1, "absent name reads -1");
+    CHECK(fs_read("pin", buf, sizeof buf) == -2, "absent name reads -2");
     CHECK(fs_write("pin", (const uint8_t *)"1234", 4) == 0 && fs_read("pin", buf, sizeof buf) == 4 && !memcmp(buf, "1234", 4),
           "write then read");
     CHECK(fs_write("pin", (const uint8_t *)"98765", 5) == 0 && fs_read("pin", buf, sizeof buf) == 5 && !memcmp(buf, "98765", 5),
@@ -169,9 +171,9 @@ static void test_basic(void)
     CHECK(fs_read("pin", buf, 4) == -1, "buffer too small reads -1");
     CHECK(fs_write("empty", NULL, 0) == 0 && fs_read("empty", buf, sizeof buf) == 0, "zero-length value");
     CHECK(fs_init(&dev) == 0 && fs_read("pin", buf, sizeof buf) == 5 && !memcmp(buf, "98765", 5), "survives reopen");
-    CHECK(fs_erase("pin") == 0 && fs_read("pin", buf, sizeof buf) == -1, "erase");
+    CHECK(fs_erase("pin") == 0 && fs_read("pin", buf, sizeof buf) == -2, "erase");
     CHECK(fs_erase("pin") == 0 && fs_erase("never") == 0, "erasing an absent name is fine");
-    CHECK(fs_init(&dev) == 0 && fs_read("pin", buf, sizeof buf) == -1 && fs_read("empty", buf, sizeof buf) == 0,
+    CHECK(fs_init(&dev) == 0 && fs_read("pin", buf, sizeof buf) == -2 && fs_read("empty", buf, sizeof buf) == 0,
           "erase survives reopen");
     CHECK(fs_write("", buf, 1) == -1 && fs_write("abcdefghijklmnopqrstuvwxy", buf, 1) == -1, "name length limits");
     CHECK(fs_write("big", buf, FS_DATA_MAX + 1) == -1, "data length limit");

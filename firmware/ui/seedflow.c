@@ -158,6 +158,7 @@ static void draw(void)
             snprintf(w, sizeof(w), "%s", bip39_wordlist[options[i]]);
             gfx_text_centered(disp, 128 + i * 38, w, 1, i == opt_sel ? C_BLACK : C_WHITE, bg);
         }
+        hw_zeroize(w, sizeof(w));
         footer("< > move  OK choose");
         break;
     }
@@ -185,6 +186,7 @@ static void draw(void)
         footer("OK back");
         break;
     }
+    hw_zeroize(line, sizeof(line));
 }
 
 static void setup_check(void)
@@ -208,6 +210,7 @@ static void setup_options(void)
     char w[16];
     word_at(seed_words, check_pos[check_i], w, sizeof(w));
     int correct = bip39_word_index(w, strlen(w));
+    hw_zeroize(w, sizeof(w));
     int slot = (int)rand_below(OPTIONS);
     for (int i = 0; i < OPTIONS; i++) {
         if (i == slot) {
@@ -326,7 +329,9 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
         else if (ok) {
             char w[16];
             word_at(seed_words, check_pos[check_i], w, sizeof(w));
-            if (strcmp(bip39_wordlist[options[opt_sel]], w) != 0) {
+            bool match = strcmp(bip39_wordlist[options[opt_sel]], w) == 0;
+            hw_zeroize(w, sizeof(w));
+            if (!match) {
                 stage = S_CHECK_WRONG;
             } else if (++check_i == CHECKS) {
                 if (wallet_set_mnemonic(seed_words, "") == 0)

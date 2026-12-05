@@ -53,6 +53,17 @@ static void label(char c, char *out)
         out[0] = c, out[1] = 0;
 }
 
+static void draw_passphrase(uint16_t y)
+{
+    char cell[2] = {0, 0};
+    for (int i = 0; i < len; i++) {
+        cell[0] = text[i];
+        gfx_text(disp, (uint16_t)(8 + (i % 28) * 8), (uint16_t)(y + (i / 28) * 16), cell, 1, C_AMBER,
+                 text[i] == ' ' ? C_DARK : C_BLACK);
+    }
+    hw_zeroize(cell, sizeof(cell));
+}
+
 static void draw_entry(void)
 {
     char buf[48], l[6];
@@ -61,7 +72,7 @@ static void draw_entry(void)
     gfx_text_centered(disp, 4, "PASSPHRASE", 2, C_BLACK, C_AMBER);
 
     if (len)
-        gfx_text_wrapped(disp, 8, 50, text, 28, 1, C_AMBER, C_BLACK);
+        draw_passphrase(50);
     else
         gfx_text(disp, 8, 50, "(empty = standard wallet)", 1, C_GREY, C_BLACK);
     snprintf(buf, sizeof(buf), "%d/%d", len, WALLET_MAX_PASSPHRASE);
@@ -97,7 +108,7 @@ static void draw_confirm(void)
     gfx_text_centered(disp, 4, "CHECK WALLET", 2, C_BLACK, C_GREEN);
     gfx_text(disp, 8, 50, len ? "Passphrase:" : "No passphrase", 1, C_GREY, C_BLACK);
     if (len)
-        gfx_text_wrapped(disp, 8, 68, text, 28, 1, C_AMBER, C_BLACK);
+        draw_passphrase(68);
     gfx_text(disp, 8, 120, "Wallet fingerprint", 1, C_GREY, C_BLACK);
     gfx_text(disp, 8, 138, shown_fp, 2, C_WHITE, C_BLACK);
     gfx_text(disp, 8, 176, "First address", 1, C_GREY, C_BLACK);

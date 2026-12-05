@@ -174,6 +174,8 @@ static void mont_mul(u256 out, const u256 a, const u256 b, const u256 m, uint32_
     uint32_t borrow = u256_sub(d, t, m);
     uint32_t use_d = (t[8] & 1u) | (borrow ^ 1u);
     u256_cselect(out, d, t, use_d);
+    hw_zeroize(t, sizeof(t));
+    hw_zeroize(d, sizeof(d));
 }
 
 static void mont_pow(u256 out, const u256 base_mont, const u256 exp, const u256 m, uint32_t n0, const u256 r_mod_m)
@@ -187,6 +189,8 @@ static void mont_pow(u256 out, const u256 base_mont, const u256 exp, const u256 
         u256_cselect(acc, tmp, acc, bit);
     }
     memcpy(out, acc, sizeof(u256));
+    hw_zeroize(acc, sizeof(acc));
+    hw_zeroize(tmp, sizeof(tmp));
 }
 
 // ---- Field F_p (Montgomery form) ----
@@ -220,6 +224,7 @@ static void fn_from_u256(u256 out, const u256 a)
     u256 d;
     uint32_t borrow = u256_sub(d, a, P256_N);
     u256_cselect(out, a, d, borrow);
+    hw_zeroize(d, sizeof(d));
 }
 
 static void fn_inv(u256 out, const u256 a)
@@ -234,6 +239,9 @@ static void fn_inv(u256 out, const u256 a)
     mont_mul(am, a, P256_N_R2, P256_N, P256_N_N0);
     mont_pow(invm, am, nm2, P256_N, P256_N_N0, r_mod_n);
     mont_mul(out, invm, one, P256_N, P256_N_N0);
+    hw_zeroize(r_mod_n, sizeof(r_mod_n));
+    hw_zeroize(am, sizeof(am));
+    hw_zeroize(invm, sizeof(invm));
 }
 
 static void fn_mul(u256 out, const u256 a, const u256 b)
@@ -244,6 +252,9 @@ static void fn_mul(u256 out, const u256 a, const u256 b)
     mont_mul(bm, b, P256_N_R2, P256_N, P256_N_N0);
     mont_mul(cm, am, bm, P256_N, P256_N_N0);
     mont_mul(out, cm, one, P256_N, P256_N_N0);
+    hw_zeroize(am, sizeof(am));
+    hw_zeroize(bm, sizeof(bm));
+    hw_zeroize(cm, sizeof(cm));
 }
 
 // ---- Complete projective point arithmetic (Renes-Costello-Batina 2015, Alg. 4 for a = -3) ----
@@ -511,6 +522,8 @@ bool p256_ecdh(const uint8_t sk[32], const uint8_t peer_pub65[65], uint8_t share
     bool ok = pt_to_affine(rx, ry, &r);
     if (ok)
         u256_to_be(shared32, rx);
+    hw_zeroize(rx, sizeof(rx));
+    hw_zeroize(ry, sizeof(ry));
     hw_zeroize(k, sizeof(k));
     hw_zeroize(d, sizeof(d));
     hw_zeroize(&r, sizeof(r));

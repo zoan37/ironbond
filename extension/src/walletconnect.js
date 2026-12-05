@@ -286,7 +286,7 @@ export class WalletConnectWallet {
         if (!s.namespaces.eip155.chains.includes(chainId)) return reply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
         if (!(s.namespaces.eip155.methods ?? []).includes(request?.method))  // only what the session granted
           return reply(undefined, { code: 5101, message: `${request?.method} is not in this session` });
-        const out = await this.onRequest({ topic, peer: s.peer, method: request?.method, params: request?.params, chainId: Number(String(chainId).split(':')[1]) });
+        const out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request?.method, params: request?.params, chainId: Number(String(chainId).split(':')[1]) });
         return reply(out.result, out.error);
       }
       case 'wc_sessionPing':
