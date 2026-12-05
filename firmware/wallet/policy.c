@@ -41,7 +41,7 @@ _Static_assert(SEAL_LEN <= 2048u, "policy book must fit inside FS_DATA_MAX (2048
 // Passphrase (25th-word) wallets keep policy books strictly in RAM so signing
 // from a hidden wallet leaves zero flashstore fingerprint or record (plausible
 // deniability + prevents typo'd passphrases from exhausting flashstore).
-static book_t ram_recip, ram_agent, work_book;
+static _Alignas(4) book_t ram_recip, ram_agent, work_book;
 static bool ram_recip_set, ram_agent_set;
 static uint32_t ram_fp;
 
@@ -103,8 +103,8 @@ static void ram_sync_fp(uint32_t fp)
 // Always leaves *b in a sanitized empty state on error; never publishes unvalidated bytes.
 static int load_status(int kind, book_t *b)
 {
-    static uint8_t sealed[SEAL_LEN];
-    static book_t plain;
+    static _Alignas(4) uint8_t sealed[SEAL_LEN];
+    static _Alignas(4) book_t plain;
     char name[16];
     uint8_t key[32], tag[16];
     chacha20poly1305_ctx c;
@@ -144,12 +144,21 @@ static int load_status(int kind, book_t *b)
     int rc = -1;
     bool migrate_v2 = false;
     if (got == (int)sizeof(sealed) && !memcmp(sealed, "CSAE", 4) && sealed[4] == 3 && sealed[5] == (uint8_t)kind) {
+        static _Alignas(4) uint8_t ct[sizeof(book_t)];
+        _Alignas(4) uint8_t akey[32];
+        _Alignas(4) uint8_t nonce[12];
         size_t nlen = strlen(name);
-        rfc7539_init(&c, key, sealed + 6);
+        memcpy(akey, key, sizeof(akey));
+        memcpy(nonce, sealed + 6, sizeof(nonce));
+        memcpy(ct, sealed + SEAL_HDR_LEN, sizeof(ct));
+        rfc7539_init(&c, akey, nonce);
         rfc7539_auth(&c, sealed, SEAL_HDR_LEN);
         rfc7539_auth(&c, (const uint8_t *)name, (uint32_t)nlen);
-        chacha20poly1305_decrypt(&c, sealed + SEAL_HDR_LEN, (uint8_t *)&plain, sizeof(plain));
+        chacha20poly1305_decrypt(&c, ct, (uint8_t *)&plain, sizeof(plain));
         rfc7539_finish(&c, (int64_t)(SEAL_HDR_LEN + nlen), (int64_t)sizeof(plain), tag);
+        hw_zeroize(ct, sizeof(ct));
+        hw_zeroize(akey, sizeof(akey));
+        hw_zeroize(nonce, sizeof(nonce));
         if (consteq(tag, sealed + SEAL_HDR_LEN + sizeof(plain), 16) && !memcmp(plain.magic, "CSAB", 4) &&
             plain.version == 3 && plain.kind == (uint8_t)kind && plain.count <= MAX_ENTRIES) {
             *b = plain;
@@ -199,17 +208,26 @@ static int save(book_t *b)
     chacha20poly1305_ctx c;
     if (book_name(b->kind, name) != 0 || wallet_aux_key("ironbond/policy-aead/v3", key) != 0)
         return -1;
+    static _Alignas(4) uint8_t ct[sizeof(book_t)];
+    _Alignas(4) uint8_t akey[32];
+    _Alignas(4) uint8_t nonce[12];
     memcpy(sealed, "CSAE", 4);
     sealed[4] = 3;
     sealed[5] = b->kind;
-    hw_rng_fill(sealed + 6, 12);
+    hw_rng_fill(nonce, sizeof(nonce));
+    memcpy(sealed + 6, nonce, sizeof(nonce));
+    memcpy(akey, key, sizeof(akey));
     size_t nlen = strlen(name);
-    rfc7539_init(&c, key, sealed + 6);
+    rfc7539_init(&c, akey, nonce);
     rfc7539_auth(&c, sealed, SEAL_HDR_LEN);
     rfc7539_auth(&c, (const uint8_t *)name, (uint32_t)nlen);
-    chacha20poly1305_encrypt(&c, (const uint8_t *)b, sealed + SEAL_HDR_LEN, sizeof(*b));
+    chacha20poly1305_encrypt(&c, (const uint8_t *)b, ct, sizeof(*b));
     rfc7539_finish(&c, (int64_t)(SEAL_HDR_LEN + nlen), (int64_t)sizeof(*b), sealed + SEAL_HDR_LEN + sizeof(*b));
+    memcpy(sealed + SEAL_HDR_LEN, ct, sizeof(ct));
     int rc = hw_storage_write(name, sealed, sizeof(sealed)) == 0 ? 0 : -1;
+    hw_zeroize(ct, sizeof(ct));
+    hw_zeroize(akey, sizeof(akey));
+    hw_zeroize(nonce, sizeof(nonce));
     hw_zeroize(sealed, sizeof(sealed));
     hw_zeroize(key, sizeof(key));
     hw_zeroize(&c, sizeof(c));

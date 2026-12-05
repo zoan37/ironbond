@@ -159,18 +159,28 @@ static int unpack(const uint8_t p[PAYLOAD_LEN], ks_secret_t *s)
 
 static int write_blob(int version, const uint8_t k[32], const uint8_t salt[16], const ks_secret_t *s)
 {
-    uint8_t blob[BLOB_LEN], payload[PAYLOAD_LEN];
+    uint8_t blob[BLOB_LEN];
+    _Alignas(4) uint8_t payload[PAYLOAD_LEN];
+    _Alignas(4) uint8_t ct[PAYLOAD_LEN];
+    _Alignas(4) uint8_t akey[32];
+    _Alignas(4) uint8_t nonce[12];
     chacha20poly1305_ctx c;
     memcpy(blob, "IBKS", 4);
     blob[4] = (uint8_t)version, blob[5] = 0;  // reserved flags: never leak passphrase presence in plaintext header
     memcpy(blob + 6, salt, 16);
-    hw_rng_fill(blob + 22, 12);  // fresh nonce for every write
+    hw_rng_fill(nonce, sizeof(nonce));  // fresh nonce for every write (4-byte aligned for rfc7539_init)
+    memcpy(blob + 22, nonce, sizeof(nonce));
+    memcpy(akey, k, sizeof(akey));
     pack(s, payload);
-    rfc7539_init(&c, k, blob + 22);
+    rfc7539_init(&c, akey, nonce);
     rfc7539_auth(&c, blob, HDR_LEN);  // the header is authenticated too
-    chacha20poly1305_encrypt(&c, payload, blob + HDR_LEN, PAYLOAD_LEN);
+    chacha20poly1305_encrypt(&c, payload, ct, PAYLOAD_LEN);
     rfc7539_finish(&c, HDR_LEN, PAYLOAD_LEN, blob + HDR_LEN + PAYLOAD_LEN);
+    memcpy(blob + HDR_LEN, ct, PAYLOAD_LEN);
     int rc = hw_storage_write(BLOB_KEY, blob, sizeof(blob));
+    hw_zeroize(ct, sizeof(ct));
+    hw_zeroize(akey, sizeof(akey));
+    hw_zeroize(nonce, sizeof(nonce));
     hw_zeroize(payload, sizeof(payload));
     hw_zeroize(&c, sizeof(c));
     return rc;
@@ -313,10 +323,22 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     ks_rc_t rc = open_key(pin, blob, k, attempts_left);
     if (rc != KS_OK)
         goto out;
-    rfc7539_init(&c, k, blob + 22);
+    _Alignas(4) uint8_t akey[32];
+    _Alignas(4) uint8_t nonce[12];
+    _Alignas(4) uint8_t ct[PAYLOAD_LEN];
+    _Alignas(4) uint8_t pt[PAYLOAD_LEN];
+    memcpy(akey, k, sizeof(akey));
+    memcpy(nonce, blob + 22, sizeof(nonce));
+    memcpy(ct, blob + HDR_LEN, PAYLOAD_LEN);
+    rfc7539_init(&c, akey, nonce);
     rfc7539_auth(&c, blob, HDR_LEN);
-    chacha20poly1305_decrypt(&c, blob + HDR_LEN, payload, PAYLOAD_LEN);
+    chacha20poly1305_decrypt(&c, ct, pt, PAYLOAD_LEN);
     rfc7539_finish(&c, HDR_LEN, PAYLOAD_LEN, tag);
+    memcpy(payload, pt, PAYLOAD_LEN);
+    hw_zeroize(ct, sizeof(ct));
+    hw_zeroize(pt, sizeof(pt));
+    hw_zeroize(akey, sizeof(akey));
+    hw_zeroize(nonce, sizeof(nonce));
     int tag_ok = consteq(tag, blob + HDR_LEN + PAYLOAD_LEN, 16);
     ct_declassify(&tag_ok, sizeof(tag_ok));  // success or failure is visible anyway
     if (!tag_ok || unpack(payload, out))

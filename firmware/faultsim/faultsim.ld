@@ -10,4 +10,6 @@ SECTIONS
   .bss  : { __bss_start = .; *(.bss*) *(COMMON) . = ALIGN(8); __bss_end = .; } > RAM
   . = ALIGN(8);
   PROVIDE(end = .);
+  _heap_start = .;
+  _heap_end = _estack - 0x4000;
 }

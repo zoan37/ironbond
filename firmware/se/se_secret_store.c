@@ -52,7 +52,11 @@ int se_secret_store_write(const char *name, const uint8_t *pt, size_t len)
     if (name_len == 0 || name_len > SS_MAX_NAME)
         return -1;
 
-    uint8_t key[32], rec[SS_MAX_REC], aad[SS_HDR_LEN + SS_MAX_NAME];
+    _Alignas(4) uint8_t key[32];
+    _Alignas(4) uint8_t nonce[12];
+    _Alignas(4) uint8_t aligned_pt[SE_SECRET_STORE_MAX_LEN];
+    _Alignas(4) uint8_t aligned_ct[SE_SECRET_STORE_MAX_LEN];
+    uint8_t rec[SS_MAX_REC], aad[SS_HDR_LEN + SS_MAX_NAME];
     chacha20poly1305_ctx c;
     int rc = -1;
 
@@ -61,20 +65,26 @@ int se_secret_store_write(const char *name, const uint8_t *pt, size_t len)
 
     memcpy(rec, SS_MAGIC, 4);
     rec[4] = SS_VERSION;
-    hw_rng_fill(rec + 5, 12);
+    hw_rng_fill(nonce, sizeof(nonce));
+    memcpy(rec + 5, nonce, sizeof(nonce));
 
     memcpy(aad, rec, SS_HDR_LEN);
     memcpy(aad + SS_HDR_LEN, name, name_len);
     size_t aad_len = SS_HDR_LEN + name_len;
+    memcpy(aligned_pt, pt, len);
 
-    rfc7539_init(&c, key, rec + 5);
+    rfc7539_init(&c, key, nonce);
     rfc7539_auth(&c, aad, aad_len);
-    chacha20poly1305_encrypt(&c, pt, rec + SS_HDR_LEN, len);
+    chacha20poly1305_encrypt(&c, aligned_pt, aligned_ct, len);
     rfc7539_finish(&c, aad_len, len, rec + SS_HDR_LEN + len);
+    memcpy(rec + SS_HDR_LEN, aligned_ct, len);
 
     rc = hw_storage_write(name, rec, SS_HDR_LEN + len + SS_TAG_LEN) == 0 ? 0 : -1;
 out:
     hw_zeroize(key, sizeof(key));
+    hw_zeroize(nonce, sizeof(nonce));
+    hw_zeroize(aligned_pt, sizeof(aligned_pt));
+    hw_zeroize(aligned_ct, sizeof(aligned_ct));
     hw_zeroize(rec, sizeof(rec));
     hw_zeroize(aad, sizeof(aad));
     hw_zeroize(&c, sizeof(c));
@@ -90,7 +100,11 @@ int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
     if (name_len == 0 || name_len > SS_MAX_NAME)
         return -1;
 
-    uint8_t key[32], rec[SS_MAX_REC], aad[SS_HDR_LEN + SS_MAX_NAME], tmp[SE_SECRET_STORE_MAX_LEN], tag[SS_TAG_LEN];
+    _Alignas(4) uint8_t key[32];
+    _Alignas(4) uint8_t nonce[12];
+    _Alignas(4) uint8_t aligned_ct[SE_SECRET_STORE_MAX_LEN];
+    _Alignas(4) uint8_t tmp[SE_SECRET_STORE_MAX_LEN];
+    uint8_t rec[SS_MAX_REC], aad[SS_HDR_LEN + SS_MAX_NAME], tag[SS_TAG_LEN];
     chacha20poly1305_ctx c;
     int rc = SE_SECRET_ERROR;
     size_t want = SS_HDR_LEN + len + SS_TAG_LEN;
@@ -109,10 +123,12 @@ int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
     memcpy(aad, rec, SS_HDR_LEN);
     memcpy(aad + SS_HDR_LEN, name, name_len);
     size_t aad_len = SS_HDR_LEN + name_len;
+    memcpy(nonce, rec + 5, sizeof(nonce));
+    memcpy(aligned_ct, rec + SS_HDR_LEN, len);
 
-    rfc7539_init(&c, key, rec + 5);
+    rfc7539_init(&c, key, nonce);
     rfc7539_auth(&c, aad, aad_len);
-    chacha20poly1305_decrypt(&c, rec + SS_HDR_LEN, tmp, len);
+    chacha20poly1305_decrypt(&c, aligned_ct, tmp, len);
     rfc7539_finish(&c, aad_len, len, tag);
 
     if (consteq(tag, rec + SS_HDR_LEN + len, SS_TAG_LEN)) {
@@ -121,6 +137,8 @@ int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
     }
 out:
     hw_zeroize(key, sizeof(key));
+    hw_zeroize(nonce, sizeof(nonce));
+    hw_zeroize(aligned_ct, sizeof(aligned_ct));
     hw_zeroize(rec, sizeof(rec));
     hw_zeroize(aad, sizeof(aad));
     hw_zeroize(tmp, sizeof(tmp));
