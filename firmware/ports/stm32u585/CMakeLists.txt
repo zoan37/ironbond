@@ -1,6 +1,10 @@
-# STM32U585 port (WeAct core board). Builds clean; untested on hardware until the boards arrive:
+# STM32U585 port (WeAct core board):
 #   cmake -S firmware/ports/stm32u585 -B build/u585 -DCMAKE_TOOLCHAIN_FILE=firmware/ports/stm32u585/toolchain-arm.cmake
-#   cmake --build build/u585          -> ironbond-u585.elf / .bin
+#   cmake --build build/u585
+# Produces:
+#   - ironbond-u585.elf / .bin : standalone single-image build at 0x08000000
+#   - ironbond-boot.elf / .bin : Hybrid PQ Bootloader (IBFW v2) at 0x08000000 (<= 128 KB, zero heap)
+#   - ironbond-app.elf  / .bin : Signed application slot at 0x08024000 (VTOR=0x08024000, preceded by 16 KB IBFW v2 header at 0x08020000)
 cmake_minimum_required(VERSION 3.22)
 project(ironbond-u585 C ASM)
 set(CMAKE_C_STANDARD 11)
@@ -15,14 +19,54 @@ include_directories(${TP}/cmsis_u5/upstream/Include ${TP}/cmsis_core/upstream)
 set(IRONBOND_REAL_SE ON)  # the keystore talks to TROPIC01, OPTIGA and ATECC608 (firmware/se/hw_se.c)
 include(../../portable.cmake)
 
-add_executable(ironbond-u585.elf
+set(STM32_COMMON_SRCS
     main.c hw_stm32.c usb_cdc.c syscalls.c
     ${TP}/cmsis_u5/upstream/Source/Templates/system_stm32u5xx.c
     ${TP}/cmsis_u5/upstream/Source/Templates/gcc/startup_stm32u585xx.s)
+set_source_files_properties(${TP}/cmsis_u5/upstream/Source/Templates/system_stm32u5xx.c PROPERTIES COMPILE_OPTIONS -Wno-error)
+
+# 1. Standalone single-image firmware at 0x08000000
+add_executable(ironbond-u585.elf ${STM32_COMMON_SRCS})
 target_link_libraries(ironbond-u585.elf ui lcd wallet hw secp256k1 trezor_crypto)
 target_link_options(ironbond-u585.elf PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/stm32u585.ld
                     -Wl,-Map=ironbond-u585.map -Wl,--print-memory-usage)
 set_target_properties(ironbond-u585.elf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/stm32u585.ld)
-set_source_files_properties(${TP}/cmsis_u5/upstream/Source/Templates/system_stm32u5xx.c PROPERTIES COMPILE_OPTIONS -Wno-error)
 add_custom_command(TARGET ironbond-u585.elf POST_BUILD
     COMMAND arm-none-eabi-objcopy -O binary ironbond-u585.elf ironbond-u585.bin)
+
+# 2. Signed application slot at 0x08024000 (verified & launched by ironbond-boot)
+add_executable(ironbond-app.elf ${STM32_COMMON_SRCS})
+target_compile_definitions(ironbond-app.elf PRIVATE VECT_TAB_OFFSET=0x24000UL)
+target_link_libraries(ironbond-app.elf ui lcd wallet hw secp256k1 trezor_crypto)
+target_link_options(ironbond-app.elf PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_app.ld
+                    -Wl,-Map=ironbond-app.map -Wl,--print-memory-usage)
+set_target_properties(ironbond-app.elf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_app.ld)
+add_custom_command(TARGET ironbond-app.elf POST_BUILD
+    COMMAND arm-none-eabi-objcopy -O binary ironbond-app.elf ironbond-app.bin)
+
+# 3. Hybrid PQ Bootloader (IBFW v2: 2-of-3 BIP340 Schnorr + NIST FIPS 204 ML-DSA-65)
+set(IRONBOND_BOOT_KEYS_HEADER "" CACHE FILEPATH "Optional C header defining boot_keys[FW_KEYS] for production signing")
+if(IRONBOND_BOOT_KEYS_HEADER)
+    get_filename_component(BOOT_KEYS_DIR "${IRONBOND_BOOT_KEYS_HEADER}" DIRECTORY)
+    set(BOOT_KEYS_DEP "${IRONBOND_BOOT_KEYS_HEADER}")
+else()
+    set(BOOT_KEYS_DIR "${CMAKE_BINARY_DIR}/gen_boot")
+    set(BOOT_KEYS_DEP "${BOOT_KEYS_DIR}/boot_keys.h")
+    file(MAKE_DIRECTORY "${BOOT_KEYS_DIR}")
+    add_custom_command(OUTPUT "${BOOT_KEYS_DEP}"
+        COMMAND python3 "${REPO}/tools/sign_firmware.py" header --test-keys "${BOOT_KEYS_DEP}"
+        DEPENDS "${REPO}/tools/sign_firmware.py"
+        COMMENT "Generating deterministic dev boot_keys.h (--test-keys)")
+endif()
+
+add_executable(ironbond-boot.elf
+    boot_main.c syscalls.c "${BOOT_KEYS_DEP}"
+    ${TP}/cmsis_u5/upstream/Source/Templates/system_stm32u5xx.c
+    ${TP}/cmsis_u5/upstream/Source/Templates/gcc/startup_stm32u585xx.s)
+target_include_directories(ironbond-boot.elf PRIVATE "${BOOT_KEYS_DIR}")
+target_link_libraries(ironbond-boot.elf boot secp256k1 mldsa_native trezor_crypto)
+target_link_options(ironbond-boot.elf PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_boot.ld
+                    -Wl,-Map=ironbond-boot.map -Wl,--print-memory-usage)
+set_target_properties(ironbond-boot.elf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_boot.ld)
+add_custom_command(TARGET ironbond-boot.elf POST_BUILD
+    COMMAND arm-none-eabi-objcopy -O binary ironbond-boot.elf ironbond-boot.bin)

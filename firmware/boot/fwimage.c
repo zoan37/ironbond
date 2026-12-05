@@ -89,10 +89,11 @@ static uint32_t fw_check(const uint8_t *image, size_t len, const fw_key_t keys[F
         return 0;
     }
 
-    secp256k1_context *ctx = secp256k1_context_create(SECP256K1_CONTEXT_NONE);
+    secp256k1_selftest();
+    const secp256k1_context *ctx = secp256k1_context_static;
     int good = 0;
     fw_signing_hash(h, digest);
-    for (int i = 0; ctx && i < FW_KEYS; i++) {
+    for (int i = 0; i < FW_KEYS; i++) {
         if ((h->sig_mask >> i) & 1) {
             secp256k1_xonly_pubkey pk;
             int schnorr_ok = secp256k1_xonly_pubkey_parse(ctx, &pk, keys[i].schnorr) &&
@@ -110,8 +111,6 @@ static uint32_t fw_check(const uint8_t *image, size_t len, const fw_key_t keys[F
                 good = -100;
         }
     }
-    if (ctx)
-        secp256k1_context_destroy(ctx);
     if (good < FW_THRESHOLD) {
         *why = good < 0 ? "Image has an invalid signature" : "Image is not signed by 2 of the 3 firmware keys";
         return 0;
