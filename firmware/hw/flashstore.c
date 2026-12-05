@@ -3,7 +3,9 @@
 #include <stdbool.h>
 #include <string.h>
 
-#define BANK_MAGIC       0x53465343u  // "CSFS"
+#define BANK_MAGIC       0x53465343u  // "CSFS" (primary bank header)
+#define BANK_MAGIC2      0x32465343u  // "CSF2" (mirror bank header)
+#define BANK_HDR_SIZE    32u
 #define REC_MAGIC        0x5243u      // "CR"
 #define REC_COMMIT_MAGIC 0x434D5431u  // "1TMC"
 #define FLAG_DELETED     1
@@ -34,16 +36,40 @@ static void wr32(uint8_t *p, uint32_t v) { p[0] = (uint8_t)v, p[1] = (uint8_t)(v
 static const uint8_t *bank(int b) { return dev->base + (uint32_t)b * dev->bank_size; }
 static uint32_t pad16(uint32_t n) { return (n + 15u) & ~15u; }
 
-static int bank_gen(int b, uint32_t *g)
+enum { BANK_NONE = 0, BANK_PARTIAL_P = 1, BANK_VALID = 2, BANK_DAMAGED_M = -1 };
+
+static bool bank_hdr_ok(const uint8_t *h, uint32_t want_magic, uint32_t *g)
+{
+    (void)take_ecc_fault();
+    uint32_t magic = rd32(h), bg = rd32(h + 4), bg_inv = rd32(h + 8), crc = rd32(h + 12);
+    uint32_t calc = crc32(0, h, 12);
+    if (take_ecc_fault() || magic != want_magic || bg_inv != ~bg || crc != calc)
+        return false;
+    *g = bg;
+    return true;
+}
+
+static int bank_status(int b, uint32_t *g)
 {
     const uint8_t *h = bank(b);
-    (void)take_ecc_fault();
-    uint32_t magic = rd32(h), bg = rd32(h + 4), crc = rd32(h + 8);
-    uint32_t calc = crc32(0, h, 8);
-    if (take_ecc_fault() || magic != BANK_MAGIC || crc != calc)
-        return -1;
-    *g = bg;
-    return 0;
+    uint32_t pg = 0, mg = 0;
+    bool p_ok = bank_hdr_ok(h, BANK_MAGIC, &pg);
+    bool m_ok = bank_hdr_ok(h + 16, BANK_MAGIC2, &mg);
+    if (p_ok && m_ok) {
+        if (pg != mg)
+            return BANK_DAMAGED_M;
+        *g = pg;
+        return BANK_VALID;
+    }
+    if (p_ok) {
+        *g = pg;
+        return BANK_PARTIAL_P;
+    }
+    if (m_ok) {
+        *g = mg;
+        return BANK_DAMAGED_M;
+    }
+    return BANK_NONE;
 }
 
 // Record layout (all 16-byte aligned for STM32U585 ECC quad-word programming):
@@ -64,7 +90,7 @@ static bool is_erased(const uint8_t *p, size_t n)
     return true;
 }
 
-// Walks bank b from offset 16. Distinguishes a power-cut torn write at the very tail
+// Walks bank b from offset BANK_HDR_SIZE. Distinguishes a power-cut torn write at the very tail
 // (where all flash bytes after the torn record are erased 0xFF and no commit word
 // landed before body corruption) from actual corruption of committed records or
 // non-tail bytes. Returns end offset (>= 0) if the log is intact, or -1 if damaged.
@@ -74,7 +100,7 @@ static int64_t walk(int b, rec_fn fn, void *ctx, bool *torn_tail)
     if (torn_tail)
         *torn_tail = false;
     const uint8_t *p = bank(b);
-    uint32_t off = 16;
+    uint32_t off = BANK_HDR_SIZE;
     (void)take_ecc_fault();
     while (off + 16 <= dev->bank_size) {
         const uint8_t *h = p + off;
@@ -215,14 +241,21 @@ static int append(int b, uint32_t *at, const char *name, size_t nlen, uint8_t fl
     return 0;
 }
 
-static int write_header(int b, uint32_t g)
+static int write_header_slot(int b, uint32_t slot_off, uint32_t magic, uint32_t g)
 {
     uint8_t h[16];
-    memset(h, 0xFF, 16);
-    wr32(h, BANK_MAGIC);
+    wr32(h, magic);
     wr32(h + 4, g);
-    wr32(h + 8, crc32(0, h, 8));
-    return dev->program((uint32_t)b * dev->bank_size, h);
+    wr32(h + 8, ~g);
+    wr32(h + 12, crc32(0, h, 12));
+    return dev->program((uint32_t)b * dev->bank_size + slot_off, h);
+}
+
+static int write_header(int b, uint32_t g)
+{
+    if (write_header_slot(b, 0u, BANK_MAGIC, g) != 0)
+        return -1;
+    return write_header_slot(b, 16u, BANK_MAGIC2, g);
 }
 
 typedef struct {
@@ -249,14 +282,15 @@ static void copy_fn(const rec_t *r, void *ctx)
     c->err = append(c->to, &c->at, (const char *)name, r->name_len, 0, name + r->name_len, r->data_len);
 }
 
-// Moves the live records (and the new one) into the other bank; its header makes it current.
-// Refuses to compact a damaged current bank so corruption can never be silently laundered.
+// Moves the live records (and the new one) into the other bank; its redundant header makes
+// it current, then the superseded bank is erased so corrupting the active bank header in
+// steady state can never resurrect older data.
 static int compact(const char *name, size_t nlen, uint8_t flags, const uint8_t *data, size_t len)
 {
     if (cur < 0)
         return -1;
-    int to = 1 - cur;
-    copy_t c = {.to = to, .at = 16, .skip = name, .skip_len = nlen};
+    int old = cur, to = 1 - cur;
+    copy_t c = {.to = to, .at = BANK_HDR_SIZE, .skip = name, .skip_len = nlen};
     if (walk(cur, NULL, NULL, NULL) < 0)
         return -1;
     if (erase_bank(to))
@@ -266,7 +300,7 @@ static int compact(const char *name, size_t nlen, uint8_t flags, const uint8_t *
     if (c.err || (!(flags & FLAG_DELETED) && append(to, &c.at, name, nlen, flags, data, len)) || write_header(to, gen + 1))
         return -1;
     cur = to, gen++, tail = c.at;
-    return 0;
+    return erase_bank(old);
 }
 
 int fs_format(const flashstore_dev_t *d)
@@ -275,18 +309,27 @@ int fs_format(const flashstore_dev_t *d)
     cur = -1, gen = 0, tail = 0;
     if (erase_bank(0) || erase_bank(1) || write_header(0, 1))
         return -1;
-    cur = 0, gen = 1, tail = 16;
+    cur = 0, gen = 1, tail = BANK_HDR_SIZE;
     return 0;
 }
 
 int fs_init(const flashstore_dev_t *d)
 {
-    uint32_t g0, g1;
+    uint32_t g0 = 0, g1 = 0;
     dev = d;
     cur = -1, gen = 0, tail = 0;
-    int v0 = bank_gen(0, &g0) == 0, v1 = bank_gen(1, &g1) == 0;
-    cur = v0 && (!v1 || (int32_t)(g0 - g1) > 0) ? 0 : v1 ? 1 : -1;
-    if (cur < 0) {
+    int s0 = bank_status(0, &g0), s1 = bank_status(1, &g1);
+    if (s0 == BANK_VALID && s1 == BANK_VALID) {
+        cur = (int32_t)(g0 - g1) > 0 ? 0 : 1;
+    } else if (s0 == BANK_VALID) {
+        if (s1 == BANK_DAMAGED_M && (int32_t)(g1 - g0) > 0)
+            return -1;  // newer bank's primary header was corrupted: refuse rollback to bank 0
+        cur = 0;
+    } else if (s1 == BANK_VALID) {
+        if (s0 == BANK_DAMAGED_M && (int32_t)(g0 - g1) > 0)
+            return -1;  // newer bank's primary header was corrupted: refuse rollback to bank 1
+        cur = 1;
+    } else {
         // Auto-format ONLY demonstrably virgin (all-0xFF) flash; fail closed on corrupted headers.
         (void)take_ecc_fault();
         bool virgin = is_erased(bank(0), dev->bank_size) && is_erased(bank(1), dev->bank_size) && !take_ecc_fault();
@@ -294,7 +337,7 @@ int fs_init(const flashstore_dev_t *d)
             return -1;
         if (erase_bank(0) || write_header(0, 1))
             return -1;
-        cur = 0, gen = 1, tail = 16;
+        cur = 0, gen = 1, tail = BANK_HDR_SIZE;
         return 0;
     }
     gen = cur ? g1 : g0;

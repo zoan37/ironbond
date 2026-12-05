@@ -234,8 +234,179 @@ def _ecdsa_verify(pubkey_pt, digest32, r_int, s_int, recid=None):
     return True
 
 
+# ---- Pure-Python Keccak-256 (Ethereum / EIP-712, zero external deps) ----
+_KECCAK_RC = (
+    0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
+    0x000000000000808B, 0x0000000080000001, 0x8000000080008081, 0x8000000000008009,
+    0x000000000000008A, 0x0000000000000088, 0x0000000080008009, 0x000000008000000A,
+    0x000000008000808B, 0x800000000000008B, 0x8000000000008089, 0x8000000000008003,
+    0x8000000000008002, 0x8000000000000080, 0x000000000000800A, 0x800000008000000A,
+    0x8000000080008081, 0x8000000000008080, 0x0000000080000001, 0x8000000080008008,
+)
+_KECCAK_ROT = (
+    (0, 36, 3, 41, 18), (1, 44, 10, 45, 2), (62, 6, 43, 15, 61),
+    (28, 55, 25, 21, 56), (27, 20, 39, 8, 14),
+)
+_M64 = (1 << 64) - 1
+
+
+def _rol64(v, n):
+    return ((v << n) | (v >> (64 - n))) & _M64
+
+
+def keccak256(data):
+    st = [0] * 25
+    rate = 136
+    padded = bytearray(data)
+    padded.append(0x01)
+    while len(padded) % rate != rate - 1:
+        padded.append(0x00)
+    padded.append(0x80)
+    for off in range(0, len(padded), rate):
+        for i in range(rate // 8):
+            st[i] ^= int.from_bytes(padded[off + 8 * i:off + 8 * i + 8], "little")
+        for rc in _KECCAK_RC:
+            c = [st[x] ^ st[x + 5] ^ st[x + 10] ^ st[x + 15] ^ st[x + 20] for x in range(5)]
+            d = [c[(x - 1) % 5] ^ _rol64(c[(x + 1) % 5], 1) for x in range(5)]
+            for i in range(25):
+                st[i] ^= d[i % 5]
+            b = [0] * 25
+            for x in range(5):
+                for y in range(5):
+                    b[y + 5 * ((2 * x + 3 * y) % 5)] = _rol64(st[x + 5 * y], _KECCAK_ROT[x][y])
+            for y in range(5):
+                for x in range(5):
+                    st[x + 5 * y] = b[x + 5 * y] ^ ((~b[((x + 1) % 5) + 5 * y] & _M64) & b[((x + 2) % 5) + 5 * y])
+            st[0] ^= rc
+    return b"".join(st[i].to_bytes(8, "little") for i in range(4))
+
+
+def _eth_account_key(dev, path):
+    """Fetch and verify (address, pubkey33) for path from the device."""
+    resp = dev.request(MSG_GET_ADDRESS, tlv(T_PATH, path))
+    out = result(resp)
+    if out["status"] != "ok":
+        return None, None, out
+    pub = resp.get(T_PUBKEY)
+    pt = _parse_secp33(pub) if pub else None
+    if pt is None:
+        raise RuntimeError("device did not return a valid compressed public key")
+    uncomp = pt[0].to_bytes(32, "big") + pt[1].to_bytes(32, "big")
+    expected_addr = "0x" + keccak256(uncomp)[-20:].hex()
+    if out.get("address", "").lower() != expected_addr:
+        raise RuntimeError("device address does not match its public key")
+    return expected_addr, pub, out
+
+
+def _abi_u256(v):
+    return int(v).to_bytes(32, "big")
+
+
+def _abi_addr(h):
+    b = _hex_fixed(h, 20) if isinstance(h, str) else h
+    if len(b) != 20:
+        raise ValueError("bad 20-byte address")
+    return b"\x00" * 12 + b
+
+
+def _eip712_digest(dom_hash, struct_hash):
+    return keccak256(b"\x19\x01" + dom_hash + struct_hash)
+
+
+def _hl_digest(kind, mainnet, sig_chain, to, amount, token, agent, agent_name, time_ms, wei, flag):
+    dom_type = keccak256(b"EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")
+    dom = keccak256(dom_type + keccak256(b"HyperliquidSignTransaction") + keccak256(b"1") +
+                    _abi_u256(sig_chain) + b"\x00" * 32)
+    chain_s = b"Mainnet" if mainnet else b"Testnet"
+    if kind == "withdraw":
+        tstr = "HyperliquidTransaction:Withdraw(string hyperliquidChain,string destination,string amount,uint64 time)"
+        vals = [keccak256(chain_s), keccak256(to.lower().encode()), keccak256(amount.encode()), _abi_u256(time_ms)]
+    elif kind == "usdsend":
+        tstr = "HyperliquidTransaction:UsdSend(string hyperliquidChain,string destination,string amount,uint64 time)"
+        vals = [keccak256(chain_s), keccak256(to.lower().encode()), keccak256(amount.encode()), _abi_u256(time_ms)]
+    elif kind == "spotsend":
+        tstr = "HyperliquidTransaction:SpotSend(string hyperliquidChain,string destination,string token,string amount,uint64 time)"
+        vals = [keccak256(chain_s), keccak256(to.lower().encode()), keccak256(token.encode()), keccak256(amount.encode()), _abi_u256(time_ms)]
+    elif kind == "approveagent":
+        tstr = "HyperliquidTransaction:ApproveAgent(string hyperliquidChain,address agentAddress,string agentName,uint64 nonce)"
+        vals = [keccak256(chain_s), _abi_addr(agent), keccak256(agent_name.encode()), _abi_u256(time_ms)]
+    elif kind == "cdeposit":
+        tstr = "HyperliquidTransaction:CDeposit(string hyperliquidChain,uint64 wei,uint64 nonce)"
+        vals = [keccak256(chain_s), _abi_u256(wei or 0), _abi_u256(time_ms)]
+    elif kind == "cwithdraw":
+        tstr = "HyperliquidTransaction:CWithdraw(string hyperliquidChain,uint64 wei,uint64 nonce)"
+        vals = [keccak256(chain_s), _abi_u256(wei or 0), _abi_u256(time_ms)]
+    elif kind == "delegate":
+        tstr = "HyperliquidTransaction:TokenDelegate(string hyperliquidChain,address validator,uint64 wei,bool isUndelegate,uint64 nonce)"
+        vals = [keccak256(chain_s), _abi_addr(to), _abi_u256(wei or 0), _abi_u256(1 if flag else 0), _abi_u256(time_ms)]
+    elif kind == "usdclasstransfer":
+        tstr = "HyperliquidTransaction:UsdClassTransfer(string hyperliquidChain,string amount,bool toPerp,uint64 nonce)"
+        vals = [keccak256(chain_s), keccak256(amount.encode()), _abi_u256(1 if flag else 0), _abi_u256(time_ms)]
+    elif kind == "approvebuilderfee":
+        tstr = "HyperliquidTransaction:ApproveBuilderFee(string hyperliquidChain,string maxFeeRate,address builder,uint64 nonce)"
+        vals = [keccak256(chain_s), keccak256(amount.encode()), _abi_addr(to), _abi_u256(time_ms)]
+    else:
+        raise ValueError(f"unknown Hyperliquid kind: {kind}")
+    sh = keccak256(keccak256(tstr.encode()) + b"".join(vals))
+    return _eip712_digest(dom, sh)
+
+
+def _seaport_digest(raw_order, offerer_hex):
+    off = 0
+    chain_id, = struct.unpack_from("<Q", raw_order, off); off += 8
+    zone = raw_order[off:off + 20]; off += 20
+    order_type = raw_order[off]; off += 1
+    start_time, end_time = struct.unpack_from("<QQ", raw_order, off); off += 16
+    zone_hash = raw_order[off:off + 32]; off += 32
+    salt = raw_order[off:off + 32]; off += 32
+    conduit_key = raw_order[off:off + 32]; off += 32
+    counter = raw_order[off:off + 32]; off += 32
+    n_offer, n_consid = raw_order[off], raw_order[off + 1]; off += 2
+
+    offer_th = keccak256(b"OfferItem(uint8 itemType,address token,uint256 identifierOrCriteria,uint256 startAmount,uint256 endAmount)")
+    consid_th = keccak256(b"ConsiderationItem(uint8 itemType,address token,uint256 identifierOrCriteria,uint256 startAmount,uint256 endAmount,address recipient)")
+    offer_hashes = bytearray()
+    for _ in range(n_offer):
+        it = raw_order[off]; off += 1
+        tok = raw_order[off:off + 20]; off += 20
+        ident = raw_order[off:off + 32]; off += 32
+        sa = raw_order[off:off + 32]; off += 32
+        ea = raw_order[off:off + 32]; off += 32
+        offer_hashes += keccak256(offer_th + _abi_u256(it) + _abi_addr(tok) + ident + sa + ea)
+    consid_hashes = bytearray()
+    for _ in range(n_consid):
+        it = raw_order[off]; off += 1
+        tok = raw_order[off:off + 20]; off += 20
+        ident = raw_order[off:off + 32]; off += 32
+        sa = raw_order[off:off + 32]; off += 32
+        ea = raw_order[off:off + 32]; off += 32
+        rcpt = raw_order[off:off + 20]; off += 20
+        consid_hashes += keccak256(consid_th + _abi_u256(it) + _abi_addr(tok) + ident + sa + ea + _abi_addr(rcpt))
+    if off != len(raw_order):
+        raise ValueError("trailing bytes in Seaport order")
+
+    dom_type = keccak256(b"EIP712Domain(string name,string version,uint256 chainId,address verifyingContract)")
+    seaport_addr = bytes.fromhex("0000000000000068f116a894984e2db1123eb395")
+    dom = keccak256(dom_type + keccak256(b"Seaport") + keccak256(b"1.6") + _abi_u256(chain_id) + _abi_addr(seaport_addr))
+    order_th = keccak256(
+        b"OrderComponents(address offerer,address zone,OfferItem[] offer,ConsiderationItem[] consideration,"
+        b"uint8 orderType,uint256 startTime,uint256 endTime,bytes32 zoneHash,uint256 salt,bytes32 conduitKey,uint256 counter)"
+        b"ConsiderationItem(uint8 itemType,address token,uint256 identifierOrCriteria,uint256 startAmount,uint256 endAmount,address recipient)"
+        b"OfferItem(uint8 itemType,address token,uint256 identifierOrCriteria,uint256 startAmount,uint256 endAmount)"
+    )
+    sh = keccak256(order_th + _abi_addr(offerer_hex) + _abi_addr(zone) + keccak256(offer_hashes) +
+                   keccak256(consid_hashes) + _abi_u256(order_type) + _abi_u256(start_time) + _abi_u256(end_time) +
+                   zone_hash + salt + conduit_key + counter)
+    return _eip712_digest(dom, sh)
+
+
 def ae_sign(dev, mtype, payload, v_offset=None, digest=None, pubkey=None):
-    """Run a single ECDSA signing request with host anti-exfil commitment & nonce verification."""
+    """Run a single ECDSA signing request with host anti-exfil commitment, nonce, and full signature verification."""
+    if digest is None or pubkey is None:
+        raise ValueError("ae_sign requires locally computed digest and expected compressed pubkey")
+    pub_pt = _parse_secp33(pubkey)
+    if pub_pt is None or len(digest) != 32:
+        raise ValueError("ae_sign: invalid digest or pubkey")
     host_data = os.urandom(32)
     commit = _tagged_hash(b"s2c/ecdsa/data", host_data)
     first = dev.request(mtype, payload + tlv(T_AE_COMMIT, commit))
@@ -269,11 +440,9 @@ def ae_sign(dev, mtype, payload, v_offset=None, digest=None, pubkey=None):
     R = _secp_add(r0, _secp_mul(t, _SECP_G))
     if R is None or (R[0] % _SECP_N) != r_int:
         raise RuntimeError("anti-exfil failed: signature nonce does not include host randomness")
-    if digest is not None and pubkey is not None:
-        pub_pt = _parse_secp33(pubkey)
-        recid = (v_val - v_offset) if (v_val is not None and v_offset is not None) else None
-        if pub_pt is None or not _ecdsa_verify(pub_pt, digest, r_int, s_int, recid=recid):
-            raise RuntimeError("anti-exfil failed: ECDSA signature does not verify against expected key/digest")
+    recid = (v_val - v_offset) if (v_val is not None and v_offset is not None) else None
+    if not _ecdsa_verify(pub_pt, digest, r_int, s_int, recid=recid):
+        raise RuntimeError("anti-exfil failed: ECDSA signature does not verify against expected key/digest")
     verified = {"status": "ok", "r": "0x" + r_b.hex(), "s": "0x" + s_b.hex()}
     if v_val is not None:
         verified["v"] = v_val
@@ -282,9 +451,13 @@ def ae_sign(dev, mtype, payload, v_offset=None, digest=None, pubkey=None):
 
 def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to="", amount="", token="",
             agent="", agent_name="", time_ms=None, wei=None, flag=None):
+    _, pub, err_out = _eth_account_key(dev, path)
+    if pub is None:
+        return err_out
+    ts = time_ms if time_ms is not None else int(time.time() * 1000)
     p = tlv(T_PATH, path) + tlv(T_HL_KIND, bytes([HL_KINDS[kind]])) + tlv(T_HL_MAINNET, bytes([int(mainnet)]))
     p += tlv(T_HL_SIG_CHAIN, struct.pack("<Q", sig_chain))
-    p += tlv(T_HL_TIME, struct.pack("<Q", time_ms if time_ms is not None else int(time.time() * 1000)))
+    p += tlv(T_HL_TIME, struct.pack("<Q", ts))
     for tag, val in ((T_HL_DEST, to), (T_HL_AMOUNT, amount), (T_HL_TOKEN, token), (T_HL_AGENT, agent)):
         if val:
             p += tlv(tag, val.lower() if tag in (T_HL_DEST, T_HL_AGENT) else val)
@@ -294,7 +467,8 @@ def sign_hl(dev, kind, path=DEFAULT_PATH, mainnet=True, sig_chain=0x66eee, to=""
         p += tlv(T_HL_WEI, struct.pack("<Q", int(wei)))
     if flag is not None:
         p += tlv(T_HL_FLAG, bytes([1 if flag else 0]))
-    return ae_sign(dev, MSG_SIGN_HL, p, v_offset=27)
+    digest = _hl_digest(kind, mainnet, sig_chain, to, amount, token, agent, agent_name, ts, wei, flag)
+    return ae_sign(dev, MSG_SIGN_HL, p, v_offset=27, digest=digest, pubkey=pub)
 
 
 def _hex_fixed(h, n):
@@ -331,7 +505,11 @@ def encode_seaport_order(chain_id, zone, order_type, start_time, end_time, zone_
 
 
 def sign_seaport(dev, raw_order, path=DEFAULT_PATH):
-    return ae_sign(dev, MSG_SIGN_SEAPORT, tlv(T_PATH, path) + tlv(T_RAW, raw_order), v_offset=27)
+    addr, pub, err_out = _eth_account_key(dev, path)
+    if pub is None:
+        return err_out
+    digest = _seaport_digest(raw_order, addr)
+    return ae_sign(dev, MSG_SIGN_SEAPORT, tlv(T_PATH, path) + tlv(T_RAW, raw_order), v_offset=27, digest=digest, pubkey=pub)
 
 
 # ---- Bitcoin ----
@@ -609,7 +787,10 @@ def main():
         out = result(dev.request(MSG_SHOW_ADDRESS if args.show else MSG_GET_ADDRESS, tlv(T_PATH, args.path)))
     elif args.cmd == "sign-eth":
         raw = bytes.fromhex(args.raw[2:] if args.raw.startswith("0x") else args.raw)
-        out = ae_sign(dev, MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw), v_offset=0)
+        _, pub, err_out = _eth_account_key(dev, args.path)
+        out = err_out if pub is None else ae_sign(
+            dev, MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw),
+            v_offset=0, digest=keccak256(raw), pubkey=pub)
     elif args.cmd == "btc-xpub":
         resp = dev.request(MSG_GET_XPUB, tlv(T_PATH, args.path))
         out = result(resp)
@@ -641,7 +822,11 @@ def main():
             out["view_key"] = resp[T_XMR_VIEW].hex()
     elif args.cmd == "sign-message":
         text = args.text.replace("\\n", "\n").encode()
-        out = ae_sign(dev, MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text), v_offset=27)
+        _, pub, err_out = _eth_account_key(dev, args.path)
+        digest = keccak256(b"\x19Ethereum Signed Message:\n" + str(len(text)).encode() + text)
+        out = err_out if pub is None else ae_sign(
+            dev, MSG_SIGN_MESSAGE, tlv(T_PATH, args.path) + tlv(T_MSG, text),
+            v_offset=27, digest=digest, pubkey=pub)
     elif args.cmd == "pq-address":
         out, _ = pq_get_pubkey(dev, pq_path(args.alg, args.account, args.index), show=args.show)
     elif args.cmd == "pq-sign-msg":

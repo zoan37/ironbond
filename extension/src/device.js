@@ -129,7 +129,7 @@ async function serve(method, params) {
     }
   }
   if (method === 'signTypedData') {
-    let req, me, td;
+    let req, me, td, digest;
     try {
       me = await account();
       if (String(params[0]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
@@ -143,11 +143,12 @@ async function serve(method, params) {
         : td?.domain?.name === 'Seaport'
           ? seaportTypedDataToRequest(td, me.address)
           : permitTypedDataToRequest(td, me.address);
+      digest = hashTypedData(td);
     } catch (e) {
       log(`refused before the device: ${e.message}`);
       return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };
     }
-    return deviceSign(req, { digest: hashTypedData(td), pubkey: me.pubkey, vOffset: 27 }, joinSignature);
+    return deviceSign(req, { digest, pubkey: me.pubkey, vOffset: 27 }, joinSignature);
   }
   if (method === 'personalSign') {
     let req, me;
@@ -165,12 +166,16 @@ async function serve(method, params) {
   }
   if (method === 'signTransaction') {
     const tx = params[0];
+    const expectedAccount = params[1];
     let me;
     try {
       me = await account();
     } catch (e) {
       log(`signTransaction: ${e.message}`);
       return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Ironbond device.' } };
+    }
+    if (!expectedAccount || me.address.toLowerCase() !== String(expectedAccount).toLowerCase()) {
+      return { error: { code: 4100, message: 'Connected device account changed during transaction preparation.' } };
     }
     const unsigned = unsignedTx(tx);
     const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, unsigned)) };
@@ -182,7 +187,9 @@ async function serve(method, params) {
 
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.kind !== 'device') return false;
-  serve(msg.method, msg.params).then(sendResponse);
+  serve(msg.method, msg.params)
+    .then(sendResponse)
+    .catch((e) => sendResponse({ error: { code: -32603, message: e?.message || 'Internal device handler error' } }));
   return true;
 });
 

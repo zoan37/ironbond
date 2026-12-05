@@ -62,7 +62,7 @@ async function sendTransaction(tx, id, expectedAccount = null) {  // id fixed fo
   }
   // bigint doesn't survive extension messaging; send decimal strings.
   const wire = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
-  const signed = await toDevice('signTransaction', [wire]);
+  const signed = await toDevice('signTransaction', [wire, acct.result]);
   if (signed.error) return signed;
   try {
     return { result: await rpc(id)('eth_sendRawTransaction', [signed.result]) };

@@ -182,17 +182,20 @@ se_rc_t se_attempts_left(int idx, uint8_t *left)
     return SE_OK;
 }
 
-void se_wipe(int idx)
+se_rc_t se_wipe(int idx)
 {
     record_t r;
-    if (idx < 0 || idx >= SE_COUNT || load(idx, &r))
-        return;
+    if (idx < 0 || idx >= SE_COUNT)
+        return SE_ERROR;
+    int got = hw_storage_read(keys[idx], (uint8_t *)&r, sizeof(r));
+    if (got == HW_STORAGE_NOT_FOUND)
+        return SE_OK;
+    if (load(idx, &r))
+        return SE_ERROR;
     hw_zeroize(r.secret, sizeof(r.secret));
     hw_zeroize(r.proof, sizeof(r.proof));
     r.has_secret = 0, r.attempts_left = 0;
-    if (r.version < 2) {  // a v1 chip has no reset key: it's simply erased
-        hw_storage_erase(keys[idx]);
-    } else
-        store(idx, &r);  // keeps the reset key, like the real chips
+    int rc = (r.version < 2) ? hw_storage_erase(keys[idx]) : store(idx, &r);
     hw_zeroize(&r, sizeof(r));
+    return rc == 0 ? SE_OK : SE_ERROR;
 }

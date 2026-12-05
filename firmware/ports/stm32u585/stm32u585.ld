@@ -33,11 +33,11 @@ SECTIONS
   .ARM : { __exidx_start = .; *(.ARM.exidx*) __exidx_end = .; } > FLASH
   .preinit_array : { PROVIDE_HIDDEN(__preinit_array_start = .); KEEP(*(.preinit_array*)) PROVIDE_HIDDEN(__preinit_array_end = .); } > FLASH
   .init_array : { PROVIDE_HIDDEN(__init_array_start = .); KEEP(*(SORT(.init_array.*))) KEEP(*(.init_array*)) PROVIDE_HIDDEN(__init_array_end = .); } > FLASH
-  .fini_array : { PROVIDE_HIDDEN(__fini_array_start = .); KEEP(*(SORT(.fini_array.*))) KEEP(*(.fini_array*)) PROVIDE_HIDDEN(__fini_array_end = .); } > FLASH
+  .fini_array : { PROVIDE_HIDDEN(__fini_array_start = .); KEEP(*(SORT(.fini_array.*))) KEEP(*(.fini_array*)) PROVIDE_HIDDEN(__fini_array_end = .); . = ALIGN(32); } > FLASH
 
   _sidata = LOADADDR(.data);
-  .data : { . = ALIGN(4); _sdata = .; *(.data) *(.data*) . = ALIGN(4); _edata = .; } > RAM AT> FLASH :data
-  _eflash = ALIGN(_sidata + (_edata - _sdata), 32);
+  .data : { . = ALIGN(4); _sdata = .; *(.data) *(.data*) . = ALIGN(32); _edata = .; } > RAM AT> FLASH :data
+  _eflash = _sidata + (_edata - _sdata);
   .bss : { . = ALIGN(4); _sbss = .; __bss_start__ = _sbss; *(.bss) *(.bss*) *(COMMON) . = ALIGN(4);
            _ebss = .; __bss_end__ = _ebss; } > RAM :bss
   ._user_heap_stack : { . = ALIGN(8); PROVIDE(_heap_start = .); PROVIDE(end = .); PROVIDE(_end = .);
@@ -45,5 +45,6 @@ SECTIONS
                         PROVIDE(_heap_end = .); PROVIDE(_stack_limit = .);
                         . = . + _Min_Stack_Size; . = ALIGN(8); } > RAM :heap
 }
+ASSERT((_eflash & 31) == 0, "Flash image must end on 32-byte MPU boundary")
 ASSERT(_eflash <= ORIGIN(FLASH) + LENGTH(FLASH), "Image flash overflow into flashstore")
 ASSERT(_stack_limit + _Min_Stack_Size <= _estack, "RAM overflow: insufficient stack headroom")

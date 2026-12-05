@@ -45,8 +45,12 @@ export function tlv(tag, value) {
 export function u8(v) { return Uint8Array.of(v); }
 
 export function u64le(v) {
-  const out = new Uint8Array(8);
+  if (typeof v === 'number' && (!Number.isSafeInteger(v) || v < 0))
+    throw new RangeError('u64le: unsafe or negative number');
   let x = BigInt(v);
+  if (x < 0n || x >= 1n << 64n)
+    throw new RangeError('u64le: value out of uint64 range');
+  const out = new Uint8Array(8);
   for (let i = 0; i < 8; i++) { out[i] = Number(x & 0xffn); x >>= 8n; }
   return out;
 }

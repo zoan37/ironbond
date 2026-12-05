@@ -19,7 +19,7 @@
 #define APP_CODE_ADDR  (APP_HDR_ADDR + FW_HEADER_SIZE)  // 0x08024000
 #define APP_END_ADDR   0x081F0000u                      // Bank 2 flashstore starts at 0x081F0000
 #define APP_MAX_SIZE   (APP_END_ADDR - APP_CODE_ADDR)
-#define APP_VT_WORDS   147u                             // STM32U585 full vector table (588 bytes)
+#define APP_VT_WORDS   142u                             // STM32U585 full vector table (568 bytes; verified in stm32u585_app.ld)
 #define APP_VT_BYTES   (APP_VT_WORDS * 4u)
 #define BOOT_FLASH_ERR (FLASH_NSSR_OPERR | FLASH_NSSR_PROGERR | FLASH_NSSR_WRPERR | FLASH_NSSR_PGAERR | \
                         FLASH_NSSR_SIZERR | FLASH_NSSR_PGSERR)
@@ -192,28 +192,12 @@ int main(void)
     if (~r != k_boot_valid_inv)
         boot_halt("fault check");
 
-    // Validate full vector table strictly inside the authenticated payload [APP_CODE_ADDR + VT, APP_CODE_ADDR + payload_size).
-    const uint32_t *vt = (const uint32_t *)(uintptr_t)APP_CODE_ADDR;
-    uint32_t app_limit = APP_CODE_ADDR + payload_size;
-    uint32_t app_msp = vt[0];
-    uint32_t app_entry = vt[1];
-    if (app_msp <= 0x20000000u || app_msp > 0x200C0000u || (app_msp & 7u) != 0u)
-        boot_halt("invalid app MSP");
-    if ((app_entry & 1u) == 0u)
-        boot_halt("invalid app entry");
-    uint32_t entry_addr = app_entry & ~1u;
-    if (entry_addr < APP_CODE_ADDR + APP_VT_BYTES || entry_addr + 2u > app_limit)
-        boot_halt("app entry out of payload");
-    for (uint32_t i = 2u; i < APP_VT_WORDS; i++) {
-        uint32_t v = vt[i];
-        if (v == 0u)
-            continue;
-        if ((v & 1u) == 0u)
-            boot_halt("invalid app vector");
-        uint32_t addr = v & ~1u;
-        if (addr < APP_CODE_ADDR + APP_VT_BYTES || addr + 2u > app_limit)
-            boot_halt("app vector out of payload");
-    }
+    // Validate full 142-word STM32U585 vector table strictly inside the authenticated payload.
+    uint32_t app_msp = 0u, app_entry = 0u;
+    const char *vwhy = "invalid vectors";
+    if (fw_check_arm_vectors((const uint8_t *)(uintptr_t)APP_CODE_ADDR, payload_size, APP_CODE_ADDR,
+                             APP_VT_WORDS, 0x20000000u, 0x200C0000u, &app_msp, &app_entry, &vwhy) != 0)
+        boot_halt(vwhy);
 
     // Persist monotonic version floor before handing control to the verified image.
     if (rb_advance(rb_page, RB_PAGE_SIZE, ver, boot_rb_program16) != 0)

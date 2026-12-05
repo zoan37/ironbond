@@ -52,10 +52,10 @@ static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
         int n = hw_storage_read(STPUB_NAME, pinned, sizeof(pinned));
         if (n == (int)sizeof(pinned))
             ret = memcmp(pinned, stpub, sizeof(stpub)) ? LT_FAIL : LT_OK;  // not the chip we set up with
-        else if (may_pin)
-            ret = hw_storage_write(STPUB_NAME, stpub, sizeof(stpub)) == 0 ? LT_OK : LT_FAIL;  // first setup
+        else if (n == HW_STORAGE_NOT_FOUND && may_pin)
+            ret = hw_storage_write(STPUB_NAME, stpub, sizeof(stpub)) == 0 ? LT_OK : LT_FAIL;  // first setup only
         else
-            ret = LT_FAIL;  // never set up: nothing to talk to
+            ret = LT_FAIL;  // storage error, corrupted pin record, or not set up
     }
     // Development: factory pairing key in slot 0 (libtropic's default SH0 key).
     // Production: our own pairing key, provisioned once (docs/key-storage.md).
@@ -84,55 +84,94 @@ static void record_check(const tr01_nvm_t *n, uint8_t out[8])
     memcpy(out, d, 8);
 }
 
+enum { SLOT_IO_ERR = -1, SLOT_CORRUPT = -2, SLOT_EMPTY = 0, SLOT_VALID = 1 };
+
 static int read_slot(lt_handle_t *h, uint16_t slot, tr01_nvm_t *n)
 {
     uint16_t got = 0;
     uint8_t c[8];
-    if (lt_r_mem_data_read(h, slot, (uint8_t *)n, sizeof(*n), &got) != LT_OK || got != sizeof(*n))
-        return -1;
+    lt_ret_t ret = lt_r_mem_data_read(h, slot, (uint8_t *)n, sizeof(*n), &got);
+    if (ret == LT_L3_R_MEM_DATA_READ_SLOT_EMPTY)
+        return SLOT_EMPTY;
+    if (ret != LT_OK)
+        return SLOT_IO_ERR;
+    if (got != sizeof(*n))
+        return SLOT_CORRUPT;
     record_check(n, c);
-    return memcmp(n->magic, "CST1", 4) || memcmp(c, n->check, 8) || n->max > TR01_MAX_ATTEMPTS || n->i > n->max ? -1 : 0;
+    return memcmp(n->magic, "CST1", 4) || memcmp(c, n->check, 8) || n->max > TR01_MAX_ATTEMPTS || n->i > n->max
+               ? SLOT_CORRUPT
+               : SLOT_VALID;
 }
 
-// The current record: the valid one of the two slots with the higher seq.
-// *slot says where it is (the next store goes to the other one).
-static lt_ret_t load_at(lt_handle_t *h, tr01_nvm_t *n, uint16_t *slot)
+// Loads the current journal record (highest seq of the two slots).
+// Fails closed on any transport/IO error on either slot so a transient bus error
+// can never silently select an older record or reset the journal.
+// Returns 1 = valid record loaded (*slot, *seq set), 0 = both slots verified empty, -1 = error.
+static int load_journal(lt_handle_t *h, tr01_nvm_t *n, uint16_t *slot, uint32_t *seq)
 {
     tr01_nvm_t b;
-    int va = read_slot(h, TR01_RMEM_SLOT, n) == 0, vb = read_slot(h, TR01_RMEM_SLOT + 1, &b) == 0;
-    if (vb && (!va || (int32_t)(b.seq - n->seq) > 0)) {
+    memset(&b, 0, sizeof(b));
+    int sa = read_slot(h, TR01_RMEM_SLOT, n);
+    if (sa == SLOT_IO_ERR)
+        return -1;
+    int sb = read_slot(h, TR01_RMEM_SLOT + 1, &b);
+    if (sb == SLOT_IO_ERR) {
+        hw_zeroize(&b, sizeof(b));
+        return -1;
+    }
+    int rc = -1;
+    if (sa == SLOT_VALID && sb == SLOT_VALID) {
+        if ((int32_t)(b.seq - n->seq) > 0) {
+            memcpy(n, &b, sizeof(b));
+            *slot = TR01_RMEM_SLOT + 1;
+        } else {
+            *slot = TR01_RMEM_SLOT;
+        }
+        *seq = n->seq;
+        rc = 1;
+    } else if (sa == SLOT_VALID && sb == SLOT_EMPTY) {
+        *slot = TR01_RMEM_SLOT;
+        *seq = n->seq;
+        rc = 1;
+    } else if (sb == SLOT_VALID && sa == SLOT_EMPTY) {
         memcpy(n, &b, sizeof(b));
         *slot = TR01_RMEM_SLOT + 1;
-    } else {
-        *slot = TR01_RMEM_SLOT;
+        *seq = n->seq;
+        rc = 1;
+    } else if (sa == SLOT_VALID || sb == SLOT_VALID) {
+        // One valid record + one torn/corrupt sibling (power cut mid-write): keep valid record.
+        if (sb == SLOT_VALID) {
+            memcpy(n, &b, sizeof(b));
+            *slot = TR01_RMEM_SLOT + 1;
+        } else {
+            *slot = TR01_RMEM_SLOT;
+        }
+        *seq = n->seq;
+        rc = 1;
+    } else if (sa == SLOT_EMPTY && sb == SLOT_EMPTY) {
+        *slot = TR01_RMEM_SLOT + 1;  // next write goes to TR01_RMEM_SLOT with seq = 1
+        *seq = 0;
+        rc = 0;
     }
     hw_zeroize(&b, sizeof(b));
-    return va || vb ? LT_OK : LT_FAIL;
+    return rc;
 }
 
-static lt_ret_t load(lt_handle_t *h, tr01_nvm_t *n)
+// Writes n into the sibling slot of *cur_slot with *cur_seq + 1, updating *cur_slot/*cur_seq on success.
+static lt_ret_t store_next(lt_handle_t *h, tr01_nvm_t *n, uint16_t *cur_slot, uint32_t *cur_seq)
 {
-    uint16_t slot;
-    return load_at(h, n, &slot);
-}
-
-// Writes n (seq + 1) into the slot not holding the current record, so a power
-// cut at any point leaves either the old record or the new one.
-static lt_ret_t store(lt_handle_t *h, tr01_nvm_t *n)
-{
-    tr01_nvm_t cur;
-    uint16_t slot;
-    if (load_at(h, &cur, &slot) == LT_OK) {
-        n->seq = cur.seq + 1;
-        slot = slot == TR01_RMEM_SLOT ? TR01_RMEM_SLOT + 1 : TR01_RMEM_SLOT;
-    } else {
-        n->seq = 1;
-        slot = TR01_RMEM_SLOT;
-    }
-    hw_zeroize(&cur, sizeof(cur));
+    uint16_t target = (*cur_slot == TR01_RMEM_SLOT) ? (uint16_t)(TR01_RMEM_SLOT + 1) : (uint16_t)TR01_RMEM_SLOT;
+    n->seq = *cur_seq + 1u;
     record_check(n, n->check);
-    lt_ret_t ret = lt_r_mem_data_erase(h, slot);
-    return ret != LT_OK ? ret : lt_r_mem_data_write(h, slot, (const uint8_t *)n, sizeof(*n));
+    lt_ret_t ret = lt_r_mem_data_erase(h, target);
+    if (ret != LT_OK)
+        return ret;
+    ret = lt_r_mem_data_write(h, target, (const uint8_t *)n, sizeof(*n));
+    if (ret == LT_OK) {
+        *cur_slot = target;
+        *cur_seq = n->seq;
+    }
+    return ret;
 }
 
 static volatile lt_ret_t tr01_last_probe_rc;
@@ -213,10 +252,18 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
 {
     static const uint8_t zeros[32] = {0};
     uint8_t s[32], mixed[64], u[32], v[32], w[32], k[32], ignore[32];
-    tr01_nvm_t n;
+    tr01_nvm_t n, prev;
+    uint16_t cur_slot = TR01_RMEM_SLOT + 1;
+    uint32_t cur_seq = 0;
     se_rc_t rc = SE_ERROR;
+    hw_zeroize(secret, 32);
     if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session(h, true) != LT_OK)
         return SE_ERROR;
+    // Inspect existing journal first: fail closed on IO error; allow fresh init only if verified empty or valid.
+    int jl = load_journal(h, &prev, &cur_slot, &cur_seq);
+    hw_zeroize(&prev, sizeof(prev));
+    if (jl < 0)
+        goto out;
     // Master secret s: the chip's TRNG and the MCU's, hashed together (either one
     // being good is enough).
     if (lt_random_value_get(h, mixed, 32) != LT_OK)
@@ -239,13 +286,16 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
         for (int b = 0; b < 32; b++)
             n.c[i][b] = s[b] ^ k[b];
     }
-    if (store(h, &n) != LT_OK)
+    if (store_next(h, &n, &cur_slot, &cur_seq) != LT_OK)
         goto out;
     hmac(s, 32, (const uint8_t *)"2", 1, secret);
     rc = SE_OK;
 out:
+    if (rc != SE_OK)
+        hw_zeroize(secret, 32);
     hw_zeroize(s, sizeof(s)), hw_zeroize(mixed, sizeof(mixed)), hw_zeroize(u, sizeof(u));
-    hw_zeroize(v, sizeof(v)), hw_zeroize(w, sizeof(w)), hw_zeroize(k, sizeof(k)), hw_zeroize(&n, sizeof(n));
+    hw_zeroize(v, sizeof(v)), hw_zeroize(w, sizeof(w)), hw_zeroize(k, sizeof(k));
+    hw_zeroize(ignore, sizeof(ignore)), hw_zeroize(&n, sizeof(n));
     close_session(h);
     return rc;
 }
@@ -255,19 +305,22 @@ se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32]
     static const uint8_t zeros[32] = {0};
     uint8_t s[32], u[32], v[32], w[32], k[32], t[32], ignore[32];
     tr01_nvm_t n;
+    uint16_t cur_slot = 0;
+    uint32_t cur_seq = 0;
     se_rc_t rc = SE_ERROR;
+    hw_zeroize(secret, 32);
     *attempts_left = 0;
     if (open_session(h, false) != LT_OK)
         return SE_ERROR;
-    if (load(h, &n) != LT_OK)
+    if (load_journal(h, &n, &cur_slot, &cur_seq) != 1)
         goto out;
     if (n.i == 0) {
         rc = SE_LOCKED;
         goto out;
     }
-    // Spend the attempt first, and persist it, before anything depends on the PIN.
+    // Spend the attempt first, and persist it using the verified slot/seq, before anything depends on the PIN.
     n.i--;
-    if (store(h, &n) != LT_OK)
+    if (store_next(h, &n, &cur_slot, &cur_seq) != LT_OK)
         goto out;
     *attempts_left = n.i;
     hmac(zeros, 32, proof, 32, v);
@@ -288,14 +341,16 @@ se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32]
         if (lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)x, u, ignore) != LT_OK)
             goto out;
     n.i = n.max;
-    if (store(h, &n) != LT_OK)
+    if (store_next(h, &n, &cur_slot, &cur_seq) != LT_OK)
         goto out;
     *attempts_left = n.max;
     hmac(s, 32, (const uint8_t *)"2", 1, secret);
     rc = SE_OK;
 out:
+    if (rc != SE_OK)
+        hw_zeroize(secret, 32);
     hw_zeroize(s, sizeof(s)), hw_zeroize(u, sizeof(u)), hw_zeroize(v, sizeof(v)), hw_zeroize(w, sizeof(w));
-    hw_zeroize(k, sizeof(k)), hw_zeroize(t, sizeof(t)), hw_zeroize(&n, sizeof(n));
+    hw_zeroize(k, sizeof(k)), hw_zeroize(t, sizeof(t)), hw_zeroize(ignore, sizeof(ignore)), hw_zeroize(&n, sizeof(n));
     close_session(h);
     return rc;
 }
@@ -303,10 +358,12 @@ out:
 se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left)
 {
     tr01_nvm_t n;
+    uint16_t slot = 0;
+    uint32_t seq = 0;
     *left = 0;
     if (open_session(h, false) != LT_OK)
         return SE_ERROR;
-    se_rc_t rc = load(h, &n) == LT_OK ? SE_OK : SE_ERROR;
+    se_rc_t rc = load_journal(h, &n, &slot, &seq) == 1 ? SE_OK : SE_ERROR;
     if (rc == SE_OK)
         *left = n.i;
     hw_zeroize(&n, sizeof(n));

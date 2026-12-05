@@ -270,9 +270,32 @@ static void usart_init(void)
     NVIC_EnableIRQ(USART1_IRQn);
 }
 
+// Track the active transport (0=UART, 1=USB) and USB session ID so transport
+// transitions or USB resets always flush stale RX queues, signal discontinuity
+// (-1) to reset host.c's protocol parser, and never redirect a response across
+// transports or sessions.
+static int active_transport = -1;
+static uint32_t active_usb_session;
+
+static void uart_flush_rx(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    uart_rx_tail = uart_rx_head;
+    uart_rx_overflow = 0;
+    __set_PRIMASK(primask);
+}
+
 int hw_transport_write(const uint8_t *buf, size_t len)
 {
-    if (usb_cdc_is_configured())
+    bool use_usb = usb_cdc_is_configured();
+    int cur_t = use_usb ? 1 : 0;
+    uint32_t cur_sess = usb_cdc_session_id();
+    if (active_transport != -1 && (cur_t != active_transport || (cur_t == 1 && cur_sess != active_usb_session)))
+        return -1;  // transport or USB session changed while processing request: do not redirect response
+    active_transport = cur_t;
+    active_usb_session = cur_sess;
+    if (use_usb)
         return usb_cdc_write(buf, len);
     for (size_t i = 0; i < len; i++) {
         while (!(USART1->ISR & USART_ISR_TXE_TXFNF)) {
@@ -297,13 +320,30 @@ static bool uart_take_overflow(void)
 
 int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
 {
-    if (usb_cdc_is_configured())
+    bool use_usb = usb_cdc_is_configured();
+    int cur_t = use_usb ? 1 : 0;
+    uint32_t cur_sess = usb_cdc_session_id();
+    if (active_transport != -1 && (cur_t != active_transport || (cur_t == 1 && cur_sess != active_usb_session))) {
+        active_transport = cur_t;
+        active_usb_session = cur_sess;
+        uart_flush_rx();
+        return -1;  // out-of-band discontinuity: caller resets protocol parser before reading new session
+    }
+    active_transport = cur_t;
+    active_usb_session = cur_sess;
+    if (use_usb)
         return usb_cdc_read(buf, max, timeout_ms);
     if (uart_take_overflow())
         return -1;  // out-of-band signal: caller resets protocol parser
     size_t n = 0;
     uint32_t start = ms;
     while (n < max) {
+        if (usb_cdc_is_configured()) {
+            active_transport = 1;
+            active_usb_session = usb_cdc_session_id();
+            uart_flush_rx();
+            return -1;
+        }
         if (uart_take_overflow())
             return -1;  // overflow during drain: discard this batch and resync
         uint16_t tail = uart_rx_tail;

@@ -210,9 +210,27 @@ static void test_compaction(void)
         same &= matches(&m[i], names[i]);
     CHECK(same, "every name reads its last value after reopen");
     CHECK(violations == 0, "no flash rule broken");
-    // Each bank's header records its generation; the newer one is current.
-    uint32_t g0 = flash[4] | flash[5] << 8, g1 = flash[BANK + 4] | flash[BANK + 5] << 8;
-    CHECK(g0 > 10 && g1 > 10 && (g0 > g1 ? g0 - g1 : g1 - g0) == 1, "banks alternate (generations %u, %u)", g0, g1);
+    // Active bank has high generation; superseded bank is erased so header damage cannot resurrect stale data.
+    uint32_t g0 = flash[4] | (flash[5] << 8), g1 = flash[BANK + 4] | (flash[BANK + 5] << 8);
+    int b0_erased = 1, b1_erased = 1;
+    for (int i = 0; i < BANK; i++) {
+        b0_erased &= flash[i] == 0xFF;
+        b1_erased &= flash[BANK + i] == 0xFF;
+    }
+    int active = b0_erased ? 1 : 0;
+    uint32_t active_g = active ? g1 : g0;
+    CHECK((b0_erased ^ b1_erased) && active_g > 10, "superseded bank erased after compaction (active bank %d gen %u)",
+          active, active_g);
+    // Corrupting the active bank's primary OR mirror header fails closed instead of rolling back.
+    uint8_t saved = flash[active * BANK];
+    flash[active * BANK] ^= 0xFF;
+    CHECK(fs_init(&dev) == -1, "corrupting active bank primary header after compaction fails closed");
+    flash[active * BANK] = saved;
+    saved = flash[active * BANK + 16];
+    flash[active * BANK + 16] ^= 0xFF;
+    CHECK(fs_init(&dev) == -1, "corrupting active bank mirror header after compaction fails closed");
+    flash[active * BANK + 16] = saved;
+    CHECK(fs_init(&dev) == 0, "restored bank reopens cleanly");
 }
 
 static void test_power_cuts(uint32_t seed)
@@ -298,8 +316,8 @@ static void test_corruption_fails_closed(void)
     fs_init(&dev);
     fs_write("a", (const uint8_t *)"1", 1);
     fs_write("a", (const uint8_t *)"2", 1);
-    // Record 0 is at offset 16 (span 48: 16 hdr + 16 body + 16 commit). Record 1 starts at 64; body at 80.
-    flash[64 + 16 + 1] ^= 0x01;
+    // Bank header is 32 B; record 0 at 32 (span 48); record 1 at 80, body at 96.
+    flash[80 + 16 + 1] ^= 0x01;
     CHECK(fs_read("a", buf, sizeof buf) == -1, "corrupted latest record body returns -1 (no rollback)");
     CHECK(fs_init(&dev) == -1, "reopen with corrupted committed record fails closed");
 
@@ -307,7 +325,7 @@ static void test_corruption_fails_closed(void)
     fresh();
     fs_init(&dev);
     fs_write("a", (const uint8_t *)"1", 1);
-    flash[16 + 16 + 1] ^= 0x01;
+    flash[32 + 16 + 1] ^= 0x01;
     CHECK(fs_read("a", buf, sizeof buf) == -1, "corrupted only record body returns -1 (not NOT_FOUND)");
 
     // Corrupting a committed record's header must return -1 (not -2 NOT_FOUND) and block compaction.
@@ -315,7 +333,7 @@ static void test_corruption_fails_closed(void)
     fs_init(&dev);
     fs_write("a", (const uint8_t *)"1", 1);
     fs_write("b", (const uint8_t *)"2", 1);
-    flash[64 + 2] = 200;  // b's name length: beyond FS_NAME_MAX
+    flash[80 + 2] = 200;  // b's name length: beyond FS_NAME_MAX
     CHECK(fs_read("a", buf, sizeof buf) == -1 && fs_read("b", buf, sizeof buf) == -1,
           "corrupted committed record header fails closed on reads");
     CHECK(fs_init(&dev) == -1 && fs_write("c", (const uint8_t *)"3", 1) == -1,

@@ -33,6 +33,7 @@ static volatile uint8_t rx_overflow;
 static volatile bool ep1_out_armed;
 static volatile bool ep1_in_busy;
 static volatile bool usb_configured;
+static volatile uint32_t usb_session;
 static uint8_t usb_config_val;
 
 // Control transfer state (EP0)
@@ -293,6 +294,7 @@ static void handle_setup(void)
                 ep0_in_start(ep0_scratch, 1, wlen);
                 return;
             case 0x09:  // SET_CONFIGURATION
+                usb_session++;
                 configure_endpoints((uint8_t)(wval & 0xFFu));
                 ep0_in_start(NULL, 0, 0);
                 return;
@@ -402,8 +404,10 @@ void OTG_FS_IRQHandler(void)
         ep0_need_zlp = false;
         ep0_out_expect = 0;
         rx_head = rx_tail = 0;
-        if (was_active)
+        if (was_active) {
+            usb_session++;
             rx_overflow = 1;  // signal discontinuity to foreground reader on mid-session USB reset
+        }
         USB_DEV->DAINTMSK = (1u << 0) | (1u << 16);
         USB_DEV->DOEPMSK = USB_OTG_DOEPMSK_XFRCM | USB_OTG_DOEPMSK_STUPM;
         USB_DEV->DIEPMSK = USB_OTG_DIEPMSK_XFRCM;
@@ -554,6 +558,11 @@ void usb_cdc_init(void)
 bool usb_cdc_is_configured(void)
 {
     return usb_configured;
+}
+
+uint32_t usb_cdc_session_id(void)
+{
+    return usb_session;
 }
 
 static bool ep1_send_packet(const uint8_t *data, uint16_t len)

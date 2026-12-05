@@ -136,12 +136,13 @@ se_rc_t se_attempts_left(int idx, uint8_t *left)
     }
 }
 
-void se_wipe(int idx)
+se_rc_t se_wipe(int idx)
 {
     if (idx == 0)
-        tr01_wipe(tr01());
-    else if (idx == 1)
-        opt_wipe();
-    else if (idx == 2)
-        atc_wipe();
+        return tr01_wipe(tr01());
+    if (idx == 1)
+        return opt_wipe();
+    if (idx == 2)
+        return atc_wipe();
+    return SE_ERROR;
 }

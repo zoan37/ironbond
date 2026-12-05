@@ -34,5 +34,6 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left);
 int keystore_attempts_left(void);
 // Re-encrypt with a new payload (e.g. remember or forget the passphrase); needs the PIN.
 ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_left);
-void keystore_erase(void);
+// Destroys the sealed blob and all SE secrets. Returns 0 if every SE wiped cleanly, -1 if any SE wipe failed.
+int keystore_erase(void);
 bool keystore_pin_valid(const char *pin);

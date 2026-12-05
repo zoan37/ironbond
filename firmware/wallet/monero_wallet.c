@@ -13,6 +13,14 @@
 static const char ALPHABET[] = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
 static const int BLOCK_CHARS[9] = {0, 2, 3, 5, 6, 7, 9, 10, 11};  // encoded size of a 0..8-byte block
 
+// Scrub residual stack frames left by vendored ed25519-donna scalar helpers
+// without modifying hash-pinned upstream files.
+static __attribute__((noinline)) void monero_scrub_stack(void)
+{
+    uint8_t z[512];
+    hw_zeroize(z, sizeof(z));
+}
+
 int xmr_base58_encode(const uint8_t *data, size_t len, char *out, size_t cap)
 {
     size_t full = len / 8, rest = len % 8, n = full * 11 + (size_t)BLOCK_CHARS[rest];
@@ -354,6 +362,7 @@ int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint
     hw_zeroize(k, sizeof(k));
     hw_zeroize(r, sizeof(r));
     hw_zeroize(seed, sizeof(seed));
+    monero_scrub_stack();
     return rc;
 }
 
@@ -691,5 +700,6 @@ out:
     hw_zeroize(t1, sizeof(t1));
     hw_zeroize(t2, sizeof(t2));
     hw_zeroize(seed, sizeof(seed));
+    monero_scrub_stack();
     return rc;
 }

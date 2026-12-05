@@ -592,7 +592,9 @@ static void handle_address(bool show)
             respond(ST_OK, NULL);
             return;
         }
-        bool test = strstr(path, "/1'/") == path + 4 || strstr(path, "/1h/") == path + 4;
+        const char *slash1 = strchr(path, '/');
+        const char *slash2 = slash1 ? strchr(slash1 + 1, '/') : NULL;
+        bool test = slash2 && (!strncmp(slash2, "/1'/", 4) || !strncmp(slash2, "/1h/", 4));
         intent_init(&intent, doge ? "DOGECOIN" : test ? "BITCOIN TESTNET" : "BITCOIN",
                     doge ? 0xC2A633 : test ? 0x9BE1A0 : 0xF7931A, "Verify address");
         intent_add(&intent, "Does your computer show", "exactly this address?", 0);

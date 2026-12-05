@@ -319,10 +319,14 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             snprintf(label, sizeof(label), owner ? "%s to" : "%s to acct", amt);  // acct: unproven owner, warned below
             base58_encode(owner ? owner : dest, 32, addr, sizeof(addr));
             intent_add(in, label, addr, 1);
-            if (!owner)
+            if (!owner) {
                 unverified = true;
-            else if (!owner_proven)
+                intent_add(in, "Owner", "UNVERIFIED token account", 0);
+            } else if (!owner_proven) {
                 hinted_owner = true;
+                base58_encode(dest, 32, addr, sizeof(addr));
+                intent_add(in, "Token acct (hinted)", addr, 1);
+            }
             transfers++;
         } else {
             *why = !memcmp(pid, SYSTEM_PROGRAM, 32) && x->dlen >= 4 && le(x->data, 4) == 4

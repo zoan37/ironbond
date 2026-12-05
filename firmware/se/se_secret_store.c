@@ -92,10 +92,14 @@ int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
 
     uint8_t key[32], rec[SS_MAX_REC], aad[SS_HDR_LEN + SS_MAX_NAME], tmp[SE_SECRET_STORE_MAX_LEN], tag[SS_TAG_LEN];
     chacha20poly1305_ctx c;
-    int rc = -1;
+    int rc = SE_SECRET_ERROR;
     size_t want = SS_HDR_LEN + len + SS_TAG_LEN;
 
     int got = hw_storage_read(name, rec, sizeof(rec));
+    if (got == HW_STORAGE_NOT_FOUND) {
+        rc = SE_SECRET_NOT_FOUND;
+        goto out;
+    }
     if (got != (int)want || memcmp(rec, SS_MAGIC, 4) != 0 || rec[4] != SS_VERSION)
         goto out;
 
@@ -113,7 +117,7 @@ int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
 
     if (consteq(tag, rec + SS_HDR_LEN + len, SS_TAG_LEN)) {
         memcpy(pt, tmp, len);
-        rc = 0;
+        rc = SE_SECRET_OK;
     }
 out:
     hw_zeroize(key, sizeof(key));

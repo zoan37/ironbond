@@ -136,6 +136,11 @@ void optiga_pal_poll(void)
         hw_delay_ms(1);
 }
 
+void optiga_pal_cancel(void)
+{
+    pal_os_event_destroy(&event0);
+}
+
 // ---- locks (one thread: a flag is enough) ----------------------------------------------
 
 void pal_os_lock_create(pal_os_lock_t *l, uint8_t type) { l->type = type; l->lock = 0; }

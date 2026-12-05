@@ -100,39 +100,72 @@ static int rb_sim_prog(uint32_t off, const uint8_t q[16])
 static void test_rollback(void)
 {
     memset(rb_sim_page, 0xFF, sizeof(rb_sim_page));
-    uint32_t ver = 99, slot = 99;
-    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && ver == 0 && slot == 0,
-          "rollback: virgin page scans as version 0, slot 0");
+    uint32_t ver = 99, pair = 99;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == 0 && ver == 0 && pair == 0,
+          "rollback: virgin page scans as version 0, pair 0");
     CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010203u, rb_sim_prog) == 0,
           "rollback: advance 0 -> 0x010203");
-    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && ver == 0x010203u && slot == 1,
-          "rollback: scans back version 0x010203, slot 1");
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == 0 && ver == 0x010203u && pair == 1,
+          "rollback: scans back version 0x010203, pair 1");
     CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010203u, rb_sim_prog) == 0,
           "rollback: same version is a no-op");
-    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && slot == 1,
-          "rollback: same version did not consume another slot");
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == 0 && pair == 1,
+          "rollback: same version did not consume another pair");
     CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010202u, rb_sim_prog) == -1,
           "rollback: downgrade refused");
     CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010204u, rb_sim_prog) == 0,
           "rollback: monotonic upgrade 0x010203 -> 0x010204");
-    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == 0 && ver == 0x010204u && slot == 2,
-          "rollback: version updated to 0x010204, slot 2");
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == 0 && ver == 0x010204u && pair == 2,
+          "rollback: version updated to 0x010204, pair 2");
+
+    // Power-cut resilience: torn primary at tail (mirror erased) skips torn pair cleanly.
+    rb_sim_page[2 * RB_PAIR_SIZE + 0] = 0x55;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == 0 && ver == 0x010204u && pair == 3,
+          "rollback: torn primary at tail preserves floor and skips pair");
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 0x010205u, rb_sim_prog) == 0,
+          "rollback: recovery advance succeeds into next pair");
+
+    // Power-cut / tamper on mirror of latest pair still enforces primary's version (never rolls back).
+    rb_sim_page[3 * RB_PAIR_SIZE + 16] ^= 0x01;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == 0 && ver == 0x010205u && pair == 4,
+          "rollback: damaged mirror at tail still enforces floor 0x010205");
 
     // Trailing non-erased byte after log end fails closed.
-    rb_sim_page[64] = 0x00;
-    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == -1, "rollback: trailing garbage fails closed");
-    rb_sim_page[64] = 0xFF;
+    rb_sim_page[6 * RB_PAIR_SIZE] = 0x00;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == -1, "rollback: trailing garbage fails closed");
+    rb_sim_page[6 * RB_PAIR_SIZE] = 0xFF;
 
-    // Bit-flip in persisted slot fails closed.
-    rb_sim_page[20] ^= 0x01;
-    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &slot) == -1, "rollback: corrupted slot fails closed");
+    // Bit-flip in primary of a committed pair (mirror non-erased) fails closed.
+    rb_sim_page[4] ^= 0x01;
+    CHECK(rb_scan(rb_sim_page, sizeof(rb_sim_page), &ver, &pair) == -1, "rollback: corrupted committed slot fails closed");
 
     // Full log: same version succeeds, further upgrade fails closed.
     memset(rb_sim_page, 0xFF, sizeof(rb_sim_page));
-    for (uint32_t i = 1; i <= sizeof(rb_sim_page) / 16u; i++)
-        CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), i, rb_sim_prog) == 0, "rollback: fill slot %u", i);
-    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 16u, rb_sim_prog) == 0, "rollback: full log allows same version");
-    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), 17u, rb_sim_prog) == -1, "rollback: full log blocks further advance");
+    uint32_t max_pairs = (uint32_t)(sizeof(rb_sim_page) / RB_PAIR_SIZE);
+    for (uint32_t i = 1; i <= max_pairs; i++)
+        CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), i, rb_sim_prog) == 0, "rollback: fill pair %u", i);
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), max_pairs, rb_sim_prog) == 0, "rollback: full log allows same version");
+    CHECK(rb_advance(rb_sim_page, sizeof(rb_sim_page), max_pairs + 1u, rb_sim_prog) == -1, "rollback: full log blocks further advance");
+
+    // ARM vector-table validation (including uint32 wrap on 0xFFFFFFFF and out-of-payload entry).
+    uint8_t fake_app[1024];
+    memset(fake_app, 0, sizeof(fake_app));
+    uint32_t msp = 0x200C0000u, entry = 0x08024000u + 568u + 1u;
+    memcpy(fake_app, &msp, 4);
+    memcpy(fake_app + 4, &entry, 4);
+    const char *vwhy = NULL;
+    uint32_t om = 0, oe = 0;
+    CHECK(fw_check_arm_vectors(fake_app, sizeof(fake_app), 0x08024000u, 142u, 0x20000000u, 0x200C0000u, &om, &oe, &vwhy) == 0,
+          "vectors: valid 142-word STM32U585 table accepted");
+    uint32_t bad_wrap = 0xFFFFFFFFu;
+    memcpy(fake_app + 8, &bad_wrap, 4);
+    CHECK(fw_check_arm_vectors(fake_app, sizeof(fake_app), 0x08024000u, 142u, 0x20000000u, 0x200C0000u, &om, &oe, &vwhy) != 0,
+          "vectors: 0xFFFFFFFF wrap vector rejected");
+    uint32_t bad_oob = 0x08024000u + sizeof(fake_app) + 1u;
+    memset(fake_app + 8, 0, 4);
+    memcpy(fake_app + 4, &bad_oob, 4);
+    CHECK(fw_check_arm_vectors(fake_app, sizeof(fake_app), 0x08024000u, 142u, 0x20000000u, 0x200C0000u, &om, &oe, &vwhy) != 0,
+          "vectors: entry past authenticated payload rejected");
 }
 
 int main(int argc, char **argv)

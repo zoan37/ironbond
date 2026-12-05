@@ -44,5 +44,5 @@ se_rc_t se_release(int idx, const uint8_t proof[32], uint8_t secret[32], uint8_t
 se_rc_t se_refill(int idx, const uint8_t reset_key[32]);
 se_rc_t se_attempts_left(int idx, uint8_t *left);
 // Destroys the secret (no key needed: it can only destroy). The chip stays bound
-// to its reset key.
-void se_wipe(int idx);
+// to its reset key. Returns SE_OK if destroyed, SE_ERROR if wipe could not complete.
+se_rc_t se_wipe(int idx);

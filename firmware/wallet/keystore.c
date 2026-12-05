@@ -241,11 +241,13 @@ int keystore_attempts_left(void)
     return min;
 }
 
-void keystore_erase(void)
+int keystore_erase(void)
 {
-    hw_storage_erase(BLOB_KEY);
+    int rc = hw_storage_erase(BLOB_KEY) == 0 ? 0 : -1;
     for (int i = 0; i < SE_COUNT; i++)
-        se_wipe(i);
+        if (se_wipe(i) != SE_OK)
+            rc = -1;
+    return rc;
 }
 
 // Unlocks and returns the key (and salt) so callers can decrypt or re-encrypt.

@@ -13,7 +13,7 @@
 
 #include "intent.h"
 
-typedef enum { RECIPIENT_NEW, RECIPIENT_KNOWN, RECIPIENT_LOOKALIKE } recipient_t;
+typedef enum { RECIPIENT_NEW, RECIPIENT_KNOWN, RECIPIENT_LOOKALIKE, RECIPIENT_ERROR } recipient_t;
 
 // Add warnings/risk to an intent, or refuse it (-1, *why set).
 int policy_apply(intent_t *in, const char **why);

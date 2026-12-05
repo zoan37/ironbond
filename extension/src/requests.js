@@ -21,6 +21,20 @@ export class Refused extends Error {
   constructor(msg) { super(msg); this.code = 4200; }
 }
 
+const u64Checked = (v, label = 'number') => {
+  if (typeof v === 'number' && (!Number.isSafeInteger(v) || v < 0))
+    throw new Refused(`Unsafe or negative ${label} in request.`);
+  let x;
+  try {
+    x = BigInt(v);
+  } catch {
+    throw new Refused(`Malformed ${label} in request.`);
+  }
+  if (x < 0n || x >= 1n << 64n)
+    throw new Refused(`Unsupported ${label} outside uint64 range.`);
+  return u64le(x);
+};
+
 // eth_signTypedData_v4 -> SIGN_HL payload, for Hyperliquid user actions only.
 export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
@@ -38,15 +52,15 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   const usesNonce = spec.kind >= 3;
   let p = concat(
     tlv(T.PATH, path), tlv(T.HL_KIND, u8(spec.kind)), tlv(T.HL_MAINNET, u8(chain === 'Mainnet' ? 1 : 0)),
-    tlv(T.HL_SIG_CHAIN, u64le(BigInt(td.domain.chainId))),
-    tlv(T.HL_TIME, u64le(BigInt(usesNonce ? m.nonce : m.time))),
+    tlv(T.HL_SIG_CHAIN, u64Checked(td.domain.chainId, 'chainId')),
+    tlv(T.HL_TIME, u64Checked(usesNonce ? m.nonce : m.time, usesNonce ? 'nonce' : 'time')),
   );
   if (spec.kind === 3) {
     p = concat(p, tlv(T.HL_AGENT, String(m.agentAddress)), tlv(T.HL_AGENT_NAME, String(m.agentName ?? '')));
   } else if (spec.kind === 4 || spec.kind === 5) {
-    p = concat(p, tlv(T.HL_WEI, u64le(BigInt(m.wei))));
+    p = concat(p, tlv(T.HL_WEI, u64Checked(m.wei, 'wei')));
   } else if (spec.kind === 6) {
-    p = concat(p, tlv(T.HL_DEST, String(m.validator)), tlv(T.HL_WEI, u64le(BigInt(m.wei))),
+    p = concat(p, tlv(T.HL_DEST, String(m.validator)), tlv(T.HL_WEI, u64Checked(m.wei, 'wei')),
       tlv(T.HL_FLAG, u8(m.isUndelegate ? 1 : 0)));
   } else if (spec.kind === 7) {
     p = concat(p, tlv(T.HL_AMOUNT, String(m.amount)), tlv(T.HL_FLAG, u8(m.toPerp ? 1 : 0)));
@@ -72,7 +86,14 @@ const hexBytes = (h, n) => {
   return Uint8Array.from(s.match(/../g).map((b) => parseInt(b, 16)));
 };
 const u256 = (v) => {
-  let x = BigInt(v);
+  if (typeof v === 'number' && (!Number.isSafeInteger(v) || v < 0))
+    throw new Refused('Unsafe or negative number in permit.');
+  let x;
+  try {
+    x = BigInt(v);
+  } catch {
+    throw new Refused('Malformed number in permit.');
+  }
   if (x < 0n || x >= 1n << 256n) throw new Refused('Malformed number in permit.');
   const out = new Uint8Array(32);
   for (let i = 31; i >= 0; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
@@ -86,10 +107,10 @@ export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   const d = td.domain || {}, m = td.message || {};
   if (td.primaryType === 'Permit' && sameFields(td.types.Permit, ['owner', 'spender', 'value', 'nonce', 'deadline'])) {
     if (String(m.owner).toLowerCase() !== account.toLowerCase()) throw new Refused('This permit is for a different account.');
-    let p = concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(0)), tlv(T.P_CHAIN, u64le(BigInt(d.chainId))),
+    let p = concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(0)), tlv(T.P_CHAIN, u64Checked(d.chainId, 'chainId')),
       tlv(T.P_TOKEN, hexBytes(d.verifyingContract, 20)), tlv(T.P_NAME, String(d.name ?? '')),
       tlv(T.P_SPENDER, hexBytes(m.spender, 20)), tlv(T.P_VALUE, u256(m.value)), tlv(T.P_NONCE, u256(m.nonce)),
-      tlv(T.P_DEADLINE, u64le(BigInt(m.deadline))));
+      tlv(T.P_DEADLINE, u64Checked(m.deadline, 'deadline')));
     if (d.version !== undefined) p = concat(p, tlv(T.P_VERSION, String(d.version)));
     return { type: MSG.SIGN_PERMIT, payload: p };
   }
@@ -99,10 +120,11 @@ export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
     const det = m.details || {};
     return {
       type: MSG.SIGN_PERMIT,
-      payload: concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(1)), tlv(T.P_CHAIN, u64le(BigInt(d.chainId))),
+      payload: concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(1)), tlv(T.P_CHAIN, u64Checked(d.chainId, 'chainId')),
         tlv(T.P_TOKEN, hexBytes(det.token, 20)), tlv(T.P_SPENDER, hexBytes(m.spender, 20)),
         tlv(T.P_VALUE, u256(det.amount)), tlv(T.P_NONCE, u256(det.nonce)),
-        tlv(T.P_DEADLINE, u64le(BigInt(m.sigDeadline))), tlv(T.P_EXPIRATION, u64le(BigInt(det.expiration)))),
+        tlv(T.P_DEADLINE, u64Checked(m.sigDeadline, 'sigDeadline')),
+        tlv(T.P_EXPIRATION, u64Checked(det.expiration, 'expiration'))),
     };
   }
   throw new Refused('Ironbond can only sign requests it can fully decode and show you.');
@@ -110,11 +132,7 @@ export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
 
 // ---- OpenSea Seaport 1.6 (OrderComponents) ----
 const SEAPORT_1_6 = '0x0000000000000068f116a894984e2db1123eb395';
-const u64Safe = (v) => {
-  const x = BigInt(v);
-  if (x < 0n || x >= 1n << 64n) throw new Refused('Timestamp out of range in Seaport order.');
-  return u64le(x);
-};
+const u64Safe = (v) => u64Checked(v, 'Seaport field');
 
 export function seaportTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;

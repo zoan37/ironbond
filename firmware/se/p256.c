@@ -133,6 +133,8 @@ static void mod_add(u256 out, const u256 a, const u256 b, const u256 m)
     uint32_t borrow = u256_sub(d, s, m);
     uint32_t use_d = carry | (borrow ^ 1u);
     u256_cselect(out, d, s, use_d);
+    hw_zeroize(s, sizeof(s));
+    hw_zeroize(d, sizeof(d));
 }
 
 static void mod_sub(u256 out, const u256 a, const u256 b, const u256 m)
@@ -141,6 +143,8 @@ static void mod_sub(u256 out, const u256 a, const u256 b, const u256 m)
     uint32_t borrow = u256_sub(d, a, b);
     (void)u256_add(s, d, m);
     u256_cselect(out, s, d, borrow);
+    hw_zeroize(d, sizeof(d));
+    hw_zeroize(s, sizeof(s));
 }
 
 // CIOS Montgomery multiplication: out = a * b * R^-1 mod m (R = 2^256).

@@ -134,7 +134,7 @@ recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[
     static book_t b;
     *uses = 0;
     if (load_status(BOOK_RECIPIENTS, &b) < 0)
-        return RECIPIENT_NEW;
+        return RECIPIENT_ERROR;
     int i = find(&b, addr);
     *uses = i >= 0 ? b.e[i].uses : 0;
     if (i >= 0)
@@ -166,6 +166,9 @@ int policy_apply(intent_t *in, const char **why)
         uint8_t similar[20];
         char s[100], addr[ETH_ADDR_STR];
         switch (policy_recipient(in->recipient, &uses, similar)) {
+        case RECIPIENT_ERROR:
+            *why = "Recipient history is unreadable";
+            return -1;
         case RECIPIENT_KNOWN:
             snprintf(s, sizeof(s), "sent here %d time%s before", uses, uses == 1 ? "" : "s");
             intent_add(in, "Recipient", s, 0);

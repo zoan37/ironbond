@@ -275,18 +275,23 @@ out:
 }
 
 // Ensure atecc_pair is present in MCU flashstore under real hardware binding (RDP >= 1):
-// - Factory-unlocked or Config-locked/Data-unlocked chip: ready on preflight (!allow_lock),
+// - Fails closed if PAIR_NAME or INIT_JOURNAL_NAME is corrupt/unreadable (never treats storage error as fresh).
+// - Factory-unlocked or Config-locked/Data-unlocked chip: sets *out_fresh_unlocked = true on preflight (!allow_lock),
 //   resumes/completes initialization on provision using the durable INIT_JOURNAL_NAME record.
 // - Already-locked chip with a surviving INIT_JOURNAL_NAME (power cut right after Lock(Data)):
 //   promotes journaled pair into atecc_pair so Slot 5 bootstrap key is never lost.
 // - Already-locked chip after MCU mass-erase/reflash: re-pairs via reset_key (atc_repair).
-static se_rc_t atc_ensure_paired(const uint8_t reset_key[32], bool allow_lock)
+static se_rc_t atc_ensure_paired(const uint8_t reset_key[32], bool allow_lock, bool *out_fresh_unlocked)
 {
     uint8_t pair[32], cfg2[32], mix[64];
-    if (se_secret_store_read(PAIR_NAME, pair, sizeof(pair)) == 0) {
-        hw_zeroize(pair, sizeof(pair));
+    if (out_fresh_unlocked)
+        *out_fresh_unlocked = false;
+    int sr = se_secret_store_read(PAIR_NAME, pair, sizeof(pair));
+    hw_zeroize(pair, sizeof(pair));
+    if (sr == SE_SECRET_OK)
         return SE_OK;
-    }
+    if (sr != SE_SECRET_NOT_FOUND)
+        return SE_ERROR;  // corrupt or unreadable pairing record: fail closed
     if (!hw_device_bind_is_hardware())
         return SE_ERROR;
 
@@ -299,19 +304,29 @@ static se_rc_t atc_ensure_paired(const uint8_t reset_key[32], bool allow_lock)
 
     bool cfg_locked = (cfg2[23] == 0x00u);
     bool data_locked = (cfg2[22] == 0x00u);
-    if (!data_locked && (cfg2[22] == 0x55u) && (cfg_locked || cfg2[23] == 0x55u))
-        return allow_lock ? atc_init_fresh_chip() : SE_OK;
+    if (!data_locked && (cfg2[22] == 0x55u) && (cfg_locked || cfg2[23] == 0x55u)) {
+        if (!allow_lock) {
+            if (out_fresh_unlocked)
+                *out_fresh_unlocked = true;
+            return SE_OK;
+        }
+        return atc_init_fresh_chip();
+    }
     if (!cfg_locked || !data_locked)
         return SE_ERROR;
 
     // Recover if power cut happened right after Lock(Data) before atc_store_pair() ran.
-    if (se_secret_store_read(INIT_JOURNAL_NAME, pair, sizeof(pair)) == 0) {
+    int jr = se_secret_store_read(INIT_JOURNAL_NAME, pair, sizeof(pair));
+    if (jr == SE_SECRET_OK) {
         se_rc_t jrc = atc_store_pair(pair) == 0 ? SE_OK : SE_ERROR;
         if (jrc == SE_OK)
             hw_storage_erase(INIT_JOURNAL_NAME);
         hw_zeroize(pair, sizeof(pair));
         return jrc;
     }
+    hw_zeroize(pair, sizeof(pair));
+    if (jr != SE_SECRET_NOT_FOUND)
+        return SE_ERROR;  // corrupt journal: fail closed
 
     hw_rng_fill(mix, 32);
     if (atecc_wake() != ATECC_OK) {
@@ -335,15 +350,13 @@ se_rc_t atc_check_reset(const uint8_t reset_key[32])
 {
     session_t s;
     uint8_t boot[32];
-    se_rc_t prc = atc_ensure_paired(reset_key, false);
+    bool fresh_unlocked = false;
+    se_rc_t prc = atc_ensure_paired(reset_key, false, &fresh_unlocked);
     if (prc != SE_OK)
         return prc;
-    // Factory-unlocked chip passed preflight without locking yet.
-    if (se_secret_store_read(PAIR_NAME, boot, sizeof(boot)) != 0) {
-        hw_zeroize(boot, sizeof(boot));
+    // Skip Slot 5 verification ONLY when atc_ensure_paired explicitly confirmed Data Zone is unlocked (0x55).
+    if (fresh_unlocked)
         return SE_OK;
-    }
-    hw_zeroize(boot, sizeof(boot));
     se_rc_t rc = begin(&s);
     if (rc != SE_OK)
         return rc;
@@ -371,7 +384,7 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     hw_zeroize(secret, 32);
     if (max_attempts == 0 || max_attempts > 100)
         return SE_ERROR;
-    se_rc_t prc = atc_ensure_paired(reset_key, true);
+    se_rc_t prc = atc_ensure_paired(reset_key, true, NULL);
     if (prc != SE_OK)
         return prc;
     se_rc_t rc = begin(&s);

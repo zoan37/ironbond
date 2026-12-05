@@ -13,6 +13,7 @@
 #include "optiga_util.h"
 #include "p256.h"
 #include "pal_os_datastore.h"
+#include "se_secret_store.h"
 #include "sha2.h"
 
 #define OP_TIMEOUT_MS 5000
@@ -66,53 +67,82 @@ static const char DOM_CHK[] = "ironbond/opt-v1-chk";
 static optiga_util_t *util;
 static optiga_crypt_t *crypt;
 static volatile optiga_lib_status_t op_status;
+static volatile uint32_t op_gen;
+static bool session_poisoned;
 
 static void op_done(void *ctx, optiga_lib_status_t status)
 {
-    (void)ctx;
+    // Ignore stale callbacks from any previously timed-out/destroyed session.
+    if ((uint32_t)(uintptr_t)ctx != op_gen)
+        return;
     op_status = status;
 }
 
-static optiga_lib_status_t finish(optiga_lib_status_t rc)
+static void abort_session(void)
 {
-    if (rc != OPTIGA_LIB_SUCCESS)
-        return rc;
-    uint32_t t0 = hw_millis();
-    while (op_status == OPTIGA_LIB_BUSY) {
-        if (hw_millis() - t0 > OP_TIMEOUT_MS)
-            return OPTIGA_COMMS_ERROR;
-        optiga_pal_poll();
-    }
-    return op_status;
-}
-
-// The library resets the protection level after every call, so set it each time.
-static void util_level(uint8_t level) { OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(util, level); }
-static void crypt_level(uint8_t level) { OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL(crypt, level); }
-
-// Every call goes over the shielded connection (both directions encrypted).
-#define UTIL(call) (util_level(OPTIGA_COMMS_FULL_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
-#define CRYPT(call) (crypt_level(OPTIGA_COMMS_FULL_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
-#define UTIL_PLAIN(call) (util_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
-#define CRYPT_PLAIN(call) (crypt_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call))
-
-static void close_app(void)
-{
-    if (util) {
-        op_status = OPTIGA_LIB_BUSY;
-        finish(optiga_util_close_application(util, 0));
+    session_poisoned = true;
+    op_gen++;
+    optiga_pal_cancel();
+    if (util)
         optiga_util_destroy(util);
-    }
     if (crypt)
         optiga_crypt_destroy(crypt);
     util = NULL;
     crypt = NULL;
 }
 
+static optiga_lib_status_t finish(optiga_lib_status_t rc)
+{
+    if (session_poisoned)
+        return OPTIGA_COMMS_ERROR;
+    if (rc != OPTIGA_LIB_SUCCESS)
+        return rc;
+    uint32_t t0 = hw_millis();
+    while (op_status == OPTIGA_LIB_BUSY) {
+        if (hw_millis() - t0 > OP_TIMEOUT_MS) {
+            // Quiesce timers and tear down handles before returning so async code can never touch expired stack buffers.
+            abort_session();
+            return OPTIGA_COMMS_ERROR;
+        }
+        optiga_pal_poll();
+    }
+    return op_status;
+}
+
+// The library resets the protection level after every call, so set it each time.
+static void util_level(uint8_t level) { if (util) OPTIGA_UTIL_SET_COMMS_PROTECTION_LEVEL(util, level); }
+static void crypt_level(uint8_t level) { if (crypt) OPTIGA_CRYPT_SET_COMMS_PROTECTION_LEVEL(crypt, level); }
+
+// Every call goes over the shielded connection (both directions encrypted).
+#define UTIL(call) ((session_poisoned || !util) ? OPTIGA_COMMS_ERROR : (util_level(OPTIGA_COMMS_FULL_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call)))
+#define CRYPT(call) ((session_poisoned || !crypt) ? OPTIGA_COMMS_ERROR : (crypt_level(OPTIGA_COMMS_FULL_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call)))
+#define UTIL_PLAIN(call) ((session_poisoned || !util) ? OPTIGA_COMMS_ERROR : (util_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call)))
+#define CRYPT_PLAIN(call) ((session_poisoned || !crypt) ? OPTIGA_COMMS_ERROR : (crypt_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call)))
+
+static void close_app(void)
+{
+    if (!session_poisoned && util) {
+        op_status = OPTIGA_LIB_BUSY;
+        finish(optiga_util_close_application(util, 0));
+    }
+    op_gen++;
+    optiga_pal_cancel();
+    if (util)
+        optiga_util_destroy(util);
+    if (crypt)
+        optiga_crypt_destroy(crypt);
+    util = NULL;
+    crypt = NULL;
+    session_poisoned = false;
+}
+
 static bool open_app(void)
 {
-    util = optiga_util_create(0, op_done, NULL);
-    crypt = optiga_crypt_create(0, op_done, NULL);
+    close_app();
+    op_gen++;
+    void *ctx = (void *)(uintptr_t)op_gen;
+    util = optiga_util_create(0, op_done, ctx);
+    crypt = optiga_crypt_create(0, op_done, ctx);
     if (!util || !crypt) {
         close_app();
         return false;
@@ -472,15 +502,17 @@ bool opt_policy_metadata(uint16_t oid, const uint8_t **out, size_t *len)
     }
 }
 
-// Auto-pair once when real hardware device binding (RDP >= 1) is active and no PBS is stored yet.
+// Auto-pair ONLY when PBS is explicitly absent (SE_SECRET_NOT_FOUND) and hardware binding (RDP >= 1) is active.
+// Corrupt or unreadable PBS fails closed instead of triggering re-pairing.
 static se_rc_t opt_ensure_paired(void)
 {
     uint8_t pbs[OPTIGA_SHARED_SECRET_MAX_LENGTH];
-    uint16_t len = sizeof(pbs);
-    pal_status_t st = pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs, &len);
+    int sr = se_secret_store_read("optiga_pbs", pbs, sizeof(pbs));
     hw_zeroize(pbs, sizeof(pbs));
-    if (st == PAL_STATUS_SUCCESS && len == sizeof(pbs))
+    if (sr == SE_SECRET_OK)
         return SE_OK;
+    if (sr != SE_SECRET_NOT_FOUND)
+        return SE_ERROR;
     if (!hw_device_bind_is_hardware())
         return SE_ERROR;
     return opt_pair();

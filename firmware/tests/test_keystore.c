@@ -442,7 +442,7 @@ static void test_policy(void)
     wallet_set_passphrase("");
     CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_KNOWN, "back to the base wallet's list");
 
-    // Tampering with the stored list removes trust instead of adding it.
+    // Tampering with the stored recipient list fails closed (never degrades to ordinary first-use warning).
     char name[16];
     uint32_t fp;
     wallet_fingerprint(&fp);
@@ -451,7 +451,11 @@ static void test_policy(void)
     int n = hw_storage_read(name, buf, sizeof(buf));
     buf[8] ^= 1;  // flip a bit of the first stored address
     hw_storage_write(name, buf, (size_t)n);
-    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_NEW, "tampered list treated as empty");
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_ERROR, "tampered recipient list fails closed");
+    intent_init(&in, "T", 0, "Send");
+    memcpy(in.recipient, friend, 20);
+    in.has_recipient = true;
+    CHECK(policy_apply(&in, &why) != 0 && why, "policy_apply refuses when recipient history is corrupted");
 }
 
 int main(void)

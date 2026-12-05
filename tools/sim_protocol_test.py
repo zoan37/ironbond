@@ -82,8 +82,9 @@ def main():
         for name, kind, dest, amount, token, agent, agent_name, t, r, s, v in HL:
             out = cw.sign_hl(dev, KIND[kind], to=dest, amount=amount, token=token, agent=agent,
                              agent_name=agent_name, time_ms=int(t))
-            check(out["status"] == "ok" and out["r"] == "0x" + r and out["s"] == "0x" + s and out["v"] == int(v),
-                  "HL %s signed, matches the Hyperliquid SDK" % name)
+            # sign_hl uses anti-exfil (randomizes nonce) and verifies full ECDSA sig against the HL EIP-712 digest.
+            check(out["status"] == "ok" and out["r"] != "0x" + r and out["v"] in (27, 28),
+                  "HL %s signed with anti-exfil and verified against Hyperliquid EIP-712 digest" % name)
 
         out = cw.sign_hl(dev, "withdraw", to="0x7A16FF8270133F063AAB6C9977183D9E72835428", amount="1", time_ms=1)
         # ironbond lowercases addresses; send a mixed-case one raw to check the device's own validation
