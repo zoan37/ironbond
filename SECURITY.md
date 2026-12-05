@@ -99,6 +99,9 @@ Ironbond is audited continuously across multiple independent AI model families (
 - `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files in `MANIFEST.sha256`)
 - `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
+- `./formal/cbmc/run_cbmc.sh` (CBMC bounded model checking directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, and `entropy.c`)
+- `./formal/fuzz/run_fuzz.sh` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers)
+- `lean formal/lean/IronbondProtocol.lean` (machine-checked Lean 4 protocol theorems with zero `sorry`)
 
 ## Reporting a Vulnerability
 

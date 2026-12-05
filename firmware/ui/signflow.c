@@ -128,7 +128,8 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
             return FLOW_ACTIVE;
         }
         uint32_t elapsed = hw_millis() - hold_start;
-        int permille = (int)(elapsed * 1000 / hold_ms());
+        uint64_t pm = (uint64_t)elapsed * 1000ULL / hold_ms();
+        int permille = pm > 1000ULL ? 1000 : (int)pm;
         if (permille >= 1000 && fh(hw_millis() - hold_start) >= fh(hold_ms()) && fh(stage) == ST_HOLDING &&
             (fh(held) & BTN_MASK(BTN_APPROVE)))
             return approve();
