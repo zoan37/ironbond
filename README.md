@@ -25,7 +25,31 @@ An open-source **post-quantum hardware wallet** that never blind-signs. Built on
   chained PIN proofs across TROPIC01 + OPTIGA Trust M + ATECC608 + STM32U585 SAES DHUK
   (already quantum-resistant symmetric crypto).
 
-**Docs:** [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md)
+**Live showcase & architecture write-up:** [`zoan.space/ironbond/`](https://zoan.space/ironbond/)  
+**Docs:** [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
+
+## Hardware status (verified live on STM32U585 silicon — Dec 2026)
+
+Every major hardware subsystem is live and verified on a physical **WeAct STM32U585CIU6** breadboard build (zero radios, zero heap, byte-identical reproducible ELF):
+
+- **MCU & clock:** STM32U585CIU6 @ **160 MHz** PLL1 + VOS Range 1 + EPOD Booster + 4WS Flash + 2-way ICACHE (`280 KB` Flash / `13.8%`, `262 KB` RAM / `33.3%`).
+- **TRNG & crypto self-test:** NIST SP 800-90B hardware TRNG (`CONDRST` health-tested, fails closed) + power-on KAT passing live on silicon (BIP39 + BIP32 + secp256k1 + **ML-DSA-65** + **SLH-DSA-SHA2-128s**).
+- **Display & UI:** 2.0" ST7789V 240×320 IPS TFT (`SPI1`) + 4 tactile buttons (`< > X OK` on `PA1/PA2/PA3/PA8`) + Bank 2 power-cut-safe `flashstore`.
+- **Native USB-C:** Minimal register-level `USB_OTG_FS` CDC-ACM driver (`PA11`/`PA12`, `HSI48` + `CRS` SOF auto-trim) working live with both `tools/ironbond.py` and Chrome Web Serial.
+- **Triple-vendor Secure Elements verified live (read-only deep self-test):**
+  ```json
+  {
+    "status": "ok",
+    "message": "ironbond 0.2-pq on stm32u585 (usb-cdc), no seed [TR01:ok(fw=3.1.0,cert,x25519,rng=ok) | OPTG:ok(uid=27B,e140_lcso=01,rng=ok) | 608B:ok(sn=01..ee,lock=55/55,rng=prelock)]"
+  }
+  ```
+  - **TROPIC01** (`SPI2`): RISC-V FW `3.1.0`, X.509 certificate store read, X25519 + AES-GCM encrypted session, and hardware TRNG verified.
+  - **OPTIGA Trust M** (`I2C1` `0x30`): Infineon IFX-I2C + zero-heap PAL, 27-byte UID, factory `LcsO=0x01`, and hardware TRNG verified.
+  - **ATECC608B** (`I2C1` `0x60`): >60 µs wake pulse + CRC16 frame, 9-byte SN, factory `55/55` unlock state, and `Random` verified.
+- **Security verification:** 4 rounds of adversarial security audits (Codex), **15/15** host test suites (including Valgrind constant-time checks, power-cut flashstore simulation, and SHA-256 vendored-tree verification), and byte-identical reproducible ARM builds (`tools/repro_build.sh`).
+- **Clear signing:** Bitcoin (SegWit + Taproot PSBTs, anti-exfil), Dogecoin, Ethereum / EVM (EIP-1559, ERC-20, generic ERC-721 NFT transfers, EIP-2612 & Permit2, SIWE, **OpenSea Seaport 1.6**), **Hyperliquid** (`withdraw`, `usdSend`, `spotSend`, `approveAgent`, `cDeposit`, `cWithdraw`, `tokenDelegate`, `usdClassTransfer`, `approveBuilderFee`), Solana (Ed25519/SPL), Monero (CLSAG), and Post-Quantum **ML-DSA-65** / **SLH-DSA-128s** vaults.
+
+> **Still pre-production (do not store real funds yet):** the breadboard unit is running at RDP Level 0 with unlocked dev secure elements (`LcsO = creation`, `ATECC608 = 55/55`). Remaining items before real custody: spare-chip PIN/counter provisioning checks, RDP Level 1 + SAES DHUK verification, ATECC608 config-lock tool, and hybrid PQ bootloader + MPU/TrustZone hardening.
 
 ## Quick try (simulator + PQ CLI)
 
@@ -96,9 +120,10 @@ docs/research/     first-principles hardware wallet research report
 archive/rev-a-pcb/ old KiCad design + docs (tag archive/rev-a-pcb)
 ```
 
-Only the `ports/` folders include platform headers. `ports/stm32u585/` is the final
-MCU's port. It builds cleanly (134 KB of flash, 120 KB of RAM) but is untested on
-hardware: SPI, I2C, flash storage and SAES binding are stubs that fail closed.
+Only the `ports/` folders include platform headers. `ports/stm32u585/` is the target
+MCU port (~280 KB flash, ~262 KB RAM, zero heap): 160 MHz PLL1 + ICACHE, NIST SP 800-90B
+TRNG, register-level USB-C CDC-ACM (`USB_OTG_FS`), continuous-mode SPI1/SPI2, I2C1,
+power-cut-safe Bank 2 `flashstore`, and SAES DHUK device binding (gated on RDP >= 1).
 
 ```sh
 sudo pacman -S arm-none-eabi-gcc arm-none-eabi-newlib      # once
