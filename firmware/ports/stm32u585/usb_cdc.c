@@ -392,6 +392,7 @@ void OTG_FS_IRQHandler(void)
             USB_OUTEP(i)->DOEPINT = 0xFFFFFFFFu;
             USB_OUTEP(i)->DOEPCTL |= USB_OTG_DOEPCTL_SNAK;
         }
+        bool was_active = usb_configured || rx_head != rx_tail;
         USB_DEV->DCFG &= ~USB_OTG_DCFG_DAD_Msk;
         usb_configured = false;
         usb_config_val = 0;
@@ -401,7 +402,8 @@ void OTG_FS_IRQHandler(void)
         ep0_need_zlp = false;
         ep0_out_expect = 0;
         rx_head = rx_tail = 0;
-        rx_overflow = 1;  // signal discontinuity to foreground reader on USB reset
+        if (was_active)
+            rx_overflow = 1;  // signal discontinuity to foreground reader on mid-session USB reset
         USB_DEV->DAINTMSK = (1u << 0) | (1u << 16);
         USB_DEV->DOEPMSK = USB_OTG_DOEPMSK_XFRCM | USB_OTG_DOEPMSK_STUPM;
         USB_DEV->DIEPMSK = USB_OTG_DIEPMSK_XFRCM;
