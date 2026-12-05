@@ -5,6 +5,7 @@
 
 #include "consteq.h"
 #include "hw/rng.h"
+#include "hw/storage.h"
 #include "hw/time.h"
 #include "hw/zeroize.h"
 #include "optiga_crypt.h"
@@ -471,10 +472,26 @@ bool opt_policy_metadata(uint16_t oid, const uint8_t **out, size_t *len)
     }
 }
 
+// Auto-pair once when real hardware device binding (RDP >= 1) is active and no PBS is stored yet.
+static se_rc_t opt_ensure_paired(void)
+{
+    uint8_t pbs[OPTIGA_SHARED_SECRET_MAX_LENGTH];
+    uint16_t len = sizeof(pbs);
+    pal_status_t st = pal_os_datastore_read(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs, &len);
+    hw_zeroize(pbs, sizeof(pbs));
+    if (st == PAL_STATUS_SUCCESS && len == sizeof(pbs))
+        return SE_OK;
+    if (!hw_device_bind_is_hardware())
+        return SE_ERROR;
+    return opt_pair();
+}
+
 se_rc_t opt_check_reset(const uint8_t reset_key[32])
 {
     se_rc_t rc = SE_ERROR;
     uint8_t sk[32], pub65[65], cert[320], md[64];
+    if (opt_ensure_paired() != SE_OK)
+        return SE_ERROR;
     p256_derive_key(reset_key, sk);
     bool pk_ok = p256_public_key(sk, pub65);
     hw_zeroize(sk, sizeof(sk));
@@ -508,7 +525,7 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     uint8_t sk[32], pub65[65], cert[320], existing[320], pub_discard[100], raw_s[32], check_tag[32];
     se_rc_t rc = SE_ERROR;
     hw_zeroize(secret, 32);
-    if (max_attempts == 0 || !open_app())
+    if (max_attempts == 0 || opt_ensure_paired() != SE_OK || !open_app())
         return SE_ERROR;
 
     p256_derive_key(reset_key, sk);

@@ -55,6 +55,7 @@ void hw_rng_fill(void *buf, size_t len)
 static uint8_t pair_key[32];
 static uint8_t pair_rec[128];
 static int pair_rec_len = -1;
+bool hw_device_bind_is_hardware(void) { return false; }
 int hw_device_bind(const uint8_t in[32], uint8_t out[32])
 {
     for (int i = 0; i < 32; i++)

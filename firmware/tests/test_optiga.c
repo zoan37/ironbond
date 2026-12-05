@@ -52,6 +52,7 @@ void hw_rng_fill(void *buf, size_t len) { memset(buf, 0x5a, len); }
 static uint8_t stored_pbs[128];
 static int stored_pbs_len = -1;
 static bool bind_fail;
+bool hw_device_bind_is_hardware(void) { return false; }
 int hw_device_bind(const uint8_t in[32], uint8_t out[32])
 {
     if (bind_fail)

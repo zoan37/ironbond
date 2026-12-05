@@ -123,10 +123,188 @@ static se_rc_t refill(session_t *s, uint8_t max, const uint8_t reset_key[32])
     return SE_OK;
 }
 
+// One-time factory initialization for an unlocked ATECC608B under real hardware
+// device binding (RDP >= 1): writes Ironbond's Config Zone (docs/atecc608-config.md),
+// verifies every byte by read-back, locks Config with hardware CRC-16, writes a fresh
+// hardware-TRNG pairing key + bootstrap key, initializes Counter 0, and locks Data.
+static se_rc_t atc_init_fresh_chip(void)
+{
+    static const uint8_t slot_cfg[32] = {
+        0x80, 0x80,  // slot 0: unused
+        0x80, 0x45,  // slot 1: pair_write (WriteKey=5, EncWrite)
+        0x80, 0x45,  // slot 2: pair_read  (WriteKey=5, EncWrite)
+        0xA0, 0x45,  // slot 3: PIN proof  (LimitedUse, WriteKey=5)
+        0xC2, 0x41,  // slot 4: secret     (EncRead ReadKey=2, EncWrite WriteKey=1)
+        0x80, 0x45,  // slot 5: reset_key  (WriteKey=5, self-authenticated)
+        0x00, 0x45,  // slot 6: match+max  (cleartext read, EncWrite WriteKey=5)
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,
+        0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80,  // slots 7..15: unused
+    };
+    static const uint8_t key_cfg[32] = {
+        0x1C, 0x00,  // slot 0
+        0x5C, 0x00,  // slot 1: ReqRandom
+        0xDC, 0x03,  // slot 2: ReqRandom + ReqAuth(AuthKey=3)
+        0x5C, 0x00,  // slot 3
+        0x5C, 0x00,  // slot 4
+        0x5C, 0x00,  // slot 5
+        0x5C, 0x00,  // slot 6
+        0x1C, 0x00, 0x1C, 0x00, 0x1C, 0x00, 0x1C, 0x00, 0x1C, 0x00,
+        0x1C, 0x00, 0x1C, 0x00, 0x1C, 0x00, 0x1C, 0x00,  // slots 7..15
+    };
+    static const uint8_t ctr_init[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0x00, 0x00, 0x00, 0x00};
+
+    uint8_t cfg[128], rb[128], sn[9], seed[41], pair[32], rk[32], boot[32], zero[32], mslot[32];
+    se_rc_t rc = SE_ERROR;
+    memset(zero, 0, sizeof(zero));
+    memset(mslot, 0, sizeof(mslot));
+
+    if (atecc_wake() != ATECC_OK)
+        return SE_ERROR;
+    for (uint8_t blk = 0; blk < 4u; blk++) {
+        if (atecc_read32(ATECC_ZONE_CONFIG, (uint16_t)(blk << 3), cfg + blk * 32u) != ATECC_OK)
+            goto out;
+    }
+    if (cfg[87] != 0x55u || cfg[86] != 0x55u)  // must be factory-unlocked
+        goto out;
+
+    memcpy(sn, cfg, 4);
+    memcpy(sn + 4, cfg + 8, 5);
+    cfg[16] = 0xC0u;
+    cfg[17] = 0x00u;
+    cfg[18] = 0x61u;  // CountMatchEnable=1, CountMatchKey=6
+    cfg[19] = 0x00u;
+    memcpy(cfg + 20, slot_cfg, 32);
+    memcpy(cfg + 52, ctr_init, 8);
+    memcpy(cfg + 60, ctr_init, 8);
+    memset(cfg + 68, 0, 16);
+    cfg[88] = 0xFFu;
+    cfg[89] = 0xFFu;
+    memset(cfg + 90, 0, 6);
+    memcpy(cfg + 96, key_cfg, 32);
+
+    for (uint16_t w = 4u; w < 32u; w++) {
+        if (w == 21u)  // bytes 84..87 are read-only lock bytes
+            continue;
+        if (atecc_command(ATECC_OP_WRITE, ATECC_ZONE_CONFIG, w, cfg + w * 4u, 4, NULL, NULL) != ATECC_OK)
+            goto out;
+    }
+    for (uint8_t blk = 0; blk < 4u; blk++) {
+        if (atecc_read32(ATECC_ZONE_CONFIG, (uint16_t)(blk << 3), rb + blk * 32u) != ATECC_OK)
+            goto out;
+    }
+    if (memcmp(rb + 16, cfg + 16, 68) != 0 || memcmp(rb + 88, cfg + 88, 40) != 0)
+        goto out;
+
+    // Lock Config Zone with full 128-byte CRC-16 check (0x17 = Lock, p1 = 0x00 = Config + CRC).
+    uint16_t crc = atecc_crc(rb, 128);
+    if (atecc_command(0x17u, 0x00u, crc, NULL, 0, NULL, NULL) != ATECC_OK)
+        goto out;
+
+    hw_rng_fill(seed, 32);
+    memcpy(seed + 32, sn, 9);
+    sha256_Raw(seed, sizeof(seed), pair);
+    atc_read_key(pair, rk);
+    atc_bootstrap_key(pair, boot);
+    if (!atecc_calc_match(32u, mslot))
+        goto out;
+    mslot[8] = 10u;
+
+    if (atecc_command(ATECC_OP_WRITE, ATECC_ZONE_DATA | ATECC_ZONE_32, atecc_slot_addr(ATC_SLOT_PAIR, 0), pair, 32,
+                      NULL, NULL) != ATECC_OK ||
+        atecc_command(ATECC_OP_WRITE, ATECC_ZONE_DATA | ATECC_ZONE_32, atecc_slot_addr(ATC_SLOT_READ, 0), rk, 32, NULL,
+                      NULL) != ATECC_OK ||
+        atecc_command(ATECC_OP_WRITE, ATECC_ZONE_DATA | ATECC_ZONE_32, atecc_slot_addr(ATC_SLOT_PROOF, 0), zero, 32,
+                      NULL, NULL) != ATECC_OK ||
+        atecc_command(ATECC_OP_WRITE, ATECC_ZONE_DATA | ATECC_ZONE_32, atecc_slot_addr(ATC_SLOT_SECRET, 0), zero, 32,
+                      NULL, NULL) != ATECC_OK ||
+        atecc_command(ATECC_OP_WRITE, ATECC_ZONE_DATA | ATECC_ZONE_32, atecc_slot_addr(ATC_SLOT_RESET, 0), boot, 32,
+                      NULL, NULL) != ATECC_OK ||
+        atecc_command(ATECC_OP_WRITE, ATECC_ZONE_DATA | ATECC_ZONE_32, atecc_slot_addr(ATC_SLOT_MATCH, 0), mslot, 32,
+                      NULL, NULL) != ATECC_OK)
+        goto out;
+
+    uint32_t cnt = 0;
+    if (atecc_counter(0, 0, &cnt) != ATECC_OK)
+        goto out;
+    while (cnt < 22u) {
+        if (atecc_counter(1, 0, &cnt) != ATECC_OK)
+            goto out;
+    }
+
+    // Lock Data Zone (0x17 = Lock, p1 = 0x81 = Data, no CRC).
+    if (atecc_command(0x17u, 0x81u, 0x0000u, NULL, 0, NULL, NULL) != ATECC_OK)
+        goto out;
+    if (atecc_read32(ATECC_ZONE_CONFIG, 2u << 3, rb) != ATECC_OK || rb[23] != 0x00u || rb[22] != 0x00u)
+        goto out;
+    if (atc_store_pair(pair) == 0)
+        rc = SE_OK;
+out:
+    atecc_sleep();
+    hw_zeroize(seed, sizeof(seed));
+    hw_zeroize(pair, sizeof(pair));
+    hw_zeroize(rk, sizeof(rk));
+    hw_zeroize(boot, sizeof(boot));
+    return rc;
+}
+
+// Ensure atecc_pair is present in MCU flashstore under real hardware binding (RDP >= 1):
+// - Factory-unlocked chip: ready on preflight (!allow_lock), configured & locked on provision.
+// - Already-locked chip (e.g. after MCU mass-erase/reflash): re-pairs via reset_key (atc_repair).
+static se_rc_t atc_ensure_paired(const uint8_t reset_key[32], bool allow_lock)
+{
+    uint8_t pair[32], cfg2[32], mix[64];
+    if (se_secret_store_read(PAIR_NAME, pair, sizeof(pair)) == 0) {
+        hw_zeroize(pair, sizeof(pair));
+        return SE_OK;
+    }
+    if (!hw_device_bind_is_hardware())
+        return SE_ERROR;
+
+    if (atecc_wake() != ATECC_OK)
+        return SE_ERROR;
+    atecc_rc_t r = atecc_read32(ATECC_ZONE_CONFIG, 2u << 3, cfg2);
+    atecc_sleep();
+    if (r != ATECC_OK)
+        return SE_ERROR;
+
+    bool cfg_locked = (cfg2[23] == 0x00u);
+    bool data_locked = (cfg2[22] == 0x00u);
+    if (!cfg_locked && !data_locked)
+        return allow_lock ? atc_init_fresh_chip() : SE_OK;
+    if (!cfg_locked || !data_locked)
+        return SE_ERROR;
+
+    hw_rng_fill(mix, 32);
+    if (atecc_wake() != ATECC_OK) {
+        hw_zeroize(mix, sizeof(mix));
+        return SE_ERROR;
+    }
+    atecc_rc_t rr = atecc_random(mix + 32);
+    atecc_sleep();
+    if (rr != ATECC_OK) {
+        hw_zeroize(mix, sizeof(mix));
+        return SE_ERROR;
+    }
+    sha256_Raw(mix, sizeof(mix), pair);
+    se_rc_t rc = atc_repair(reset_key, pair);
+    hw_zeroize(mix, sizeof(mix));
+    hw_zeroize(pair, sizeof(pair));
+    return rc;
+}
+
 se_rc_t atc_check_reset(const uint8_t reset_key[32])
 {
     session_t s;
     uint8_t boot[32];
+    se_rc_t prc = atc_ensure_paired(reset_key, false);
+    if (prc != SE_OK)
+        return prc;
+    // Factory-unlocked chip passed preflight without locking yet.
+    if (se_secret_store_read(PAIR_NAME, boot, sizeof(boot)) != 0) {
+        hw_zeroize(boot, sizeof(boot));
+        return SE_OK;
+    }
+    hw_zeroize(boot, sizeof(boot));
     se_rc_t rc = begin(&s);
     if (rc != SE_OK)
         return rc;
@@ -154,6 +332,9 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     hw_zeroize(secret, 32);
     if (max_attempts == 0 || max_attempts > 100)
         return SE_ERROR;
+    se_rc_t prc = atc_ensure_paired(reset_key, true);
+    if (prc != SE_OK)
+        return prc;
     se_rc_t rc = begin(&s);
     if (rc != SE_OK)
         return rc;
