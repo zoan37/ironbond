@@ -623,7 +623,7 @@ int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], cons
 {
     bignum256modm p, z, a, mu_P, mu_C, c, c_p, c_c, s, inv8, t1, t2;
     ge25519 ALIGN(16) Hl, Ip, Dp, D8p, Coff, aG, aH;
-    uint8_t aGb[32], aHb[32], L[32], R[32], seed[32 * 5 + 1];
+    uint8_t aGb[32], aHb[32], L[32], R[32], seed[32 * 6 + 1];
     int rc = -1;
     if (n < 1 || n > CLSAG_MAX_RING || l >= n || !ge25519_unpack_vartime(&Coff, c_offset))
         return -1;
@@ -642,13 +642,28 @@ int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], cons
     ct_declassify(&Ip, sizeof(Ip));  // I and D are published (D as D/8): the loop below may be variable-time
     ct_declassify(&Dp, sizeof(Dp));
     // Hedged nonce a, and the decoy responses derived from it.
-    memcpy(seed, "ironbond/clsag-nonce/v1\0\0\0\0\0\0\0\0\0", 32);
+    // Bind the full ring (P[], C[], c_offset) into the nonce seed so varying decoys
+    // across repeated approvals can never cause nonce reuse even under a weak RNG.
+    uint8_t ring_hash[32];
+    {
+        SHA3_CTX rc;
+        keccak_256_Init(&rc);
+        for (size_t k = 0; k < n; k++) {
+            sha3_Update(&rc, P[k], 32);
+            sha3_Update(&rc, C[k], 32);
+        }
+        sha3_Update(&rc, c_offset, 32);
+        keccak_Final(&rc, ring_hash);
+    }
+    memcpy(seed, "ironbond/clsag-nonce/v2\0\0\0\0\0\0\0\0\0", 32);
     memcpy(seed + 32, p_bytes, 32);
     memcpy(seed + 64, z_bytes, 32);
     memcpy(seed + 96, msg, 32);
-    hw_rng_fill(seed + 128, 32);
-    seed[160] = (uint8_t)l;
+    memcpy(seed + 128, ring_hash, 32);
+    hw_rng_fill(seed + 160, 32);
+    seed[192] = (uint8_t)l;
     hash_to_scalar(a, seed, sizeof(seed));
+    hw_zeroize(ring_hash, sizeof(ring_hash));
     ge25519_scalarmult_base_wrapper(&aG, a);
     ge25519_scalarmult(&aH, &Hl, a);
     ge25519_pack(aGb, &aG);

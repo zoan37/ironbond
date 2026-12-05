@@ -4,9 +4,10 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "chacha20poly1305/rfc7539.h"
 #include "consteq.h"
 #include "eth.h"
-#include "hmac.h"
+#include "hw/rng.h"
 #include "hw/storage.h"
 #include "hw/zeroize.h"
 #include "wallet.h"
@@ -29,8 +30,29 @@ typedef struct {
     // drop their least-used entry). No false negatives; a false positive only
     // asks for a fresh agent (~2% after 500 agents).
     uint8_t bloom[BLOOM_BITS / 8];
-    uint8_t mac[32];
 } book_t;
+
+// Sealed AEAD record on flash:
+//   magic "CSAE" (4) | ver=3 (1) | kind (1) | nonce (12) | ciphertext (sizeof(book_t)) | tag (16)
+#define SEAL_HDR_LEN (4u + 1u + 1u + 12u)
+#define SEAL_LEN     (SEAL_HDR_LEN + sizeof(book_t) + 16u)
+_Static_assert(SEAL_LEN <= 2048u, "policy book must fit inside FS_DATA_MAX (2048 B)");
+
+// Passphrase (25th-word) wallets keep policy books strictly in RAM so signing
+// from a hidden wallet leaves zero flashstore fingerprint or record (plausible
+// deniability + prevents typo'd passphrases from exhausting flashstore).
+static book_t ram_recip, ram_agent;
+static bool ram_recip_set, ram_agent_set;
+static uint32_t ram_fp;
+
+void policy_clear_ram(void)
+{
+    hw_zeroize(&ram_recip, sizeof(ram_recip));
+    hw_zeroize(&ram_agent, sizeof(ram_agent));
+    ram_recip_set = false;
+    ram_agent_set = false;
+    ram_fp = 0;
+}
 
 static uint32_t bloom_bit(const uint8_t a[20], int k)  // addresses are hashes: their bits are uniform
 {
@@ -58,58 +80,113 @@ static int book_name(int kind, char out[16])
     return 0;
 }
 
-static void book_mac(const book_t *b, uint8_t out[32])
-{
-    uint8_t key[32];
-    wallet_aux_key("ironbond/policy-book/v1", key);
-    hmac_sha256(key, sizeof(key), (const uint8_t *)b, (uint32_t)offsetof(book_t, mac), out);
-    hw_zeroize(key, sizeof(key));
-}
-
 static void init_empty_book(book_t *b, int kind)
 {
     memset(b, 0, sizeof(*b));
     memcpy(b->magic, "CSAB", 4);
-    b->version = 2;
+    b->version = 3;
     b->kind = (uint8_t)kind;
+}
+
+static void ram_sync_fp(uint32_t fp)
+{
+    if (ram_fp != fp) {
+        policy_clear_ram();
+        ram_fp = fp;
+    }
 }
 
 // Returns: 1 = loaded valid book, 0 = no book stored yet (fresh), -1 = corrupt/unreadable.
 // Always leaves *b in a sanitized empty state on error; never publishes unvalidated bytes.
 static int load_status(int kind, book_t *b)
 {
-    static book_t raw;
+    static uint8_t sealed[SEAL_LEN];
+    static book_t plain;
     char name[16];
-    uint8_t mac[32];
+    uint8_t key[32], tag[16];
+    chacha20poly1305_ctx c;
     init_empty_book(b, kind);
-    if (book_name(kind, name) != 0)
+
+    if (wallet_has_passphrase()) {
+        uint32_t fp = 0;
+        if (wallet_fingerprint(&fp) != 0)
+            return -1;
+        ram_sync_fp(fp);
+        bool set = (kind == BOOK_RECIPIENTS) ? ram_recip_set : ram_agent_set;
+        if (!set)
+            return 0;
+        *b = (kind == BOOK_RECIPIENTS) ? ram_recip : ram_agent;
+        return 1;
+    }
+
+    if (book_name(kind, name) != 0 || wallet_aux_key("ironbond/policy-aead/v3", key) != 0)
         return -1;
-    memset(&raw, 0, sizeof(raw));
-    int got = hw_storage_read(name, (uint8_t *)&raw, sizeof(raw));
-    if (got == HW_STORAGE_NOT_FOUND)
+    memset(sealed, 0, sizeof(sealed));
+    int got = hw_storage_read(name, sealed, sizeof(sealed));
+    if (got == HW_STORAGE_NOT_FOUND) {
+        hw_zeroize(key, sizeof(key));
         return 0;
-    if (got == (int)sizeof(raw) && !memcmp(raw.magic, "CSAB", 4) && raw.version == 2 && raw.kind == kind &&
-        raw.count <= MAX_ENTRIES) {
-        book_mac(&raw, mac);
-        if (consteq(mac, raw.mac, 32)) {
-            *b = raw;
-            hw_zeroize(&raw, sizeof(raw));
-            hw_zeroize(mac, sizeof(mac));
-            return 1;
+    }
+    int rc = -1;
+    if (got == (int)sizeof(sealed) && !memcmp(sealed, "CSAE", 4) && sealed[4] == 3 && sealed[5] == (uint8_t)kind) {
+        size_t nlen = strlen(name);
+        rfc7539_init(&c, key, sealed + 6);
+        rfc7539_auth(&c, sealed, SEAL_HDR_LEN);
+        rfc7539_auth(&c, (const uint8_t *)name, (uint32_t)nlen);
+        chacha20poly1305_decrypt(&c, sealed + SEAL_HDR_LEN, (uint8_t *)&plain, sizeof(plain));
+        rfc7539_finish(&c, (int64_t)(SEAL_HDR_LEN + nlen), (int64_t)sizeof(plain), tag);
+        if (consteq(tag, sealed + SEAL_HDR_LEN + sizeof(plain), 16) && !memcmp(plain.magic, "CSAB", 4) &&
+            plain.version == 3 && plain.kind == (uint8_t)kind && plain.count <= MAX_ENTRIES) {
+            *b = plain;
+            rc = 1;
         }
     }
-    hw_zeroize(&raw, sizeof(raw));
-    hw_zeroize(mac, sizeof(mac));
-    return -1;
+    hw_zeroize(sealed, sizeof(sealed));
+    hw_zeroize(&plain, sizeof(plain));
+    hw_zeroize(key, sizeof(key));
+    hw_zeroize(tag, sizeof(tag));
+    hw_zeroize(&c, sizeof(c));
+    return rc;
 }
 
 static int save(book_t *b)
 {
+    if (wallet_has_passphrase()) {
+        uint32_t fp = 0;
+        if (wallet_fingerprint(&fp) != 0)
+            return -1;
+        ram_sync_fp(fp);
+        if (b->kind == BOOK_RECIPIENTS) {
+            ram_recip = *b;
+            ram_recip_set = true;
+        } else {
+            ram_agent = *b;
+            ram_agent_set = true;
+        }
+        return 0;
+    }
+
+    static uint8_t sealed[SEAL_LEN];
     char name[16];
-    if (book_name(b->kind, name))
+    uint8_t key[32];
+    chacha20poly1305_ctx c;
+    if (book_name(b->kind, name) != 0 || wallet_aux_key("ironbond/policy-aead/v3", key) != 0)
         return -1;
-    book_mac(b, b->mac);
-    return hw_storage_write(name, (const uint8_t *)b, sizeof(*b)) == 0 ? 0 : -1;
+    memcpy(sealed, "CSAE", 4);
+    sealed[4] = 3;
+    sealed[5] = b->kind;
+    hw_rng_fill(sealed + 6, 12);
+    size_t nlen = strlen(name);
+    rfc7539_init(&c, key, sealed + 6);
+    rfc7539_auth(&c, sealed, SEAL_HDR_LEN);
+    rfc7539_auth(&c, (const uint8_t *)name, (uint32_t)nlen);
+    chacha20poly1305_encrypt(&c, (const uint8_t *)b, sealed + SEAL_HDR_LEN, sizeof(*b));
+    rfc7539_finish(&c, (int64_t)(SEAL_HDR_LEN + nlen), (int64_t)sizeof(*b), sealed + SEAL_HDR_LEN + sizeof(*b));
+    int rc = hw_storage_write(name, sealed, sizeof(sealed)) == 0 ? 0 : -1;
+    hw_zeroize(sealed, sizeof(sealed));
+    hw_zeroize(key, sizeof(key));
+    hw_zeroize(&c, sizeof(c));
+    return rc;
 }
 
 static int find(const book_t *b, const uint8_t a[20])

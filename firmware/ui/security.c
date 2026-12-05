@@ -9,6 +9,7 @@
 #include "hw/hw.h"
 #include "keystore.h"
 #include "pinflow.h"
+#include "policy.h"
 #include "review.h"
 #include "se.h"
 #include "wallet.h"
@@ -107,6 +108,7 @@ void security_page_ok(void)
 {
     if (keystore_exists() && (stored_active || !wallet_has_seed())) {
         wallet_clear();  // forget everything in RAM; the stored seed needs the PIN again
+        policy_clear_ram();
         stored_active = false;
         start_unlock();
     } else if (wallet_has_seed()) {

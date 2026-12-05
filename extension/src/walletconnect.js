@@ -48,8 +48,12 @@ export function parsePairingUri(uri) {
   const symKey = q.get('symKey') ?? '';
   if (!/^[0-9a-f]{64}$/i.test(symKey)) throw new Error('The link has no valid symKey.');
   if ((q.get('relay-protocol') ?? 'irn') !== 'irn') throw new Error('Unsupported relay protocol.');
-  const expiry = Number(q.get('expiryTimestamp') ?? 0);
-  if (expiry && expiry < Date.now() / 1000) throw new Error('This link has expired; get a fresh one.');
+  const rawExpiry = q.get('expiryTimestamp');
+  const nowSec = Date.now() / 1000;
+  const expiry = rawExpiry === null ? 0 : Number(rawExpiry);
+  if (rawExpiry !== null && (!Number.isFinite(expiry) || expiry <= 0 || expiry > nowSec + 7 * 86400))
+    throw new Error('Invalid or overly long WalletConnect link expiry (>7 days).');
+  if (expiry && expiry < nowSec) throw new Error('This link has expired; get a fresh one.');
   return { topic: m[1].toLowerCase(), symKey: unhex(symKey), expiry };
 }
 

@@ -305,6 +305,11 @@ function renderSessions() {
 
 function showProposal(p) {
   const box = $('wc-proposal');
+  if (!box.hidden) {  // never overwrite a pending proposal while the user may be clicking Approve
+    wc.reject(p.id).catch(() => {});
+    log(`WalletConnect: rejected overlapping proposal from ${p.peer.name ?? 'an app'}`);
+    return;
+  }
   box.hidden = false;
   box.textContent = `${p.peer.name ?? 'An app'} (${p.peer.url ?? 'no URL'}) wants to use this device. `;
   const yes = document.createElement('button'), no = document.createElement('button');

@@ -129,9 +129,11 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
             d->change = true;
             d->major = le32(q);
             d->minor = le32(q + 4);
-            if (d->major > 1000 || d->minor > 100000 ||
+            // Keep change inside standard wallet2 subaddress lookahead (50 accounts x 200 subaddresses)
+            // so a malicious host cannot strand change at an unscanned subaddress.
+            if (d->major > 50 || d->minor > 200 ||
                 xmr_public_keys(path, 3, d->major, d->minor, d->addr.spend, d->addr.view)) {
-                *why = "Change must go to this account";
+                *why = "Change must go to a scanned subaddress of this account";
                 return -1;
             }
             d->addr.kind = d->major || d->minor ? XMR_ADDR_SUBADDRESS : XMR_ADDR_STANDARD;
@@ -182,8 +184,10 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
         NEED(q, 32 * XMR_RING, *why);
         s->C = (const uint8_t(*)[32])q;
         // Ours? (x*G must be the ring member we claim to spend) and how much?
+        // Use one uniform error message for both checks so an unapproved host cannot
+        // distinguish ownership mismatch from amount mismatch as a pre-approval oracle.
         if (xmr_onetime(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], x, ak)) {
-            *why = "An input is not this account's output";
+            *why = "An input could not be verified for this account";
             return -1;
         }
         if (s->coinbase)
@@ -194,7 +198,7 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
         hw_zeroize(x, sizeof(x));
         hw_zeroize(ak, sizeof(ak));
         if (memcmp(C, s->C[s->real], 32)) {
-            *why = "An input's amount doesn't match its commitment";
+            *why = "An input could not be verified for this account";
             return -1;
         }
         if (xmr_key_image(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], s->key_image, sig))
@@ -214,7 +218,7 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
         return -1;
     }
 
-    char amt[40], acct[80];
+    char amt[40], acct[96];
     intent_init(in, "MONERO", 0xFF6600, "Send");
     for (size_t j = 0; j < tx->n_out; j++) {
         if (tx->dst[j].change)
@@ -230,7 +234,8 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
     for (size_t j = 0; j < tx->n_out; j++)
         if (tx->dst[j].change) {
             xmr_format_amount(tx->dst[j].amount, amt, sizeof(amt));
-            snprintf(acct, sizeof(acct), "%s (account %lu)", amt, (unsigned long)(path[2] & 0x7fffffffu));
+            snprintf(acct, sizeof(acct), "%s (acct %lu, sub %lu/%lu)", amt, (unsigned long)(path[2] & 0x7fffffffu),
+                     (unsigned long)tx->dst[j].major, (unsigned long)tx->dst[j].minor);
             intent_add(in, "Change back to you", acct, 0);
         }
     return 0;

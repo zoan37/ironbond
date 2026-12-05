@@ -600,15 +600,82 @@ def add_partial_sigs(psbt, sigs):
     return bytes(out + psbt[prev:])
 
 
+def _psbt_scan(psbt):
+    """Return (nin, has_taproot) by parsing global unsigned tx + input maps."""
+    if not psbt.startswith(b"psbt\xff"):
+        raise ValueError("not a PSBT")
+    i, nin = 5, None
+    while True:
+        kl, i = _varint(psbt, i)
+        if kl == 0:
+            break
+        key = psbt[i:i + kl]
+        vl, i = _varint(psbt, i + kl)
+        if key == b"\x00":
+            nin, _ = _varint(psbt, i + 4)
+        i += vl
+    if nin is None or nin <= 0:
+        raise ValueError("PSBT missing unsigned tx or has zero inputs")
+    has_taproot = False
+    pos = i
+    for _ in range(nin):
+        entries, pos = _parse_map(psbt, pos)
+        for key, val in entries:
+            kt = key[0]
+            if kt in (0x16, 0x17):  # PSBT_IN_TAP_BIP32_DERIVATION / PSBT_IN_TAP_INTERNAL_KEY
+                has_taproot = True
+            elif kt == 0x01 and len(val) >= 9:  # PSBT_IN_WITNESS_UTXO: amount(8) + varint(spk_len) + spk
+                spk_len, off = _varint(val, 8)
+                spk = val[off:off + spk_len]
+                if len(spk) == 34 and spk[0] == 0x51 and spk[1] == 0x20:
+                    has_taproot = True
+    return nin, has_taproot
+
+
+def _ae_verify_r(r0_33, host_data, r_bytes, s_bytes):
+    """Verify s2c ECDSA anti-exfil commitment (r == x(R0 + t*G) mod n) and low-S."""
+    if len(r_bytes) != 32 or len(s_bytes) != 32:
+        raise RuntimeError("anti-exfil: non-canonical r/s length in PSBT signature")
+    r_int = int.from_bytes(r_bytes, "big")
+    s_int = int.from_bytes(s_bytes, "big")
+    if not (1 <= r_int < _SECP_N and 1 <= s_int <= _SECP_N // 2):
+        raise RuntimeError("anti-exfil: invalid or non-low-S PSBT signature")
+    R0 = _parse_secp33(r0_33)
+    if R0 is None:
+        raise RuntimeError("anti-exfil: invalid device R0 point")
+    t = int.from_bytes(_tagged_hash(b"s2c/ecdsa/point", r0_33 + host_data), "big")
+    if not (1 <= t < _SECP_N):
+        raise RuntimeError("anti-exfil: s2c tweak out of range")
+    R = _secp_add(R0, _secp_mul(t, _SECP_G))
+    if R is None or (R[0] % _SECP_N) != r_int:
+        raise RuntimeError("ANTI-EXFIL FAILED: device PSBT signature did not use the committed nonce tweak")
+
+
 def sign_psbt(dev, psbt, chunk=900):
+    nin, has_taproot = _psbt_scan(psbt)
     for off in range(0, len(psbt), chunk):
         r = result(dev.request(MSG_UPLOAD, tlv(T_OFFSET, struct.pack("<Q", off)) + tlv(T_DATA, psbt[off:off + chunk])))
         if r["status"] != "ok":
             return r, None
-    resp = dev.request(MSG_SIGN_PSBT, tlv(T_LEN, struct.pack("<Q", len(psbt))) + tlv(T_HASH, hashlib.sha256(psbt).digest()))
+    payload = tlv(T_LEN, struct.pack("<Q", len(psbt))) + tlv(T_HASH, hashlib.sha256(psbt).digest())
+    use_ae = not has_taproot
+    host_datas, r0s = [], []
+    if use_ae:
+        host_datas = [os.urandom(32) for _ in range(nin)]
+        commits = b"".join(_tagged_hash(b"s2c/ecdsa/data", hd) for hd in host_datas)
+        payload += tlv(T_AE_COMMIT, commits)
+    resp = dev.request(MSG_SIGN_PSBT, payload)
     r = result(resp)
     if r["status"] != "ok":
         return r, None
+    if use_ae:
+        raw_r0 = resp.get(T_AE_R0)
+        if not raw_r0 or len(raw_r0) != 33 * nin:
+            raise RuntimeError("anti-exfil: device omitted or truncated PSBT R0 commitments")
+        r0s = [raw_r0[33 * k:33 * (k + 1)] for k in range(nin)]
+        rev = result(dev.request(MSG_AE_REVEAL, tlv(T_AE_DATA, b"".join(host_datas))))
+        if rev["status"] != "ok":
+            return rev, None
     sigs, k = [], 0
     while True:
         resp = dev.request(MSG_PSBT_SIG, tlv(T_INDEX, bytes([k])))
@@ -617,8 +684,14 @@ def sign_psbt(dev, psbt, chunk=900):
         if T_SIG in resp:
             sigs.append(("tr", resp[T_SIG], resp[T_V][0]))
         else:
+            if use_ae:
+                if k >= nin:
+                    raise RuntimeError("anti-exfil: device returned more signatures than PSBT inputs")
+                _ae_verify_r(r0s[k], host_datas[k], resp[T_R], resp[T_S])
             sigs.append(("ecdsa", resp[T_PUBKEY], resp[T_R], resp[T_S]))
         k += 1
+    if k != nin:
+        raise RuntimeError(f"PSBT signed {k} of {nin} inputs")
     r["inputs_signed"] = k
     return r, add_partial_sigs(psbt, sigs)
 

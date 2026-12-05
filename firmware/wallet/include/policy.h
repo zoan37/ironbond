@@ -23,3 +23,5 @@ int policy_record(const intent_t *in);
 
 // Lower level (also used by tests).
 recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20]);
+// Wipe any in-RAM session policy books (called on wallet_clear / lock).
+void policy_clear_ram(void);

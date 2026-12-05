@@ -526,8 +526,14 @@ static bool btc_address(const char **why)
 }
 
 // Address checks for every chain: the public test seed is called out on all of them.
+static uint32_t show_addr_since;
+static bool show_addr_released;
+#define SHOW_ADDR_GUARD_MS 500u
+
 static void show_address_screen(void)
 {
+    show_addr_since = hw_millis();
+    show_addr_released = false;
     if (wallet_is_test_seed())
         intent_add(&intent, "Seed (PUBLIC test seed)", "anyone can spend from it: never send funds", 0);
     review_draw(disp, &intent, "X no match   OK match");
@@ -598,9 +604,10 @@ static void handle_address(bool show)
             respond(ST_OK, NULL);
             return;
         }
-        const char *slash1 = strchr(path, '/');
-        const char *slash2 = slash1 ? strchr(slash1 + 1, '/') : NULL;
-        bool test = slash2 && (!strncmp(slash2, "/1'/", 4) || !strncmp(slash2, "/1h/", 4));
+        uint32_t bp[BIP32_MAX_DEPTH];
+        size_t bn = 0;
+        bool test = !doge && bip32_parse_path(path, bp, BIP32_MAX_DEPTH, &bn) == 0 && bn >= 2 &&
+                    bp[1] == (1u | BIP32_HARDENED);
         intent_init(&intent, doge ? "DOGECOIN" : test ? "BITCOIN TESTNET" : "BITCOIN",
                     doge ? 0xC2A633 : test ? 0x9BE1A0 : 0xF7931A, "Verify address");
         intent_add(&intent, "Does your computer show", "exactly this address?", 0);
@@ -1502,8 +1509,12 @@ bool host_tick(uint8_t pressed, uint8_t held)
         return state != H_IDLE;
     }
     case H_SHOW_ADDRESS:
-        if (pressed & (BTN_MASK(BTN_APPROVE) | BTN_MASK(BTN_REJECT))) {
-            bool match = pressed & BTN_MASK(BTN_APPROVE);
+        if (!(held & BTN_MASK(BTN_APPROVE)))
+            show_addr_released = true;
+        if ((pressed & BTN_MASK(BTN_REJECT)) ||
+            ((pressed & BTN_MASK(BTN_APPROVE)) && show_addr_released &&
+             hw_millis() - show_addr_since >= SHOW_ADDR_GUARD_MS)) {
+            bool match = (pressed & BTN_MASK(BTN_APPROVE)) && !(pressed & BTN_MASK(BTN_REJECT));
             begin_response();
             proto_tlv_add_str(&resp, T_ADDRESS, address);
             if (pq_show_addr) {

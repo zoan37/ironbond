@@ -448,20 +448,40 @@ static void test_policy(void)
     }
     CHECK(fresh_ok >= 98, "fresh agents still allowed (%d/100; false positives are rare)", fresh_ok);
 
-    // A different wallet (passphrase) has its own lists.
+    // A different wallet (passphrase) has its own in-RAM session lists and writes ZERO flashstore records
+    // (preserving plausible deniability of hidden 25th-word wallets).
     wallet_set_passphrase("TREZOR");
+    uint32_t pass_fp = 0;
+    wallet_fingerprint(&pass_fp);
     CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_NEW, "lists are per wallet");
+    intent_t pass_in;
+    intent_init(&pass_in, "T", 0, "Send");
+    memcpy(pass_in.recipient, friend, 20);
+    pass_in.has_recipient = true;
+    CHECK(policy_record(&pass_in) == 0 && policy_recipient(friend, &uses, similar) == RECIPIENT_KNOWN,
+          "passphrase wallet records recipients in RAM for the active session");
+    char pass_name[16];
+    uint8_t dummy[16];
+    snprintf(pass_name, sizeof(pass_name), "kn%08lx", (unsigned long)pass_fp);
+    CHECK(hw_storage_read(pass_name, dummy, sizeof(dummy)) == HW_STORAGE_NOT_FOUND,
+          "passphrase wallet writes ZERO policy record to flash (deniability)");
     wallet_set_passphrase("");
     CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_KNOWN, "back to the base wallet's list");
 
-    // Tampering with the stored recipient list fails closed (never degrades to ordinary first-use warning).
+    // Base wallet policy book is AEAD-encrypted on flash (never plaintext recipient addresses),
+    // and tampering fails closed (never degrades to ordinary first-use warning).
     char name[16];
     uint32_t fp;
     wallet_fingerprint(&fp);
     snprintf(name, sizeof(name), "kn%08lx", (unsigned long)fp);
     uint8_t buf[2048];
     int n = hw_storage_read(name, buf, sizeof(buf));
-    buf[8] ^= 1;  // flip a bit of the first stored address
+    bool found_plain = false;
+    for (int i = 0; i + 20 <= n; i++)
+        if (memcmp(buf + i, friend, 20) == 0)
+            found_plain = true;
+    CHECK(n > 0 && !found_plain, "base policy book on flash is AEAD-encrypted (recipient address not in plaintext)");
+    buf[8] ^= 1;  // flip a bit of the nonce/ciphertext
     hw_storage_write(name, buf, (size_t)n);
     CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_ERROR, "tampered recipient list fails closed");
     intent_init(&in, "T", 0, "Send");
