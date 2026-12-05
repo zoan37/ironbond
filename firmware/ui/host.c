@@ -21,6 +21,7 @@
 #include "pq.h"
 #include "proto.h"
 #include "review.h"
+#include "se.h"
 #include "seaport.h"
 #include "secp.h"
 #include "sha2.h"
@@ -1158,8 +1159,14 @@ static void handle(void)
     }
     switch (req.type) {
     case MSG_INFO: {
-        char text[64];
-        snprintf(text, sizeof(text), "%s on %s, %s", FW_VERSION, hw_port_name(), wallet_status());
+        char text[128];
+        if (!se_is_simulated(0)) {
+            bool s0 = se_probe(0), s1 = se_probe(1), s2 = se_probe(2);
+            snprintf(text, sizeof(text), "%s on %s, %s [TR01:%s OPTG:%s 608B:%s]", FW_VERSION, hw_port_name(),
+                     wallet_status(), s0 ? "ok" : "-", s1 ? "ok" : "-", s2 ? "ok" : "-");
+        } else {
+            snprintf(text, sizeof(text), "%s on %s, %s", FW_VERSION, hw_port_name(), wallet_status());
+        }
         begin_response();
         respond(ST_OK, text);
         break;

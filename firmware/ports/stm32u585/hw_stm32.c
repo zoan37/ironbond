@@ -28,7 +28,7 @@ static const pin_t pins[HW_PIN__COUNT] = {
     [HW_PIN_LCD_DC] = {GPIOB, 0},
     [HW_PIN_LCD_RST] = {GPIOB, 1},
     [HW_PIN_LCD_BL] = {GPIOB, 10},
-    [HW_PIN_BTN_LEFT] = {GPIOA, 0},
+    [HW_PIN_BTN_LEFT] = {GPIOA, 1},
     [HW_PIN_BTN_RIGHT] = {GPIOA, 2},
     [HW_PIN_BTN_REJECT] = {GPIOA, 3},
     [HW_PIN_BTN_APPROVE] = {GPIOA, 8},
@@ -327,8 +327,11 @@ static void spi_setup(SPI_TypeDef *s, uint32_t max_hz)
     while (mbr < 7 && SystemCoreClock >> (mbr + 1) > max_hz)
         mbr++;
     s->CR1 = SPI_CR1_SSI;  // disabled while configuring
-    s->CFG1 = mbr << SPI_CFG1_MBR_Pos | 7u << SPI_CFG1_DSIZE_Pos;  // 8-bit frames
+    s->CR2 = 0;            // TSIZE = 0: continuous master mode (SPE stays on across chunks)
+    s->CFG1 = mbr << SPI_CFG1_MBR_Pos | 7u << SPI_CFG1_DSIZE_Pos;  // 8-bit frames, FTHLV = 1 byte
     s->CFG2 = SPI_CFG2_MASTER | SPI_CFG2_SSM | SPI_CFG2_AFCNTR;    // keeps driving the pins when idle
+    s->CR1 |= SPI_CR1_SPE;
+    s->CR1 |= SPI_CR1_CSTART;
 }
 
 static void spi_init(void)
@@ -341,8 +344,10 @@ static void spi_init(void)
         gpio_af(GPIOB, n, 5);
     GPIOA->OSPEEDR = (GPIOA->OSPEEDR & ~((3u << (2 * 5)) | (3u << (2 * 7)))) |
                      (1u << (2 * 5)) | (1u << (2 * 7));  // medium edges (clean on breadboard jumpers)
+    GPIOB->OSPEEDR = (GPIOB->OSPEEDR & ~((3u << (2 * 12)) | (3u << (2 * 13)) | (3u << (2 * 15)))) |
+                     (1u << (2 * 12)) | (1u << (2 * 13)) | (1u << (2 * 15));
     spi_setup(SPI1, 5000000);   // ST7789: 5 MHz safe over breadboard jumpers
-    spi_setup(SPI2, 5000000);   // TROPIC01: up to 10 MHz; start conservative
+    spi_setup(SPI2, 1000000);   // TROPIC01: 1 MHz conservative over breadboard jumpers
 }
 
 int hw_spi_xfer(hw_spi_t bus, const uint8_t *tx, uint8_t *rx, size_t len)
@@ -350,35 +355,25 @@ int hw_spi_xfer(hw_spi_t bus, const uint8_t *tx, uint8_t *rx, size_t len)
     SPI_TypeDef *s = spi_of(bus);
     if (!s)
         return -1;
-    while (len) {
-        size_t n = len > 0xFFFF ? 0xFFFF : len, sent = 0, got = 0;
-        uint32_t start = ms;
-        s->CR2 = (uint32_t)n << SPI_CR2_TSIZE_Pos;
-        s->CR1 |= SPI_CR1_SPE;
-        s->CR1 |= SPI_CR1_CSTART;
-        while (got < n) {
-            if (sent < n && (s->SR & SPI_SR_TXP))
-                *(volatile uint8_t *)&s->TXDR = tx ? tx[sent] : 0xFF, sent++;
-            if (s->SR & SPI_SR_RXP) {
-                uint8_t b = *(volatile uint8_t *)&s->RXDR;
-                if (rx)
-                    rx[got] = b;
-                got++;
-            }
-            if (ms - start > 100)
-                break;  // stuck: give up (the caller fails closed)
+    // Drain any stale RX byte before starting.
+    while (s->SR & SPI_SR_RXP)
+        (void)*(volatile uint8_t *)&s->RXDR;
+    size_t sent = 0, got = 0;
+    uint32_t start = ms;
+    while (got < len) {
+        if (sent < len && (sent - got) < 4u && (s->SR & SPI_SR_TXP)) {
+            *(volatile uint8_t *)&s->TXDR = tx ? tx[sent] : 0xFFu;
+            sent++;
         }
-        while (!(s->SR & SPI_SR_EOT) && ms - start <= 100)
-            ;
-        s->IFCR = SPI_IFCR_EOTC | SPI_IFCR_TXTFC;
-        s->CR1 &= ~SPI_CR1_SPE;
-        if (got < n)
-            return -1;
-        len -= n;
-        if (tx)
-            tx += n;
-        if (rx)
-            rx += n;
+        if (s->SR & SPI_SR_RXP) {
+            uint8_t b = *(volatile uint8_t *)&s->RXDR;
+            if (rx)
+                rx[got] = b;
+            got++;
+            start = ms;
+        }
+        if (ms - start > 100u)
+            return -1;  // stuck: give up (caller fails closed)
     }
     return 0;
 }

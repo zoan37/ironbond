@@ -22,6 +22,7 @@
 #define TR01_RMEM_SLOT 510       // R-memory slots 510 and 511: the scheme's counter and ciphertexts, alternating
 
 // The caller sets up h (h->l2.device = port device, h->l3.crypto_ctx = crypto context).
+bool tr01_probe(lt_handle_t *h);
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32]);
 se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left);
 se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left);

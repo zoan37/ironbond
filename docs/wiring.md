@@ -39,7 +39,7 @@ before wiring.
 
 | Signal | Pin | | Signal | Pin |
 |---|---|---|---|---|
-| LCD SCK / MOSI | PA5 / PA7 (SPI1, AF5) | | Button LEFT / RIGHT | PA0 / PA2 |
+| LCD SCK / MOSI | PA5 / PA7 (SPI1, AF5) | | Button LEFT / RIGHT | PA1 / PA2 |
 | LCD CS / DC / RST / BL | PA4 / PB0 / PB1 / PB10 | | Button REJECT / APPROVE | PA3 / PA8 |
 | TROPIC01 SCK / MISO / MOSI / CS | PB13 / PB14 / PB15 / PB12 (SPI2, AF5) | | I2C1 SCL / SDA | PB6 / PB7 (AF4) |
 | Debug UART TX / RX (to DAPLink) | PA9 / PA10 (USART1, AF7) | | USB D- / D+ | PA11 / PA12 (on-board USB-C) |

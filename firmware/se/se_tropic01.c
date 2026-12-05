@@ -134,6 +134,25 @@ static lt_ret_t store(lt_handle_t *h, tr01_nvm_t *n)
     return ret != LT_OK ? ret : lt_r_mem_data_write(h, slot, (const uint8_t *)n, sizeof(*n));
 }
 
+static volatile lt_ret_t tr01_last_probe_rc;
+static uint8_t tr01_last_fw[TR01_L2_GET_INFO_RISCV_FW_SIZE];
+
+bool tr01_probe(lt_handle_t *h)
+{
+    uint8_t ver[TR01_L2_GET_INFO_RISCV_FW_SIZE] = {0};
+    lt_ret_t ret = lt_init(h);
+    if (ret != LT_OK) {
+        tr01_last_probe_rc = ret;
+        return false;
+    }
+    ret = lt_get_info_riscv_fw_ver(h, ver);
+    lt_deinit(h);
+    tr01_last_probe_rc = ret;
+    if (ret == LT_OK)
+        memcpy(tr01_last_fw, ver, sizeof(ver));
+    return ret == LT_OK;
+}
+
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
 {
     static const uint8_t zeros[32] = {0};

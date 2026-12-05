@@ -3,6 +3,8 @@
 // (wallet/soft_se.c) when IRONBOND_REAL_SE is set (the STM32U585 port).
 #include <string.h>
 
+#include "atecc.h"
+#include "hw/hw.h"
 #include "libtropic_trezor_crypto.h"
 #include "se.h"
 #include "se_atecc.h"
@@ -30,6 +32,26 @@ bool se_is_simulated(int idx)
 {
     (void)idx;
     return false;
+}
+
+bool se_probe(int idx)
+{
+    switch (idx) {
+    case 0:
+        return tr01_probe(tr01());
+    case 1:
+        if (hw_i2c_probe(HW_I2C_SE2, 0x30))
+            return true;
+        hw_delay_ms(2);  // first START wakes OPTIGA from low-power idle
+        return hw_i2c_probe(HW_I2C_SE2, 0x30);
+    case 2: {
+        bool ok = atecc_wake() == ATECC_OK;
+        atecc_sleep();
+        return ok;
+    }
+    default:
+        return false;
+    }
 }
 
 se_rc_t se_check_reset(int idx, const uint8_t reset_key[32])

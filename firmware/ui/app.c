@@ -20,13 +20,11 @@
 #include "pq.h"
 #include "restoreflow.h"
 #include "keystore.h"
+#include "se.h"
 #include "security.h"
 #include "seedflow.h"
 #include "signflow.h"
 #include "wallet.h"
-
-#define OPTIGA_ADDR 0x30
-#define ATECC608_ADDR 0x60
 
 static const char ETH_PATH[] = "m/44'/60'/0'/0/0";
 
@@ -175,9 +173,9 @@ static void draw_status(void)
 
     // Card 2: Triple Secure Elements & TRNG
     gfx_panel(disp, 8, y, disp->width - 16, 66, C_PANEL, C_BORDER);
-    bool se2 = hw_i2c_probe(HW_I2C_SE2, OPTIGA_ADDR), se3 = hw_i2c_probe(HW_I2C_SE2, ATECC608_ADDR);
+    bool se1 = se_probe(0), se2 = se_probe(1), se3 = se_probe(2);
     gfx_text(disp, 16, y + 6, "SECURE ELEMENTS", 1, C_GREY, C_PANEL);
-    gfx_pill(disp, 16, y + 24, "TR01", C_WHITE, C_DARK);
+    gfx_pill(disp, 16, y + 24, "TR01", se1 ? C_BLACK : C_GREY, se1 ? C_GREEN : C_DARK);
     gfx_pill(disp, 68, y + 24, "OPTG", se2 ? C_BLACK : C_GREY, se2 ? C_GREEN : C_DARK);
     gfx_pill(disp, 120, y + 24, "608B", se3 ? C_BLACK : C_GREY, se3 ? C_GREEN : C_DARK);
 

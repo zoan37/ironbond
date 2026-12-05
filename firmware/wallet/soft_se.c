@@ -37,6 +37,12 @@ bool se_is_simulated(int idx)
     return true;
 }
 
+bool se_probe(int idx)
+{
+    (void)idx;
+    return false;
+}
+
 static int load(int idx, record_t *r)
 {
     memset(r, 0, sizeof(*r));
