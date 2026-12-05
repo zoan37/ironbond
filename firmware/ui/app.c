@@ -97,6 +97,22 @@ static bool pass_active;       // the passphrase flow owns the screen and all bu
 static bool sec_active;        // PIN screens (unlock, set PIN) own the screen
 static bool restore_active;    // the restore flow owns the screen and all buttons
 
+static void clear_cached_addrs(void)
+{
+    hw_zeroize(test_address, sizeof(test_address));
+    hw_zeroize(pq_mldsa_addr, sizeof(pq_mldsa_addr));
+    hw_zeroize(pq_slh_addr, sizeof(pq_slh_addr));
+}
+
+void app_clear_ram(void)
+{
+    clear_cached_addrs();
+    hw_zeroize(&demo_intent, sizeof(demo_intent));
+    hw_zeroize(demo_digest, sizeof(demo_digest));
+    demo_why = NULL;
+    showing_result = false;
+}
+
 static int hexval(char c)
 {
     return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
@@ -421,9 +437,7 @@ void app_tick(void)
     if (sec_active) {  // unlocked, PIN set, or cancelled: back to the app
         sec_active = false;
         host_set_blocked(false);
-        test_address[0] = 0;
-        pq_mldsa_addr[0] = 0;
-        pq_slh_addr[0] = 0;
+        clear_cached_addrs();
         draw_page();
         return;
     }
@@ -445,9 +459,7 @@ void app_tick(void)
         host_set_blocked(false);
         if (r == SEEDFLOW_DONE) {
             security_seed_replaced();
-            test_address[0] = 0;  // new seed: re-derive the address
-            pq_mldsa_addr[0] = 0;
-            pq_slh_addr[0] = 0;
+            clear_cached_addrs();  // new seed: re-derive the addresses
             page = PAGE_ADDRESS;
         }
         draw_page();
@@ -459,9 +471,7 @@ void app_tick(void)
             return;
         pass_active = false;
         host_set_blocked(false);
-        test_address[0] = 0;  // passphrase may have changed the wallet
-        pq_mldsa_addr[0] = 0;
-        pq_slh_addr[0] = 0;
+        clear_cached_addrs();  // passphrase may have changed the wallet
         page = r == PASSFLOW_DONE ? PAGE_ADDRESS : PAGE_PASSPHRASE;
         draw_page();
         return;
@@ -472,9 +482,7 @@ void app_tick(void)
             return;
         restore_active = false;
         host_set_blocked(false);
-        test_address[0] = 0;
-        pq_mldsa_addr[0] = 0;
-        pq_slh_addr[0] = 0;
+        clear_cached_addrs();
         if (r == RESTORE_DONE)
             security_seed_replaced();
         page = r == RESTORE_DONE ? PAGE_ADDRESS : PAGE_RESTORE;

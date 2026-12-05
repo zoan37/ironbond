@@ -3,6 +3,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "app.h"
 #include "buttons.h"
 #include "consteq.h"
 #include "gfx.h"
@@ -116,6 +117,7 @@ void security_page_ok(void)
         policy_clear_ram();
         passflow_clear_ram();
         host_clear_ram();
+        app_clear_ram();
         stored_active = false;
         start_unlock();
     } else if (wallet_has_seed()) {

@@ -117,6 +117,10 @@ void host_set_blocked(bool b)
 void host_clear_ram(void)
 {
     host_reset_session(true);
+    hw_zeroize(&rx, sizeof(rx));
+    proto_rx_init(&rx);
+    hw_zeroize(sigs, sizeof(sigs));
+    sigs_ready = false;
     hw_zeroize(&intent, sizeof(intent));
     hw_zeroize(digests, sizeof(digests));
     hw_zeroize(&btx, sizeof(btx));
