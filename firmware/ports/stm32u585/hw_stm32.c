@@ -85,6 +85,12 @@ void SysTick_Handler(void)
 // ---- clock tree: 160 MHz from 4 MHz MSIS via PLL1 + EPOD booster + ICACHE ----
 static void clock_init(void)
 {
+    // If the bootloader already configured PLL1 as SYSCLK (160 MHz), don't touch PLL1 while active.
+    if ((RCC->CFGR1 & RCC_CFGR1_SWS_Msk) == (3u << RCC_CFGR1_SWS_Pos)) {
+        ICACHE->CR |= ICACHE_CR_EN;
+        return;
+    }
+
     // 1. Voltage scaling Range 1 (VOS = 3, required for >110 MHz up to 160 MHz).
     RCC->AHB3ENR |= RCC_AHB3ENR_PWREN;
     (void)RCC->AHB3ENR;

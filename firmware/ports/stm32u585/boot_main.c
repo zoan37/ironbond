@@ -106,6 +106,7 @@ __attribute__((noreturn)) static void boot_jump(uint32_t app_msp, uint32_t app_e
     __set_MSP(app_msp);
     __DSB();
     __ISB();
+    __enable_irq();
     ((void (*)(void))(uintptr_t)app_entry)();
     for (;;) {
     }

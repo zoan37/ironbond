@@ -9,6 +9,7 @@ int main(void)
 {
     stm32_mpu_init(64u * 1024u);  // strict W^X (SRAM/peripherals/flashstore XN) + MSPLIM guard
     hw_systick_init();
+    __enable_irq();
     hw_init();
     app_init();
     for (;;) {
