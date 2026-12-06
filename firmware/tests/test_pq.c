@@ -286,6 +286,7 @@ static void test_wallet_pq_derivation_and_intents(void)
 
 int main(void)
 {
+    CHECK(pq_slh_selftest() == 0 && pq_slh_selftest() == 0, "lazy FIPS 205 SLH-DSA-128s self-test passes (and caches)");
     test_acvp_mldsa65();
     test_acvp_slh128s();
     test_wallet_pq_derivation_and_intents();

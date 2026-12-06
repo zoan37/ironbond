@@ -95,6 +95,7 @@ class Device:
             attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
             attrs[4] = attrs[5] = termios.B115200       # ignored by USB CDC, harmless
             termios.tcsetattr(self.fd, termios.TCSANOW, attrs)
+            termios.tcflush(self.fd, termios.TCIOFLUSH)
         self.seq = 0
         self.buf = b""
 

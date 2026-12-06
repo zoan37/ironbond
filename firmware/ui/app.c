@@ -65,8 +65,8 @@ static const demo_req_t demos[] = {
 
 enum {
     PAGE_STATUS,
-    PAGE_PQ_ADDRESS,
     PAGE_ADDRESS,
+    PAGE_PQ_ADDRESS,
     PAGE_NEW_SEED,
     PAGE_RESTORE,
     PAGE_PASSPHRASE,
@@ -212,6 +212,19 @@ static void draw_status(void)
     draw_held();
 }
 
+static void derive_pq_addresses(void)
+{
+    gfx_clear(disp, C_BG);
+    gfx_text_centered(disp, disp->height / 2 - 8, "Deriving PQ keys...", 1, C_PQ, C_BG);
+    const char *why = NULL;
+    if (pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
+                          pq_mldsa_addr, sizeof(pq_mldsa_addr), NULL, &why) != 0)
+        snprintf(pq_mldsa_addr, sizeof(pq_mldsa_addr), "error");
+    if (pq_derive_keypair("m/44'/9991'/2'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
+                          pq_slh_addr, sizeof(pq_slh_addr), NULL, &why) != 0)
+        snprintf(pq_slh_addr, sizeof(pq_slh_addr), "error");
+}
+
 static void draw_pq_address(void)
 {
     if (!wallet_has_seed()) {
@@ -221,19 +234,14 @@ static void draw_pq_address(void)
         review_draw(disp, &in, "< > pages");
         return;
     }
-    if (!pq_mldsa_addr[0]) {
-        gfx_clear(disp, C_BG);
-        gfx_text_centered(disp, disp->height / 2 - 8, "Deriving PQ keys...", 1, C_PQ, C_BG);
-        const char *why = NULL;
-        if (pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
-                              pq_mldsa_addr, sizeof(pq_mldsa_addr), NULL, &why) != 0)
-            snprintf(pq_mldsa_addr, sizeof(pq_mldsa_addr), "error");
-        if (pq_derive_keypair("m/44'/9991'/2'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
-                              pq_slh_addr, sizeof(pq_slh_addr), NULL, &why) != 0)
-            snprintf(pq_slh_addr, sizeof(pq_slh_addr), "error");
-    }
     intent_t in;
     intent_init(&in, "PQ VAULT", 0x00D4FF, "Post-Quantum IDs");
+    if (!pq_mldsa_addr[0]) {
+        intent_add(&in, "ML-DSA-65 (FIPS 204)", "Press OK to derive PQ addresses", 0);
+        intent_add(&in, "SLH-DSA-128s (FIPS 205)", "Derived on demand (keeps scroll fast)", 0);
+        review_draw(disp, &in, "< > pages   OK derive");
+        return;
+    }
     intent_add(&in, "ML-DSA-65 (FIPS 204)", pq_mldsa_addr, 1);
     intent_add(&in, "SLH-DSA-128s (FIPS 205)", pq_slh_addr, 1);
     review_draw(disp, &in, "< > pages");
@@ -554,6 +562,13 @@ void app_tick(void)
         }
         page = r == RESTORE_DONE ? PAGE_ADDRESS : PAGE_RESTORE;
         draw_page();
+        return;
+    }
+    if (page == PAGE_PQ_ADDRESS && (pressed & BTN_MASK(BTN_APPROVE))) {
+        if (wallet_has_seed() && !pq_mldsa_addr[0]) {
+            derive_pq_addresses();
+            draw_pq_address();
+        }
         return;
     }
     if (page == PAGE_RESTORE && (pressed & BTN_MASK(BTN_APPROVE))) {

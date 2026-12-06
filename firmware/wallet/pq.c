@@ -12,6 +12,33 @@
 #include "wallet.h"
 
 static const uint32_t PQ_COIN_TYPE = 9991;  // Ironbond PQ coin type (all-hardened)
+static uint32_t slh_kat_state = 0;          // 0 = untested, PQ_CHECK_OK = passed, PQ_CHECK_BAD = failed
+
+int pq_slh_selftest(void)
+{
+    if (slh_kat_state == PQ_CHECK_OK)
+        return 0;
+    if (slh_kat_state == PQ_CHECK_BAD)
+        return -1;
+    // NIST FIPS 205 (SLH-DSA-SHA2-128s) ACVP KeyGen KAT. Run lazily on first SLH-DSA
+    // operation (rather than every power-on) so boot stays < 1 s while still failing closed
+    // before any SLH-DSA key generation or signature.
+    static const uint8_t slh_skseed[16] = {
+        0x10, 0x10, 0xa0, 0x4f, 0xbd, 0xbb, 0xe3, 0x31, 0xef, 0x54, 0xe5, 0x2b, 0x4e, 0x58, 0xbc, 0xb0};
+    static const uint8_t slh_skprf[16] = {
+        0x0a, 0x73, 0x34, 0xac, 0x59, 0x98, 0xaf, 0x38, 0x6c, 0xd1, 0x55, 0xd9, 0x89, 0xd6, 0x24, 0x6c};
+    static const uint8_t slh_pkseed[16] = {
+        0x50, 0xdb, 0x57, 0xe8, 0xf0, 0x3f, 0x02, 0xb7, 0xc6, 0x70, 0xe4, 0x61, 0x1f, 0x07, 0xc8, 0xcf};
+    static const uint8_t expect_slh_pk[32] = {
+        0x50, 0xdb, 0x57, 0xe8, 0xf0, 0x3f, 0x02, 0xb7, 0xc6, 0x70, 0xe4, 0x61, 0x1f, 0x07, 0xc8, 0xcf,
+        0x3c, 0x91, 0xe9, 0x3c, 0xd3, 0xe8, 0x58, 0x63, 0x12, 0x33, 0x74, 0x65, 0xd6, 0x4b, 0x20, 0x56};
+    uint8_t spk[SLH128S_PK_BYTES], ssk[SLH128S_SK_BYTES];
+    slh128s_keygen_internal(spk, ssk, slh_skseed, slh_skprf, slh_pkseed);
+    bool ok = memcmp(spk, expect_slh_pk, sizeof(spk)) == 0;
+    hw_zeroize(ssk, sizeof(ssk));
+    slh_kat_state = ok ? PQ_CHECK_OK : PQ_CHECK_BAD;
+    return ok ? 0 : -1;
+}
 
 const char *pq_alg_name(pq_alg_t alg)
 {
@@ -227,11 +254,15 @@ int pq_derive_keypair(const char *path, pq_alg_t *alg_out,
     if (alg == PQ_ALG_MLDSA65) {
         rc = pq_mldsa65_keygen(raw_seed, use_pk, use_sk);
     } else if (alg == PQ_ALG_SLH_SHA2_128S) {
-        // PK.seed is public (emitted in PK); SK.seed and SK.prf remain secret.
-        ct_declassify(raw_seed + 32, SLH128S_N);
-        slh128s_keygen_internal(use_pk, use_sk, raw_seed, raw_seed + 16, raw_seed + 32);
-        ct_declassify(use_pk, SLH128S_PK_BYTES);
-        rc = 0;
+        if (pq_slh_selftest() != 0) {
+            rc = -1;
+        } else {
+            // PK.seed is public (emitted in PK); SK.seed and SK.prf remain secret.
+            ct_declassify(raw_seed + 32, SLH128S_N);
+            slh128s_keygen_internal(use_pk, use_sk, raw_seed, raw_seed + 16, raw_seed + 32);
+            ct_declassify(use_pk, SLH128S_PK_BYTES);
+            rc = 0;
+        }
     }
 
     hw_zeroize(raw_seed, sizeof(raw_seed));
@@ -293,6 +324,8 @@ int pq_sign(pq_alg_t alg, uint8_t *sig, size_t *sig_len, const uint8_t *msg, siz
         return rc;
     }
     if (alg == PQ_ALG_SLH_SHA2_128S) {
+        if (pq_slh_selftest() != 0)
+            return -1;
         uint8_t hedge[SLH128S_N];
         const uint8_t *use_rnd = rnd;
         if (!use_rnd) {

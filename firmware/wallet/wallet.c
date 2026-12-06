@@ -352,7 +352,9 @@ int wallet_selftest(char *msg, size_t cap)
     else if (eth_address(node.key, addr) || strcmp(addr, expect_addr))
         fail = "eth address";
     else {
-        // Full NIST FIPS 204 (ML-DSA-65) + FIPS 205 (SLH-DSA-SHA2-128s) KeyGen + Sign/Verify KATs at boot.
+        // Full NIST FIPS 204 (ML-DSA-65) KeyGen + Sign/Verify KATs at boot (~150 ms).
+        // FIPS 205 (SLH-DSA-SHA2-128s) KeyGen KAT runs lazily & fail-closed in pq_slh_selftest()
+        // before the first SLH-DSA keygen or signature so power-on stays under 1 second.
         static const uint8_t ml_seed[32] = {
             0x89, 0xfa, 0x68, 0xc4, 0xfb, 0x91, 0xef, 0x4b, 0x99, 0x88, 0x1f, 0xee, 0xc9, 0xc1, 0x01, 0xb9,
             0xb5, 0x83, 0x87, 0xd2, 0x0a, 0xc4, 0x90, 0x67, 0xfc, 0xd0, 0x94, 0x8e, 0xe6, 0x3a, 0xbd, 0xf7};
@@ -362,18 +364,9 @@ int wallet_selftest(char *msg, size_t cap)
         static const uint8_t expect_ml_sk_sha[32] = {
             0x62, 0xd3, 0x2c, 0x82, 0xbf, 0xb6, 0xa8, 0x2d, 0xd8, 0xf6, 0x57, 0xc3, 0x43, 0x6b, 0x52, 0xcd,
             0xc3, 0x10, 0x1f, 0xc9, 0x3d, 0xf8, 0x13, 0xd1, 0x5c, 0x3a, 0xe6, 0xfd, 0x35, 0x50, 0x8a, 0xd8};
-        static const uint8_t slh_skseed[16] = {
-            0x10, 0x10, 0xa0, 0x4f, 0xbd, 0xbb, 0xe3, 0x31, 0xef, 0x54, 0xe5, 0x2b, 0x4e, 0x58, 0xbc, 0xb0};
-        static const uint8_t slh_skprf[16] = {
-            0x0a, 0x73, 0x34, 0xac, 0x59, 0x98, 0xaf, 0x38, 0x6c, 0xd1, 0x55, 0xd9, 0x89, 0xd6, 0x24, 0x6c};
-        static const uint8_t slh_pkseed[16] = {
-            0x50, 0xdb, 0x57, 0xe8, 0xf0, 0x3f, 0x02, 0xb7, 0xc6, 0x70, 0xe4, 0x61, 0x1f, 0x07, 0xc8, 0xcf};
-        static const uint8_t expect_slh_pk[32] = {
-            0x50, 0xdb, 0x57, 0xe8, 0xf0, 0x3f, 0x02, 0xb7, 0xc6, 0x70, 0xe4, 0x61, 0x1f, 0x07, 0xc8, 0xcf,
-            0x3c, 0x91, 0xe9, 0x3c, 0xd3, 0xe8, 0x58, 0x63, 0x12, 0x33, 0x74, 0x65, 0xd6, 0x4b, 0x20, 0x56};
         static const uint8_t zeros32[32] = {0};
         static uint8_t pk[PQ_MLDSA65_PK_BYTES], sk[PQ_MLDSA65_SK_BYTES], sig[PQ_MLDSA65_SIG_BYTES];
-        uint8_t h_pk[32], h_sk[32], spk[SLH128S_PK_BYTES], ssk[SLH128S_SK_BYTES];
+        uint8_t h_pk[32], h_sk[32];
 
         if (pq_mldsa65_keygen(ml_seed, pk, sk) != 0) {
             fail = "ml-dsa-65 keygen";
@@ -385,16 +378,10 @@ int wallet_selftest(char *msg, size_t cap)
             else if (pq_mldsa65_sign(sig, (const uint8_t *)"kat", 3, (const uint8_t *)"ib", 2, sk, zeros32) != 0 ||
                      !pq_mldsa65_verify(sig, (const uint8_t *)"kat", 3, (const uint8_t *)"ib", 2, pk))
                 fail = "ml-dsa-65 sign/verify";
-            else {
-                slh128s_keygen_internal(spk, ssk, slh_skseed, slh_skprf, slh_pkseed);
-                if (memcmp(spk, expect_slh_pk, sizeof(spk)) != 0)
-                    fail = "slh-dsa-128s kat";
-            }
         }
         hw_zeroize(pk, sizeof(pk));
         hw_zeroize(sk, sizeof(sk));
         hw_zeroize(sig, sizeof(sig));
-        hw_zeroize(ssk, sizeof(ssk));
     }
 
     hw_zeroize(seed, sizeof(seed));
