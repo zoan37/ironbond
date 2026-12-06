@@ -151,23 +151,26 @@ static int load_status(int kind, book_t *b)
     volatile int rc = LOAD_ERR;
     volatile int tag_ok1 = 0;
     volatile int tag_ok2 = 0;
-    bool migrate_v2 = false;
     if (got == (int)sizeof(sealed) && !memcmp(sealed, "CSAE", 4) && sealed[4] == 3 && sealed[5] == (uint8_t)kind) {
         static _Alignas(4) uint8_t ct[sizeof(book_t)];
         _Alignas(4) uint8_t akey[32];
         _Alignas(4) uint8_t nonce[12];
+        uint8_t aad[SEAL_HDR_LEN + 16];
         size_t nlen = strlen(name);
         memcpy(akey, key, sizeof(akey));
         memcpy(nonce, sealed + 6, sizeof(nonce));
         memcpy(ct, sealed + SEAL_HDR_LEN, sizeof(ct));
+        memcpy(aad, sealed, SEAL_HDR_LEN);
+        memcpy(aad + SEAL_HDR_LEN, name, nlen);
         rfc7539_init(&c, akey, nonce);
-        rfc7539_auth(&c, sealed, SEAL_HDR_LEN);
-        rfc7539_auth(&c, (const uint8_t *)name, (uint32_t)nlen);
+        // RFC 7539 requires a single rfc7539_auth() call over the full AAD.
+        rfc7539_auth(&c, aad, SEAL_HDR_LEN + nlen);
         chacha20poly1305_decrypt(&c, ct, (uint8_t *)&plain, sizeof(plain));
         rfc7539_finish(&c, (int64_t)(SEAL_HDR_LEN + nlen), (int64_t)sizeof(plain), tag);
         hw_zeroize(ct, sizeof(ct));
         hw_zeroize(akey, sizeof(akey));
         hw_zeroize(nonce, sizeof(nonce));
+        hw_zeroize(aad, sizeof(aad));
         // Independent dual AEAD tag check against glitch bypass.
         tag_ok1 = consteq(tag, sealed + SEAL_HDR_LEN + sizeof(plain), 16);
         tag_ok2 = consteq(tag, sealed + SEAL_HDR_LEN + sizeof(plain), 16);
@@ -177,16 +180,6 @@ static int load_status(int kind, book_t *b)
             if (tag_ok1 == 1 && tag_ok2 == 1)
                 rc = LOAD_OK;
         }
-    } else if (got == (int)sizeof(book_t) && !memcmp(sealed, "CSAB", 4) && sealed[4] == 2 &&
-               sealed[5] == (uint8_t)kind) {
-        // Legacy plaintext v2 book from earlier firmware: upgrade in place to AEAD v3.
-        memcpy(&plain, sealed, sizeof(plain));
-        if (plain.count <= MAX_ENTRIES) {
-            plain.version = 3;
-            *b = plain;
-            rc = LOAD_OK;
-            migrate_v2 = true;
-        }
     }
     hw_zeroize(sealed, sizeof(sealed));
     hw_zeroize(&plain, sizeof(plain));
@@ -194,12 +187,10 @@ static int load_status(int kind, book_t *b)
     hw_zeroize(tag, sizeof(tag));
     hw_zeroize(&c, sizeof(c));
     int final_rc = rc;
-    if (final_rc == LOAD_OK && !migrate_v2 && (tag_ok1 != 1 || tag_ok2 != 1)) {
+    if (final_rc == LOAD_OK && (tag_ok1 != 1 || tag_ok2 != 1)) {
         init_empty_book(b, kind);
         final_rc = LOAD_ERR;
     }
-    if (final_rc == LOAD_OK && migrate_v2)
-        (void)save(b);
     return final_rc;
 }
 
@@ -229,6 +220,7 @@ static int save(book_t *b)
     static _Alignas(4) uint8_t ct[sizeof(book_t)];
     _Alignas(4) uint8_t akey[32];
     _Alignas(4) uint8_t nonce[12];
+    uint8_t aad[SEAL_HDR_LEN + 16];
     memcpy(sealed, "CSAE", 4);
     sealed[4] = 3;
     sealed[5] = b->kind;
@@ -236,9 +228,10 @@ static int save(book_t *b)
     memcpy(sealed + 6, nonce, sizeof(nonce));
     memcpy(akey, key, sizeof(akey));
     size_t nlen = strlen(name);
+    memcpy(aad, sealed, SEAL_HDR_LEN);
+    memcpy(aad + SEAL_HDR_LEN, name, nlen);
     rfc7539_init(&c, akey, nonce);
-    rfc7539_auth(&c, sealed, SEAL_HDR_LEN);
-    rfc7539_auth(&c, (const uint8_t *)name, (uint32_t)nlen);
+    rfc7539_auth(&c, aad, SEAL_HDR_LEN + nlen);
     chacha20poly1305_encrypt(&c, (const uint8_t *)b, ct, sizeof(*b));
     rfc7539_finish(&c, (int64_t)(SEAL_HDR_LEN + nlen), (int64_t)sizeof(*b), sealed + SEAL_HDR_LEN + sizeof(*b));
     memcpy(sealed + SEAL_HDR_LEN, ct, sizeof(ct));
@@ -246,6 +239,7 @@ static int save(book_t *b)
     hw_zeroize(ct, sizeof(ct));
     hw_zeroize(akey, sizeof(akey));
     hw_zeroize(nonce, sizeof(nonce));
+    hw_zeroize(aad, sizeof(aad));
     hw_zeroize(sealed, sizeof(sealed));
     hw_zeroize(key, sizeof(key));
     hw_zeroize(&c, sizeof(c));
@@ -316,6 +310,8 @@ int policy_apply(intent_t *in, const char **why)
                        : "Agent approval history is unreadable";
             return -1;
         }
+        if (wallet_has_passphrase())
+            intent_add(in, "Agent history", "Passphrase wallet (RAM-only, resets on reboot)", 0);
     }
     if (in->has_recipient) {
         int uses = 0;

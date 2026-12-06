@@ -469,8 +469,23 @@ static void test_evm(void)
     snprintf(hl.token, sizeof(hl.token), "USDC:0x6d1e7cde53ba9467b783cb7c530ce054");
     intent_t hl_in;
     CHECK(hl_intent(&hl, &hl_in, &why) == 0 && hl_in.risk == RISK_NONE, "HL spotSend accepts canonical USDC token");
+    snprintf(hl.token, sizeof(hl.token), "USDC:0x11111111111111111111111111111111");
+    CHECK(hl_validate(&hl, &why) != 0 && why && strstr(why, "does not match"),
+          "HL spotSend rejects known USDC name paired with wrong token ID");
+    snprintf(hl.token, sizeof(hl.token), "hype:0x11111111111111111111111111111111");
+    CHECK(hl_validate(&hl, &why) != 0 && why && strstr(why, "does not match"),
+          "HL spotSend rejects case-variant known HYPE name paired with wrong token ID");
     snprintf(hl.token, sizeof(hl.token), "MYSTERY:0x11111111111111111111111111111111");
     CHECK(hl_intent(&hl, &hl_in, &why) == 0 && hl_in.risk == RISK_WARN, "HL spotSend warns on unknown spot token ID");
+
+    // Hyperliquid approveAgent: EIP-55 checksummed addresses must work (SDK/viem/ethers), bad checksum refused.
+    hl_action_t ag = {.kind = HL_APPROVE_AGENT, .mainnet = true, .signature_chain_id = 42161, .time_or_nonce = 1};
+    snprintf(ag.agent_address, sizeof(ag.agent_address), "0x7a16fF8270133F063aAb6C9977183D9e72835428");
+    snprintf(ag.agent_name, sizeof(ag.agent_name), "trader");
+    CHECK(hl_intent(&ag, &hl_in, &why) == 0 && hl_in.has_agent, "HL approveAgent accepts valid EIP-55 checksummed agent");
+    ag.agent_address[2] = 'a';  // flip case -> invalid EIP-55 checksum
+    ag.agent_address[3] = 'F';
+    CHECK(hl_validate(&ag, &why) != 0, "HL approveAgent refuses invalid EIP-55 checksum");
 }
 
 static void test_permits(void)
@@ -1182,7 +1197,7 @@ static void test_hyperliquid(void)
         tohex(s_, 32, sh);
         CHECK(!strcmp(rh, v->r) && !strcmp(sh, v->s) && recid + 27 == v->v, "%s: signature differs from the SDK",
               v->name);
-        CHECK((a.kind == HL_APPROVE_AGENT || a.kind == HL_SPOT_SEND) == (in.risk == RISK_WARN), "%s: risk", v->name);
+        CHECK((a.kind == HL_APPROVE_AGENT) == (in.risk == RISK_WARN), "%s: risk", v->name);
     }
 
     char t[40];
@@ -1633,6 +1648,46 @@ static void test_monero_tx(void)
     memcpy(bad, buf, total_len);
     bad[0] = 'Z';
     CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses bad magic");
+
+    // Negative 6: 1-output Monero tx refused (HF v12+ consensus requires >= 2 outputs).
+    memcpy(bad, buf, total_len);
+    bad[14] = 1;
+    CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses n_out < 2");
+
+    // Negative 7: invalid coinbase flags (> 1) refused.
+    memcpy(bad, buf, total_len);
+    bad[off_pos - buf - 3] = 2;  // coinbase flag byte right before ring_size & real_index
+    CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses invalid coinbase flag > 1");
+
+    // Bitcoin duplicate-prevout & unallocated SegWit v2+ refusal checks.
+    static const uint8_t dup_tx[] = {
+        0x02, 0x00, 0x00, 0x00,  // version
+        0x02,                    // 2 inputs
+        // input 0: txid 0x11..11, vout 0, empty scriptSig, seq ffffffff
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+        // input 1: identical prevout!
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11, 0x11,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff, 0xff, 0xff,
+        0x01,  // 1 output
+        0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,  // 4096 sats
+        0x16, 0x00, 0x14,
+        0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+        0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22, 0x22,
+        0x00, 0x00, 0x00, 0x00,  // locktime
+    };
+    btc_tx_t btx;
+    CHECK(btc_parse_unsigned_tx(dup_tx, sizeof(dup_tx), &btx, &why) != 0 && why && strstr(why, "Duplicate"),
+          "BTC refuses duplicate prevout inputs");
+    uint8_t sw_v2[18] = {0x52, 0x10};  // unallocated SegWit v2
+    uint8_t sw_v1_bad[22] = {0x51, 0x14};  // non-32-byte v1
+    char addr_out[100];
+    CHECK(btc_script_address(sw_v2, sizeof(sw_v2), BTC_COIN_MAIN, addr_out, sizeof(addr_out)) != 0,
+          "BTC refuses unallocated SegWit v2 output script");
+    CHECK(btc_script_address(sw_v1_bad, sizeof(sw_v1_bad), BTC_COIN_MAIN, addr_out, sizeof(addr_out)) != 0,
+          "BTC refuses non-32-byte SegWit v1 output script");
 }
 
 int main(void)

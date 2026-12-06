@@ -51,6 +51,11 @@ void xmr_derive_secret_key(const uint8_t derivation[32], uint32_t index, const u
 int xmr_generate_key_image(const uint8_t pub[32], const uint8_t sec[32], uint8_t out[32]);
 // check_ring_signature for a ring of one key.
 bool xmr_ring1_check(const uint8_t prefix[32], const uint8_t image[32], const uint8_t pub[32], const uint8_t sig[64]);
+// Fault-hardened dual post-sign self-verifiers (Hamming-distant sentinels, Bellcore defense).
+#define XMR_CHECK_OK  0x5A3C6996u
+#define XMR_CHECK_BAD 0xA5C39669u
+uint32_t xmr_ring1_verify_checked(const uint8_t prefix[32], const uint8_t image[32], const uint8_t pub[32],
+                                  const uint8_t sig[64]);
 
 // ---- spending (stage 2b; docs/monero.md) ------------------------------------------------
 
@@ -87,3 +92,5 @@ int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], cons
                    const uint8_t c_offset[32], const uint8_t p[32], const uint8_t z[32], size_t l, xmr_clsag_t *sig);
 bool xmr_clsag_verify(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32],
                       const uint8_t c_offset[32], const xmr_clsag_t *sig);
+uint32_t xmr_clsag_verify_checked(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32],
+                                  const uint8_t c_offset[32], const xmr_clsag_t *sig);

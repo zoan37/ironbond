@@ -489,8 +489,8 @@ static void test_policy(void)
     in.has_recipient = true;
     CHECK(policy_apply(&in, &why) != 0 && why, "policy_apply refuses when recipient history is corrupted");
 
-    // Legacy plaintext v2 CSAB books: base wallet migrates in-place to AEAD v3 CSAE;
-    // passphrase wallet scrubs any legacy plaintext v2 record from flash.
+    // Legacy unauthenticated plaintext v2 CSAB books MUST fail closed on base wallet
+    // (never silently trusted or promoted to AEAD); passphrase wallet still scrubs any leftover.
     typedef struct {
         uint8_t magic[4];
         uint8_t version, kind, count, pad;
@@ -506,11 +506,8 @@ static void test_policy(void)
     memcpy(v2.e[0].addr, friend, 20);
     v2.e[0].uses = 3;
     hw_storage_write(name, (const uint8_t *)&v2, sizeof(v2));
-    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_KNOWN && uses == 3,
-          "legacy v2 base policy book loads and preserves recipient count");
-    int mig_n = hw_storage_read(name, buf, sizeof(buf));
-    CHECK(mig_n > (int)sizeof(v2) && !memcmp(buf, "CSAE", 4) && buf[4] == 3,
-          "legacy v2 base policy book migrated in-place to AEAD v3 CSAE");
+    CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_ERROR,
+          "unauthenticated plaintext v2 policy book fails closed on base wallet");
 
     wallet_set_passphrase("TREZOR");
     policy_clear_ram();

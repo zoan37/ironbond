@@ -319,13 +319,36 @@ int xmr_onetime(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint32
     return rc;
 }
 
+__attribute__((noinline)) static uint32_t xmr_ring1_once(const uint8_t prefix[32], const uint8_t image[32],
+                                                         const uint8_t pub[32], const uint8_t sig[64])
+{
+    return xmr_ring1_check(prefix, image, pub, sig) ? XMR_CHECK_OK : XMR_CHECK_BAD;
+}
+
+uint32_t xmr_ring1_verify_checked(const uint8_t prefix[32], const uint8_t image[32], const uint8_t pub[32],
+                                  const uint8_t sig[64])
+{
+    volatile uint32_t r1 = xmr_ring1_once(prefix, image, pub, sig);
+    volatile uint32_t rc = XMR_CHECK_BAD;
+    volatile uint32_t r2 = XMR_CHECK_BAD;
+    r2 = xmr_ring1_once(prefix, image, pub, sig);
+    if (r1 == XMR_CHECK_OK && r2 == XMR_CHECK_OK) {
+        if (r1 == XMR_CHECK_OK && r2 == XMR_CHECK_OK)
+            rc = XMR_CHECK_OK;
+    }
+    uint32_t out = rc;
+    if (out == XMR_CHECK_OK && (r1 != XMR_CHECK_OK || r2 != XMR_CHECK_OK))
+        out = XMR_CHECK_BAD;
+    return out;
+}
+
 int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint32_t index, uint32_t major,
                   uint32_t minor, const uint8_t out_key[32], uint8_t ki[32], uint8_t sig[64])
 {
     bignum256modm x, k, c, r;
     ge25519 ALIGN(16) H, I, A, B;
     uint8_t buf[96], seed[32 + 32 + 32 + 32];
-    int rc = -1;
+    volatile int rc = -1;
     if (onetime(path, n, tx_pub, index, major, minor, out_key, x, NULL))
         return -1;
 
@@ -353,11 +376,18 @@ int xmr_key_image(const uint32_t *path, size_t n, const uint8_t tx_pub[32], uint
     contract256_modm(sig, c);
     contract256_modm(sig + 32, r);
     ct_declassify(sig, 64);  // the proof is public
-    // Check our own proof before it leaves: a fault in the math must not release a
-    // bad r (r and c with a known k would give x away).
-    rc = xmr_ring1_check(ki, ki, out_key, sig) ? 0 : -1;
-    if (rc)
-        memset(sig, 0, 64), memset(ki, 0, 32);
+    // Dual post-sign self-verification (Hamming-distant sentinel): a fault in the math
+    // must not release a bad r (r and c with a known k would give x away).
+    volatile uint32_t chk = xmr_ring1_verify_checked(ki, ki, out_key, sig);
+    if (chk == XMR_CHECK_OK) {
+        if (chk == XMR_CHECK_OK)
+            rc = 0;
+    }
+    if (rc != 0 || chk != XMR_CHECK_OK) {
+        rc = -1;
+        hw_zeroize(sig, 64);
+        hw_zeroize(ki, 32);
+    }
     hw_zeroize(x, sizeof(x));
     hw_zeroize(k, sizeof(k));
     hw_zeroize(r, sizeof(r));
@@ -703,11 +733,17 @@ int xmr_clsag_sign(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], cons
     contract256_modm(sig->s[l], s);
     ct_declassify(sig->s[l], 32);
     ct_declassify(sig->c1, 32);
-    // Check our own signature before it leaves: a fault must not release a bad s_l.
-    rc = xmr_clsag_verify(msg, n, P, C, c_offset, sig) ? 0 : -1;
+    // Dual post-sign self-verification (Hamming-distant sentinel): a fault must not release a bad s_l.
+    volatile uint32_t chk = xmr_clsag_verify_checked(msg, n, P, C, c_offset, sig);
+    if (chk == XMR_CHECK_OK) {
+        if (chk == XMR_CHECK_OK)
+            rc = 0;
+    }
+    if (chk != XMR_CHECK_OK)
+        rc = -1;
 out:
     if (rc)
-        memset(sig, 0, sizeof(*sig));
+        hw_zeroize(sig, sizeof(*sig));
     hw_zeroize(p, sizeof(p));
     hw_zeroize(z, sizeof(z));
     hw_zeroize(a, sizeof(a));
@@ -717,4 +753,28 @@ out:
     hw_zeroize(seed, sizeof(seed));
     monero_scrub_stack();
     return rc;
+}
+
+__attribute__((noinline)) static uint32_t xmr_clsag_once(const uint8_t msg[32], size_t n, const uint8_t (*P)[32],
+                                                         const uint8_t (*C)[32], const uint8_t c_offset[32],
+                                                         const xmr_clsag_t *sig)
+{
+    return xmr_clsag_verify(msg, n, P, C, c_offset, sig) ? XMR_CHECK_OK : XMR_CHECK_BAD;
+}
+
+uint32_t xmr_clsag_verify_checked(const uint8_t msg[32], size_t n, const uint8_t (*P)[32], const uint8_t (*C)[32],
+                                  const uint8_t c_offset[32], const xmr_clsag_t *sig)
+{
+    volatile uint32_t r1 = xmr_clsag_once(msg, n, P, C, c_offset, sig);
+    volatile uint32_t rc = XMR_CHECK_BAD;
+    volatile uint32_t r2 = XMR_CHECK_BAD;
+    r2 = xmr_clsag_once(msg, n, P, C, c_offset, sig);
+    if (r1 == XMR_CHECK_OK && r2 == XMR_CHECK_OK) {
+        if (r1 == XMR_CHECK_OK && r2 == XMR_CHECK_OK)
+            rc = XMR_CHECK_OK;
+    }
+    uint32_t out = rc;
+    if (out == XMR_CHECK_OK && (r1 != XMR_CHECK_OK || r2 != XMR_CHECK_OK))
+        out = XMR_CHECK_BAD;
+    return out;
 }

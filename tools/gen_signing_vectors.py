@@ -112,7 +112,7 @@ hl_vec("usd_send", hl.sign_usd_transfer_action,
        {"type": "usdSend", "destination": DEST.lower(), "amount": "1000", "time": T + 1},
        hl.USD_SEND_SIGN_TYPES, "HyperliquidTransaction:UsdSend")
 hl_vec("spot_send", hl.sign_spot_transfer_action,
-       {"type": "spotSend", "destination": DEST.lower(), "token": "PURR:0xc4bf3f870c0e9465323c0b6ed28096c2",
+       {"type": "spotSend", "destination": DEST.lower(), "token": "PURR:0xc1fb593aeffbeb02f85e0308e9956a90",
         "amount": "42", "time": T + 2},
        hl.SPOT_TRANSFER_SIGN_TYPES, "HyperliquidTransaction:SpotSend")
 hl_vec("approve_agent", hl.sign_agent,

@@ -84,6 +84,32 @@ static const hl_spot_token_t *hl_find_known_token(bool mainnet, const char *id)
     return NULL;
 }
 
+static bool ascii_ieq_n(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        char ca = a[i], cb = b[i];
+        if (!cb)
+            return false;
+        if (ca >= 'A' && ca <= 'Z')
+            ca = (char)(ca + ('a' - 'A'));
+        if (cb >= 'A' && cb <= 'Z')
+            cb = (char)(cb + ('a' - 'A'));
+        if (ca != cb)
+            return false;
+    }
+    return b[n] == '\0';
+}
+
+static const hl_spot_token_t *hl_find_known_token_by_name(bool mainnet, const char *name, size_t nlen)
+{
+    if (!mainnet)
+        return NULL;
+    for (size_t i = 0; i < sizeof(hl_mainnet_tokens) / sizeof(hl_mainnet_tokens[0]); i++)
+        if (ascii_ieq_n(name, hl_mainnet_tokens[i].name, nlen))
+            return &hl_mainnet_tokens[i];
+    return NULL;
+}
+
 static bool is_printable(const char *s)
 {
     for (; *s; s++)
@@ -123,7 +149,8 @@ int hl_validate(const hl_action_t *a, const char **why)
     *why = NULL;
     switch (a->kind) {
     case HL_APPROVE_AGENT:
-        if (!is_lower_address(a->agent_address))
+        // agentAddress is an EIP-712 address type (case-insensitive): accept lowercase or valid EIP-55 checksum.
+        if (eth_parse_address(a->agent_address, addr))
             *why = "Bad agent address";
         else if (!is_printable(a->agent_name))
             *why = "Agent name has unprintable characters";
@@ -165,8 +192,11 @@ int hl_validate(const hl_action_t *a, const char **why)
             } else {
                 const hl_spot_token_t *known = hl_find_known_token(a->mainnet, colon + 1);
                 size_t nlen = (size_t)(colon - a->token);
+                const hl_spot_token_t *by_name = hl_find_known_token_by_name(a->mainnet, a->token, nlen);
                 if (known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))
                     *why = "Token name does not match known Hyperliquid token ID";
+                else if (by_name && strcmp(by_name->id, colon + 1) != 0)
+                    *why = "Token ID does not match known Hyperliquid token name";
             }
         }
         break;

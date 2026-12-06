@@ -104,8 +104,8 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
     tx->fee = le64(q + 6);
     tx->n_out = q[14];
     tx->n_in = q[15];
-    if (tx->n_out < 1 || tx->n_out > XMR_TX_MAX_OUT || tx->n_in < 1 || tx->n_in > XMR_TX_MAX_IN) {
-        *why = "Monero: 1-16 inputs and 1-16 outputs";
+    if (tx->n_out < 2 || tx->n_out > XMR_TX_MAX_OUT || tx->n_in < 1 || tx->n_in > XMR_TX_MAX_IN) {
+        *why = "Monero: 1-16 inputs and 2-16 outputs";
         return -1;
     }
     for (size_t j = 0; j < tx->n_out; j++) {
@@ -167,7 +167,11 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
         s->major = le32(q + 36);
         s->minor = le32(q + 40);
         s->amount = le64(q + 44);
-        s->coinbase = q[52] & 1;
+        if (q[52] > 1) {
+            *why = "Malformed Monero input flags";
+            return -1;
+        }
+        s->coinbase = q[52] != 0;
         if (q[53] != XMR_RING || q[54] >= XMR_RING) {
             *why = "Monero rings have 16 members";
             return -1;

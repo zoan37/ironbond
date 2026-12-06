@@ -221,6 +221,36 @@ MUTANTS = [
             f"{d}/formal/cbmc/proof_hyperliquid.c", f"{d}/firmware/wallet/hyperliquid.c",
         ],
     ),
+    (
+        "M15_btc_allow_dup_prevout",
+        "firmware/wallet/btc.c",
+        "if (memcmp(tx->in[j].prevout, tx->in[i].prevout, 36) == 0)",
+        "if (0 && memcmp(tx->in[j].prevout, tx->in[i].prevout, 36) == 0)",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "44", "--object-bits", "10",
+            "--function", "prove_btc_parse_unsigned",
+            "--unwindset", "cbmc_fast_memcmp.0:38,parse_tx_body.0:4,parse_tx_body.1:4,parse_tx_body.2:3,rd_le.0:9",
+            "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"{d}/formal/cbmc/proof_btc.c", f"{d}/firmware/wallet/btc.c", f"{d}/firmware/wallet/feeguard.c",
+        ],
+    ),
+    (
+        "M16_xmr_allow_unbalanced_sum",
+        "firmware/wallet/monero_tx.c",
+        "if (__builtin_add_overflow(sum_out, tx->fee, &need) || need != sum_in)",
+        "if (0 && (__builtin_add_overflow(sum_out, tx->fee, &need) || need != sum_in))",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "20", "--object-bits", "10",
+            "--function", "prove_xmr_tx_parse_invariants",
+            "--unwindset", "cbmc_fast_memcmp.0:34,xmr_tx_parse.0:2,xmr_tx_parse.1:2,xmr_tx_parse.2:2,xmr_tx_parse.3:2,xmr_tx_parse.4:2,xmr_tx_parse.5:2,xmr_tx_parse.6:3,xmr_tx_parse.7:2,xmr_tx_parse.8:2,xmr_tx_parse.9:17,xmr_tx_parse.10:2,xmr_tx_parse.11:2,xmr_tx_parse.12:3,xmr_tx_parse.13:3,xmr_tx_parse.14:3,xmr_format_amount.0:14,xmr_format_amount.1:14",
+            "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/hw/include",
+            f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"-I{d}/firmware/third_party/trezor_crypto/upstream/ed25519-donna",
+            f"{d}/formal/cbmc/proof_monero_tx.c", f"{d}/firmware/wallet/monero_tx.c", f"{d}/firmware/wallet/feeguard.c",
+        ],
+    ),
 ]
 
 

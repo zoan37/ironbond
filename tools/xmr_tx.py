@@ -374,7 +374,9 @@ def pick_decoys(daemon, real_index, count=15, rng=random.SystemRandom()):
         g = rng.randrange(lo, hi) if hi > lo else lo
         if g != real_index and g < num_outs:
             picked.add(g)
-    return sorted(picked)
+    out = list(picked)
+    rng.shuffle(out)
+    return out
 
 
 import math  # noqa: E402  (used by pick_decoys)
@@ -383,20 +385,31 @@ import math  # noqa: E402  (used by pick_decoys)
 def ring_for(daemon, real_index):
     """Sorted global indices (decoys + real), and the ring's keys/commitments.
     Decoys must be spendable now: the daemon's "unlocked" flag (coinbase outputs
-    stay locked for 60 blocks), as wallet2 checks."""
+    stay locked for 60 blocks), as wallet2 checks.
+    Real output is mixed into the first get_outs batch in randomized order so an
+    observing daemon never sees a solo [real_index] lookup."""
+    rng = random.SystemRandom()
     chosen = {}
-    for _ in range(50):
+    real_out = None
+    for attempt in range(50):
         cand = [g for g in pick_decoys(daemon, real_index, count=30) if g not in chosen]
-        outs = daemon.other("get_outs", {"outputs": [{"amount": 0, "index": g} for g in cand], "get_txid": False})["outs"]
-        for g, o in zip(cand, outs):
-            if o.get("unlocked") and len(chosen) < 15:
-                chosen[g] = o
+        rng.shuffle(cand)
+        batch = list(cand)
+        if real_out is None:
+            batch.append(real_index)
+            rng.shuffle(batch)
+        outs = daemon.other("get_outs", {"outputs": [{"amount": 0, "index": g} for g in batch], "get_txid": False})["outs"]
+        by_idx = dict(zip(batch, outs))
+        if real_out is None:
+            real_out = by_idx[real_index]
+        for g in cand:
+            if by_idx[g].get("unlocked") and len(chosen) < 15:
+                chosen[g] = by_idx[g]
         if len(chosen) == 15:
             break
     else:
         raise RuntimeError("not enough unlocked outputs for a ring")
-    real = daemon.other("get_outs", {"outputs": [{"amount": 0, "index": real_index}], "get_txid": False})["outs"][0]
-    chosen[real_index] = real
+    chosen[real_index] = real_out
     idx = sorted(chosen)
     return idx, [bytes.fromhex(chosen[g]["key"]) for g in idx], [bytes.fromhex(chosen[g]["mask"]) for g in idx]
 

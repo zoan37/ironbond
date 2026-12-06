@@ -141,6 +141,7 @@ static void prove_all_kinds(void)
 
     uint8_t agent_ch = nondet_uchar();
     bool bad_agent = !(agent_ch >= '0' && agent_ch <= '9') && !(agent_ch >= 'a' && agent_ch <= 'f');
+    bool upper_agent = (agent_ch >= 'A' && agent_ch <= 'F');
     a.agent_address[2] = (char)agent_ch;
 
     uint8_t name_ch = nondet_uchar();
@@ -171,7 +172,8 @@ static void prove_all_kinds(void)
         assert(in.nfields > 0 && !in.overflow);
 
         if (a.kind == HL_APPROVE_AGENT) {
-            assert(!bad_agent);
+            // eth_parse_address allows lowercase or valid EIP-55; rejects non-hex
+            assert(!bad_agent || upper_agent);
             assert(!unprint_name);
             assert(in.has_agent == 1);
             assert(in.risk == RISK_WARN);
@@ -230,11 +232,27 @@ static void prove_spot_anti_spoofing(void)
         assert(why != NULL);
     }
 
-    // Case B: Unknown spot token ID MUST escalate to RISK_WARN
+    // Case B: Unknown spot token ID with non-canonical name MUST escalate to RISK_WARN
     memcpy(a.token, "MEME:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 40);
     why = NULL;
     assert(hl_intent(&a, &in, &why) == 0);
     assert(in.risk == RISK_WARN);
+
+    // Case C: Known Mainnet symbol ("USDC" / "usdc" / "HYPE" / "PURR") paired with
+    // ANY non-canonical token ID MUST ALWAYS be refused!
+    memcpy(a.token, "USDC:0x6d1e7cde53ba9467b783cb7c530ce054", 40);
+    uint8_t bad_hex = nondet_uchar();
+    __CPROVER_assume((bad_hex >= '0' && bad_hex <= '9') || (bad_hex >= 'a' && bad_hex <= 'f'));
+    if (nondet_bool()) {
+        __CPROVER_assume(bad_hex != (uint8_t)a.token[7]);
+        a.token[7] = (char)bad_hex;
+    } else {
+        __CPROVER_assume(bad_hex != (uint8_t)a.token[38]);
+        a.token[38] = (char)bad_hex;
+    }
+    why = NULL;
+    assert(hl_intent(&a, &in, &why) == -1);
+    assert(why != NULL);
 }
 
 int main(void)

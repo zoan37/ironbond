@@ -84,8 +84,15 @@ static int parse_tx_body(rd_t *r, btc_tx_t *tx, const char **why)
     tx->nin = (size_t)nin;
     for (size_t i = 0; i < tx->nin; i++) {
         const uint8_t *op = rd_bytes(r, 36);
-        if (op)
+        if (op) {
             memcpy(tx->in[i].prevout, op, 36);
+            for (size_t j = 0; j < i; j++) {
+                if (memcmp(tx->in[j].prevout, tx->in[i].prevout, 36) == 0) {
+                    *why = "Duplicate transaction input";
+                    return -1;
+                }
+            }
+        }
         if (rd_varint(r) != 0) {  // PSBT unsigned txs carry empty scriptSigs
             *why = "Malformed transaction (scriptSig not empty)";
             return -1;
@@ -277,7 +284,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
                 goto bad;
             have_tx = true;
         } else if (kv.key[0] == 0xfb) {  // PSBT_GLOBAL_VERSION
-            if (kv.vlen != 4 || le32(kv.val) != 0) {
+            if (kv.klen != 1 || kv.vlen != 4 || le32(kv.val) != 0) {
                 *why = "Only PSBT version 0 is supported";
                 return -1;
             }
@@ -697,8 +704,12 @@ int btc_script_address(const uint8_t *s, size_t n, uint32_t coin, char *out, siz
 {
     const char *hrp = coin ? "tb" : "bc";
     bool doge = coin == BTC_COIN_DOGE;
-    if (n >= 4 && n <= 42 && (s[0] == 0x00 || (s[0] >= 0x51 && s[0] <= 0x60)) && s[1] == n - 2)
-        return doge ? -1 : segwit_addr_encode(out, cap, hrp, s[0] ? s[0] - 0x50 : 0, s + 2, n - 2);  // no SegWit on Dogecoin
+    // Restrict witness outputs to standard SegWit v0 (P2WPKH 20 B / P2WSH 32 B)
+    // and Taproot v1 (P2TR 32 B); refuse unallocated v2..v16 or non-32-byte v1.
+    if (!doge && (n == 22 || n == 34) && s[0] == 0x00 && s[1] == n - 2)
+        return segwit_addr_encode(out, cap, hrp, 0, s + 2, n - 2);
+    if (!doge && n == 34 && s[0] == 0x51 && s[1] == 32)
+        return segwit_addr_encode(out, cap, hrp, 1, s + 2, 32);
     uint8_t payload[21];
     if (n == 25 && s[0] == 0x76 && s[1] == 0xa9 && s[2] == 0x14 && s[23] == 0x88 && s[24] == 0xac) {
         payload[0] = doge ? 0x1e : coin ? 0x6f : 0x00;  // P2PKH: D... / m,n... / 1...

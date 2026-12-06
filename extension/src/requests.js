@@ -5,16 +5,45 @@ import { MSG, T, concat, tlv, u8, u64le } from './proto.js';
 
 export const DEFAULT_PATH = "m/44'/60'/0'/0/0";
 
+const ZERO_ADDR = '0x0000000000000000000000000000000000000000';
+
 const HL_TYPES = {
-  'HyperliquidTransaction:Withdraw': { kind: 0, fields: ['hyperliquidChain', 'destination', 'amount', 'time'] },
-  'HyperliquidTransaction:UsdSend': { kind: 1, fields: ['hyperliquidChain', 'destination', 'amount', 'time'] },
-  'HyperliquidTransaction:SpotSend': { kind: 2, fields: ['hyperliquidChain', 'destination', 'token', 'amount', 'time'] },
-  'HyperliquidTransaction:ApproveAgent': { kind: 3, fields: ['hyperliquidChain', 'agentAddress', 'agentName', 'nonce'] },
-  'HyperliquidTransaction:CDeposit': { kind: 4, fields: ['hyperliquidChain', 'wei', 'nonce'] },
-  'HyperliquidTransaction:CWithdraw': { kind: 5, fields: ['hyperliquidChain', 'wei', 'nonce'] },
-  'HyperliquidTransaction:TokenDelegate': { kind: 6, fields: ['hyperliquidChain', 'validator', 'wei', 'isUndelegate', 'nonce'] },
-  'HyperliquidTransaction:UsdClassTransfer': { kind: 7, fields: ['hyperliquidChain', 'amount', 'toPerp', 'nonce'] },
-  'HyperliquidTransaction:ApproveBuilderFee': { kind: 8, fields: ['hyperliquidChain', 'maxFeeRate', 'builder', 'nonce'] },
+  'HyperliquidTransaction:Withdraw': {
+    kind: 0,
+    fields: [['hyperliquidChain', 'string'], ['destination', 'string'], ['amount', 'string'], ['time', 'uint64']],
+  },
+  'HyperliquidTransaction:UsdSend': {
+    kind: 1,
+    fields: [['hyperliquidChain', 'string'], ['destination', 'string'], ['amount', 'string'], ['time', 'uint64']],
+  },
+  'HyperliquidTransaction:SpotSend': {
+    kind: 2,
+    fields: [['hyperliquidChain', 'string'], ['destination', 'string'], ['token', 'string'], ['amount', 'string'], ['time', 'uint64']],
+  },
+  'HyperliquidTransaction:ApproveAgent': {
+    kind: 3,
+    fields: [['hyperliquidChain', 'string'], ['agentAddress', 'address'], ['agentName', 'string'], ['nonce', 'uint64']],
+  },
+  'HyperliquidTransaction:CDeposit': {
+    kind: 4,
+    fields: [['hyperliquidChain', 'string'], ['wei', 'uint64'], ['nonce', 'uint64']],
+  },
+  'HyperliquidTransaction:CWithdraw': {
+    kind: 5,
+    fields: [['hyperliquidChain', 'string'], ['wei', 'uint64'], ['nonce', 'uint64']],
+  },
+  'HyperliquidTransaction:TokenDelegate': {
+    kind: 6,
+    fields: [['hyperliquidChain', 'string'], ['validator', 'address'], ['wei', 'uint64'], ['isUndelegate', 'bool'], ['nonce', 'uint64']],
+  },
+  'HyperliquidTransaction:UsdClassTransfer': {
+    kind: 7,
+    fields: [['hyperliquidChain', 'string'], ['amount', 'string'], ['toPerp', 'bool'], ['nonce', 'uint64']],
+  },
+  'HyperliquidTransaction:ApproveBuilderFee': {
+    kind: 8,
+    fields: [['hyperliquidChain', 'string'], ['maxFeeRate', 'string'], ['builder', 'address'], ['nonce', 'uint64']],
+  },
 };
 
 export class Refused extends Error {
@@ -62,14 +91,25 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   const spec = Object.hasOwn(HL_TYPES, td.primaryType) ? HL_TYPES[td.primaryType] : null;
   if (td.domain?.name === 'Exchange')
     throw new Refused('Hyperliquid trading (L1) actions are not signed by the cold key. Approve an agent wallet for trading.');
-  if (!spec || td.domain?.name !== 'HyperliquidSignTransaction' || td.domain?.version !== '1')
+  if (!spec || td.domain?.name !== 'HyperliquidSignTransaction' || td.domain?.version !== '1' ||
+      String(td.domain?.verifyingContract ?? '').toLowerCase() !== ZERO_ADDR)
     throw new Refused('Ironbond can only sign requests it can fully decode and show you.');
-  const declared = (td.types[td.primaryType] || []).map((f) => f.name);
-  if (JSON.stringify(declared) !== JSON.stringify(spec.fields))
+  const rawDecl = Array.isArray(td.types?.[td.primaryType]) ? td.types[td.primaryType] : null;
+  if (!rawDecl || rawDecl.length !== spec.fields.length ||
+      rawDecl.some((f, i) => !f || f.name !== spec.fields[i][0] || f.type !== spec.fields[i][1]))
     throw new Refused('Unexpected fields in Hyperliquid request.');
   const m = td.message;
+  if (!m || typeof m !== 'object') throw new Refused('Malformed Hyperliquid message.');
   const chain = m.hyperliquidChain;
   if (chain !== 'Mainnet' && chain !== 'Testnet') throw new Refused('Unknown Hyperliquid chain.');
+  const reqStr = (v, label) => {
+    if (typeof v !== 'string') throw new Refused(`Malformed ${label} in Hyperliquid request.`);
+    return v;
+  };
+  const reqBool = (v, label) => {
+    if (typeof v !== 'boolean') throw new Refused(`Malformed ${label} in Hyperliquid request.`);
+    return u8(v ? 1 : 0);
+  };
   const usesNonce = spec.kind >= 3;
   let p = concat(
     tlv(T.PATH, path), tlv(T.HL_KIND, u8(spec.kind)), tlv(T.HL_MAINNET, u8(chain === 'Mainnet' ? 1 : 0)),
@@ -77,19 +117,20 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
     tlv(T.HL_TIME, u64Checked(usesNonce ? m.nonce : m.time, usesNonce ? 'nonce' : 'time')),
   );
   if (spec.kind === 3) {
-    p = concat(p, tlv(T.HL_AGENT, String(m.agentAddress)), tlv(T.HL_AGENT_NAME, String(m.agentName ?? '')));
+    p = concat(p, tlv(T.HL_AGENT, reqStr(m.agentAddress, 'agentAddress')),
+      tlv(T.HL_AGENT_NAME, m.agentName === undefined ? '' : reqStr(m.agentName, 'agentName')));
   } else if (spec.kind === 4 || spec.kind === 5) {
     p = concat(p, tlv(T.HL_WEI, u64Checked(m.wei, 'wei')));
   } else if (spec.kind === 6) {
-    p = concat(p, tlv(T.HL_DEST, String(m.validator)), tlv(T.HL_WEI, u64Checked(m.wei, 'wei')),
-      tlv(T.HL_FLAG, u8(m.isUndelegate ? 1 : 0)));
+    p = concat(p, tlv(T.HL_DEST, reqStr(m.validator, 'validator')), tlv(T.HL_WEI, u64Checked(m.wei, 'wei')),
+      tlv(T.HL_FLAG, reqBool(m.isUndelegate, 'isUndelegate')));
   } else if (spec.kind === 7) {
-    p = concat(p, tlv(T.HL_AMOUNT, String(m.amount)), tlv(T.HL_FLAG, u8(m.toPerp ? 1 : 0)));
+    p = concat(p, tlv(T.HL_AMOUNT, reqStr(m.amount, 'amount')), tlv(T.HL_FLAG, reqBool(m.toPerp, 'toPerp')));
   } else if (spec.kind === 8) {
-    p = concat(p, tlv(T.HL_DEST, String(m.builder)), tlv(T.HL_AMOUNT, String(m.maxFeeRate)));
+    p = concat(p, tlv(T.HL_DEST, reqStr(m.builder, 'builder')), tlv(T.HL_AMOUNT, reqStr(m.maxFeeRate, 'maxFeeRate')));
   } else {
-    p = concat(p, tlv(T.HL_DEST, String(m.destination)), tlv(T.HL_AMOUNT, String(m.amount)));
-    if (spec.kind === 2) p = concat(p, tlv(T.HL_TOKEN, String(m.token)));
+    p = concat(p, tlv(T.HL_DEST, reqStr(m.destination, 'destination')), tlv(T.HL_AMOUNT, reqStr(m.amount, 'amount')));
+    if (spec.kind === 2) p = concat(p, tlv(T.HL_TOKEN, reqStr(m.token, 'token')));
   }
   return { type: MSG.SIGN_HL, payload: p };
 }

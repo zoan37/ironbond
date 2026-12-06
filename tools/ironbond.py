@@ -236,6 +236,38 @@ def _ecdsa_verify(pubkey_pt, digest32, r_int, s_int, recid=None):
     return True
 
 
+def _bip340_lift_x(x_bytes):
+    if len(x_bytes) != 32:
+        return None
+    x = int.from_bytes(x_bytes, "big")
+    if x >= _SECP_P:
+        return None
+    y2 = (pow(x, 3, _SECP_P) + 7) % _SECP_P
+    y = pow(y2, (_SECP_P + 1) // 4, _SECP_P)
+    if (y * y) % _SECP_P != y2:
+        return None
+    if y & 1:
+        y = _SECP_P - y
+    return (x, y)
+
+
+def _bip340_verify(pub_xonly, msg32, sig64):
+    """Pure-Python BIP340 Schnorr signature verification (for Taproot PSBT verification)."""
+    if len(pub_xonly) != 32 or len(msg32) != 32 or len(sig64) != 64:
+        return False
+    P = _bip340_lift_x(pub_xonly)
+    if P is None:
+        return False
+    r = int.from_bytes(sig64[:32], "big")
+    s = int.from_bytes(sig64[32:], "big")
+    if r >= _SECP_P or s >= _SECP_N:
+        return False
+    e = int.from_bytes(_tagged_hash(b"BIP0340/challenge", sig64[:32] + pub_xonly + msg32), "big") % _SECP_N
+    # R = s*G - e*P
+    R = _secp_add(_secp_mul(s, _SECP_G), _secp_mul((_SECP_N - e) % _SECP_N, P))
+    return R is not None and (R[1] & 1) == 0 and R[0] == r
+
+
 # ---- Pure-Python Keccak-256 (Ethereum / EIP-712, zero external deps) ----
 _KECCAK_RC = (
     0x0000000000000001, 0x0000000000008082, 0x800000000000808A, 0x8000000080008000,
@@ -740,7 +772,7 @@ def _psbt_scan(psbt):
     hash_sequences = _dsha256(b"".join(s for _, s in tx_ins))
     hash_outputs = _dsha256(b"".join(a + _enc_varint(len(s)) + s for a, s in tx_outs))
 
-    inputs_info = []
+    parsed_ins = []
     has_taproot = False
     pos = i
     for k in range(nin):
@@ -768,10 +800,34 @@ def _psbt_scan(psbt):
             spk = wu[off:off + spk_len]
         else:
             raise ValueError(f"PSBT input {k} missing UTXO")
+        parsed_ins.append((amount, spk, sighash, bip32_pubs, has_tap_field))
 
+    # BIP341 Taproot common sighash commitments (single SHA-256 across all inputs/outputs).
+    sha_prevouts = hashlib.sha256(b"".join(p for p, _ in tx_ins)).digest()
+    sha_amounts = hashlib.sha256(b"".join(struct.pack("<Q", a) for a, *_ in parsed_ins)).digest()
+    sha_spks = hashlib.sha256(b"".join(_enc_varint(len(s)) + s for _, s, *_ in parsed_ins)).digest()
+    sha_seqs = hashlib.sha256(b"".join(s for _, s in tx_ins)).digest()
+    sha_outputs = hashlib.sha256(b"".join(a + _enc_varint(len(s)) + s for a, s in tx_outs)).digest()
+
+    inputs_info = []
+    for k, (amount, spk, sighash, bip32_pubs, has_tap_field) in enumerate(parsed_ins):
+        prevout, seq = tx_ins[k]
         if len(spk) == 34 and spk[0] == 0x51 and spk[1] == 0x20:
             has_taproot = True
-            inputs_info.append({"kind": "p2tr", "sighash": None, "expected_pubkeys": set(), "pkh": None})
+            sh_type = 0 if sighash is None else sighash
+            if sh_type not in (0, 1):
+                raise ValueError(f"PSBT Taproot input {k}: only SIGHASH_DEFAULT (0) or SIGHASH_ALL (1) is supported")
+            pre341 = (b"\x00" + bytes([sh_type]) + tx_ver + tx_lock +
+                      sha_prevouts + sha_amounts + sha_spks + sha_seqs + sha_outputs +
+                      b"\x00" + struct.pack("<I", k))
+            inputs_info.append({
+                "kind": "p2tr",
+                "sighash": _tagged_hash(b"TapSighash", pre341),
+                "sighash_type": sh_type,
+                "output_xonly": spk[2:],
+                "expected_pubkeys": set(),
+                "pkh": None,
+            })
         elif len(spk) == 22 and spk[0] == 0x00 and spk[1] == 0x14:
             if has_tap_field:
                 raise ValueError(f"PSBT non-Taproot input {k} contains stray Taproot fields")
@@ -875,8 +931,10 @@ def sign_psbt(dev, psbt, chunk=900):
                 raise RuntimeError("anti-exfil: unexpected Taproot signature reply for non-Taproot input")
             sig_b = resp[T_SIG]
             v_b = resp.get(T_V, b"")
-            if len(sig_b) != 64 or len(v_b) != 1 or v_b[0] > 1:
-                raise RuntimeError("invalid Taproot signature reply from device")
+            if len(sig_b) != 64 or len(v_b) != 1 or v_b[0] != inp["sighash_type"]:
+                raise RuntimeError("invalid Taproot signature or sighash type from device")
+            if not _bip340_verify(inp["output_xonly"], inp["sighash"], sig_b):
+                raise RuntimeError("Taproot BIP340 Schnorr signature failed verification against BIP341 sighash")
             sigs.append(("tr", sig_b, v_b[0]))
         else:
             if inp["kind"] == "p2tr":

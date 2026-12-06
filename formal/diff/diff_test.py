@@ -258,7 +258,15 @@ def test_hyperliquid(oracles: OraclePair, rng: random.Random, n: int = 270) -> t
         if kind in (0, 1):
             msg.update({"destination": rand_addr(rng), "amount": rand_dec_amount(rng), "time": t_val})
         elif kind == 2:
-            tok = f"{rng.choice(['PURR', 'HYPE', 'USDC', 'HFUN'])}:0x{rng.randbytes(16).hex()}"
+            if chain_str == "Mainnet":
+                tok = rng.choice([
+                    "USDC:0x6d1e7cde53ba9467b783cb7c530ce054",
+                    "HYPE:0x0d01dc56dcaaca66ad901c959b4011ec",
+                    "PURR:0xc1fb593aeffbeb02f85e0308e9956a90",
+                    f"{rng.choice(['HFUN', 'JEFF', 'MEME'])}:0x{rng.randbytes(16).hex()}",
+                ])
+            else:
+                tok = f"{rng.choice(['PURR', 'HYPE', 'USDC', 'HFUN'])}:0x{rng.randbytes(16).hex()}"
             msg.update({"destination": rand_addr(rng), "token": tok, "amount": rand_dec_amount(rng), "time": t_val})
         elif kind == 3:
             name = rng.choice(["", "trading-bot", "hl_agent_1", "a" * 16])

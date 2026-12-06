@@ -42,6 +42,7 @@ TRNG_ACCEPT = 0x5AB24C8D
 FEE_ACCEPT = 0x5AC35D9E
 PQ_CHECK_OK = 0x5A3CC3A5
 SOL_CHECK_OK = 0x5A9669A5
+XMR_CHECK_OK = 0x5A3C6996
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
 SECP_SITES = ["check_ecdsa", "check_ecdsa_once", "check_schnorr", "check_schnorr_once"]
@@ -54,6 +55,8 @@ TRNG_SITES = ["entropy_health_check", "entropy_health_once"]
 FEE_SITES = ["fee_guard", "fee_under_limit"]
 PQ_SITES = ["pq_verify_checked", "pq_verify_once", "pq_verify", "pq_mldsa65_verify"]
 SOL_SITES = ["sol_verify_checked", "sol_verify_once"]
+XMR_KI_SITES = ["xmr_ring1_verify_checked", "xmr_ring1_once"]
+XMR_CLSAG_SITES = ["xmr_clsag_verify_checked", "xmr_clsag_once"]
 SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_boot_foreign_keys": (0, FW_VALID, BOOT_SITES),
     "fs_boot_one_signature": (0, FW_VALID, BOOT_SITES),
@@ -74,6 +77,8 @@ SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_fee_drainer": (0, FEE_ACCEPT, FEE_SITES),
     "fs_pq_bellcore_mldsa65": (0xA5C33C5A, PQ_CHECK_OK, PQ_SITES),
     "fs_sol_bellcore_ed25519": (0xA569965A, SOL_CHECK_OK, SOL_SITES),
+    "fs_xmr_bellcore_ki": (0xA5C39669, XMR_CHECK_OK, XMR_KI_SITES),
+    "fs_xmr_bellcore_clsag": (0xA5C39669, XMR_CHECK_OK, XMR_CLSAG_SITES),
 }
 
 
@@ -123,6 +128,7 @@ def build(out, fwimage=None):
             f"{FW}/wallet/entropy.c", f"{FW}/wallet/feeguard.c",
             f"{FW}/wallet/pq.c", f"{FW}/wallet/slh_dsa.c", f"{FW}/wallet/bech32.c", f"{FW}/wallet/bip32.c",
             f"{FW}/wallet/sol.c", f"{FW}/wallet/base58.c",
+            f"{FW}/wallet/monero_wallet.c", f"{tc}/sha3.c",
             f"{FW}/se/se_secret_store.c", f"{tc}/consteq.c",
             f"{mldsa}/upstream/mldsa/mldsa_native.c",
             f"{FW}/ui/signflow.c", f"{FW}/ui/fault.c", f"{FW}/ui/review.c", f"{FW}/ui/gfx.c", f"{FW}/ui/font_8x16.c", f"{FW}/wallet/intent.c",
@@ -134,7 +140,7 @@ def build(out, fwimage=None):
     cmd = ["arm-none-eabi-gcc", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-Os", "-g", "-ffunction-sections",
            "-fdata-sections", "-nostartfiles", "--specs=nano.specs", "-Wl,--gc-sections", f"-T{FW}/faultsim/faultsim.ld",
            "-DENABLE_MODULE_RECOVERY=1", "-DENABLE_MODULE_EXTRAKEYS=1", "-DENABLE_MODULE_SCHNORRSIG=1", "-DECMULT_WINDOW_SIZE=2",
-           "-Drandom_buffer=ironbond_no_software_rng", '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"', "-w",
+           "-DUSE_MONERO=1", "-Drandom_buffer=ironbond_no_software_rng", '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"', "-w",
            *[f"-I{i}" for i in incs], *srcs, *keep, "-o", elf]
     subprocess.run(cmd, check=True)
     image = os.path.join(out, "faultsim.bin")

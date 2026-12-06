@@ -264,10 +264,22 @@ static void add_eth_from(void)
         add_from(p[4], address);
 }
 
+static void reset_sign_modes(void)
+{
+    is_psbt = false;
+    is_sol = false;
+    is_xmr_watch = false;
+    is_xmr_ki = false;
+    is_xmr_tx = false;
+    is_pq = false;
+    ae = false;
+}
+
 // Show why a request is refused, answer the host immediately, and keep the
 // screen up until the user dismisses it.
 static void refuse(const char *why)
 {
+    reset_sign_modes();
     begin_response();
     respond(ST_REFUSED, why);
     signflow_start(disp, NULL, why);
@@ -302,11 +314,7 @@ static void review_intent(int voff)
 
 static void handle_sign_evm(void)
 {
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
+    reset_sign_modes();
     static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -331,12 +339,7 @@ static void handle_sign_evm(void)
 
 static void handle_sign_hl(void)
 {
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
-    is_pq = false;
+    reset_sign_modes();
     static const uint8_t allowed[] = {T_PATH, T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST,
                                       T_HL_AMOUNT, T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME,
                                       T_HL_WEI, T_HL_FLAG, T_AE_COMMIT};
@@ -419,11 +422,7 @@ static bool tlv_fixed(uint8_t tag, uint8_t *out, uint16_t want)
 
 static void handle_sign_permit(void)
 {
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
+    reset_sign_modes();
     static const uint8_t allowed[] = {T_PATH, T_P_KIND, T_P_CHAIN, T_P_TOKEN, T_P_NAME, T_P_VERSION,
                                       T_P_SPENDER, T_P_VALUE, T_P_NONCE, T_P_DEADLINE, T_P_EXPIRATION,
                                       T_AE_COMMIT};
@@ -468,11 +467,7 @@ static void handle_sign_permit(void)
 
 static void handle_sign_message(void)
 {
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
+    reset_sign_modes();
     static const uint8_t allowed[] = {T_PATH, T_MSG, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -492,12 +487,7 @@ static void handle_sign_message(void)
 
 static void handle_sign_seaport(void)
 {
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
-    is_pq = false;
+    reset_sign_modes();
     static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
     const char *why = NULL;
     uint16_t len;
@@ -694,11 +684,7 @@ static void handle_sign_psbt(void)
     uint8_t want[32], got[32];
     uint32_t fp;
     const char *why = NULL;
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
+    reset_sign_modes();
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
         !tlv_fixed(T_HASH, want, 32) || len != upload_len) {
         refuse("Malformed request");
@@ -785,12 +771,7 @@ static void handle_xpub(void)
 static void handle_xmr_watch_key(void)
 {
     static const uint8_t allowed[] = {T_PATH};
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
-    ae = false;
+    reset_sign_modes();
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !xmr_path_from_req() ||
         xmr_address(xmr_path, 3, 0, 0, address, sizeof(address))) {
         refuse("Only m/44'/128'/a' Monero accounts");
@@ -816,12 +797,7 @@ static void handle_xmr_ki_sync(void)
 {
     static const uint8_t allowed[] = {T_PATH, T_LEN};
     uint64_t count = 0;
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
-    ae = false;
+    reset_sign_modes();
     xmr_ki_left = 0;
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !xmr_path_from_req() ||
         !proto_tlv_u64(&req, T_LEN, &count) || count == 0 || count > 100000 ||
@@ -867,6 +843,12 @@ static void handle_xmr_key_image(void)
     if (xmr_key_image(xmr_path, 3, R, index, major, minor, P, ki, sig)) {
         respond(ST_REFUSED, "Not an output of this account");
     } else {
+        // Independent post-sign Bellcore check before releasing key-image proof.
+        volatile uint32_t chk = xmr_ring1_verify_checked(ki, ki, P, sig);
+        if (chk != XMR_CHECK_OK)
+            fault_detected();
+        if (chk != XMR_CHECK_OK)
+            fault_detected();
         proto_tlv_add(&resp, T_XMR_KI, ki, 32);
         proto_tlv_add(&resp, T_SIG, sig, 64);
         respond(ST_OK, NULL);
@@ -882,12 +864,7 @@ static void handle_xmr_tx_sign(void)
     uint64_t len;
     uint8_t want[32], got[32];
     const char *why = NULL;
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
-    ae = false;
+    reset_sign_modes();
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !xmr_path_from_req() || !proto_tlv_u64(&req, T_LEN, &len) ||
         !tlv_fixed(T_HASH, want, 32) || len != upload_len) {
         refuse("Malformed request");
@@ -971,6 +948,13 @@ static void handle_xmr_tx_clsag(void)
         respond(ST_REFUSED, "Can't sign that input (range proof hash missing, or already signed)");
         return;
     }
+    // Independent post-sign Bellcore check before releasing CLSAG signature.
+    volatile uint32_t chk =
+        xmr_clsag_verify_checked(xtx.prehash, XMR_RING, xtx.in[idx].P, xtx.in[idx].C, xtx.in[idx].pseudo_out, &sig);
+    if (chk != XMR_CHECK_OK)
+        fault_detected();
+    if (chk != XMR_CHECK_OK)
+        fault_detected();
     memcpy(out, sig.s, 16 * 32);
     memcpy(out + 512, sig.c1, 32);
     memcpy(out + 544, sig.D, 32);
@@ -995,12 +979,7 @@ static void handle_sign_sol(void)
     const char *why = NULL;
     const uint8_t *raw = proto_tlv_get(&req, T_RAW, &len);
     const uint8_t *owners = proto_tlv_get(&req, T_SOL_OWNERS, &olen);
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
-    ae = false;
+    reset_sign_modes();
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !raw || !sol_path_from_req() || olen % 32 || olen > 8 * 32) {
         refuse("Malformed request (Solana paths are m/44'/501'/a'/0')");
         return;
@@ -1103,12 +1082,7 @@ static void handle_pq_sign(void)
     const char *why = NULL;
     pq_out_len = 0;
     pq_expected_addr[0] = 0;
-    is_psbt = false;
-    is_sol = false;
-    is_xmr_watch = false;
-    is_xmr_ki = false;
-    is_xmr_tx = false;
-    ae = false;
+    reset_sign_modes();
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path()) {
         refuse("Malformed PQ sign request");
         return;
@@ -1495,6 +1469,7 @@ static void finish_signing(flow_result_t res)
     } else {
         respond(ST_REJECTED, "Rejected on device");
     }
+    reset_sign_modes();
     review_draw_result(disp, res == FLOW_APPROVED, detail);
     state = H_RESULT;
 }

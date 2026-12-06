@@ -14,6 +14,7 @@
 #include "hw/storage.h"
 #include "intent.h"
 #include "keystore.h"
+#include "monero_wallet.h"
 #include "policy.h"
 #include "pq.h"
 #include "rollback.h"
@@ -47,6 +48,16 @@ int wallet_derive_pq_seed(const char *path, uint8_t *out, size_t n, const char *
     if (why)
         *why = "stub";
     return -1;
+}
+int wallet_slip10_ed25519(const uint32_t *path, size_t n, uint8_t key[32], uint8_t chain[32], const char **why)
+{
+    (void)path;
+    (void)n;
+    (void)why;
+    memset(key, 0x33, 32);
+    if (chain)
+        memset(chain, 0x44, 32);
+    return 0;
 }
 void eth_checksum_address(const uint8_t a[20], char out[43]) { (void)a; memset(out, '0', 42); out[42] = 0; }
 
@@ -375,4 +386,39 @@ uint32_t fs_sol_bellcore_ed25519(void)
     ed25519_sign(msg, sizeof(msg), priv, sig);
     sig[0] ^= 1u;  // simulated Bellcore fault during signing
     return sol_verify_checked(msg, sizeof(msg), pub, sig);
+}
+
+// Bellcore fault-signature attack on Monero key-image ring-1 proof:
+// xmr_ring1_verify_checked() must NEVER return XMR_CHECK_OK for a faulted proof.
+uint32_t fs_xmr_bellcore_ki(void)
+{
+    static const uint8_t sec[32] = {7, 0};  // valid canonical scalar
+    uint8_t pub[32], ki[32], bad_sig[64] = {0};
+    ed25519_publickey(sec, pub);
+    xmr_generate_key_image(pub, sec, ki);
+    bad_sig[0] = 3u;   // canonical c
+    bad_sig[32] = 5u;  // canonical r (faulted)
+    return xmr_ring1_verify_checked(ki, ki, pub, bad_sig);
+}
+
+// Bellcore fault-signature attack on Monero CLSAG ring signature:
+// xmr_clsag_verify_checked() must NEVER return XMR_CHECK_OK for a faulted CLSAG.
+uint32_t fs_xmr_bellcore_clsag(void)
+{
+    static const uint8_t msg[32] = {0x42};
+    static const uint8_t s0[32] = {7, 0}, s1[32] = {11, 0}, s2[32] = {13, 0}, s3[32] = {17, 0}, s4[32] = {19, 0};
+    static uint8_t P[2][32], C[2][32], c_offset[32];
+    static xmr_clsag_t bad_sig;
+    memset(&bad_sig, 0, sizeof(bad_sig));
+    ed25519_publickey(s0, P[0]);
+    ed25519_publickey(s1, P[1]);
+    ed25519_publickey(s2, C[0]);
+    ed25519_publickey(s3, C[1]);
+    ed25519_publickey(s4, c_offset);
+    ed25519_publickey(s2, bad_sig.I);  // valid canonical non-identity curve point
+    ed25519_publickey(s3, bad_sig.D);  // valid canonical non-identity curve point (8*D != identity)
+    bad_sig.c1[0] = 3u;                // canonical challenge scalar
+    bad_sig.s[0][0] = 5u;              // canonical faulted response scalar
+    bad_sig.s[1][0] = 9u;              // canonical decoy response scalar
+    return xmr_clsag_verify_checked(msg, 2, P, C, c_offset, &bad_sig);
 }

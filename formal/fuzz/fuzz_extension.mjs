@@ -90,10 +90,13 @@ expectRefused(() => hlTypedDataToRequest({
 }), 'HL Exchange L1');
 checks++;
 
-// 3. Targeted prototype pollution & unsafe numbers
+// 3. Targeted prototype pollution, unsafe numbers & Hyperliquid strict domain/type/bool checks
 for (const bad of [Number.MAX_SAFE_INTEGER + 2, -1, 1.5, NaN, '18446744073709551616', '-5', 'notanumber']) {
   expectRefused(() => hlTypedDataToRequest({
-    domain: { name: 'HyperliquidSignTransaction', version: '1', chainId: bad },
+    domain: {
+      name: 'HyperliquidSignTransaction', version: '1', chainId: bad,
+      verifyingContract: '0x0000000000000000000000000000000000000000',
+    },
     types: { 'HyperliquidTransaction:Withdraw': [
       { name: 'hyperliquidChain', type: 'string' }, { name: 'destination', type: 'string' },
       { name: 'amount', type: 'string' }, { name: 'time', type: 'uint64' },
@@ -103,6 +106,42 @@ for (const bad of [Number.MAX_SAFE_INTEGER + 2, -1, 1.5, NaN, '18446744073709551
   }), `HL bad chainId=${String(bad)}`);
   checks++;
 }
+expectRefused(() => hlTypedDataToRequest({
+  domain: { name: 'HyperliquidSignTransaction', version: '1', chainId: 42161, verifyingContract: OTHER },
+  types: { 'HyperliquidTransaction:Withdraw': [
+    { name: 'hyperliquidChain', type: 'string' }, { name: 'destination', type: 'string' },
+    { name: 'amount', type: 'string' }, { name: 'time', type: 'uint64' },
+  ] },
+  primaryType: 'HyperliquidTransaction:Withdraw',
+  message: { hyperliquidChain: 'Mainnet', destination: OTHER, amount: '10', time: 1700000000000 },
+}), 'HL non-zero verifyingContract');
+checks++;
+expectRefused(() => hlTypedDataToRequest({
+  domain: {
+    name: 'HyperliquidSignTransaction', version: '1', chainId: 42161,
+    verifyingContract: '0x0000000000000000000000000000000000000000',
+  },
+  types: { 'HyperliquidTransaction:UsdClassTransfer': [
+    { name: 'hyperliquidChain', type: 'string' }, { name: 'amount', type: 'string' },
+    { name: 'toPerp', type: 'bool' }, { name: 'nonce', type: 'uint64' },
+  ] },
+  primaryType: 'HyperliquidTransaction:UsdClassTransfer',
+  message: { hyperliquidChain: 'Mainnet', amount: '10', toPerp: 'false', nonce: 1 },
+}), 'HL string boolean toPerp="false"');
+checks++;
+expectRefused(() => hlTypedDataToRequest({
+  domain: {
+    name: 'HyperliquidSignTransaction', version: '1', chainId: 42161,
+    verifyingContract: '0x0000000000000000000000000000000000000000',
+  },
+  types: { 'HyperliquidTransaction:Withdraw': [
+    { name: 'hyperliquidChain', type: 'string' }, { name: 'destination', type: 'address' },
+    { name: 'amount', type: 'string' }, { name: 'time', type: 'uint64' },
+  ] },
+  primaryType: 'HyperliquidTransaction:Withdraw',
+  message: { hyperliquidChain: 'Mainnet', destination: OTHER, amount: '10', time: 1700000000000 },
+}), 'HL mismatched EIP-712 field type');
+checks++;
 
 // 4. Targeted Permit wrong owner / wrong Permit2 contract / overflow value
 expectRefused(() => permitTypedDataToRequest({

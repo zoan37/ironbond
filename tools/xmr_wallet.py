@@ -108,7 +108,9 @@ class XmrWallet:
 
     def balance(self):
         self.open()
-        b = self.w("get_balance", {"account_index": self.account})
+        # Each --account selects a separate BIP44 wallet (m/44'/128'/account'),
+        # whose imported primary wallet2 account is always index 0.
+        b = self.w("get_balance", {"account_index": 0})
         return b["balance"], b["unlocked_balance"]
 
     def send(self, address, amount):
