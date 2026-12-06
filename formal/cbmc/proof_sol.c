@@ -25,6 +25,7 @@
 #include "ed25519-donna.h"
 #include "feeguard.h"
 #include "intent.h"
+#include "lean_spec_gen.h"
 #include "sha2.h"
 #include "sol.h"
 
@@ -410,11 +411,60 @@ static void prove_priority_fee_guard(void)
     }
 }
 
+static void prove_lean_sol_equivalence(void)
+{
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence over Solana v0 messages:
+    // proves ∀ symbolic (nsig ∈ 0..3, alt_count ∈ 0..3, prog_ok ∈ {false, true} with
+    // arbitrary unknown 32-byte program ID when !prog_ok),
+    // shipping sol_message_intent() == 0 iff Lean-proved lean_spec_sol_msg_valid() == true.
+    uint8_t signer[32], recip[32], pid[32];
+    memset(signer, 0x11, 32);
+    memset(recip, 0x22, 32);
+    bool prog_ok = nondet_bool();
+    if (prog_ok) {
+        memcpy(pid, C_SYSTEM_PROGRAM, 32);
+    } else {
+        __CPROVER_assume(!eq32(pid, C_SYSTEM_PROGRAM));
+    }
+
+    uint8_t nsig = nondet_uchar();
+    __CPROVER_assume(nsig <= 3u);
+    uint8_t alt_count = nondet_uchar();
+    __CPROVER_assume(alt_count <= 3u);
+
+    uint8_t msg[152];
+    msg[0] = 0x80u;  // v0 header
+    msg[1] = nsig;
+    msg[2] = 0;      // ro_signed
+    msg[3] = 1;      // ro_unsigned (program key [2] read-only)
+    msg[4] = 3;      // 3 static keys
+    memcpy(msg + 5, signer, 32);
+    memcpy(msg + 37, recip, 32);
+    memcpy(msg + 69, pid, 32);
+    memset(msg + 101, 0x42, 32);
+    msg[133] = 1;     // ninstr = 1
+    msg[134] = 2;     // prog = 2 -> pid
+    msg[135] = 2;     // nacc = 2
+    msg[136] = 0;     // from = signer
+    msg[137] = 1;     // to = recip
+    msg[138] = 12;    // dlen = 12
+    msg[139] = 2; msg[140] = 0; msg[141] = 0; msg[142] = 0;
+    msg[143] = 10;    // 10 lamports
+    memset(msg + 144, 0, 7);
+    msg[151] = alt_count;
+
+    intent_t in;
+    const char *why = NULL;
+    int rc = sol_message_intent(msg, sizeof(msg), signer, NULL, 0, &in, &why);
+    assert((rc == 0) == lean_spec_sol_msg_valid((uint64_t)nsig, (uint64_t)alt_count, prog_ok));
+}
+
 int main(void)
 {
     prove_legacy_system_and_unknown_prog();
     prove_v0_version_and_alt_refusal();
     prove_spl_token_policy();
     prove_priority_fee_guard();
+    prove_lean_sol_equivalence();
     return 0;
 }

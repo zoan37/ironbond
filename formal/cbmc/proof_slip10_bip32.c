@@ -14,6 +14,7 @@
 #include <stdint.h>
 
 #include "bip32.h"
+#include "lean_spec_gen.h"
 #include "secp.h"
 #include "slip10.h"
 
@@ -87,6 +88,15 @@ static void prove_slip10_hardened_only(void)
 
     int rc = slip10_ed25519_derive(seed, sizeof(seed), path, n, key, chain);
     assert((rc == 0) == all_hardened);
+
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence:
+    // proves ∀ n ∈ 0..4, ∀ path[0..3] ∈ uint32^4,
+    // shipping slip10_ed25519_derive() == 0 iff Lean-proved lean_spec_slip10_path_valid4() == true.
+    bool h0 = (path[0] & BIP32_HARDENED) != 0u;
+    bool h1 = (path[1] & BIP32_HARDENED) != 0u;
+    bool h2 = (path[2] & BIP32_HARDENED) != 0u;
+    bool h3 = (path[3] & BIP32_HARDENED) != 0u;
+    assert((rc == 0) == lean_spec_slip10_path_valid4((uint64_t)n, h0, h1, h2, h3));
 }
 
 int main(void)

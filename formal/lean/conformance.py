@@ -2,7 +2,7 @@
 """Executable Lean 4 <-> Real Compiled C Firmware Conformance & Verified-Bridge Check.
 
 Compiles `formal/lean/IronbondProtocol.lean` (53 protocol theorems) and
-`formal/lean/VerifiedCBridge.lean` (10 deep-embedded C AST soundness theorems),
+`formal/lean/VerifiedCBridge.lean` (28 deep-embedded C AST soundness theorems),
 re-emits `formal/cbmc/lean_spec_gen.h` from the machine-checked AST and asserts
 byte-for-byte freshness against the committed CBMC header, then launches the
 executable Lean 4 oracle (`lean_oracle.lean`) side-by-side with the compiled C
@@ -163,7 +163,7 @@ def main():
         c_bin = OracleProc([str(c_oracle_path)])
 
         rng = random.Random(args.seed)
-        results = [("VerifiedCBridge.lean AST proofs + lean_spec_gen.h sync", 11)]
+        results = [("VerifiedCBridge.lean AST proofs + lean_spec_gen.h sync", 29)]
 
         def run_pair(domain: str, cmd: str):
             lo = lean.ask(cmd)

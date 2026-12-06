@@ -744,15 +744,14 @@ def resetSession (s : HostState) : HostState :=
 
 /-- Single step of the USB host protocol state machine (`host.c`). -/
 def hostStep (s : HostState) (e : HostEvent) : HostState × HostReply :=
+  let busyNow := s.blocked || s.ui == .signing || s.ui == .showAddr
   match e with
   | .setBlocked true  => (resetSession { s with blocked := true }, .none)
   | .setBlocked false => ({ s with blocked := false }, .none)
   | .clearRam         => (resetSession s, .none)
   | .requestSign =>
-      if s.blocked || s.ui == .signing || s.ui == .showAddr then
-        (s, .busy)
-      else
-        ({ s with ui := .signing, sigsReady := false }, .none)
+      if busyNow then (s, .busy)
+      else ({ s with ui := .signing, sigsReady := false, xmrKiLeft := 0 }, .none)
   | .approve =>
       if s.blocked then (s, .none)
       else if s.ui == .signing then
@@ -760,16 +759,18 @@ def hostStep (s : HostState) (e : HostEvent) : HostState × HostReply :=
       else (s, .none)
   | .reject =>
       if s.blocked then (s, .none)
-      else ({ s with ui := .idle }, .refused)
+      else if s.ui == .signing || s.ui == .showAddr then
+        ({ s with ui := .idle }, .refused)
+      else ({ s with ui := .idle }, .none)
   | .fetchSig =>
-      if s.blocked then (s, .busy)
-      else if s.sigsReady then ({ s with sigsReady := false }, .signature)
-      else (s, .refused)
+      if busyNow then (s, .busy)
+      else if s.sigsReady then ({ s with ui := .idle, xmrKiLeft := 0 }, .signature)
+      else ({ s with ui := .idle, xmrKiLeft := 0 }, .refused)
   | .fetchKeyImage =>
-      if s.blocked then (s, .busy)
+      if busyNow then (s, .busy)
       else if s.xmrKiLeft > 0 then
-        ({ s with xmrKiLeft := s.xmrKiLeft - 1 }, .keyImage)
-      else (s, .refused)
+        ({ s with ui := .idle, sigsReady := false, xmrKiLeft := s.xmrKiLeft - 1 }, .keyImage)
+      else ({ s with ui := .idle, sigsReady := false }, .refused)
 
 /-- Theorem 9.1 (Blocked Always Busy):
     While `blocked = true`, every incoming host wire request (`requestSign`, `fetchSig`,
@@ -807,18 +808,18 @@ theorem host_xmr_ki_quota_never_exceeded (n : Nat) :
       simp [countKeyImages]
   | succ k ih =>
       intro s
-      cases hb : s.blocked
-      · by_cases hpos : s.xmrKiLeft > 0
-        · simp only [countKeyImages, hostStep, hb, hpos, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true]
-          have hsub := ih { s with blocked := false, xmrKiLeft := s.xmrKiLeft - 1 }
-          dsimp only at hsub ⊢
-          omega
-        · simp only [countKeyImages, hostStep, hb, hpos, Bool.false_eq_true, ↓reduceIte]
-          have hsub := ih s
-          simpa using hsub
-      · simp only [countKeyImages, hostStep, hb, ↓reduceIte]
+      by_cases hbusy : (s.blocked || s.ui == .signing || s.ui == .showAddr) = true
+      · simp only [countKeyImages, hostStep, hbusy, ↓reduceIte]
         have hsub := ih s
         simpa using hsub
+      · by_cases hpos : s.xmrKiLeft > 0
+        · simp only [countKeyImages, hostStep, hbusy, hpos, Bool.false_eq_true, ↓reduceIte, beq_self_eq_true]
+          have hsub := ih { s with ui := .idle, sigsReady := false, xmrKiLeft := s.xmrKiLeft - 1 }
+          dsimp only at hsub ⊢
+          omega
+        · simp only [countKeyImages, hostStep, hbusy, hpos, Bool.false_eq_true, ↓reduceIte]
+          have hsub := ih { s with ui := .idle, sigsReady := false }
+          simpa using hsub
 
 /-- Run a trace of host events and record whether ANY event emitted `.signature`. -/
 def traceEmittedSig (s : HostState) : List HostEvent -> Bool
@@ -842,13 +843,17 @@ private theorem hostStep_no_sig (s : HostState) (e : HostEvent)
       by_cases h : (s.blocked || s.ui == HostUIState.signing || s.ui == HostUIState.showAddr) = true <;>
         simp [hostStep, h, hsr]
   | reject =>
-      cases hb : s.blocked <;> simp [hostStep, hb, hsr]
-  | fetchSig =>
-      cases hb : s.blocked <;> simp [hostStep, hb, hsr]
-  | fetchKeyImage =>
       cases hb : s.blocked
-      · by_cases hpos : s.xmrKiLeft > 0 <;> simp [hostStep, hb, hpos, hsr]
+      · by_cases hu : (s.ui == HostUIState.signing || s.ui == HostUIState.showAddr) = true <;>
+          simp [hostStep, hb, hu, hsr]
       · simp [hostStep, hb, hsr]
+  | fetchSig =>
+      by_cases h : (s.blocked || s.ui == HostUIState.signing || s.ui == HostUIState.showAddr) = true <;>
+        simp [hostStep, h, hsr]
+  | fetchKeyImage =>
+      by_cases h : (s.blocked || s.ui == HostUIState.signing || s.ui == HostUIState.showAddr) = true
+      · simp [hostStep, h, hsr]
+      · by_cases hpos : s.xmrKiLeft > 0 <;> simp [hostStep, h, hpos]
 
 /-- Theorem 9.4 (No Signature Without Physical Approval):
     Starting from an idle session (`sigsReady = false`), NO trace of host events containing

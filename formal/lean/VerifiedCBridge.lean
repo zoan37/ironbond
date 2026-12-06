@@ -577,6 +577,614 @@ theorem ast_msgPolicyValid_sound (p hex : Bool) :
   cases p <;> cases hex <;> rfl
 
 -- ============================================================================
+-- 10. Full-State Signflow Bisimulation ASTs (page, reviewSince, holdStart, sawOkRelease)
+-- ============================================================================
+
+def ast_signStep_page : CExpr :=
+  let st := CExpr.var "stage"
+  let p  := CExpr.var "page"
+  let pages := CExpr.var "pages"
+  let isTerm := CExpr.or (CExpr.eq st (.u64 4)) (CExpr.eq st (.u64 5))
+  let reviewPage :=
+    CExpr.ite (CExpr.and (.var "prevPage") (CExpr.gt p (.u64 0))) (CExpr.sub p (.u64 1))
+      (CExpr.ite (CExpr.and (.var "nextPage") (CExpr.lt (CExpr.add p (.u64 1)) pages)) (CExpr.add p (.u64 1))
+        (CExpr.ite (CExpr.and (.var "okPressed") signOkReady)
+          (CExpr.ite (CExpr.lt (CExpr.add p (.u64 1)) pages) (CExpr.add p (.u64 1))
+            (CExpr.ite (CExpr.eq (.var "risk") (.u64 0)) (.u64 0) p))
+          p))
+  let holdingPage :=
+    CExpr.ite (CExpr.not (.var "okHeld")) p
+      (CExpr.ite (CExpr.ge (.var "now") (CExpr.add (.var "holdStart") signHoldNeed)) (.u64 0) p)
+  CExpr.ite isTerm (.u64 0)
+    (CExpr.ite (.var "reject") (.u64 0)
+      (CExpr.ite (CExpr.eq st (.u64 0)) (.u64 0)
+        (CExpr.ite (CExpr.eq st (.u64 1)) (.u64 0)
+          (CExpr.ite (CExpr.eq st (.u64 2)) reviewPage holdingPage))))
+
+/-- Soundness Theorem B11: `ast_signStep_page` equals `stagePage (signStep s e).stage` on ALL inputs. -/
+theorem ast_signStep_page_sound (s : SignState) (e : InputEvent) :
+    (eval (env_sign s e) ast_signStep_page).asNat = stagePage (signStep s e).stage := by
+  rcases s with ⟨risk, pages, st, rs, sawRel, sawW, heldE⟩
+  rcases e with ⟨now, okP, okH, rej, nxt, prv⟩
+  cases st with
+  | approved =>
+    simp [ast_signStep_page, signStep, env_sign, encodeStageKind, stagePage, eval, CVal.asNat, CVal.asBool]
+  | rejected =>
+    simp [ast_signStep_page, signStep, env_sign, encodeStageKind, stagePage, eval, CVal.asNat, CVal.asBool]
+  | refused =>
+    cases rej <;>
+      simp [ast_signStep_page, signStep, env_sign, encodeStageKind, stagePage, eval, CVal.asNat, CVal.asBool]
+  | warning =>
+    cases rej <;> cases okP <;> cases sawRel <;> cases okH <;>
+      by_cases h : now >= rs + 500 <;>
+      simp [h, ast_signStep_page, signStep, signReleased, signOkReady, env_sign, encodeStageKind, stagePage, eval, CVal.asNat, CVal.asBool, guardMs]
+  | review p =>
+    simp only [ast_signStep_page, signStep, signReleased, signOkReady, env_sign, encodeStageKind, stagePage, eval,
+               CVal.asBool_bv, CVal.asNat_nv, guardMs]
+    cases rej
+    · simp only [Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, Bool.and_eq_true,
+                 decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', ge_iff_le]
+      by_cases h1 : prv = true ∧ 0 < p
+      · simp [h1]
+      · by_cases h2 : nxt = true ∧ p + 1 < pages
+        · simp [h1, h2]
+        · by_cases h3 : okP = true ∧ (sawRel = true ∨ okH = false) ∧ rs + 500 ≤ now
+          · by_cases h4 : p + 1 < pages
+            · simp [h1, h3, h4]
+            · cases risk <;> simp [h1, h3, h4, encodeRisk]
+          · simp [h1, h2, h3]
+    · simp
+  | holding p hs =>
+    simp only [ast_signStep_page, signStep, signHoldNeed, env_sign, encodeStageKind, stagePage, stageHoldStart, eval, holdMs]
+    cases rej
+    · cases okH
+      · simp [CVal.asNat, CVal.asBool]
+      · cases risk with
+        | none   => by_cases h : hs <= now <;> simp [h, encodeRisk, CVal.asNat, CVal.asBool]
+        | warn   => by_cases h : hs + 1500 <= now <;> simp [h, encodeRisk, CVal.asNat, CVal.asBool]
+        | danger => by_cases h : hs + 3000 <= now <;> simp [h, encodeRisk, CVal.asNat, CVal.asBool]
+    · simp [CVal.asNat, CVal.asBool]
+
+def ast_signStep_reviewSince : CExpr :=
+  let st := CExpr.var "stage"
+  let p  := CExpr.var "page"
+  let pages := CExpr.var "pages"
+  let rs := CExpr.var "reviewSince"
+  let now := CExpr.var "now"
+  let isTerm := CExpr.or (CExpr.eq st (.u64 4)) (CExpr.eq st (.u64 5))
+  let reviewRs :=
+    CExpr.ite (CExpr.and (.var "prevPage") (CExpr.gt p (.u64 0))) now
+      (CExpr.ite (CExpr.and (.var "nextPage") (CExpr.lt (CExpr.add p (.u64 1)) pages)) now
+        (CExpr.ite (CExpr.and (.var "okPressed") signOkReady)
+          (CExpr.ite (CExpr.lt (CExpr.add p (.u64 1)) pages) now rs)
+          rs))
+  CExpr.ite isTerm rs
+    (CExpr.ite (.var "reject") rs
+      (CExpr.ite (CExpr.eq st (.u64 1))
+        (CExpr.ite (CExpr.and (.var "okPressed") signOkReady) now rs)
+        (CExpr.ite (CExpr.eq st (.u64 2)) reviewRs rs)))
+
+/-- Soundness Theorem B12: `ast_signStep_reviewSince` equals `(signStep s e).reviewSince` on ALL inputs. -/
+theorem ast_signStep_reviewSince_sound (s : SignState) (e : InputEvent) :
+    (eval (env_sign s e) ast_signStep_reviewSince).asNat = (signStep s e).reviewSince := by
+  rcases s with ⟨risk, pages, st, rs, sawRel, sawW, heldE⟩
+  rcases e with ⟨now, okP, okH, rej, nxt, prv⟩
+  cases st with
+  | approved =>
+    simp [ast_signStep_reviewSince, signStep, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool]
+  | rejected =>
+    simp [ast_signStep_reviewSince, signStep, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool]
+  | refused =>
+    cases rej <;>
+      simp [ast_signStep_reviewSince, signStep, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool]
+  | warning =>
+    cases rej <;> cases okP <;> cases sawRel <;> cases okH <;>
+      by_cases h : now >= rs + 500 <;>
+      simp [h, ast_signStep_reviewSince, signStep, signReleased, signOkReady, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool, guardMs]
+  | review p =>
+    simp only [ast_signStep_reviewSince, signStep, signReleased, signOkReady, env_sign, encodeStageKind, stagePage, eval,
+               CVal.asBool_bv, CVal.asNat_nv, guardMs]
+    cases rej
+    · simp only [Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, Bool.and_eq_true,
+                 decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', ge_iff_le]
+      by_cases h1 : prv = true ∧ 0 < p
+      · simp [h1]
+      · by_cases h2 : nxt = true ∧ p + 1 < pages
+        · simp [h1, h2]
+        · by_cases h3 : okP = true ∧ (sawRel = true ∨ okH = false) ∧ rs + 500 ≤ now
+          · by_cases h4 : p + 1 < pages
+            · simp [h1, h3, h4]
+            · cases risk <;> simp [h1, h3, h4]
+          · simp [h1, h2, h3]
+    · simp
+  | holding p hs =>
+    simp only [ast_signStep_reviewSince, signStep, env_sign, encodeStageKind, eval, CVal.asBool_bv, CVal.asNat_nv, holdMs]
+    cases rej
+    · cases okH
+      · simp
+      · cases risk with
+        | none   => by_cases h : hs <= now <;> simp [h]
+        | warn   => by_cases h : hs + 1500 <= now <;> simp [h]
+        | danger => by_cases h : hs + 3000 <= now <;> simp [h]
+    · simp
+
+def ast_signStep_holdStart : CExpr :=
+  let st := CExpr.var "stage"
+  let p  := CExpr.var "page"
+  let pages := CExpr.var "pages"
+  let isTerm := CExpr.or (CExpr.eq st (.u64 4)) (CExpr.eq st (.u64 5))
+  let reviewHs :=
+    CExpr.ite (CExpr.and (.var "prevPage") (CExpr.gt p (.u64 0))) (.u64 0)
+      (CExpr.ite (CExpr.and (.var "nextPage") (CExpr.lt (CExpr.add p (.u64 1)) pages)) (.u64 0)
+        (CExpr.ite (CExpr.and (.var "okPressed") signOkReady)
+          (CExpr.ite (CExpr.lt (CExpr.add p (.u64 1)) pages) (.u64 0)
+            (CExpr.ite (CExpr.eq (.var "risk") (.u64 0)) (.u64 0) (.var "now")))
+          (.u64 0)))
+  let holdingHs :=
+    CExpr.ite (CExpr.not (.var "okHeld")) (.u64 0)
+      (CExpr.ite (CExpr.ge (.var "now") (CExpr.add (.var "holdStart") signHoldNeed)) (.u64 0) (.var "holdStart"))
+  CExpr.ite isTerm (.u64 0)
+    (CExpr.ite (.var "reject") (.u64 0)
+      (CExpr.ite (CExpr.eq st (.u64 2)) reviewHs
+        (CExpr.ite (CExpr.eq st (.u64 3)) holdingHs (.u64 0))))
+
+/-- Soundness Theorem B13: `ast_signStep_holdStart` equals `stageHoldStart (signStep s e).stage` on ALL inputs. -/
+theorem ast_signStep_holdStart_sound (s : SignState) (e : InputEvent) :
+    (eval (env_sign s e) ast_signStep_holdStart).asNat = stageHoldStart (signStep s e).stage := by
+  rcases s with ⟨risk, pages, st, rs, sawRel, sawW, heldE⟩
+  rcases e with ⟨now, okP, okH, rej, nxt, prv⟩
+  cases st with
+  | approved =>
+    simp [ast_signStep_holdStart, signStep, env_sign, encodeStageKind, stageHoldStart, eval, CVal.asNat, CVal.asBool]
+  | rejected =>
+    simp [ast_signStep_holdStart, signStep, env_sign, encodeStageKind, stageHoldStart, eval, CVal.asNat, CVal.asBool]
+  | refused =>
+    cases rej <;>
+      simp [ast_signStep_holdStart, signStep, env_sign, encodeStageKind, stageHoldStart, eval, CVal.asNat, CVal.asBool]
+  | warning =>
+    cases rej <;> cases okP <;> cases sawRel <;> cases okH <;>
+      by_cases h : now >= rs + 500 <;>
+      simp [h, ast_signStep_holdStart, signStep, signReleased, signOkReady, env_sign, encodeStageKind, stageHoldStart, eval, CVal.asNat, CVal.asBool, guardMs]
+  | review p =>
+    simp only [ast_signStep_holdStart, signStep, signReleased, signOkReady, env_sign, encodeStageKind, stagePage, stageHoldStart, eval,
+               CVal.asBool_bv, CVal.asNat_nv, guardMs]
+    cases rej
+    · simp only [Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, Bool.and_eq_true,
+                 decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', ge_iff_le]
+      by_cases h1 : prv = true ∧ 0 < p
+      · simp [h1]
+      · by_cases h2 : nxt = true ∧ p + 1 < pages
+        · simp [h1, h2]
+        · by_cases h3 : okP = true ∧ (sawRel = true ∨ okH = false) ∧ rs + 500 ≤ now
+          · by_cases h4 : p + 1 < pages
+            · simp [h1, h3, h4]
+            · cases risk <;> simp [h1, h3, h4, encodeRisk]
+          · simp [h1, h2, h3]
+    · simp
+  | holding p hs =>
+    simp only [ast_signStep_holdStart, signStep, signHoldNeed, env_sign, encodeStageKind, stageHoldStart, eval, holdMs]
+    cases rej
+    · cases okH
+      · simp [CVal.asNat, CVal.asBool]
+      · cases risk with
+        | none   => by_cases h : hs <= now <;> simp [h, encodeRisk, CVal.asNat, CVal.asBool]
+        | warn   => by_cases h : hs + 1500 <= now <;> simp [h, encodeRisk, CVal.asNat, CVal.asBool]
+        | danger => by_cases h : hs + 3000 <= now <;> simp [h, encodeRisk, CVal.asNat, CVal.asBool]
+    · simp [CVal.asNat, CVal.asBool]
+
+def ast_signStep_sawOkRelease : CExpr :=
+  let st := CExpr.var "stage"
+  let p  := CExpr.var "page"
+  let pages := CExpr.var "pages"
+  let isTerm := CExpr.or (CExpr.eq st (.u64 4)) (CExpr.eq st (.u64 5))
+  let reviewRel :=
+    CExpr.ite (CExpr.and (.var "prevPage") (CExpr.gt p (.u64 0))) (.bool false)
+      (CExpr.ite (CExpr.and (.var "nextPage") (CExpr.lt (CExpr.add p (.u64 1)) pages)) (.bool false)
+        (CExpr.ite (CExpr.and (.var "okPressed") signOkReady)
+          (CExpr.ite (CExpr.lt (CExpr.add p (.u64 1)) pages) (.bool false) signReleased)
+          signReleased))
+  CExpr.ite isTerm signReleased
+    (CExpr.ite (.var "reject") signReleased
+      (CExpr.ite (CExpr.eq st (.u64 1))
+        (CExpr.ite (CExpr.and (.var "okPressed") signOkReady) (.bool false) signReleased)
+        (CExpr.ite (CExpr.eq st (.u64 2)) reviewRel signReleased)))
+
+/-- Soundness Theorem B14: `ast_signStep_sawOkRelease` equals `(signStep s e).sawOkRelease` on ALL inputs. -/
+theorem ast_signStep_sawOkRelease_sound (s : SignState) (e : InputEvent) :
+    (eval (env_sign s e) ast_signStep_sawOkRelease).asBool = (signStep s e).sawOkRelease := by
+  rcases s with ⟨risk, pages, st, rs, sawRel, sawW, heldE⟩
+  rcases e with ⟨now, okP, okH, rej, nxt, prv⟩
+  cases st with
+  | approved =>
+    simp [ast_signStep_sawOkRelease, signStep, signReleased, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool]
+  | rejected =>
+    simp [ast_signStep_sawOkRelease, signStep, signReleased, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool]
+  | refused =>
+    cases rej <;>
+      simp [ast_signStep_sawOkRelease, signStep, signReleased, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool]
+  | warning =>
+    cases rej <;> cases okP <;> cases sawRel <;> cases okH <;>
+      by_cases h : now >= rs + 500 <;>
+      simp [h, ast_signStep_sawOkRelease, signStep, signReleased, signOkReady, env_sign, encodeStageKind, eval, CVal.asNat, CVal.asBool, guardMs]
+  | review p =>
+    simp only [ast_signStep_sawOkRelease, signStep, signReleased, signOkReady, env_sign, encodeStageKind, stagePage, eval,
+               CVal.asBool_bv, CVal.asNat_nv, guardMs]
+    cases rej
+    · simp only [Bool.false_eq_true, ↓reduceIte, beq_self_eq_true, Bool.and_eq_true,
+                 decide_eq_true_eq, Bool.or_eq_true, Bool.not_eq_true', ge_iff_le]
+      by_cases h1 : prv = true ∧ 0 < p
+      · simp [h1]
+      · by_cases h2 : nxt = true ∧ p + 1 < pages
+        · simp [h1, h2]
+        · by_cases h3 : okP = true ∧ (sawRel = true ∨ okH = false) ∧ rs + 500 ≤ now
+          · by_cases h4 : p + 1 < pages
+            · simp [h1, h3, h4]
+            · cases risk <;> simp [h1, h3, h4]
+          · simp [h1, h2, h3]
+    · simp
+  | holding p hs =>
+    simp only [ast_signStep_sawOkRelease, signStep, signReleased, env_sign, encodeStageKind, eval, CVal.asBool_bv, CVal.asNat_nv, holdMs]
+    cases rej
+    · cases okH
+      · simp
+      · cases risk with
+        | none   => by_cases h : hs <= now <;> simp [h]
+        | warn   => by_cases h : hs + 1500 <= now <;> simp [h]
+        | danger => by_cases h : hs + 3000 <= now <;> simp [h]
+    · simp
+
+-- ============================================================================
+-- 11. Solana Never-Blind-Sign & SLIP-10 Hardened-Only ASTs (`sol.c`, `slip10.c`)
+-- ============================================================================
+
+def ast_solMsgValid : CExpr :=
+  CExpr.and (CExpr.and (CExpr.eq (.var "nsig") (.u64 1)) (CExpr.eq (.var "v0AltCount") (.u64 0)))
+    (.var "programAllowlisted")
+
+def env_sol (nsig alt : Nat) (progOk : Bool) : Env
+  | "nsig"               => .nv nsig
+  | "v0AltCount"         => .nv alt
+  | "programAllowlisted" => .bv progOk
+  | _                    => .nv 0
+
+/-- Soundness Theorem B15: `ast_solMsgValid` equals `Ironbond.solMsgValid` on ALL inputs. -/
+theorem ast_solMsgValid_sound (nsig alt : Nat) (progOk : Bool) :
+    (eval (env_sol nsig alt progOk) ast_solMsgValid).asBool = solMsgValid nsig alt progOk := by
+  unfold ast_solMsgValid solMsgValid env_sol
+  simp [eval, CVal.asBool, CVal.asNat]
+
+def ast_slip10PathValid4 : CExpr :=
+  let n := CExpr.var "n"
+  let ok0 := CExpr.ite (CExpr.lt (.u64 0) n) (.var "h0") (.bool true)
+  let ok1 := CExpr.ite (CExpr.lt (.u64 1) n) (.var "h1") (.bool true)
+  let ok2 := CExpr.ite (CExpr.lt (.u64 2) n) (.var "h2") (.bool true)
+  let ok3 := CExpr.ite (CExpr.lt (.u64 3) n) (.var "h3") (.bool true)
+  CExpr.and ok0 (CExpr.and ok1 (CExpr.and ok2 ok3))
+
+def env_slip10 (n : Nat) (h0 h1 h2 h3 : Bool) : Env
+  | "n"  => .nv n
+  | "h0" => .bv h0
+  | "h1" => .bv h1
+  | "h2" => .bv h2
+  | "h3" => .bv h3
+  | _    => .nv 0
+
+/-- Soundness Theorem B16: `ast_slip10PathValid4` equals `Ironbond.slip10PathValid ([h0,h1,h2,h3].take n)`
+    for ALL lengths `n ≤ 4` and ALL hardened-bit combinations! -/
+theorem ast_slip10PathValid4_sound (n : Nat) (hn : n ≤ 4) (h0 h1 h2 h3 : Bool) :
+    (eval (env_slip10 n h0 h1 h2 h3) ast_slip10PathValid4).asBool =
+    slip10PathValid ([h0, h1, h2, h3].take n) := by
+  have : n = 0 ∨ n = 1 ∨ n = 2 ∨ n = 3 ∨ n = 4 := by omega
+  rcases this with rfl | rfl | rfl | rfl | rfl <;>
+    cases h0 <;> cases h1 <;> cases h2 <;> cases h3 <;> rfl
+
+-- ============================================================================
+-- 12. Keystore Vault Unlock & Flash-First Erase ASTs (`keystore.c`)
+-- ============================================================================
+
+def encodeKsRc : KsUnlockRc -> Nat
+  | .ok          => 0
+  | .wrongPin    => 1
+  | .wiped       => 2
+  | .interrupted => 3
+  | .error       => 4
+
+def env_vault (v : VaultState) (pinOk flashEraseOk : Bool) : Env
+  | "ksPend"       => .bv v.ksPend
+  | "blobExists"   => .bv v.blobExists
+  | "se1Attempts"  => .nv v.se1Attempts
+  | "seWiped"      => .bv v.seWiped
+  | "pinCorrect"   => .bv pinOk
+  | "flashEraseOk" => .bv flashEraseOk
+  | _              => .nv 0
+
+private def vaultErrCond : CExpr :=
+  CExpr.or (CExpr.not (.var "blobExists"))
+    (CExpr.or (.var "seWiped") (CExpr.eq (.var "se1Attempts") (.u64 0)))
+
+def ast_vaultUnlock_rc : CExpr :=
+  CExpr.ite (.var "ksPend") (.u64 3)
+    (CExpr.ite vaultErrCond (.u64 4)
+      (CExpr.ite (.var "pinCorrect") (.u64 0)
+        (CExpr.ite (CExpr.eq (.var "se1Attempts") (.u64 1)) (.u64 2) (.u64 1))))
+
+def ast_vaultUnlock_attempts : CExpr :=
+  CExpr.ite (.var "ksPend") (.var "se1Attempts")
+    (CExpr.ite vaultErrCond (.var "se1Attempts")
+      (CExpr.ite (.var "pinCorrect") (.u64 10)
+        (CExpr.ite (CExpr.eq (.var "se1Attempts") (.u64 1)) (.u64 0)
+          (CExpr.sub (.var "se1Attempts") (.u64 1)))))
+
+def ast_vaultUnlock_wiped : CExpr :=
+  CExpr.ite (.var "ksPend") (.var "seWiped")
+    (CExpr.ite vaultErrCond (.var "seWiped")
+      (CExpr.ite (.var "pinCorrect") (.var "seWiped")
+        (CExpr.ite (CExpr.eq (.var "se1Attempts") (.u64 1)) (.bool true) (.var "seWiped"))))
+
+def ast_vaultUnlock_blob : CExpr :=
+  CExpr.ite (.var "ksPend") (.var "blobExists")
+    (CExpr.ite vaultErrCond (.var "blobExists")
+      (CExpr.ite (.var "pinCorrect") (.var "blobExists")
+        (CExpr.ite (CExpr.eq (.var "se1Attempts") (.u64 1)) (.bool false) (.var "blobExists"))))
+
+def ast_vaultErase_ok : CExpr :=
+  .var "flashEraseOk"
+
+def ast_vaultErase_wiped : CExpr :=
+  CExpr.ite (CExpr.not (.var "flashEraseOk")) (.var "seWiped") (.bool true)
+
+/-- Soundness Theorem B17: `ast_vaultUnlock_rc` equals `encodeKsRc (vaultUnlock v pinOk).2`. -/
+theorem ast_vaultUnlock_rc_sound (v : VaultState) (pinOk flashOk : Bool) :
+    (eval (env_vault v pinOk flashOk) ast_vaultUnlock_rc).asNat =
+    encodeKsRc (vaultUnlock v pinOk).2 := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases pinOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultUnlock_rc, vaultErrCond, vaultUnlock, encodeKsRc, env_vault, eval, CVal.asNat, CVal.asBool]
+
+/-- Soundness Theorem B18: `ast_vaultUnlock_attempts` equals `(vaultUnlock v pinOk).1.se1Attempts`. -/
+theorem ast_vaultUnlock_attempts_sound (v : VaultState) (pinOk flashOk : Bool) :
+    (eval (env_vault v pinOk flashOk) ast_vaultUnlock_attempts).asNat =
+    (vaultUnlock v pinOk).1.se1Attempts := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases pinOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultUnlock_attempts, vaultErrCond, vaultUnlock, env_vault, eval, CVal.asNat, CVal.asBool]
+
+/-- Soundness Theorem B19: `ast_vaultUnlock_wiped` equals `(vaultUnlock v pinOk).1.seWiped`. -/
+theorem ast_vaultUnlock_wiped_sound (v : VaultState) (pinOk flashOk : Bool) :
+    (eval (env_vault v pinOk flashOk) ast_vaultUnlock_wiped).asBool =
+    (vaultUnlock v pinOk).1.seWiped := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases pinOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultUnlock_wiped, vaultErrCond, vaultUnlock, env_vault, eval, CVal.asNat, CVal.asBool]
+
+/-- Soundness Theorem B20: `ast_vaultUnlock_blob` equals `(vaultUnlock v pinOk).1.blobExists`. -/
+theorem ast_vaultUnlock_blob_sound (v : VaultState) (pinOk flashOk : Bool) :
+    (eval (env_vault v pinOk flashOk) ast_vaultUnlock_blob).asBool =
+    (vaultUnlock v pinOk).1.blobExists := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases pinOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultUnlock_blob, vaultErrCond, vaultUnlock, env_vault, eval, CVal.asNat, CVal.asBool]
+
+/-- Soundness Theorem B21: `ast_vaultErase_ok` equals `(vaultErase v flashOk).2`. -/
+theorem ast_vaultErase_ok_sound (v : VaultState) (pinOk flashOk : Bool) :
+    (eval (env_vault v pinOk flashOk) ast_vaultErase_ok).asBool =
+    (vaultErase v flashOk).2 := by
+  cases flashOk <;> rfl
+
+/-- Soundness Theorem B22: `ast_vaultErase_wiped` equals `(vaultErase v flashOk).1.seWiped`. -/
+theorem ast_vaultErase_wiped_sound (v : VaultState) (pinOk flashOk : Bool) :
+    (eval (env_vault v pinOk flashOk) ast_vaultErase_wiped).asBool =
+    (vaultErase v flashOk).1.seWiped := by
+  cases flashOk <;> cases v.seWiped <;> rfl
+
+-- ============================================================================
+-- 13. 25th-Word Plausible Deniability Policy AST (`policy.c`)
+-- ============================================================================
+
+def ast_policySave_flashDelta : CExpr :=
+  CExpr.ite (.var "hasPassphrase") (.u64 0) (.u64 1)
+
+def env_policy (hasPass : Bool) : Env
+  | "hasPassphrase" => .bv hasPass
+  | _               => .nv 0
+
+/-- Soundness Theorem B23: `ast_policySave_flashDelta` equals the exact flash-write delta
+    `(policySave st hasPass fp addr).flashBooks.length - st.flashBooks.length` on ALL inputs. -/
+theorem ast_policySave_flashDelta_sound (st : PolicyStore) (hasPass : Bool) (fp addr : Nat) :
+    (eval (env_policy hasPass) ast_policySave_flashDelta).asNat =
+    (policySave st hasPass fp addr).flashBooks.length - st.flashBooks.length := by
+  cases hasPass <;> simp [ast_policySave_flashDelta, policySave, env_policy, eval, CVal.asNat, CVal.asBool]
+
+-- ============================================================================
+-- 14. USB Host Protocol State Machine Bisimulation ASTs (`host.c`)
+-- ============================================================================
+
+def encodeHostUI : HostUIState -> Nat
+  | .idle     => 0
+  | .signing  => 1
+  | .showAddr => 2
+  | .aeWait   => 3
+
+def encodeHostReply : HostReply -> Nat
+  | .none      => 0
+  | .ok        => 1
+  | .busy      => 2
+  | .refused   => 3
+  | .signature => 4
+  | .keyImage  => 5
+
+def encodeHostEvent : HostEvent -> Nat
+  | .setBlocked true  => 0
+  | .setBlocked false => 1
+  | .clearRam         => 2
+  | .requestSign      => 3
+  | .approve          => 4
+  | .reject           => 5
+  | .fetchSig         => 6
+  | .fetchKeyImage    => 7
+
+def env_host (s : HostState) (e : HostEvent) : Env
+  | "blocked"   => .bv s.blocked
+  | "ui"        => .nv (encodeHostUI s.ui)
+  | "sigsReady" => .bv s.sigsReady
+  | "xmrKiLeft" => .nv s.xmrKiLeft
+  | "event"     => .nv (encodeHostEvent e)
+  | _           => .nv 0
+
+private def hostBusyNow : CExpr :=
+  CExpr.or (.var "blocked")
+    (CExpr.or (CExpr.eq (.var "ui") (.u64 1)) (CExpr.eq (.var "ui") (.u64 2)))
+
+def ast_hostStep_blocked : CExpr :=
+  CExpr.ite (CExpr.eq (.var "event") (.u64 0)) (.bool true)
+    (CExpr.ite (CExpr.eq (.var "event") (.u64 1)) (.bool false) (.var "blocked"))
+
+def ast_hostStep_ui : CExpr :=
+  let ev := CExpr.var "event"
+  let ui := CExpr.var "ui"
+  CExpr.ite (CExpr.eq ev (.u64 0)) (.u64 0)
+    (CExpr.ite (CExpr.eq ev (.u64 1)) ui
+      (CExpr.ite (CExpr.eq ev (.u64 2)) (.u64 0)
+        (CExpr.ite (CExpr.eq ev (.u64 3))
+          (CExpr.ite hostBusyNow ui (.u64 1))
+          (CExpr.ite (CExpr.eq ev (.u64 4))
+            (CExpr.ite (.var "blocked") ui
+              (CExpr.ite (CExpr.eq ui (.u64 1)) (.u64 0) ui))
+            (CExpr.ite (CExpr.eq ev (.u64 5))
+              (CExpr.ite (.var "blocked") ui (.u64 0))
+              (CExpr.ite hostBusyNow ui (.u64 0)))))))
+
+def ast_hostStep_sigsReady : CExpr :=
+  let ev := CExpr.var "event"
+  let sr := CExpr.var "sigsReady"
+  CExpr.ite (CExpr.eq ev (.u64 0)) (.bool false)
+    (CExpr.ite (CExpr.eq ev (.u64 2)) (.bool false)
+      (CExpr.ite (CExpr.eq ev (.u64 3))
+        (CExpr.ite hostBusyNow sr (.bool false))
+        (CExpr.ite (CExpr.eq ev (.u64 4))
+          (CExpr.ite (.var "blocked") sr
+            (CExpr.ite (CExpr.eq (.var "ui") (.u64 1)) (.bool true) sr))
+          (CExpr.ite (CExpr.eq ev (.u64 7))
+            (CExpr.ite hostBusyNow sr (.bool false))
+            sr))))
+
+def ast_hostStep_xmrKiLeft : CExpr :=
+  let ev := CExpr.var "event"
+  let ki := CExpr.var "xmrKiLeft"
+  CExpr.ite (CExpr.eq ev (.u64 0)) (.u64 0)
+    (CExpr.ite (CExpr.eq ev (.u64 2)) (.u64 0)
+      (CExpr.ite (CExpr.eq ev (.u64 3))
+        (CExpr.ite hostBusyNow ki (.u64 0))
+        (CExpr.ite (CExpr.eq ev (.u64 6))
+          (CExpr.ite hostBusyNow ki (.u64 0))
+          (CExpr.ite (CExpr.eq ev (.u64 7))
+            (CExpr.ite hostBusyNow ki
+              (CExpr.ite (CExpr.gt ki (.u64 0)) (CExpr.sub ki (.u64 1)) ki))
+            ki))))
+
+def ast_hostStep_reply : CExpr :=
+  let ev := CExpr.var "event"
+  let ui := CExpr.var "ui"
+  CExpr.ite (CExpr.eq ev (.u64 3))
+    (CExpr.ite hostBusyNow (.u64 2) (.u64 0))
+    (CExpr.ite (CExpr.eq ev (.u64 4))
+      (CExpr.ite (.var "blocked") (.u64 0)
+        (CExpr.ite (CExpr.eq ui (.u64 1)) (.u64 4) (.u64 0)))
+      (CExpr.ite (CExpr.eq ev (.u64 5))
+        (CExpr.ite (.var "blocked") (.u64 0)
+          (CExpr.ite (CExpr.or (CExpr.eq ui (.u64 1)) (CExpr.eq ui (.u64 2))) (.u64 3) (.u64 0)))
+        (CExpr.ite (CExpr.eq ev (.u64 6))
+          (CExpr.ite hostBusyNow (.u64 2)
+            (CExpr.ite (.var "sigsReady") (.u64 4) (.u64 3)))
+          (CExpr.ite (CExpr.eq ev (.u64 7))
+            (CExpr.ite hostBusyNow (.u64 2)
+              (CExpr.ite (CExpr.gt (.var "xmrKiLeft") (.u64 0)) (.u64 5) (.u64 3)))
+            (.u64 0)))))
+
+/-- Soundness Theorem B24: `ast_hostStep_blocked` equals `(hostStep s e).1.blocked`. -/
+theorem ast_hostStep_blocked_sound (s : HostState) (e : HostEvent) :
+    (eval (env_host s e) ast_hostStep_blocked).asBool = (hostStep s e).1.blocked := by
+  rcases s with ⟨blk, ui, sr, ki⟩
+  cases e with
+  | setBlocked b => cases b <;> rfl
+  | clearRam => rfl
+  | requestSign =>
+    cases blk <;> cases ui <;> rfl
+  | approve =>
+    cases blk <;> cases ui <;> rfl
+  | reject =>
+    cases blk <;> cases ui <;> rfl
+  | fetchSig =>
+    cases blk <;> cases ui <;> cases sr <;> rfl
+  | fetchKeyImage =>
+    cases blk <;> cases ui <;> by_cases h : ki > 0 <;>
+      simp [h, ast_hostStep_blocked, hostStep, env_host, encodeHostEvent, eval, CVal.asBool, CVal.asNat]
+
+/-- Soundness Theorem B25: `ast_hostStep_ui` equals `encodeHostUI (hostStep s e).1.ui`. -/
+theorem ast_hostStep_ui_sound (s : HostState) (e : HostEvent) :
+    (eval (env_host s e) ast_hostStep_ui).asNat = encodeHostUI (hostStep s e).1.ui := by
+  rcases s with ⟨blk, ui, sr, ki⟩
+  cases e with
+  | setBlocked b => cases b <;> cases ui <;> rfl
+  | clearRam => cases ui <;> rfl
+  | requestSign => cases blk <;> cases ui <;> rfl
+  | approve => cases blk <;> cases ui <;> rfl
+  | reject => cases blk <;> cases ui <;> rfl
+  | fetchSig => cases blk <;> cases ui <;> cases sr <;> rfl
+  | fetchKeyImage =>
+    cases blk <;> cases ui <;> by_cases h : ki > 0 <;>
+      simp [h, ast_hostStep_ui, hostBusyNow, hostStep, env_host, encodeHostEvent, encodeHostUI, eval, CVal.asBool, CVal.asNat]
+
+/-- Soundness Theorem B26: `ast_hostStep_sigsReady` equals `(hostStep s e).1.sigsReady`. -/
+theorem ast_hostStep_sigsReady_sound (s : HostState) (e : HostEvent) :
+    (eval (env_host s e) ast_hostStep_sigsReady).asBool = (hostStep s e).1.sigsReady := by
+  rcases s with ⟨blk, ui, sr, ki⟩
+  cases e with
+  | setBlocked b => cases b <;> cases sr <;> rfl
+  | clearRam => cases sr <;> rfl
+  | requestSign => cases blk <;> cases ui <;> cases sr <;> rfl
+  | approve => cases blk <;> cases ui <;> cases sr <;> rfl
+  | reject => cases blk <;> cases ui <;> cases sr <;> rfl
+  | fetchSig => cases blk <;> cases ui <;> cases sr <;> rfl
+  | fetchKeyImage =>
+    cases blk <;> cases ui <;> cases sr <;> by_cases h : ki > 0 <;>
+      simp [h, ast_hostStep_sigsReady, hostBusyNow, hostStep, env_host, encodeHostEvent, encodeHostUI, eval, CVal.asBool, CVal.asNat]
+
+/-- Soundness Theorem B27: `ast_hostStep_xmrKiLeft` equals `(hostStep s e).1.xmrKiLeft`. -/
+theorem ast_hostStep_xmrKiLeft_sound (s : HostState) (e : HostEvent) :
+    (eval (env_host s e) ast_hostStep_xmrKiLeft).asNat = (hostStep s e).1.xmrKiLeft := by
+  rcases s with ⟨blk, ui, sr, ki⟩
+  cases e with
+  | setBlocked b => cases b <;> rfl
+  | clearRam => rfl
+  | requestSign => cases blk <;> cases ui <;> rfl
+  | approve => cases blk <;> cases ui <;> rfl
+  | reject => cases blk <;> cases ui <;> rfl
+  | fetchSig => cases blk <;> cases ui <;> cases sr <;> rfl
+  | fetchKeyImage =>
+    cases blk <;> cases ui <;> by_cases h : ki > 0 <;>
+      simp [h, ast_hostStep_xmrKiLeft, hostBusyNow, hostStep, env_host, encodeHostEvent, encodeHostUI, eval, CVal.asBool, CVal.asNat]
+
+/-- Soundness Theorem B28: `ast_hostStep_reply` equals `encodeHostReply (hostStep s e).2`. -/
+theorem ast_hostStep_reply_sound (s : HostState) (e : HostEvent) :
+    (eval (env_host s e) ast_hostStep_reply).asNat = encodeHostReply (hostStep s e).2 := by
+  rcases s with ⟨blk, ui, sr, ki⟩
+  cases e with
+  | setBlocked b => cases b <;> rfl
+  | clearRam => rfl
+  | requestSign => cases blk <;> cases ui <;> rfl
+  | approve => cases blk <;> cases ui <;> rfl
+  | reject => cases blk <;> cases ui <;> rfl
+  | fetchSig => cases blk <;> cases ui <;> cases sr <;> rfl
+  | fetchKeyImage =>
+    cases blk <;> cases ui <;> by_cases h : ki > 0 <;>
+      simp [h, ast_hostStep_reply, hostBusyNow, hostStep, env_host, encodeHostEvent, encodeHostUI, encodeHostReply, eval, CVal.asBool, CVal.asNat]
+
+-- ============================================================================
 -- Minimal Deterministic C99 Pretty-Printer (~30 lines TCB)
 -- ============================================================================
 
@@ -645,6 +1253,78 @@ def emitHeader : String :=
     "",
     "static inline bool lean_spec_msg_policy_valid(bool allPrintableOrNl, bool isBareHex40) {",
     s!"    return {emitExpr ast_msgPolicyValid};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_sign_step_page(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {",
+    s!"    return {emitExpr ast_signStep_page};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_sign_step_review_since(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {",
+    s!"    return {emitExpr ast_signStep_reviewSince};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_sign_step_hold_start(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {",
+    s!"    return {emitExpr ast_signStep_holdStart};",
+    "}",
+    "",
+    "static inline bool lean_spec_sign_step_saw_ok_release(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {",
+    s!"    return {emitExpr ast_signStep_sawOkRelease};",
+    "}",
+    "",
+    "static inline bool lean_spec_sol_msg_valid(uint64_t nsig, uint64_t v0AltCount, bool programAllowlisted) {",
+    s!"    return {emitExpr ast_solMsgValid};",
+    "}",
+    "",
+    "static inline bool lean_spec_slip10_path_valid4(uint64_t n, bool h0, bool h1, bool h2, bool h3) {",
+    s!"    return {emitExpr ast_slip10PathValid4};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_vault_unlock_rc(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {",
+    s!"    return {emitExpr ast_vaultUnlock_rc};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_vault_unlock_attempts(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {",
+    s!"    return {emitExpr ast_vaultUnlock_attempts};",
+    "}",
+    "",
+    "static inline bool lean_spec_vault_unlock_wiped(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {",
+    s!"    return {emitExpr ast_vaultUnlock_wiped};",
+    "}",
+    "",
+    "static inline bool lean_spec_vault_unlock_blob(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {",
+    s!"    return {emitExpr ast_vaultUnlock_blob};",
+    "}",
+    "",
+    "static inline bool lean_spec_vault_erase_ok(bool flashEraseOk) {",
+    s!"    return {emitExpr ast_vaultErase_ok};",
+    "}",
+    "",
+    "static inline bool lean_spec_vault_erase_wiped(bool seWiped, bool flashEraseOk) {",
+    s!"    return {emitExpr ast_vaultErase_wiped};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_policy_flash_delta(bool hasPassphrase) {",
+    s!"    return {emitExpr ast_policySave_flashDelta};",
+    "}",
+    "",
+    "static inline bool lean_spec_host_step_blocked(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {",
+    s!"    return {emitExpr ast_hostStep_blocked};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_host_step_ui(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {",
+    s!"    return {emitExpr ast_hostStep_ui};",
+    "}",
+    "",
+    "static inline bool lean_spec_host_step_sigs_ready(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {",
+    s!"    return {emitExpr ast_hostStep_sigsReady};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_host_step_xmr_ki_left(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {",
+    s!"    return {emitExpr ast_hostStep_xmrKiLeft};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_host_step_reply(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {",
+    s!"    return {emitExpr ast_hostStep_reply};",
     "}",
     ""
   ]

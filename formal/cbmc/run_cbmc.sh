@@ -20,25 +20,25 @@ COMMON_FLAGS=(
 
 echo "=== CBMC: $( "$CBMC" --version ) ==="
 
-echo "[1/23] Proving rlp.c (memory safety + strict canonicality)..."
+echo "[1/26] Proving rlp.c (memory safety + strict canonicality)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --unwind 66 \
     -I"$ROOT/firmware/wallet/include" \
     "$ROOT/formal/cbmc/proof_rlp.c" \
     "$ROOT/firmware/wallet/rlp.c"
 
-echo "[2/23] Proving proto.c (TLV allowlist + no-duplicate + ASCII NUL safety)..."
+echo "[2/26] Proving proto.c (TLV allowlist + no-duplicate + ASCII NUL safety)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --unwind 18 \
     -I"$ROOT/firmware/ui/include" \
     "$ROOT/formal/cbmc/proof_proto.c" \
     "$ROOT/firmware/ui/proto.c"
 
-echo "[3/23] Proving u256.c (overflow detection + fail-closed unlimited threshold)..."
+echo "[3/26] Proving u256.c (overflow detection + fail-closed unlimited threshold)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --unwind 42 \
     -I"$ROOT/firmware/wallet/include" \
     "$ROOT/formal/cbmc/proof_u256.c" \
     "$ROOT/firmware/wallet/u256.c"
 
-echo "[4/23] Proving signflow.c (approval state machine + guard + hold timing)..."
+echo "[4/26] Proving signflow.c (approval state machine + guard + hold timing)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --unwind 10 \
     -I"$ROOT/firmware/ui/include" \
     -I"$ROOT/firmware/hw/include" \
@@ -46,7 +46,7 @@ echo "[4/23] Proving signflow.c (approval state machine + guard + hold timing)..
     "$ROOT/formal/cbmc/proof_signflow.c" \
     "$ROOT/firmware/ui/signflow.c"
 
-echo "[5/23] Proving fwimage.c + rollback.c (2-of-3 hybrid PQ bootloader + Lean equivalence + ARM vectors)..."
+echo "[5/26] Proving fwimage.c + rollback.c (2-of-3 hybrid PQ bootloader + Lean equivalence + ARM vectors)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 34 --object-bits 10 \
     --unwindset nonzero_bytes.0:6200,fw_signing_hash.0:165,fw_check.0:4,fw_check.1:4,fw_check.2:4,fw_check_arm_vectors_once.0:18,prove_fw_verify.0:34,prove_fw_verify.1:4,prove_fw_verify.2:4,prove_fw_verify.3:4,prove_fw_verify.4:4,prove_fw_verify.5:34,prove_fw_verify.6:4,prove_fw_verify.7:4,prove_arm_vectors.0:130 \
     -Dmemcmp=cbmc_fast_memcmp \
@@ -60,7 +60,7 @@ echo "[5/23] Proving fwimage.c + rollback.c (2-of-3 hybrid PQ bootloader + Lean 
     "$ROOT/firmware/boot/fwimage.c" \
     "$ROOT/firmware/boot/rollback.c"
 
-echo "[6/23] Proving entropy.c (dice >= 99 + charset + patterns + TRNG RCT + Lean equivalence)..."
+echo "[6/26] Proving entropy.c (dice >= 99 + charset + patterns + TRNG RCT + Lean equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 104 \
     --unwindset entropy_health_check.0:1026,entropy_health_check.1:514,entropy_health_check.2:4 \
     -I"$ROOT/firmware/wallet/include" \
@@ -69,20 +69,20 @@ echo "[6/23] Proving entropy.c (dice >= 99 + charset + patterns + TRNG RCT + Lea
     "$ROOT/formal/cbmc/proof_entropy.c" \
     "$ROOT/firmware/wallet/entropy.c"
 
-echo "[7/23] Proving rollback.c (dual-slot monotonicity + ECC faults + tamper refusal + Lean equivalence)..."
+echo "[7/26] Proving rollback.c (dual-slot monotonicity + ECC faults + tamper refusal + Lean equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 20 \
     --unwindset is_erased.0:68,rb_crc32.0:10,rb_crc32.1:14 \
     -I"$ROOT/firmware/boot/include" \
     "$ROOT/formal/cbmc/proof_rollback.c" \
     "$ROOT/firmware/boot/rollback.c"
 
-echo "[8/23] Proving feeguard.c (64-bit fee refusal + monotonic risk + Lean total equivalence)..."
+echo "[8/26] Proving feeguard.c (64-bit fee refusal + monotonic risk + Lean total equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 25 -Dsnprintf=cbmc_snprintf \
     -I"$ROOT/firmware/wallet/include" \
     "$ROOT/formal/cbmc/proof_feeguard.c" \
     "$ROOT/firmware/wallet/feeguard.c"
 
-echo "[9/23] Proving keystore.c (constant-time PIN format validation)..."
+echo "[9/26] Proving keystore.c (constant-time PIN format validation)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 24 \
     -I"$ROOT/firmware/wallet/include" \
     -I"$ROOT/firmware/hw/include" \
@@ -92,7 +92,7 @@ echo "[9/23] Proving keystore.c (constant-time PIN format validation)..."
     "$ROOT/formal/cbmc/proof_keystore.c" \
     "$ROOT/firmware/wallet/keystore.c"
 
-echo "[10/23] Proving pq.c + bip32.c (all-hardened PQ paths + alg/index bounds + FIPS 204 ctx guard)..."
+echo "[10/26] Proving pq.c + bip32.c (all-hardened PQ paths + alg/index bounds + FIPS 204 ctx guard)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 32 \
     -DMLD_CONFIG_FILE=\"mldsa_ironbond_config.h\" \
     -I"$ROOT/firmware/wallet/include" \
@@ -105,7 +105,7 @@ echo "[10/23] Proving pq.c + bip32.c (all-hardened PQ paths + alg/index bounds +
     "$ROOT/firmware/wallet/pq.c" \
     "$ROOT/firmware/wallet/bip32.c"
 
-echo "[11/23] Proving seaport.c (Seaport 1.6 anti-drainer invariants + Lean equivalence)..."
+echo "[11/26] Proving seaport.c (Seaport 1.6 anti-drainer invariants + Lean equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 34 --object-bits 10 \
     --unwindset seaport_parse_raw.0:3,seaport_parse_raw.1:5,seaport_intent.0:3,seaport_intent.1:5,seaport_intent.2:3,seaport_intent.3:5,find_token.0:2,strip_commas.0:4,le64.0:9 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp \
@@ -114,7 +114,7 @@ echo "[11/23] Proving seaport.c (Seaport 1.6 anti-drainer invariants + Lean equi
     "$ROOT/formal/cbmc/proof_seaport.c" \
     "$ROOT/firmware/wallet/seaport.c"
 
-echo "[12/23] Proving evm.c (never blind-sign: EIP-7702 refusal, 7-selector allowlist & DANGER escalation)..."
+echo "[12/26] Proving evm.c (never blind-sign: EIP-7702 refusal, 7-selector allowlist & DANGER escalation)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 34 --object-bits 10 \
     --unwindset evm_chain.0:7,find_token.0:22,decode_intent.1:4 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp \
@@ -123,7 +123,7 @@ echo "[12/23] Proving evm.c (never blind-sign: EIP-7702 refusal, 7-selector allo
     "$ROOT/formal/cbmc/proof_evm.c" \
     "$ROOT/firmware/wallet/evm.c"
 
-echo "[13/23] Proving sol.c (never blind-sign: unknown program/v0 ALT/SPL mint/priority-fee overflow refusal)..."
+echo "[13/26] Proving sol.c (never blind-sign: unknown program/v0 ALT/SPL mint + Lean equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 34 --object-bits 10 \
     --unwindset sol_ata.0:2,sol_message_intent.0:5,sol_message_intent.1:3,sol_message_intent.2:4,sol_message_intent.3:4,sol_message_intent.4:3,sol_message_intent.5:2,sol_message_intent.6:3,sol_message_intent.7:2,fmt_units.0:11,fmt_units.1:11,shortvec.0:4,le.0:9 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp \
@@ -133,7 +133,7 @@ echo "[13/23] Proving sol.c (never blind-sign: unknown program/v0 ALT/SPL mint/p
     "$ROOT/formal/cbmc/proof_sol.c" \
     "$ROOT/firmware/wallet/sol.c"
 
-echo "[14/23] Proving message.c (EIP-191/SIWE: charset, raw-hex blind-sign, wrong-account + Lean equivalence)..."
+echo "[14/26] Proving message.c (EIP-191/SIWE: charset, raw-hex blind-sign, wrong-account + Lean equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 22 --object-bits 10 \
     --unwindset msg_intent.0:240,msg_intent.1:10,msg_intent.2:10,msg_intent.3:60,msg_intent.4:10,siwe_intent.0:43,siwe_intent.1:4,siwe_intent.2:3,siwe_intent.3:10,add_long.0:2,is_hex.0:44,next_line.0:60,host_of.0:26,host_of.1:26,host_of.2:26,cbmc_fast_memcmp.0:50,prove_bare_hex_refused.0:44,prove_siwe_policy.0:42 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp -Dstrcmp=cbmc_fast_strcmp -Dstrlen=cbmc_fast_strlen \
@@ -142,7 +142,7 @@ echo "[14/23] Proving message.c (EIP-191/SIWE: charset, raw-hex blind-sign, wron
     "$ROOT/formal/cbmc/proof_message.c" \
     "$ROOT/firmware/wallet/message.c"
 
-echo "[15/23] Proving permit.c (EIP-2612/Permit2: kind/owner/bounds + Lean total equivalence)..."
+echo "[15/26] Proving permit.c (EIP-2612/Permit2: kind/owner/bounds + Lean total equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 34 --object-bits 10 \
     --unwindset token_info.0:2,permit_intent.0:14,permit_intent.1:28 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp \
@@ -150,14 +150,14 @@ echo "[15/23] Proving permit.c (EIP-2612/Permit2: kind/owner/bounds + Lean total
     "$ROOT/formal/cbmc/proof_permit.c" \
     "$ROOT/firmware/wallet/permit.c"
 
-echo "[16/23] Proving hyperliquid.c (all 9 actions + bidirectional spot anti-spoof + Lean equivalence)..."
+echo "[16/26] Proving hyperliquid.c (all 9 actions + bidirectional spot anti-spoof + Lean equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 48 --object-bits 10 \
     -Dsnprintf=cbmc_snprintf \
     -I"$ROOT/firmware/wallet/include" \
     "$ROOT/formal/cbmc/proof_hyperliquid.c" \
     "$ROOT/firmware/wallet/hyperliquid.c"
 
-echo "[17/23] Proving btc.c (duplicate-prevout, script allowlist, OP_RETURN refusal, fee cap & fee-rate escalation)..."
+echo "[17/26] Proving btc.c (duplicate-prevout, script allowlist, OP_RETURN refusal, fee cap & fee-rate escalation)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 44 --object-bits 10 \
     --unwindset cbmc_fast_memcmp.0:38,parse_tx_body.0:4,parse_tx_body.1:4,parse_tx_body.2:3,btc_tx_intent.0:3,btc_tx_intent.1:3,btc_tx_intent.2:3,btc_tx_intent.3:3,btc_tx_intent.4:3,btc_tx_intent.5:3,rd_le.0:9 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp \
@@ -167,7 +167,7 @@ echo "[17/23] Proving btc.c (duplicate-prevout, script allowlist, OP_RETURN refu
     "$ROOT/firmware/wallet/btc.c" \
     "$ROOT/firmware/wallet/feeguard.c"
 
-echo "[18/23] Proving monero_tx.c (n_out>=2, lookahead, ring/KI ordering, sum conservation & fee cap)..."
+echo "[18/26] Proving monero_tx.c (n_out>=2, lookahead, ring/KI ordering, sum conservation & fee cap)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 20 --object-bits 10 \
     --unwindset cbmc_fast_memcmp.0:34,xmr_tx_parse.0:2,xmr_tx_parse.1:2,xmr_tx_parse.2:2,xmr_tx_parse.3:2,xmr_tx_parse.4:2,xmr_tx_parse.5:2,xmr_tx_parse.6:3,xmr_tx_parse.7:2,xmr_tx_parse.8:2,xmr_tx_parse.9:17,xmr_tx_parse.10:2,xmr_tx_parse.11:2,xmr_tx_parse.12:3,xmr_tx_parse.13:3,xmr_tx_parse.14:3,xmr_format_amount.0:14,xmr_format_amount.1:14 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp \
@@ -179,7 +179,7 @@ echo "[18/23] Proving monero_tx.c (n_out>=2, lookahead, ring/KI ordering, sum co
     "$ROOT/firmware/wallet/monero_tx.c" \
     "$ROOT/firmware/wallet/feeguard.c"
 
-echo "[19/23] Proving flashstore.c (dual-bank equal-gen refusal, anti-rollback, tamper fail-closed + Lean equivalence)..."
+echo "[19/26] Proving flashstore.c (dual-bank equal-gen refusal, anti-rollback, tamper fail-closed + Lean equivalence)..."
 for fn in prove_equal_gen_refused prove_newer_bank_wins_and_retires_old prove_anti_rollback_damaged_newer_bank prove_nonvirgin_garbage_refused prove_write_read_and_invalid_names prove_erase_and_reopen prove_committed_tamper_fails_closed prove_lean_fs_select_bank; do
     "$CBMC" "${COMMON_FLAGS[@]}" --function "$fn" --slice-formula --unwind 20 --object-bits 10 \
         --unwindset reset_flash.0:258,sim_erase.0:130,sim_program.0:18,write_hdr_slot.0:18,is_erased.0:130,crc32.0:10,crc32.1:14,ref_crc32.0:10,ref_crc32.1:14,walk.0:5,erase_bank.0:3,program_bytes.0:3,wipe_buf.0:5,fs_eq_flash.0:4,fs_copy_from_flash.0:4,strlen.0:27 \
@@ -188,7 +188,7 @@ for fn in prove_equal_gen_refused prove_newer_bank_wins_and_retires_old prove_an
         "$ROOT/firmware/hw/flashstore.c"
 done
 
-echo "[20/23] Proving bip39.c + eth.c (EIP-55 strict checksum, hex syntax, BIP39 length & ASCII passphrase bounds)..."
+echo "[20/26] Proving bip39.c + eth.c (EIP-55 strict checksum, hex syntax, BIP39 length & ASCII passphrase bounds)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 66 --object-bits 10 \
     --unwindset bip39_to_seed.0:260,ct_strlen_public.0:260,hw_zeroize.0:266,prove_bip39_guards.0:18,prove_bip39_guards.1:260 \
     -I"$ROOT/firmware/wallet/include" \
@@ -199,7 +199,7 @@ echo "[20/23] Proving bip39.c + eth.c (EIP-55 strict checksum, hex syntax, BIP39
     "$ROOT/firmware/wallet/bip39.c" \
     "$ROOT/firmware/wallet/eth.c"
 
-echo "[21/23] Proving bech32.c + base58.c (SegWit v0/v1 Bech32/Bech32m round-trip, tamper & mixed-case refusal, Base58Check bounds)..."
+echo "[21/26] Proving bech32.c + base58.c (SegWit v0/v1 Bech32/Bech32m round-trip, tamper & mixed-case refusal, Base58Check bounds)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 40 --object-bits 10 \
     --unwindset base58_encode.0:8,base58_encode.1:10,base58_encode.2:4,base58_encode.3:8,base58_encode.4:8,base58_encode.5:10,convert_bits.0:4,convert_bits.1:56,segwit_addr_encode.0:4,segwit_addr_encode.1:56,segwit_addr_encode.2:8,segwit_addr_encode.3:8,segwit_addr_decode.0:64,segwit_addr_decode.1:64,segwit_addr_decode.2:4,segwit_addr_decode.3:62,strlen.0:64,hrp_checksum.0:4,hrp_checksum.1:4,sha256_Raw.0:34,sha256_Raw.1:34,prove_segwit_v0_roundtrip_and_tamper.2:46,prove_segwit_v1_roundtrip_and_mixed_case.2:66 \
     -Dstrchr=cbmc_fast_strchr \
@@ -209,7 +209,7 @@ echo "[21/23] Proving bech32.c + base58.c (SegWit v0/v1 Bech32/Bech32m round-tri
     "$ROOT/firmware/wallet/bech32.c" \
     "$ROOT/firmware/wallet/base58.c"
 
-echo "[22/23] Proving bip32.c + slip10.c (path syntax/overflow/depth bounds & mandatory hardened-only Ed25519 derivation)..."
+echo "[22/26] Proving bip32.c + slip10.c (path bounds + hardened-only Ed25519 + Lean equivalence)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 68 --object-bits 10 \
     -I"$ROOT/firmware/wallet/include" \
     -I"$ROOT/firmware/hw/include" \
@@ -219,11 +219,45 @@ echo "[22/23] Proving bip32.c + slip10.c (path syntax/overflow/depth bounds & ma
     "$ROOT/firmware/wallet/bip32.c" \
     "$ROOT/firmware/wallet/slip10.c"
 
-echo "[23/23] Proving signflow.c <-> Lean 4 single-step bisimulation (inductive unbounded trace refinement)..."
+echo "[23/26] Proving signflow.c <-> Lean 4 full-state single-step bisimulation (inductive unbounded trace refinement)..."
 "$CBMC" "${COMMON_FLAGS[@]}" --unwind 8 \
     -I"$ROOT/firmware/ui/include" \
     -I"$ROOT/firmware/hw/include" \
     -I"$ROOT/firmware/wallet/include" \
     "$ROOT/formal/cbmc/proof_lean_signflow_bisim.c"
 
-echo "ALL 23 CBMC FORMAL PROOFS SUCCEEDED!"
+echo "[24/26] Proving keystore.c <-> Lean 4 vaultUnlock & vaultErase bisimulation (ks_pend + 10th-attempt wipe + flash-first erase)..."
+"$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 70 --object-bits 10 \
+    -Dsnprintf=cbmc_snprintf \
+    -I"$ROOT/firmware/wallet/include" \
+    -I"$ROOT/firmware/hw/include" \
+    -I"$ROOT/firmware/se/include" \
+    -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \
+    -I"$ROOT/firmware/third_party/trezor_crypto/upstream/chacha20poly1305" \
+    "$ROOT/formal/cbmc/proof_lean_keystore_bisim.c" \
+    "$ROOT/firmware/wallet/keystore.c"
+
+echo "[25/26] Proving policy.c <-> Lean 4 policySave (25th-word plausible deniability: zero flash writes)..."
+"$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 70 --object-bits 10 \
+    -Dsnprintf=cbmc_snprintf \
+    -I"$ROOT/firmware/wallet/include" \
+    -I"$ROOT/firmware/hw/include" \
+    -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \
+    -I"$ROOT/firmware/third_party/trezor_crypto/upstream/chacha20poly1305" \
+    "$ROOT/formal/cbmc/proof_lean_policy_deniability.c" \
+    "$ROOT/firmware/wallet/policy.c"
+
+echo "[26/26] Proving host.c <-> Lean 4 hostStep full-state USB protocol bisimulation (no sig without approval, busy lock, XMR quota)..."
+"$CBMC" "${COMMON_FLAGS[@]}" --slice-formula --unwind 34 --object-bits 10 \
+    -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp -DMLD_CONFIG_FILE=\"mldsa_ironbond_config.h\" \
+    -I"$ROOT/firmware/ui/include" \
+    -I"$ROOT/firmware/hw/include" \
+    -I"$ROOT/firmware/wallet/include" \
+    -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \
+    -I"$ROOT/firmware/third_party/trezor_crypto/upstream/ed25519-donna" \
+    -I"$ROOT/firmware/third_party/secp256k1/upstream/include" \
+    -I"$ROOT/firmware/third_party/mldsa_native" \
+    -I"$ROOT/firmware/third_party/mldsa_native/upstream/mldsa" \
+    "$ROOT/formal/cbmc/proof_lean_host_bisim.c"
+
+echo "ALL 26 CBMC FORMAL PROOFS SUCCEEDED!"

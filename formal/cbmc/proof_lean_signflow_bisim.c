@@ -122,8 +122,12 @@ static void prove_bisim_step(void)
     __CPROVER_assume(pg >= 0 && pg < mock_pages);
 
     // Reachability invariants established by signflow_start and preserved inductively
-    if (st == ST_WARNING || st == ST_HOLDING)
+    if (st == ST_WARNING)
+        __CPROVER_assume(rk != RISK_NONE && pg == 0);
+    if (st == ST_HOLDING)
         __CPROVER_assume(rk != RISK_NONE);
+    if (st == ST_REFUSED)
+        __CPROVER_assume(pg == 0);
 
     uint32_t rs = nondet_u32();
     uint32_t hs = nondet_u32();
@@ -161,10 +165,27 @@ static void prove_bisim_step(void)
     bool next_page = (pressed & BTN_MASK(BTN_RIGHT)) != 0u;
     bool prev_page = (pressed & BTN_MASK(BTN_LEFT)) != 0u;
 
-    // Compute Lean-proved next stage BEFORE stepping C state
+    // Compute ALL 5 Lean-proved next state fields BEFORE stepping C state
+    uint64_t hs_in = (st == ST_HOLDING) ? (uint64_t)hs : 0ULL;
     uint64_t lean_stage = lean_spec_sign_step_stage(
         (uint64_t)rk, (uint64_t)st, (uint64_t)pg, (uint64_t)mock_pages,
-        (uint64_t)rs, (uint64_t)hs, saw_rel, (uint64_t)now,
+        (uint64_t)rs, hs_in, saw_rel, (uint64_t)now,
+        ok_pressed, ok_held, reject, next_page, prev_page);
+    uint64_t lean_page = lean_spec_sign_step_page(
+        (uint64_t)rk, (uint64_t)st, (uint64_t)pg, (uint64_t)mock_pages,
+        (uint64_t)rs, hs_in, saw_rel, (uint64_t)now,
+        ok_pressed, ok_held, reject, next_page, prev_page);
+    uint64_t lean_rs = lean_spec_sign_step_review_since(
+        (uint64_t)rk, (uint64_t)st, (uint64_t)pg, (uint64_t)mock_pages,
+        (uint64_t)rs, hs_in, saw_rel, (uint64_t)now,
+        ok_pressed, ok_held, reject, next_page, prev_page);
+    uint64_t lean_hs = lean_spec_sign_step_hold_start(
+        (uint64_t)rk, (uint64_t)st, (uint64_t)pg, (uint64_t)mock_pages,
+        (uint64_t)rs, hs_in, saw_rel, (uint64_t)now,
+        ok_pressed, ok_held, reject, next_page, prev_page);
+    bool lean_saw_rel = lean_spec_sign_step_saw_ok_release(
+        (uint64_t)rk, (uint64_t)st, (uint64_t)pg, (uint64_t)mock_pages,
+        (uint64_t)rs, hs_in, saw_rel, (uint64_t)now,
         ok_pressed, ok_held, reject, next_page, prev_page);
 
     // Execute ONE step of the real shipping C state machine
@@ -173,9 +194,17 @@ static void prove_bisim_step(void)
     uint64_t c_stage = (r == FLOW_APPROVED) ? 4ULL
                      : (r == FLOW_REJECTED) ? 5ULL
                                             : (uint64_t)stage;
+    uint64_t c_page = (r == FLOW_ACTIVE && (stage == ST_REVIEW || stage == ST_HOLDING))
+                          ? (uint64_t)page
+                          : 0ULL;
+    uint64_t c_hs = (r == FLOW_ACTIVE && stage == ST_HOLDING) ? (uint64_t)hold_start : 0ULL;
 
-    // 1. Exact single-step bisimulation: shipping C == Lean-proved spec
+    // 1. Exact FULL-STATE single-step bisimulation: ALL 5 shipping C state fields == Lean-proved spec
     assert(c_stage == lean_stage);
+    assert(c_page == lean_page);
+    assert((uint64_t)review_since == lean_rs);
+    assert(c_hs == lean_hs);
+    assert(saw_ok_release == lean_saw_rel);
 
     // 2. Inductive preservation of all reachability & glitch-hardening invariants
     assert(page >= 0 && page < pages);
@@ -186,7 +215,9 @@ static void prove_bisim_step(void)
     }
     if (r == FLOW_ACTIVE) {
         if (stage == ST_WARNING)
-            assert(cur != NULL && cur->risk != RISK_NONE);
+            assert(cur != NULL && cur->risk != RISK_NONE && page == 0);
+        if (stage == ST_REFUSED)
+            assert(page == 0);
         if (stage == ST_HOLDING) {
             assert(cur != NULL && cur->risk != RISK_NONE);
             assert(hold_start_inv == ~hold_start);

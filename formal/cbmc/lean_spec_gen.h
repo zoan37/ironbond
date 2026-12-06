@@ -44,3 +44,75 @@ static inline bool lean_spec_hl_spot_valid(bool mainnet, bool hasCanonical, uint
 static inline bool lean_spec_msg_policy_valid(bool allPrintableOrNl, bool isBareHex40) {
     return ((allPrintableOrNl) && ((!(isBareHex40))));
 }
+
+static inline uint64_t lean_spec_sign_step_page(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {
+    return ((((((stage) == (4ULL))) || (((stage) == (5ULL))))) ? (0ULL) : (((reject) ? (0ULL) : (((((stage) == (0ULL))) ? (0ULL) : (((((stage) == (1ULL))) ? (0ULL) : (((((stage) == (2ULL))) ? (((((prevPage) && (((page) > (0ULL))))) ? (((page) - (1ULL))) : (((((nextPage) && (((((page) + (1ULL))) < (pages))))) ? (((page) + (1ULL))) : (((((okPressed) && (((((sawOkRelease) || ((!(okHeld))))) && (((now) >= (((reviewSince) + (500ULL))))))))) ? (((((((page) + (1ULL))) < (pages))) ? (((page) + (1ULL))) : (((((risk) == (0ULL))) ? (0ULL) : (page))))) : (page))))))) : ((((!(okHeld))) ? (page) : (((((now) >= (((holdStart) + (((((risk) == (2ULL))) ? (3000ULL) : (((((risk) == (1ULL))) ? (1500ULL) : (0ULL))))))))) ? (0ULL) : (page))))))))))))));
+}
+
+static inline uint64_t lean_spec_sign_step_review_since(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {
+    return ((((((stage) == (4ULL))) || (((stage) == (5ULL))))) ? (reviewSince) : (((reject) ? (reviewSince) : (((((stage) == (1ULL))) ? (((((okPressed) && (((((sawOkRelease) || ((!(okHeld))))) && (((now) >= (((reviewSince) + (500ULL))))))))) ? (now) : (reviewSince))) : (((((stage) == (2ULL))) ? (((((prevPage) && (((page) > (0ULL))))) ? (now) : (((((nextPage) && (((((page) + (1ULL))) < (pages))))) ? (now) : (((((okPressed) && (((((sawOkRelease) || ((!(okHeld))))) && (((now) >= (((reviewSince) + (500ULL))))))))) ? (((((((page) + (1ULL))) < (pages))) ? (now) : (reviewSince))) : (reviewSince))))))) : (reviewSince))))))));
+}
+
+static inline uint64_t lean_spec_sign_step_hold_start(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {
+    return ((((((stage) == (4ULL))) || (((stage) == (5ULL))))) ? (0ULL) : (((reject) ? (0ULL) : (((((stage) == (2ULL))) ? (((((prevPage) && (((page) > (0ULL))))) ? (0ULL) : (((((nextPage) && (((((page) + (1ULL))) < (pages))))) ? (0ULL) : (((((okPressed) && (((((sawOkRelease) || ((!(okHeld))))) && (((now) >= (((reviewSince) + (500ULL))))))))) ? (((((((page) + (1ULL))) < (pages))) ? (0ULL) : (((((risk) == (0ULL))) ? (0ULL) : (now))))) : (0ULL))))))) : (((((stage) == (3ULL))) ? ((((!(okHeld))) ? (0ULL) : (((((now) >= (((holdStart) + (((((risk) == (2ULL))) ? (3000ULL) : (((((risk) == (1ULL))) ? (1500ULL) : (0ULL))))))))) ? (0ULL) : (holdStart))))) : (0ULL))))))));
+}
+
+static inline bool lean_spec_sign_step_saw_ok_release(uint64_t risk, uint64_t stage, uint64_t page, uint64_t pages, uint64_t reviewSince, uint64_t holdStart, bool sawOkRelease, uint64_t now, bool okPressed, bool okHeld, bool reject, bool nextPage, bool prevPage) {
+    return ((((((stage) == (4ULL))) || (((stage) == (5ULL))))) ? (((sawOkRelease) || ((!(okHeld))))) : (((reject) ? (((sawOkRelease) || ((!(okHeld))))) : (((((stage) == (1ULL))) ? (((((okPressed) && (((((sawOkRelease) || ((!(okHeld))))) && (((now) >= (((reviewSince) + (500ULL))))))))) ? (false) : (((sawOkRelease) || ((!(okHeld))))))) : (((((stage) == (2ULL))) ? (((((prevPage) && (((page) > (0ULL))))) ? (false) : (((((nextPage) && (((((page) + (1ULL))) < (pages))))) ? (false) : (((((okPressed) && (((((sawOkRelease) || ((!(okHeld))))) && (((now) >= (((reviewSince) + (500ULL))))))))) ? (((((((page) + (1ULL))) < (pages))) ? (false) : (((sawOkRelease) || ((!(okHeld))))))) : (((sawOkRelease) || ((!(okHeld))))))))))) : (((sawOkRelease) || ((!(okHeld))))))))))));
+}
+
+static inline bool lean_spec_sol_msg_valid(uint64_t nsig, uint64_t v0AltCount, bool programAllowlisted) {
+    return ((((((nsig) == (1ULL))) && (((v0AltCount) == (0ULL))))) && (programAllowlisted));
+}
+
+static inline bool lean_spec_slip10_path_valid4(uint64_t n, bool h0, bool h1, bool h2, bool h3) {
+    return ((((((0ULL) < (n))) ? (h0) : (true))) && (((((((1ULL) < (n))) ? (h1) : (true))) && (((((((2ULL) < (n))) ? (h2) : (true))) && (((((3ULL) < (n))) ? (h3) : (true))))))));
+}
+
+static inline uint64_t lean_spec_vault_unlock_rc(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {
+    return ((ksPend) ? (3ULL) : ((((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))) ? (4ULL) : (((pinCorrect) ? (0ULL) : (((((se1Attempts) == (1ULL))) ? (2ULL) : (1ULL))))))));
+}
+
+static inline uint64_t lean_spec_vault_unlock_attempts(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {
+    return ((ksPend) ? (se1Attempts) : ((((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))) ? (se1Attempts) : (((pinCorrect) ? (10ULL) : (((((se1Attempts) == (1ULL))) ? (0ULL) : (((se1Attempts) - (1ULL))))))))));
+}
+
+static inline bool lean_spec_vault_unlock_wiped(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {
+    return ((ksPend) ? (seWiped) : ((((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))) ? (seWiped) : (((pinCorrect) ? (seWiped) : (((((se1Attempts) == (1ULL))) ? (true) : (seWiped))))))));
+}
+
+static inline bool lean_spec_vault_unlock_blob(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool pinCorrect) {
+    return ((ksPend) ? (blobExists) : ((((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))) ? (blobExists) : (((pinCorrect) ? (blobExists) : (((((se1Attempts) == (1ULL))) ? (false) : (blobExists))))))));
+}
+
+static inline bool lean_spec_vault_erase_ok(bool flashEraseOk) {
+    return flashEraseOk;
+}
+
+static inline bool lean_spec_vault_erase_wiped(bool seWiped, bool flashEraseOk) {
+    return (((!(flashEraseOk))) ? (seWiped) : (true));
+}
+
+static inline uint64_t lean_spec_policy_flash_delta(bool hasPassphrase) {
+    return ((hasPassphrase) ? (0ULL) : (1ULL));
+}
+
+static inline bool lean_spec_host_step_blocked(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {
+    return ((((event) == (0ULL))) ? (true) : (((((event) == (1ULL))) ? (false) : (blocked))));
+}
+
+static inline uint64_t lean_spec_host_step_ui(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {
+    return ((((event) == (0ULL))) ? (0ULL) : (((((event) == (1ULL))) ? (ui) : (((((event) == (2ULL))) ? (0ULL) : (((((event) == (3ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (ui) : (1ULL))) : (((((event) == (4ULL))) ? (((blocked) ? (ui) : (((((ui) == (1ULL))) ? (0ULL) : (ui))))) : (((((event) == (5ULL))) ? (((blocked) ? (ui) : (0ULL))) : (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (ui) : (0ULL))))))))))))));
+}
+
+static inline bool lean_spec_host_step_sigs_ready(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {
+    return ((((event) == (0ULL))) ? (false) : (((((event) == (2ULL))) ? (false) : (((((event) == (3ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (sigsReady) : (false))) : (((((event) == (4ULL))) ? (((blocked) ? (sigsReady) : (((((ui) == (1ULL))) ? (true) : (sigsReady))))) : (((((event) == (7ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (sigsReady) : (false))) : (sigsReady))))))))));
+}
+
+static inline uint64_t lean_spec_host_step_xmr_ki_left(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {
+    return ((((event) == (0ULL))) ? (0ULL) : (((((event) == (2ULL))) ? (0ULL) : (((((event) == (3ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (xmrKiLeft) : (0ULL))) : (((((event) == (6ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (xmrKiLeft) : (0ULL))) : (((((event) == (7ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (xmrKiLeft) : (((((xmrKiLeft) > (0ULL))) ? (((xmrKiLeft) - (1ULL))) : (xmrKiLeft))))) : (xmrKiLeft))))))))));
+}
+
+static inline uint64_t lean_spec_host_step_reply(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {
+    return ((((event) == (3ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (2ULL) : (0ULL))) : (((((event) == (4ULL))) ? (((blocked) ? (0ULL) : (((((ui) == (1ULL))) ? (4ULL) : (0ULL))))) : (((((event) == (5ULL))) ? (((blocked) ? (0ULL) : (((((((ui) == (1ULL))) || (((ui) == (2ULL))))) ? (3ULL) : (0ULL))))) : (((((event) == (6ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (2ULL) : (((sigsReady) ? (4ULL) : (3ULL))))) : (((((event) == (7ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (2ULL) : (((((xmrKiLeft) > (0ULL))) ? (5ULL) : (3ULL))))) : (0ULL))))))))));
+}
