@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Executable Lean 4 <-> Real Compiled C Firmware Conformance Oracle.
+"""Executable Lean 4 <-> Real Compiled C Firmware Conformance & Verified-Bridge Check.
 
-Compiles `formal/lean/IronbondProtocol.lean` (re-verifying all 52 Lean 4 theorems),
-launches the executable Lean 4 oracle (`lean_oracle.lean`) side-by-side with the
-compiled C firmware oracle (`lean_c_oracle`), verifies constant/sentinel sync across
-Lean 4, C headers, and CBMC, and runs exhaustive + randomized differential traces
-across 10 formally-modeled firmware subsystems to mechanically detect model drift.
+Compiles `formal/lean/IronbondProtocol.lean` (53 protocol theorems) and
+`formal/lean/VerifiedCBridge.lean` (10 deep-embedded C AST soundness theorems),
+re-emits `formal/cbmc/lean_spec_gen.h` from the machine-checked AST and asserts
+byte-for-byte freshness against the committed CBMC header, then launches the
+executable Lean 4 oracle (`lean_oracle.lean`) side-by-side with the compiled C
+firmware oracle (`lean_c_oracle`) across 13 formally-modeled firmware subsystems.
 """
 import argparse
 import os
@@ -123,17 +124,46 @@ def main():
 
     with tempfile.TemporaryDirectory(prefix="ironbond-lean-conf-") as tmp:
         olean = pathlib.Path(tmp) / "IronbondProtocol.olean"
-        subprocess.run(
+        r_proto = subprocess.run(
             [lean_bin, "-o", str(olean), "IronbondProtocol.lean"],
             cwd=str(LEAN_DIR),
+            capture_output=True,
+            text=True,
             check=True,
         )
+        if "sorry" in (r_proto.stdout + r_proto.stderr):
+            raise AssertionError(f"IronbondProtocol.lean uses sorry:\n{r_proto.stdout}{r_proto.stderr}")
         env = {**os.environ, "LEAN_PATH": tmp}
+        bridge_olean = pathlib.Path(tmp) / "VerifiedCBridge.olean"
+        r_bridge = subprocess.run(
+            [lean_bin, "-o", str(bridge_olean), "VerifiedCBridge.lean"],
+            cwd=str(LEAN_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        if "sorry" in (r_bridge.stdout + r_bridge.stderr):
+            raise AssertionError(f"VerifiedCBridge.lean uses sorry:\n{r_bridge.stdout}{r_bridge.stderr}")
+        emitted = subprocess.run(
+            [lean_bin, "--run", str(LEAN_DIR / "emit_c_spec.lean")],
+            cwd=str(LEAN_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        committed_hdr = ROOT / "formal" / "cbmc" / "lean_spec_gen.h"
+        if not committed_hdr.exists() or committed_hdr.read_text() != emitted:
+            raise AssertionError(
+                f"{committed_hdr} is out of sync with VerifiedCBridge.lean! "
+                "Re-generate with `lean --run formal/lean/emit_c_spec.lean > formal/cbmc/lean_spec_gen.h`."
+            )
         lean = OracleProc([lean_bin, "--run", str(LEAN_DIR / "lean_oracle.lean")], env=env)
         c_bin = OracleProc([str(c_oracle_path)])
 
         rng = random.Random(args.seed)
-        results = []
+        results = [("VerifiedCBridge.lean AST proofs + lean_spec_gen.h sync", 11)]
 
         def run_pair(domain: str, cmd: str):
             lo = lean.ask(cmd)

@@ -23,6 +23,7 @@
 #include "eth.h"
 #include "hyperliquid.h"
 #include "intent.h"
+#include "lean_spec_gen.h"
 #include "u256.h"
 
 extern uint8_t nondet_uchar(void);
@@ -265,9 +266,61 @@ static void prove_spot_anti_spoofing(void)
     assert(why != NULL);
 }
 
+static void prove_lean_hl_spot_equivalence(void)
+{
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence for Hyperliquid
+    // SpotSend anti-spoofing over symbolic mainnet, all 3 canonical token IDs
+    // (USDC/HYPE/PURR) + unknown ID, and arbitrary symbolic 4-char display names.
+    hl_action_t a;
+    init_base_action(&a);
+    a.kind = HL_SPOT_SEND;
+    a.time_or_nonce = 1700000000000ULL;
+
+    uint8_t id_sel = nondet_uchar();
+    __CPROVER_assume(id_sel <= 3u);
+    bool has_canonical = (id_sel < 3u);
+    uint64_t expected_name = (uint64_t)id_sel;
+    uint64_t supplied_name = 99ULL;
+
+    if (id_sel == 0u)
+        memcpy(a.token, "XXXX:0x6d1e7cde53ba9467b783cb7c530ce054", 40);
+    else if (id_sel == 1u)
+        memcpy(a.token, "XXXX:0x0d01dc56dcaaca66ad901c959b4011ec", 40);
+    else if (id_sel == 2u)
+        memcpy(a.token, "XXXX:0xc1fb593aeffbeb02f85e0308e9956a90", 40);
+    else
+        memcpy(a.token, "MEME:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 40);
+
+    if (has_canonical) {
+        for (int i = 0; i < 4; i++) {
+            uint8_t c = nondet_uchar();
+            __CPROVER_assume((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                             (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-');
+            a.token[i] = (char)c;
+        }
+        bool match_usdc = (a.token[0] == 'U' && a.token[1] == 'S' && a.token[2] == 'D' && a.token[3] == 'C');
+        bool match_hype = (a.token[0] == 'H' && a.token[1] == 'Y' && a.token[2] == 'P' && a.token[3] == 'E');
+        bool match_purr = (a.token[0] == 'P' && a.token[1] == 'U' && a.token[2] == 'R' && a.token[3] == 'R');
+        if (match_usdc)
+            supplied_name = 0ULL;
+        else if (match_hype)
+            supplied_name = 1ULL;
+        else if (match_purr)
+            supplied_name = 2ULL;
+    } else {
+        supplied_name = 3ULL;
+    }
+
+    intent_t in;
+    const char *why = NULL;
+    int rc = hl_intent(&a, &in, &why);
+    assert((rc == 0) == lean_spec_hl_spot_valid(a.mainnet, has_canonical, expected_name, supplied_name));
+}
+
 int main(void)
 {
     prove_all_kinds();
     prove_spot_anti_spoofing();
+    prove_lean_hl_spot_equivalence();
     return 0;
 }

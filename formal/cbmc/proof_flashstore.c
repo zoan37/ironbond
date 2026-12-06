@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "hw/flashstore.h"
+#include "lean_spec_gen.h"
 
 int cbmc_fast_memcmp(const void *a, const void *b, size_t n)
 {
@@ -212,6 +213,58 @@ void prove_committed_tamper_fails_closed(void)
     sim_flash[32u + 16u + 1u] ^= mask;
     assert(fs_read("k", out, sizeof(out)) == -1);
     assert(fs_init(&sim_dev) == -1);
+}
+
+void prove_lean_fs_select_bank(void)
+{
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence over ALL dual-bank
+    // status combinations (s0, s1 ∈ {0=virgin, 1=corrupt, 2=valid, 3=damagedMirror})
+    // and symbolic generations (g0, g1 ∈ 1..1000).
+    reset_flash();
+    uint64_t s0 = nondet_u8();
+    uint64_t s1 = nondet_u8();
+    __CPROVER_assume(s0 <= 3ULL && s1 <= 3ULL);
+    uint32_t g0 = nondet_u32();
+    uint32_t g1 = nondet_u32();
+    __CPROVER_assume(g0 >= 1u && g0 <= 1000u && g1 >= 1u && g1 <= 1000u);
+
+    // Populate bank 0
+    if (s0 != 2ULL)
+        sim_flash[SIM_BANK - 16u] = 0xAAu;  // non-virgin sentinel (blocks virgin auto-format)
+    if (s0 == 1ULL) {
+        sim_flash[0u] = 0x12u;
+    } else if (s0 == 2ULL) {
+        write_hdr_slot(0u, 0x53465343u, g0);
+        write_hdr_slot(16u, 0x32465343u, g0);
+    } else if (s0 == 3ULL) {
+        sim_flash[0u] = 0x00u;
+        write_hdr_slot(16u, 0x32465343u, g0);
+    }
+
+    // Populate bank 1
+    if (s1 != 2ULL)
+        sim_flash[SIM_BANK + SIM_BANK - 16u] = 0xAAu;
+    if (s1 == 1ULL) {
+        sim_flash[SIM_BANK + 0u] = 0x12u;
+    } else if (s1 == 2ULL) {
+        write_hdr_slot(SIM_BANK + 0u, 0x53465343u, g1);
+        write_hdr_slot(SIM_BANK + 16u, 0x32465343u, g1);
+    } else if (s1 == 3ULL) {
+        sim_flash[SIM_BANK + 0u] = 0x00u;
+        write_hdr_slot(SIM_BANK + 16u, 0x32465343u, g1);
+    }
+
+    int rc = fs_init(&sim_dev);
+    uint64_t c_bank = 255ULL;
+    if (rc == 0) {
+        // After fs_init() succeeds, any losing valid bank was erased; the single
+        // remaining bank with intact primary+mirror magic ("CSFS"/"CSF2") is active.
+        bool b0_alive = (sim_flash[0u] == 0x43u && sim_flash[16u] == 0x43u);
+        bool b1_alive = (sim_flash[SIM_BANK + 0u] == 0x43u && sim_flash[SIM_BANK + 16u] == 0x43u);
+        assert(b0_alive != b1_alive);
+        c_bank = b0_alive ? 0ULL : 1ULL;
+    }
+    assert(c_bank == lean_spec_fs_select_bank(s0, s1, (uint64_t)g0, (uint64_t)g1));
 }
 
 int main(void)

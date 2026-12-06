@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "lean_spec_gen.h"
 #include "rollback.h"
 
 #define TEST_PAIRS 2u
@@ -91,6 +92,16 @@ int main(void)
     bad_page[0] = 0x12u;  // torn primary slot 0, mirror slot 0 still all 0xFF
     assert(rb_scan(bad_page, sizeof(bad_page), &ver, &next_pair) == 0);
     assert(ver == 0u && next_pair == 1u);
+
+    // 6. Machine-checked Lean 4 <-> Real C symbolic equivalence on decoupled clean flash:
+    //    proves rb_advance_ex(..., sym_v2) == 0 iff lean_spec_rb_advance_ok(v1, sym_v2)
+    //    over ALL downgrades (0..v1-1), equality (v1), forward advances (v1+1..v1+15), and UINT32_MAX.
+    memset(sim_page, 0xFF, sizeof(sim_page));
+    assert(rb_advance_ex(sim_page, sizeof(sim_page), v1, sim_program16, NULL) == 0);
+    uint32_t sym_v2 = nondet_u32();
+    __CPROVER_assume(sym_v2 <= v1 + 15u || sym_v2 == UINT32_MAX);
+    int adv_rc = rb_advance_ex(sim_page, sizeof(sim_page), sym_v2, sim_program16, NULL);
+    assert((adv_rc == 0) == lean_spec_rb_advance_ok((uint64_t)v1, (uint64_t)sym_v2));
 
     return 0;
 }

@@ -21,6 +21,7 @@
 #include "evm.h"
 #include "hyperliquid.h"
 #include "intent.h"
+#include "lean_spec_gen.h"
 #include "permit.h"
 #include "u256.h"
 
@@ -225,5 +226,31 @@ int main(void)
         assert(rc == -1);
         assert(why != NULL);
     }
+
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence:
+    // proves ∀ symbolic permit_t p & signer, shipping permit_intent() is identically
+    // equal to Lean-proved lean_spec_permit_accept().
+    uint64_t lean_kind = (p.kind == PERMIT_EIP2612) ? 0ULL : (p.kind == PERMIT2_SINGLE ? 1ULL : 2ULL);
+    bool known_chain = (p.chain_id == 1ULL);
+    bool known_token = eq20(p.token, C_USDC);
+    bool owner_matches = eq20(p.owner, signer);
+    bool p2_bounds_ok = (p.expiration <= 0xffffffffffffULL);
+    for (int i = 0; i < 12; i++)
+        if (p.value[i] != 0)
+            p2_bounds_ok = false;
+    for (int i = 0; i < 26; i++)
+        if (p.nonce[i] != 0)
+            p2_bounds_ok = false;
+    u256_t sym_amt;
+    u256_from_be(&sym_amt, p.value, 32);
+    bool sym_unlim = u256_is_effectively_unlimited_dec(&sym_amt, 6);
+    uint64_t sym_until = (p.kind == PERMIT2_SINGLE) ? p.expiration : p.deadline;
+    bool sym_long = (p.deadline > UINT64_MAX - YEAR_SECONDS) ||
+                    (sym_until > p.deadline + YEAR_SECONDS) ||
+                    (sym_until > 4102444800ULL);
+    uint64_t c_res = (rc != 0) ? 0ULL : ((uint64_t)in.risk + 1ULL);
+    uint64_t lean_res = lean_spec_permit_accept(lean_kind, known_chain, known_token,
+                                                owner_matches, p2_bounds_ok, sym_unlim, sym_long);
+    assert(c_res == lean_res);
     return 0;
 }

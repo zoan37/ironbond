@@ -11,6 +11,7 @@
 
 #include "entropy.h"
 #include "hw/zeroize.h"
+#include "lean_spec_gen.h"
 #include "sha2.h"
 
 uint8_t nondet_u8(void);
@@ -100,9 +101,79 @@ static void prove_source_guards(void)
     assert(entropy_device(srcs, 1, dev) == ENTROPY_ERR_REPEAT);
 }
 
+#define R16(b) (b), ((b)+1), ((b)+2), ((b)+3), ((b)+4), ((b)+5), ((b)+6), ((b)+7), \
+               ((b)+8), ((b)+9), ((b)+10), ((b)+11), ((b)+12), ((b)+13), ((b)+14), ((b)+15)
+#define R64(b) R16(b), R16((b)+16), R16((b)+32), R16((b)+48)
+#define R256   R64(0), R64(64), R64(128), R64(192)
+static const uint8_t GOOD_TRNG[ENTROPY_SAMPLE_LEN] = {R256, R256, R256, R256};
+
+static void prove_lean_entropy_gate(void)
+{
+    // Machine-checked Lean 4 <-> Real C equivalence for the 4x TRNG + 99+ dice
+    // seed-generation gate over ALL 2^5 = 32 TRNG chip health combinations (exhaustive!)
+    // crossed with all 5 dice-gate outcomes (empty, 98 rolls, 99 sane rolls, 99-roll
+    // pattern, and 99 rolls with ANY symbolic non-'1'..'6' char at ANY index 0..98).
+    static const char SANE99[] =
+        "316425164235614253624153261453621453264153624152364125634125631425631452631452361452364152364152364";
+    static const char SHORT98[] =
+        "31642516423561425362415326145362145326415362415236412563412563142563145263145236145236415236415236";
+    static const char PAT99[] =
+        "123456123456123456123456123456123456123456123456123456123456123456123456123456123456123456123456123";
+
+    char bad_dice[100];
+    memcpy(bad_dice, SANE99, 100);
+    size_t bad_pos = nondet_size();
+    __CPROVER_assume(bad_pos < 99u);
+    uint8_t bad_ch = nondet_u8();
+    __CPROVER_assume(bad_ch != 0u && (bad_ch < '1' || bad_ch > '6'));
+    bad_dice[bad_pos] = (char)bad_ch;
+
+    entropy_err_t d_empty = entropy_dice_sanity("");
+    entropy_err_t d_short = entropy_dice_sanity(SHORT98);
+    entropy_err_t d_sane = entropy_dice_sanity(SANE99);
+    entropy_err_t d_pat = entropy_dice_sanity(PAT99);
+    entropy_err_t d_bad = entropy_dice_sanity(bad_dice);
+    assert(d_empty != ENTROPY_OK && d_short != ENTROPY_OK && d_sane == ENTROPY_OK &&
+           d_pat != ENTROPY_OK && d_bad == ENTROPY_ERR_DICE_BAD);
+
+    for (unsigned mask = 0u; mask < 32u; mask++) {
+        bool mcu_ok = (mask & 1u) != 0u;
+        bool tr_ok = (mask & 2u) != 0u;
+        bool opt_ok = (mask & 4u) != 0u;
+        bool atecc_pres = (mask & 8u) != 0u;
+        bool atecc_ok = (mask & 16u) != 0u;
+
+        entropy_source_t srcs[ENTROPY_MAX_SOURCES];
+        srcs[0] = (entropy_source_t){.name = "mcu", .data = GOOD_TRNG, .len = mcu_ok ? ENTROPY_SAMPLE_LEN : 0u};
+        srcs[1] = (entropy_source_t){.name = "tropic01", .data = GOOD_TRNG, .len = tr_ok ? ENTROPY_SAMPLE_LEN : 0u};
+        srcs[2] = (entropy_source_t){.name = "optiga", .data = GOOD_TRNG, .len = opt_ok ? ENTROPY_SAMPLE_LEN : 0u};
+        size_t n_src = 3;
+        if (atecc_pres) {
+            srcs[3] = (entropy_source_t){.name = "atecc608", .data = GOOD_TRNG, .len = atecc_ok ? ENTROPY_SAMPLE_LEN : 0u};
+            n_src = 4;
+        }
+
+        uint8_t dev[32], out[32];
+        entropy_err_t e1 = entropy_device(srcs, n_src, dev);
+        bool dev_ok = (e1 == ENTROPY_OK);
+
+        assert((dev_ok && d_empty == ENTROPY_OK) ==
+               lean_spec_entropy_gate(mcu_ok, tr_ok, opt_ok, atecc_pres, atecc_ok, 0ULL, true, true));
+        assert((dev_ok && d_short == ENTROPY_OK) ==
+               lean_spec_entropy_gate(mcu_ok, tr_ok, opt_ok, atecc_pres, atecc_ok, 98ULL, true, true));
+        assert((dev_ok && d_sane == ENTROPY_OK && entropy_final(dev, SANE99, out) == ENTROPY_OK) ==
+               lean_spec_entropy_gate(mcu_ok, tr_ok, opt_ok, atecc_pres, atecc_ok, 99ULL, true, true));
+        assert((dev_ok && d_pat == ENTROPY_OK) ==
+               lean_spec_entropy_gate(mcu_ok, tr_ok, opt_ok, atecc_pres, atecc_ok, 99ULL, true, false));
+        assert((dev_ok && d_bad == ENTROPY_OK) ==
+               lean_spec_entropy_gate(mcu_ok, tr_ok, opt_ok, atecc_pres, atecc_ok, 99ULL, false, true));
+    }
+}
+
 int main(void)
 {
     prove_dice_min_and_charset();
     prove_source_guards();
+    prove_lean_entropy_gate();
     return 0;
 }

@@ -10,6 +10,7 @@
 #include <string.h>
 
 #include "fwimage.h"
+#include "lean_spec_gen.h"
 #include "mldsa_native.h"
 #include "rollback.h"
 #include "secp256k1.h"
@@ -156,6 +157,35 @@ static void prove_fw_verify(void)
     } else {
         assert(rc == 0);
     }
+
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence:
+    // proves ∀ symbolic header/hash/keys/signatures/version,
+    // shipping fw_verify() == FW_VALID iff Lean-proved lean_spec_fw_verify() == true.
+    bool header_ok = (h->reserved[0] == 0u) && (h->reserved[1] == 0u) &&
+                     ((h->sig_mask & ~((1u << FW_KEYS) - 1u)) == 0u) &&
+                     (h->payload_size == 16u);
+    bool hash_ok = true;
+    for (int i = 0; i < 32; i++)
+        if (oracle_payload_hash[i] != h->payload_hash[i])
+            hash_ok = false;
+    bool keys_distinct = true;
+    for (int i = 0; i < FW_KEYS; i++)
+        for (int j = i + 1; j < FW_KEYS; j++)
+            if (sym_keys[i].schnorr[0] == sym_keys[j].schnorr[0] ||
+                sym_keys[i].mldsa65[0] == sym_keys[j].mldsa65[0])
+                keys_distinct = false;
+    bool p0 = ((h->sig_mask >> 0) & 1u) != 0u;
+    bool p1 = ((h->sig_mask >> 1) & 1u) != 0u;
+    bool p2 = ((h->sig_mask >> 2) & 1u) != 0u;
+    bool z0 = (h->sigs[0][0] == 0u) && (h->pq_sigs[0][0] == 0u);
+    bool z1 = (h->sigs[1][0] == 0u) && (h->pq_sigs[1][0] == 0u);
+    bool z2 = (h->sigs[2][0] == 0u) && (h->pq_sigs[2][0] == 0u);
+    bool lean_ok = lean_spec_fw_verify(header_ok, hash_ok, keys_distinct,
+                                       p0, oracle_schnorr[0], oracle_mldsa[0], z0,
+                                       p1, oracle_schnorr[1], oracle_mldsa[1], z1,
+                                       p2, oracle_schnorr[2], oracle_mldsa[2], z2,
+                                       (uint64_t)h->version, (uint64_t)min_version);
+    assert((rc == FW_VALID) == lean_ok);
 }
 
 static void prove_arm_vectors(void)

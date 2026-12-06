@@ -20,6 +20,7 @@
 
 #include "evm.h"
 #include "intent.h"
+#include "lean_spec_gen.h"
 #include "message.h"
 #include "sha3.h"
 
@@ -154,6 +155,15 @@ static void prove_charset_and_plain_warn(void)
         assert(rc == -1);
         assert(why != NULL);
     }
+
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence (8-byte symbolic message):
+    bool all_printable = true;
+    for (size_t i = 0; i < sizeof(msg); i++) {
+        uint8_t c = msg[i];
+        if (!(c == '\n' || (c >= 0x20 && c <= 0x7E)))
+            all_printable = false;
+    }
+    assert((rc == 0) == lean_spec_msg_policy_valid(all_printable, false));
 }
 
 // Harness 2b: Bare hex values (>= 40 hex chars, optional 0x/0X and surrounding
@@ -184,6 +194,7 @@ static void prove_bare_hex_refused(void)
     int rc = msg_intent(msg, sizeof(msg), SIGNER_ADDR, &in, &why);
     assert(rc == -1);
     assert(why != NULL);
+    assert((rc == 0) == lean_spec_msg_policy_valid(true, true));
 }
 
 // Harness 3: SIWE (EIP-4361) security invariants.

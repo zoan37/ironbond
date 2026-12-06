@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "feeguard.h"
+#include "lean_spec_gen.h"
 
 int cbmc_snprintf(char *dst, size_t cap, const char *fmt, ...)
 {
@@ -60,6 +61,26 @@ static void check_case(const fee_limits_t *lim, uint64_t sent)
         }
         assert(in.warning[sizeof(in.warning) - 1] == '\0');
     }
+
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence:
+    // assert(shipping fee_guard == Lean-emitted lean_spec_fee_guard)
+    uint64_t c_res = (rc != 0) ? 0ULL : ((uint64_t)in.risk + 1ULL);
+    uint64_t lean_res = lean_spec_fee_guard((uint64_t)init_risk, fee, sent, lim->warn, lim->danger, lim->refuse);
+    assert(c_res == lean_res);
+}
+
+static void prove_lean_total_equivalence(void)
+{
+    // Unconstrained symbolic 64-bit fee, sent, warn, danger, refuse & initial risk:
+    // proves ∀ (cur, fee, sent, warn, danger, refuse) ∈ {0,1,2} × uint64^5,
+    // shipping fee_guard() is identically equal to Lean-proved lean_spec_fee_guard().
+    fee_limits_t sym_lim = {
+        .warn = nondet_u64(),
+        .danger = nondet_u64(),
+        .refuse = nondet_u64(),
+    };
+    uint64_t sym_sent = nondet_u64();
+    check_case(&sym_lim, sym_sent);
 }
 
 int main(void)
@@ -75,5 +96,6 @@ int main(void)
     check_case(lim, 1000ULL);
     check_case(lim, 100000000ULL);
     check_case(lim, UINT64_MAX);
+    prove_lean_total_equivalence();
     return 0;
 }

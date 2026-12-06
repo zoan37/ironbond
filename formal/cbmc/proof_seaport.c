@@ -28,6 +28,7 @@
 #include "evm.h"
 #include "hyperliquid.h"
 #include "intent.h"
+#include "lean_spec_gen.h"
 #include "seaport.h"
 #include "sha3.h"
 #include "u256.h"
@@ -292,9 +293,69 @@ static void prove_seaport_intent_invariants(void)
     }
 }
 
+static void prove_lean_seaport_equivalence(void)
+{
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence over all 6 modeled
+    // Seaport 1.6 anti-drainer policy dimensions:
+    //   (offererOk, conduit ∈ {0,1,2}, zoneHashZero, nOffer ∈ {0,1,2}, sellerPaid, longLived)
+    seaport_order_t o;
+    memset(&o, 0, sizeof(o));
+    uint8_t signer[20];
+    memset(signer, 0x11, 20);
+    o.chain_id = 1;
+    o.order_type = 0;  // open order (zero zone)
+    o.start_time = 1700000000ULL;
+
+    bool offerer_ok = nondet_uchar() & 1u;
+    memcpy(o.offerer, signer, 20);
+    if (!offerer_ok)
+        o.offerer[0] ^= 0x01u;
+
+    uint64_t conduit = nondet_uint64();
+    __CPROVER_assume(conduit <= 2ULL);
+    if (conduit == 1ULL)
+        memcpy(o.conduit_key, CANON_OPENSEA_CONDUIT, 32);
+    else if (conduit == 2ULL)
+        o.conduit_key[0] = 0xAAu;
+
+    bool zone_hash_zero = nondet_uchar() & 1u;
+    if (!zone_hash_zero)
+        o.zone_hash[0] = 0x55u;
+
+    uint64_t n_offer = nondet_uint64();
+    __CPROVER_assume(n_offer <= 2ULL);
+    o.n_offer = (uint8_t)n_offer;
+    for (uint8_t i = 0; i < 2; i++) {
+        o.offer[i].item_type = SEAPORT_NATIVE;
+        o.offer[i].start_amount[31] = 1;
+        o.offer[i].end_amount[31] = 1;
+    }
+
+    bool seller_paid = nondet_uchar() & 1u;
+    o.n_consid = 1;
+    o.consideration[0].item_type = SEAPORT_NATIVE;
+    o.consideration[0].start_amount[31] = 1;
+    o.consideration[0].end_amount[31] = 1;
+    memcpy(o.consideration[0].recipient, signer, 20);
+    if (!seller_paid)
+        o.consideration[0].recipient[0] ^= 0xFFu;
+
+    bool long_lived = nondet_uchar() & 1u;
+    o.end_time = long_lived ? (o.start_time + (91ULL * 24ULL * 3600ULL)) : (o.start_time + 3600ULL);
+
+    intent_t in;
+    const char *why = NULL;
+    int rc = seaport_intent(&o, signer, &in, &why);
+
+    uint64_t c_res = (rc != 0) ? 0ULL : ((uint64_t)in.risk + 1ULL);
+    uint64_t lean_res = lean_spec_seaport_accept(offerer_ok, conduit, zone_hash_zero, n_offer, seller_paid, long_lived);
+    assert(c_res == lean_res);
+}
+
 int main(void)
 {
     prove_parse_raw_bounds();
     prove_seaport_intent_invariants();
+    prove_lean_seaport_equivalence();
     return 0;
 }
