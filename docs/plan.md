@@ -229,3 +229,29 @@ backup of the **wallet policy** (BTC descriptor / Safe address / Squads vault). 
 backup, two seeds may not be enough to find the funds. Per chain: BTC (descriptor multisig, BIP-388),
 EVM (Safe), Solana (Squads v4), Hyperliquid (native multisig). Monero has no safe option; keep it
 single-sig with modest balances. Use multisig only once balances justify the upkeep.
+
+---
+
+### Planned Feature (Post-Launch): Authenticated Factory Reset / Clean-Slate Wipe
+Deferred until after initial real-money deployment so the audited firmware stays frozen; safe to add
+later via a signed firmware update because the active seed's `reset_key` remains derivable whenever
+the wallet is unlocked.
+
+- **Access control:** Available on the `SECURITY` page **only while unlocked** (never reachable from
+  the lock screen so a physical thief cannot wipe and re-bind a stolen device). Requires re-entering
+  the current PIN + a 3-second `DANGER` hold-to-confirm.
+- **Exact wipe sequence (fail-closed, preserves SE pairing):**
+  1. Erase `"keystore"`, `"ks_pend"`, and all AEAD-encrypted policy books (`rec_*` / `agt_*`) from
+     Bank 2 flashstore **first** (preserving SE pairing records `optiga_pbs`, `atc_pair`, etc., so
+     no secure element is ever orphaned).
+  2. Wipe all 3 secure element secrets (`se_wipe(0..2)`).
+  3. Unbind `ATECC608B` Slot 5 (`ATC_SLOT_RESET`) by writing `atc_bootstrap_key(s.pair)` back into
+     Slot 5 using the current seed's `reset_key` (`atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, sn, boot)`),
+     restoring the board to a clean slate that can bind to a **brand-new different seed phrase**
+     without replacing the chip.
+  4. Scrub all SRAM2 / RAM secret buffers (`clear_all_ram()`).
+- **Planned formal verification:** Extend `formal/lean/IronbondProtocol.lean`, `VerifiedCBridge.lean`,
+  and `formal/cbmc/proof_lean_keystore_bisim.c` to symbolically prove: (a) impossible while locked or
+  without PIN auth, (b) flash-first erase cannot strand wiped chips with a surviving blob, (c) all
+  seed/keystore/policy/RAM state is cleared and `ATECC608B` Slot 5 returns to bootstrap state, and
+  (d) SE pairing keys remain untouched.
