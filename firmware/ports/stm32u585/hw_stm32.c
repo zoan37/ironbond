@@ -155,10 +155,16 @@ void hw_delay_ms(uint32_t d)
 #define RNG_ERRORS (RNG_SR_SECS | RNG_SR_CECS | RNG_SR_SEIS | RNG_SR_CEIS)
 #define RNG_HTCR_MAGIC 0x17590ABCu
 
+// Strong override in firmware/ui/fault.c wipes all RAM secrets; weak no-op in bootloader.
+extern void __attribute__((weak)) ironbond_emergency_scrub(void);
+
 static void rng_failed(uint8_t *start, size_t n)
 {
+    __disable_irq();
     for (size_t i = 0; i < n; i++)  // nothing from this request may be used
         ((volatile uint8_t *)start)[i] = 0;
+    if (ironbond_emergency_scrub)
+        ironbond_emergency_scrub();
     for (;;) {  // seed or clock error: halt, never hand out bytes
     }
 }

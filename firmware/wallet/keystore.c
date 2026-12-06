@@ -362,7 +362,7 @@ static __attribute__((noinline)) ks_rc_t open_key(const char *pin, uint8_t blob[
         }
         if (r == SE_LOCKED) {
             *attempts_left = 0;
-            rc = keystore_erase() == 0 ? KS_WIPED : KS_ERROR;  // only claim wiped if every SE erase succeeded
+            rc = keystore_erase() == 0 ? KS_WIPED : KS_WIPE_FAILED;  // distinguish lockout wipe-incomplete from transient KS_ERROR
             goto out;
         }
         if (r != SE_OK) {

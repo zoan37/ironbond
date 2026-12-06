@@ -7,9 +7,13 @@
 
 #include "fault_handler.h"
 
+// Strong override in firmware/ui/fault.c wipes all RAM secrets; weak no-op in standalone unit tests.
+void __attribute__((weak)) ironbond_emergency_scrub(void) {}
+
 void tc_fault_handler(const char *msg)
 {
     (void)msg;
+    ironbond_emergency_scrub();
     abort();
 }
 
@@ -20,5 +24,6 @@ void ironbond_no_software_rng(unsigned char *buf, size_t len);
 void ironbond_no_software_rng(unsigned char *buf, size_t len)
 {
     (void)buf, (void)len;
+    ironbond_emergency_scrub();
     abort();
 }

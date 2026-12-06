@@ -430,9 +430,10 @@ int main(void)
     atecc_sleep();
     chip.force_status_zero = false;
 
-    // No chip at all.
+    // No chip at all: must fail closed (SE_BIND_UNKNOWN, never SE_BIND_FRESH).
     memset(&chip, 0, sizeof(chip));
     chip.cut_after = -1;
+    CHECK(atc_bind_state() == SE_BIND_UNKNOWN, "no chip: atc_bind_state fails closed (SE_BIND_UNKNOWN)");
     CHECK(atc_release(A, s, &left) == SE_ERROR && atc_attempts_left(&left) == SE_ERROR, "no chip: clean errors");
 
     printf("%d checks, %d failures\n", checks, failures);

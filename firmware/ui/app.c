@@ -280,8 +280,11 @@ static void draw_address(void)
     }
     if (wallet_is_test_seed())
         intent_add(&in, "Seed (PUBLIC test seed)", "abandon x11 about: never send funds", 0);
-    else if (security_seed_stored() && wallet_has_passphrase() && !security_passphrase_stored())
-        intent_add(&in, "Seed", "stored under PIN (passphrase RAM-only)", 0);
+    else if (security_seed_stored() && !security_passphrase_matches_stored())
+        intent_add(&in, "Seed",
+                   security_passphrase_stored() ? "stored PIN (differs from saved pass!)"
+                                                : "stored under PIN (passphrase RAM-only)",
+                   0);
     else
         intent_add(&in, "Seed", security_seed_stored() ? "stored under your PIN" : "RAM only: gone at power-off", 0);
     review_draw(disp, &in, "< > pages");
@@ -346,9 +349,16 @@ static void draw_new_seed_intro(void)
         review_draw(disp, &in, "< > pages");
         return;
     }
-    if (keystore_exists() || se_any_bound()) {
+    se_bind_state_t bind = se_bind_state();
+    if (keystore_exists() || bind == SE_BIND_BOUND) {
         intent_add(&in, "CHIPS BOUND", "Secure chips stay bound to their first seed's words", 0);
         intent_add(&in, "Recovery", "A new seed cannot be stored here; use RESTORE with the original words", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
+    if (bind == SE_BIND_UNKNOWN) {
+        intent_add(&in, "CHIP UNREADABLE", "Could not verify secure chip bind state", 0);
+        intent_add(&in, "Retry", "Check chip connection and re-open this page", 0);
         review_draw(disp, &in, "< > pages");
         return;
     }
@@ -384,11 +394,12 @@ static void draw_passphrase_intro(void)
     snprintf(fps, sizeof(fps), wallet_fingerprint(&fp) == 0 ? "%08lx" : "?", (unsigned long)fp);
     intent_add(&in, "Wallet fingerprint", fps, 0);
     intent_add(&in, "Strength", "Use a strong secret phrase (not 1 dictionary word); needed with 24 words", 0);
-    intent_add(&in, "Storage",
-               security_passphrase_stored()
-                   ? "Remembered under PIN (change/forget on SECURITY page)"
-                   : "Session-only (to save or forget, use X on SECURITY page)",
-               0);
+    const char *storage_msg =
+        security_passphrase_stored()
+            ? (security_passphrase_matches_stored() ? "Remembered under PIN (change/forget on SECURITY)"
+                                                    : "Session differs from saved PIN passphrase!")
+            : "Session-only (to save or forget, use X on SECURITY)";
+    intent_add(&in, "Storage", storage_msg, 0);
     review_draw(disp, &in, "< > pages   OK enter");
 }
 
@@ -453,12 +464,28 @@ void app_tick(void)
     }
     uint8_t pressed = buttons_poll();
     uint8_t held = buttons_held();
+    uint32_t now = hw_millis();
     if (pressed || held)
-        last_activity_ms = hw_millis();
+        last_activity_ms = now;
+    // Check elapsed inactivity FIRST (zero flash reads during active use) and BEFORE modal/host
+    // dispatch so an open host request, passphrase prompt, or PIN-change screen cannot keep
+    // secrets in RAM indefinitely.
+    if (!security_is_locked() && (now - last_activity_ms >= IDLE_LOCK_MS) && security_seed_stored()) {
+        host_set_blocked(true);
+        host_active = false;
+        seed_active = false;
+        pass_active = false;
+        restore_active = false;
+        showing_result = false;
+        if (security_lock_now()) {
+            sec_active = true;
+            last_activity_ms = now;
+            return;
+        }
+    }
     if (security_tick(pressed, held)) {
         sec_active = true;
         host_set_blocked(true);
-        last_activity_ms = hw_millis();
         return;
     }
     if (sec_active) {  // unlocked, PIN set, or cancelled: back to the app
@@ -471,18 +498,15 @@ void app_tick(void)
     }
     if (host_tick(pressed, held)) {
         host_active = true;
-        last_activity_ms = hw_millis();
         return;
     }
     if (host_active) {  // a host request just finished: back to the page we were on
         host_active = false;
         showing_result = false;
-        last_activity_ms = hw_millis();
         draw_page();
         return;
     }
     if (seed_active) {
-        last_activity_ms = hw_millis();
         seedflow_result_t r = seedflow_tick(pressed);
         if (r == SEEDFLOW_ACTIVE)
             return;
@@ -499,7 +523,6 @@ void app_tick(void)
         return;
     }
     if (pass_active) {
-        last_activity_ms = hw_millis();
         passflow_result_t r = passflow_tick(pressed, held);
         if (r == PASSFLOW_ACTIVE)
             return;
@@ -508,6 +531,7 @@ void app_tick(void)
         if (r == PASSFLOW_DONE) {
             host_clear_ram();
             policy_clear_ram();
+            security_passphrase_changed();
         }
         clear_cached_addrs();  // passphrase may have changed the wallet
         page = r == PASSFLOW_DONE ? PAGE_ADDRESS : PAGE_PASSPHRASE;
@@ -515,7 +539,6 @@ void app_tick(void)
         return;
     }
     if (restore_active) {
-        last_activity_ms = hw_millis();
         restore_result_t r = restore_tick(pressed, held);
         if (r == RESTORE_ACTIVE)
             return;
@@ -530,13 +553,6 @@ void app_tick(void)
         page = r == RESTORE_DONE ? PAGE_ADDRESS : PAGE_RESTORE;
         draw_page();
         return;
-    }
-    if (security_seed_stored() && hw_millis() - last_activity_ms >= IDLE_LOCK_MS) {
-        if (security_lock_now()) {
-            sec_active = true;
-            host_set_blocked(true);
-            return;
-        }
     }
     if (page == PAGE_RESTORE && (pressed & BTN_MASK(BTN_APPROVE))) {
         restore_active = true;
@@ -567,8 +583,9 @@ void app_tick(void)
         return;
     }
     if (page == PAGE_NEW_SEED && (pressed & BTN_MASK(BTN_APPROVE))) {
-        if (keystore_exists() || keystore_storage_error() || keystore_setup_interrupted() || se_any_bound())
-            return;  // chips are bound to another seed, setup was interrupted, or flash is damaged
+        if (keystore_exists() || keystore_storage_error() || keystore_setup_interrupted() ||
+            se_bind_state() != SE_BIND_FRESH)
+            return;  // chips are bound, unreadable, setup was interrupted, or flash is damaged
         seed_active = true;
         host_set_blocked(true);
         seedflow_start(disp);

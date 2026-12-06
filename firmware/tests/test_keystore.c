@@ -246,9 +246,12 @@ static void test_chained(void)
     keystore_erase();
     for (int i = 0; i < SE_COUNT; i++)  // fresh chips: no reset key yet
         hw_storage_erase(i == 0 ? "se1" : i == 1 ? "se2" : "se3");
-    CHECK(!se_any_bound(), "fresh chips report se_any_bound() == false");
+    CHECK(se_bind_state() == SE_BIND_FRESH, "fresh chips report SE_BIND_FRESH");
+    storage_read_fails = 1;
+    CHECK(se_bind_state() == SE_BIND_UNKNOWN, "storage read error fails closed (SE_BIND_UNKNOWN)");
+    storage_read_fails = 0;
     CHECK(keystore_setup("2468024680", &in) == KS_OK, "setup (chained)");
-    CHECK(se_any_bound(), "bound chips report se_any_bound() == true");
+    CHECK(se_bind_state() == SE_BIND_BOUND, "bound chips report SE_BIND_BOUND");
     uint8_t blob[256];
     hw_storage_read("seed", blob, sizeof(blob));
     CHECK(blob[4] == 3, "blob version 3 (chained proofs, keyed through the MCU's device key)");
@@ -306,7 +309,7 @@ static void test_chained(void)
     CHECK(keystore_unlock("1357913579", &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32), "new PIN opens the seed");
     // Same for an explicit wipe (destroys secrets, keeps the binding).
     keystore_erase();
-    CHECK(se_any_bound(), "after erase: chips remain bound (se_any_bound() == true)");
+    CHECK(se_bind_state() == SE_BIND_BOUND, "after erase: chips remain bound (SE_BIND_BOUND)");
     CHECK(keystore_setup("1357913579", &other) == KS_BOUND && keystore_setup("1357913579", &in) == KS_OK,
           "after erase: other words refused, same words fine");
 
@@ -352,6 +355,17 @@ static void test_chained(void)
     storage_read_fails = 0;
     CHECK(!keystore_storage_error() && keystore_attempts_left() == KS_ATTEMPTS,
           "storage/SE read returns to normal once fault clears");
+
+    // 5. Round 10: incomplete lockout wipe returns KS_WIPE_FAILED (never generic KS_ERROR)
+    //    with attempts_left == 0 so callers always scrub RAM on lockout.
+    for (int i = 0; i < KS_ATTEMPTS - 1; i++)
+        (void)keystore_unlock("0000000000", &out, &left);
+    storage_erase_fails = 1;
+    CHECK(keystore_unlock("0000000000", &out, &left) == KS_WIPE_FAILED && left == 0,
+          "10th wrong PIN with erase failure returns KS_WIPE_FAILED and left == 0");
+    storage_erase_fails = 0;
+    CHECK(keystore_erase() == 0 && keystore_setup("1357913579", &in) == KS_OK,
+          "recovery after KS_WIPE_FAILED succeeds with original words");
 }
 
 // A seed stored before 2026-10-15 (blob v1, unchained proofs, v1 chip records)

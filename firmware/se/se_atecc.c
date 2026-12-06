@@ -495,15 +495,20 @@ se_rc_t atc_wipe(void)
     return rc;
 }
 
-bool atc_is_bound(void)
+se_bind_state_t atc_bind_state(void)
 {
     uint8_t cfg2[32] = {0};
     if (atecc_wake() != ATECC_OK)
-        return false;
+        return SE_BIND_UNKNOWN;
     atecc_rc_t r = atecc_read32(ATECC_ZONE_CONFIG, 2u << 3, cfg2);
     atecc_sleep();
-    // Data Zone locked (LockValue == 0x00) means Slot 5 is already bound to a seed.
-    return r == ATECC_OK && cfg2[22] == 0x00u;
+    if (r != ATECC_OK)
+        return SE_BIND_UNKNOWN;
+    if (cfg2[22] == 0x00u)
+        return SE_BIND_BOUND;
+    if (cfg2[22] == 0x55u)
+        return SE_BIND_FRESH;
+    return SE_BIND_UNKNOWN;
 }
 
 int atc_selftest_ro(char *out, size_t cap)

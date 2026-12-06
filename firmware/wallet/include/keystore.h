@@ -19,6 +19,7 @@ typedef enum {
     KS_OK = 0,
     KS_WRONG_PIN,    // *attempts_left says how many remain
     KS_WIPED,        // out of attempts: secrets destroyed, restore from the 24 words
+    KS_WIPE_FAILED,  // out of attempts: lockout triggered, but one or more SE/flash erases failed
     KS_NO_SEED,      // nothing stored
     KS_ERROR,
     KS_BOUND,        // setup: the secure elements were set up with other recovery words

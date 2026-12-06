@@ -8,11 +8,14 @@
 #include "pinflow.h"
 #include "policy.h"
 #include "restoreflow.h"
+#include "security.h"
 #include "seedflow.h"
 #include "wallet.h"
 
-void fault_detected(void)
+void ironbond_emergency_scrub(void);
+void ironbond_emergency_scrub(void)
 {
+    security_clear_ram();
     app_clear_ram();
     host_clear_ram();
     passflow_clear_ram();
@@ -21,5 +24,10 @@ void fault_detected(void)
     seedflow_clear_ram();
     policy_clear_ram();
     wallet_clear();
+}
+
+void fault_detected(void)
+{
+    ironbond_emergency_scrub();
     abort();
 }

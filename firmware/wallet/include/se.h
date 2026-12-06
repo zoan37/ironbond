@@ -28,11 +28,17 @@ typedef enum {
 
 const char *se_name(int idx);
 bool se_is_simulated(int idx);
+typedef enum {
+    SE_BIND_UNKNOWN = -1,  // bus/storage error: fail closed (do not treat as fresh)
+    SE_BIND_FRESH = 0,     // verified unbound / factory-unlocked
+    SE_BIND_BOUND = 1,     // bound to a seed's reset key
+} se_bind_state_t;
+
 // Read-only hardware presence probe (never writes, locks, or consumes retries).
 bool se_probe(int idx);
-// Read-only check: returns true if any reset-key-bound chip is already bound
-// to a seed (e.g., ATECC608 Data Zone locked), even if MCU flash was wiped.
-bool se_any_bound(void);
+// Read-only tri-state check: returns SE_BIND_FRESH only when verified unbound,
+// SE_BIND_BOUND when any reset-key-bound chip is bound, or SE_BIND_UNKNOWN on error.
+se_bind_state_t se_bind_state(void);
 // Read-only deep silicon self-test across all 3 SEs (sessions, UIDs, lock state, TRNGs; zero writes/locks).
 int se_selftest_ro(char *out, size_t cap);
 // Draw `len` raw bytes from chip idx's hardware TRNG (for multi-vendor seed entropy mixing).

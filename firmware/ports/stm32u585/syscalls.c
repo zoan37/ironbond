@@ -5,6 +5,9 @@
 #include <stdint.h>
 #include <sys/stat.h>
 
+// Strong override provided by firmware/ui/fault.c in the main app; weak no-op in bootloader.
+void __attribute__((weak)) ironbond_emergency_scrub(void) {}
+
 extern char _heap_start;  // linker script: start of heap
 extern char _heap_end;    // linker script: exclusive end of heap (== _stack_limit == MSPLIM)
 
@@ -33,4 +36,13 @@ int _fstat(int fd, struct stat *st) { (void)fd; st->st_mode = S_IFCHR; return 0;
 int _isatty(int fd) { (void)fd; return 1; }
 int _getpid(void) { return 1; }
 int _kill(int pid, int sig) { (void)pid, (void)sig; errno = EINVAL; return -1; }
-void _exit(int code) { (void)code; for (;;) { } }
+void _exit(int code)
+{
+    (void)code;
+#if defined(__arm__) || defined(__thumb__)
+    __asm__ __volatile__("cpsid i" ::: "memory");
+#endif
+    ironbond_emergency_scrub();
+    for (;;) {
+    }
+}

@@ -143,6 +143,10 @@ uint32_t hw_millis(void) { return now; }
 void app_clear_ram(void) {}
 void host_clear_ram(void) {}
 void passflow_clear_ram(void) {}
+void pinflow_wipe(void) {}
+void restore_clear_ram(void) {}
+void security_clear_ram(void) {}
+void seedflow_clear_ram(void) {}
 void wallet_clear(void) {}
 static void nofill(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t h, hw_color_t c) {}
 static void noblit(hw_display_t *d, uint16_t x, uint16_t y, uint16_t w, uint16_t h, const hw_color_t *p) {}

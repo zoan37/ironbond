@@ -54,35 +54,68 @@ static void message(const char *title, hw_color_t color, const char *l1, const c
     message_ex(title, color, l1, l2, l3, next, false);
 }
 
-static bool stored_active;          // the RAM wallet came from (or was just saved to) the keystore
-static bool stored_has_passphrase;  // the keystore blob currently remembers a passphrase in flash
+static bool stored_active;           // the RAM wallet came from (or was just saved to) the keystore
+static bool stored_has_passphrase;   // the keystore blob currently remembers a passphrase in flash
+static bool stored_matches_session;  // active RAM passphrase matches what is stored in flash
+
+void security_clear_ram(void)
+{
+    hw_zeroize(first, sizeof(first));
+    hw_zeroize(note, sizeof(note));
+    stored_active = false;
+    stored_has_passphrase = false;
+    stored_matches_session = false;
+    msg_can_recover = false;
+    state = S_IDLE;
+}
 
 static void clear_all_ram(void)
 {
+    hw_zeroize(first, sizeof(first));
+    hw_zeroize(note, sizeof(note));
     wallet_clear();
     policy_clear_ram();
     passflow_clear_ram();
+    pinflow_wipe();
     restore_clear_ram();
     seedflow_clear_ram();
     host_clear_ram();
     app_clear_ram();
     stored_active = false;
     stored_has_passphrase = false;
+    stored_matches_session = false;
 }
 
 void security_seed_replaced(void)
 {
     stored_active = false;
+    stored_matches_session = false;
+}
+
+void security_passphrase_changed(void)
+{
+    // A newly entered passphrase is in RAM only until explicitly saved via SECURITY.
+    stored_matches_session = (!stored_has_passphrase && !wallet_has_passphrase());
 }
 
 bool security_seed_stored(void)
 {
-    return stored_active && keystore_exists();
+    return stored_active && keystore_exists() && !keystore_setup_interrupted();
 }
 
 bool security_passphrase_stored(void)
 {
-    return stored_active && stored_has_passphrase && keystore_exists();
+    return stored_active && stored_has_passphrase && keystore_exists() && !keystore_setup_interrupted();
+}
+
+bool security_passphrase_matches_stored(void)
+{
+    return security_seed_stored() && stored_matches_session;
+}
+
+bool security_is_locked(void)
+{
+    return state == S_UNLOCK || (state == S_MESSAGE && after_message == S_UNLOCK);
 }
 
 static bool any_se_simulated(void)
@@ -104,6 +137,11 @@ static void start_unlock(void)
 {
     int left = keystore_attempts_left();
     if (left <= 0) {
+        if (left == 0) {
+            uint8_t se0_left = 1;
+            if (se_attempts_left(0, &se0_left) == SE_OK && se0_left == 0)
+                (void)keystore_erase();  // complete any previously interrupted lockout wipe
+        }
         message_ex("RECOVERY NEEDED", C_RED,
                    left == 0 ? "A secure chip has 0 attempts left." : "A secure chip could not be read.",
                    "Press X to reach RESTORE with your", "24 words, or OK to retry unlock.", S_UNLOCK, true);
@@ -183,14 +221,16 @@ void security_draw_page(void)
         return;
     }
     intent_init(&in, "SECURITY", 0x8C96FF, "PIN set");
+    if (keystore_refill_failed())
+        intent_add(&in, "WARNING", "Chip refill failed: keep 24-word backup ready", 0);
     fmt_attempts(s, sizeof(s), keystore_attempts_left(), true);
     intent_add(&in, "Attempts left", s, 0);
-    intent_add(&in, "Stored pass", stored_has_passphrase ? "REMEMBERED (PIN opens)" : "none (session only)", 0);
-    intent_add(&in, "Session pass", wallet_has_passphrase() ? "active in RAM" : "none", 0);
+    const char *pdesc = stored_has_passphrase
+                            ? (stored_matches_session ? "remembered & active" : "saved differs from session!")
+                            : (wallet_has_passphrase() ? "session only (not saved)" : "none");
+    intent_add(&in, "Passphrase", pdesc, 0);
     intent_add(&in, "Secure chips",
                sim_se ? "SIMULATED (dev)" : rdp0_hw ? "TROPIC01+OPTG+608B (RDP0!)" : "TROPIC01 + OPTIGA + ATECC608", 0);
-    if (keystore_refill_failed())
-        intent_add(&in, "Warning", "Chip refill failed: keep 24-word backup ready", 0);
     review_draw(disp, &in, "< >  X change PIN  OK lock");
 }
 
@@ -255,6 +295,13 @@ static void save(bool remember_passphrase)
     if (rc == KS_OK) {
         stored_active = true;
         stored_has_passphrase = remember_passphrase;
+        stored_matches_session = (remember_passphrase == wallet_has_passphrase());
+    } else if (keystore_setup_interrupted()) {
+        // Pending marker is set: the previous PIN blob can no longer unlock, while the seed
+        // is still alive in RAM. Clear stored_active so auto-lock will not wipe RAM before retry.
+        stored_active = false;
+        stored_has_passphrase = false;
+        stored_matches_session = false;
     }
     if (rc == KS_OK && (sim_se || !hw_bind))  // no real SE/DHUK: PIN only stops someone pressing buttons
         message("PIN SET (DEV)", C_AMBER, "Stored, but hardware protection is SIMULATED:",
@@ -270,6 +317,9 @@ static void save(bool remember_passphrase)
     else if (!sim_se && !hw_bind)
         message("RDP0 ACTIVE", C_RED, "STM32 read protection (RDP1) is off.",
                 "Enable RDP >= 1 before setting a PIN.", "Keep your 24-word backup ready.", S_IDLE);
+    else if (keystore_setup_interrupted())
+        message("PIN INTERRUPTED", C_RED, "Old PIN no longer works; seed is in RAM.",
+                "Keep your 24-word backup ready.", "Press OK to retry setting a PIN now.", S_NEW);
     else
         message("ERROR", C_RED, "Could not store the seed.", "If your PIN stops working, restore from",
                 "your recovery words.", S_IDLE);
@@ -315,6 +365,7 @@ bool security_tick(uint8_t pressed, uint8_t held)
             if (set_rc == 0) {
                 stored_active = true;
                 stored_has_passphrase = remembered;
+                stored_matches_session = true;
                 state = S_IDLE;
                 return false;
             }
@@ -336,13 +387,14 @@ bool security_tick(uint8_t pressed, uint8_t held)
         } else if (rc == KS_INTERRUPTED) {
             message("INTERRUPTED", C_RED, "PIN setup was interrupted.", "Restore from your 24-word backup",
                     "and set a new PIN.", S_IDLE);
-        } else if (rc == KS_WIPED || rc == KS_NO_SEED) {
-            stored_active = false;
-            stored_has_passphrase = false;
+        } else if (rc == KS_WIPED || rc == KS_WIPE_FAILED || rc == KS_NO_SEED) {
+            clear_all_ram();
             if (hw_test_seed_allowed())
                 wallet_use_test_seed();  // simulator: fall back to the public test seed
-            message("ERASED", C_RED, rc == KS_WIPED ? "Too many wrong PINs: the secure chips destroyed their secrets."
-                                                    : "No stored seed was found.",
+            message(rc == KS_WIPE_FAILED ? "KEYS LOCKED" : "ERASED", C_RED,
+                    rc == KS_WIPED         ? "Too many wrong PINs: the secure chips destroyed their secrets."
+                    : rc == KS_WIPE_FAILED ? "Attempts reached 0 (some chip wipe failed); keys are locked."
+                                           : "No stored seed was found.",
                     "Restore from your 24-word backup.", NULL, S_IDLE);
         } else {
             message_ex("ERROR", C_RED, "Unlock failed (chip or storage error).", "Press X to recover with 24 words,",
@@ -374,12 +426,13 @@ bool security_tick(uint8_t pressed, uint8_t held)
             char l[40];
             fmt_attempts(l, sizeof(l), left, false);
             message("WRONG PIN", left <= 3 ? C_RED : C_AMBER, l, "PIN change cancelled.", NULL, S_IDLE);
-        } else if (rc == KS_WIPED || rc == KS_NO_SEED) {
+        } else if (rc == KS_WIPED || rc == KS_WIPE_FAILED || rc == KS_NO_SEED || left == 0 || !keystore_exists()) {
+            // Lockout triggered destruction: ALWAYS wipe RAM even if a chip erase returned an error.
             clear_all_ram();
             if (hw_test_seed_allowed())
                 wallet_use_test_seed();
-            message("ERASED", C_RED, "Too many wrong PINs: keys erased.", "Restore from your 24-word backup.", NULL,
-                    S_IDLE);
+            message("ERASED", C_RED, "Too many wrong PINs: keys locked/erased.", "Restore from your 24-word backup.",
+                    NULL, S_IDLE);
         } else {
             message("ERROR", C_RED, "Could not verify current PIN.", "Nothing was changed.", NULL, S_IDLE);
         }
@@ -458,9 +511,10 @@ bool security_tick(uint8_t pressed, uint8_t held)
     }
 
     case S_REMEMBER:
-        if (!(held & BTN_MASK(BTN_APPROVE)))
+        if (!(held & (BTN_MASK(BTN_APPROVE) | BTN_MASK(BTN_REJECT))))
             remember_released = true;
-        if (pressed & BTN_MASK(BTN_REJECT)) {
+        if ((pressed & BTN_MASK(BTN_REJECT)) &&
+            (!stored_has_passphrase || (remember_released && hw_millis() - remember_since >= REMEMBER_GUARD_MS))) {
             save(false);
         } else if ((pressed & BTN_MASK(BTN_APPROVE)) && remember_released &&
                    hw_millis() - remember_since >= REMEMBER_GUARD_MS) {

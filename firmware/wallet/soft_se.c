@@ -46,21 +46,33 @@ bool se_probe(int idx)
 static bool key_ok(const record_t *r, const uint8_t reset_key[32]);
 static int load(int idx, record_t *r);
 
-bool se_any_bound(void)
+se_bind_state_t se_bind_state(void)
 {
     static const uint8_t zero[32] = {0};
     record_t r;
-    bool bound = false;
+    se_bind_state_t st = SE_BIND_FRESH;
     for (int i = 0; i < SE_COUNT; i++) {
         if (!uses_reset_key[i])
             continue;
-        if (load(i, &r) == 0 && r.version >= 2 && !consteq(r.reset_key, zero, 32)) {
-            bound = true;
+        memset(&r, 0, sizeof(r));
+        int got = hw_storage_read(keys[i], (uint8_t *)&r, sizeof(r));
+        if (got == HW_STORAGE_NOT_FOUND)
+            continue;
+        if (got == HW_STORAGE_ERROR) {
+            st = SE_BIND_UNKNOWN;
+            break;
+        }
+        if ((got != (int)sizeof(r) && got != RECORD_V1_LEN) || memcmp(r.magic, "CSSE", 4)) {
+            st = SE_BIND_UNKNOWN;
+            break;
+        }
+        if (got == (int)sizeof(r) && r.version >= 2 && !consteq(r.reset_key, zero, 32)) {
+            st = SE_BIND_BOUND;
             break;
         }
     }
     hw_zeroize(&r, sizeof(r));
-    return bound;
+    return st;
 }
 
 int se_selftest_ro(char *out, size_t cap)

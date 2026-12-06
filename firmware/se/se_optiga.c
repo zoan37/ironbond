@@ -457,6 +457,8 @@ static optiga_lib_status_t oprf_eval(const uint8_t proof[32], uint8_t raw_s[32])
 
 // ---- Public driver API -------------------------------------------------------------------
 
+static bool opt_ensure_binding_protected(void);
+
 se_rc_t opt_pair(void)
 {
     uint8_t pbs[OPTIGA_SHARED_SECRET_MAX_LENGTH], chip[32];
@@ -475,7 +477,7 @@ se_rc_t opt_pair(void)
         if (UTIL_PLAIN(optiga_util_write_data(util, OPT_OID_BINDING, OPTIGA_UTIL_ERASE_AND_WRITE, 0, pbs,
                                               sizeof(pbs))) == OPTIGA_LIB_SUCCESS &&
             pal_os_datastore_write(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs, sizeof(pbs)) == PAL_STATUS_SUCCESS &&
-            write_md(OPT_OID_BINDING, md_binding, sizeof(md_binding)))
+            write_md(OPT_OID_BINDING, md_binding, sizeof(md_binding)) && opt_ensure_binding_protected())
             rc = SE_OK;
     }
     hw_zeroize(pbs, sizeof(pbs));
@@ -572,6 +574,28 @@ static bool obj_is_creation(uint16_t oid)
            metadata_is_creation(md, md_len);
 }
 
+// Verify that E140 (Platform Binding Secret) has Read=Never (0xFF), migrating
+// any paired creation-state chip and failing closed on metadata read/write errors.
+static bool opt_ensure_binding_protected(void)
+{
+    uint8_t md[64];
+    uint16_t md_len = sizeof(md);
+    if (UTIL(optiga_util_read_metadata(util, OPT_OID_BINDING, md, &md_len)) != OPTIGA_LIB_SUCCESS)
+        return false;
+    const uint8_t *rv = NULL;
+    uint8_t rlen = 0;
+    if (metadata_find_tag(md, md_len, TAG_READ, &rv, &rlen) && rlen == 1 && rv[0] == 0xFFu)
+        return true;
+    if (!metadata_is_creation(md, md_len))
+        return false;  // operational chip without Read=Never: refuse to trust exposed PBS
+    if (!write_md(OPT_OID_BINDING, md_binding, sizeof(md_binding)))
+        return false;
+    md_len = sizeof(md);
+    if (UTIL(optiga_util_read_metadata(util, OPT_OID_BINDING, md, &md_len)) != OPTIGA_LIB_SUCCESS)
+        return false;
+    return metadata_find_tag(md, md_len, TAG_READ, &rv, &rlen) && rlen == 1 && rv[0] == 0xFFu;
+}
+
 se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8_t reset_key[32], uint8_t secret[32])
 {
     uint8_t sk[32], pub65[65], cert[320], existing[320], pub_discard[100], raw_s[32], check_tag[32];
@@ -624,7 +648,7 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
             !write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)))
             goto out;
     }
-    if (obj_is_creation(OPT_OID_BINDING) && !write_md(OPT_OID_BINDING, md_binding, sizeof(md_binding)))
+    if (!opt_ensure_binding_protected())
         goto out;
     if (obj_is_creation(OPT_OID_CHECK) && !write_md(OPT_OID_CHECK, md_check, sizeof(md_check)))
         goto out;
@@ -702,6 +726,8 @@ se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
     se_rc_t rc = SE_ERROR;
     hw_zeroize(secret, 32);
     if (!open_app())
+        goto out;
+    if (!opt_ensure_binding_protected())
         goto out;
     if (!read_counter(&left, &max))
         goto out;

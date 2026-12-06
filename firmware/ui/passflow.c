@@ -128,6 +128,8 @@ static void draw_confirm(void)
     gfx_text_wrapped(disp, 8, 194, shown_addr, 28, 1, C_AMBER, C_BLACK);
     if (retype_verified)
         gfx_text(disp, 8, 236, "2x MATCHED! Save fingerprint.", 1, C_GREEN, C_BLACK);
+    else if (len && (text[0] == ' ' || text[len - 1] == ' '))
+        gfx_text(disp, 8, 236, "Note: leading/trailing space!", 1, C_AMBER, C_BLACK);
     else if (len)
         gfx_text(disp, 8, 236, "Hold < peek  > verify 2x", 1, C_WHITE, C_BLACK);
     else

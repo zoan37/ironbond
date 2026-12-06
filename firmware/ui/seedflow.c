@@ -35,6 +35,7 @@ static int nrolls, choice;
 static uint8_t device[32];
 static char device_words[BIP39_MAX_MNEMONIC], seed_words[BIP39_MAX_MNEMONIC];
 static int check_pos[CHECKS], check_i, options[OPTIONS], opt_sel;
+static bool check_started;
 static const char *error_msg;
 static char trng_summary[36];
 
@@ -48,6 +49,7 @@ static void wipe(void)
     hw_zeroize(options, sizeof(options));
     hw_zeroize(trng_summary, sizeof(trng_summary));
     check_i = 0;
+    check_started = false;
     opt_sel = 0;
     nrolls = 0;
 }
@@ -115,9 +117,9 @@ static void draw(void)
     case S_DICE: {
         header("DICE", C_AMBER);
         if (nrolls + 1 >= (int)sizeof(dice))
-            snprintf(line, sizeof(line), "%d rolls: max reached (pick DONE)", nrolls);
+            snprintf(line, sizeof(line), "%d rolls: max (pick DONE)", nrolls);
         else if (nrolls >= ENTROPY_MIN_DICE)
-            snprintf(line, sizeof(line), "%d rolls: enough (more is fine)", nrolls);
+            snprintf(line, sizeof(line), "%d rolls: ok (more is fine)", nrolls);
         else
             snprintf(line, sizeof(line), "Roll %d of %d", nrolls + 1, ENTROPY_MIN_DICE);
         gfx_text_centered(disp, 52, line, 1, C_WHITE, C_BLACK);
@@ -200,7 +202,7 @@ static void draw(void)
             gfx_text_centered(disp, 128 + i * 38, w, 1, i == opt_sel ? C_BLACK : C_WHITE, bg);
         }
         hw_zeroize(w, sizeof(w));
-        footer("< > move  OK choose");
+        footer("< > move  X words  OK pick");
         break;
     }
     case S_CHECK_WRONG:
@@ -323,7 +325,7 @@ static void make_seed(void)
     if (nsrcs == 4)
         snprintf(trng_summary, sizeof(trng_summary), "RNG: MCU+TR01+OPTG+608B");
     else if (nsrcs == 3 && atecc_prelock)
-        snprintf(trng_summary, sizeof(trng_summary), "RNG: MCU+TR01+OPTG (608B prelock)");
+        snprintf(trng_summary, sizeof(trng_summary), "RNG: MCU+TR01+OPTG (608 pre)");
     else if (nsrcs == 1)
         snprintf(trng_summary, sizeof(trng_summary), "RNG: MCU only (dev/sim)");
     else
@@ -438,7 +440,10 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
             quit_return_stage = S_SEED_WORDS;
             stage = S_CONFIRM_QUIT;
         } else if (ok) {
-            setup_check();
+            if (!check_started) {
+                setup_check();
+                check_started = true;
+            }
             setup_options();
             stage = S_CHECK;
         }
@@ -456,6 +461,8 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
             opt_sel = (opt_sel + OPTIONS - 1) % OPTIONS;
         else if (right)
             opt_sel = (opt_sel + 1) % OPTIONS;
+        else if (x)
+            stage = S_SEED_WORDS;
         else if (ok) {
             char w[16];
             word_at(seed_words, check_pos[check_i], w, sizeof(w));
