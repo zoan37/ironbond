@@ -146,6 +146,10 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
             memcpy(r + 8, chip.sn + 4, 5);
             return respond(r, 32);
         }
+        if (p1 == (ATECC_ZONE_CONFIG | ATECC_ZONE_32) && p2 == (2u << 3) && chip.sn[0]) {
+            memset(r, 0, 32);  // LockValue = 0x00, LockConfig = 0x00 (locked chip)
+            return respond(r, 32);
+        }
         if (p1 != (ATECC_ZONE_DATA | ATECC_ZONE_32))
             return status(0x0F);
         if (slot == ATC_SLOT_MATCH)
@@ -341,9 +345,11 @@ int main(void)
     CHECK(atc_check_reset(R) == SE_OK && memcmp(chip.slot[ATC_SLOT_RESET], boot_orig, 32) == 0,
           "fresh chip preflight succeeds without overwriting bootstrap key");
 
+    CHECK(atc_bind_state() == SE_BIND_FRESH, "locked chip holding unbound bootstrap key reports SE_BIND_FRESH");
     CHECK(atc_attempts_left(&left) == SE_OK && left == 10, "fresh chip: 10 attempts (got %u)", left);
     CHECK(atc_provision(A, 10, R, s1) == SE_OK, "provision PIN A on a fresh chip (binds reset key R)");
     CHECK(!memcmp(chip.slot[ATC_SLOT_RESET], R, 32), "slot 5 now holds R");
+    CHECK(atc_bind_state() == SE_BIND_BOUND, "chip bound to reset key R reports SE_BIND_BOUND");
     CHECK(atc_check_reset(R) == SE_OK && atc_check_reset(R2) == SE_BOUND && !memcmp(chip.slot[ATC_SLOT_RESET], R, 32),
           "bound chip preflight accepts R, rejects R2, leaves slot 5 intact");
     CHECK(atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32) && left == 9, "right PIN: secret (9 left until refilled)");

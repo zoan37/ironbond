@@ -504,11 +504,36 @@ se_bind_state_t atc_bind_state(void)
     atecc_sleep();
     if (r != ATECC_OK)
         return SE_BIND_UNKNOWN;
-    if (cfg2[22] == 0x00u)
-        return SE_BIND_BOUND;
     if (cfg2[22] == 0x55u)
         return SE_BIND_FRESH;
-    return SE_BIND_UNKNOWN;
+    if (cfg2[22] != 0x00u)
+        return SE_BIND_UNKNOWN;
+    // Data Zone is locked (0x00). If atecc_pair is stored on this MCU and Slot 5
+    // still holds the unbound per-device bootstrap key (no seed reset_key bound yet),
+    // report SE_BIND_FRESH so NEW SEED works cleanly (e.g. after a freshly paired chip
+    // or interrupted first setup before Slot 5 was bound).
+    uint8_t pair[32], boot[32], sn[9];
+    int sr = se_secret_store_read(PAIR_NAME, pair, sizeof(pair));
+    if (sr == SE_SECRET_NOT_FOUND) {
+        hw_zeroize(pair, sizeof(pair));
+        return SE_BIND_BOUND;
+    }
+    if (sr != SE_SECRET_OK) {
+        hw_zeroize(pair, sizeof(pair));
+        return SE_BIND_UNKNOWN;
+    }
+    atc_bootstrap_key(pair, boot);
+    hw_zeroize(pair, sizeof(pair));
+    se_bind_state_t st = SE_BIND_UNKNOWN;
+    if (atecc_wake() == ATECC_OK) {
+        if (atecc_read_sn(sn) == ATECC_OK) {
+            atecc_rc_t wr = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, boot, sn, boot);
+            st = (wr == ATECC_OK) ? SE_BIND_FRESH : (wr == ATECC_BUS_ERROR ? SE_BIND_UNKNOWN : SE_BIND_BOUND);
+        }
+        atecc_sleep();
+    }
+    hw_zeroize(boot, sizeof(boot));
+    return st;
 }
 
 int atc_selftest_ro(char *out, size_t cap)
