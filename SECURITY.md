@@ -96,14 +96,14 @@ Three irreversible hardware locks are **deliberately left unburned on breadboard
 
 Ironbond is audited continuously across multiple independent AI model families (Codex `gpt-6-astra` and Claude Opus 5.5 high-effort reviews) alongside automated verification:
 
-- `ctest --test-dir build/tests` (15 default suites + optional `tropic01_model` with `TVL_VENV`, 16 registered targets total: official crypto vectors, Valgrind constant-time + canary, ~5,500 flashstore power-cut tests, bootloader rollback/ECC tests, triple-SE driver tests, extension tests)
+- `ctest --test-dir build/tests` (17 suites with Lean 4 + optional `tropic01_model` with `TVL_VENV`: official crypto vectors, Valgrind constant-time + canary, ~5,500 flashstore power-cut tests, bootloader rollback/ECC tests, triple-SE driver tests, host tools, Lean 4 ↔ C conformance, extension tests)
 - `python3 tools/sim_protocol_test.py` (end-to-end host protocol + anti-exfil)
 - `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files in `MANIFEST.sha256`)
 - `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
 - `./formal/cbmc/run_cbmc.sh` (22 CBMC bounded model checking proofs / 18,977 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, `pq.c`/`bip32.c`, `seaport.c`, `evm.c`, `sol.c`, `message.c`, `permit.c`, `hyperliquid.c`, `btc.c`, `monero_tx.c`, `flashstore.c`, `bip39.c`/`eth.c`, `bech32.c`/`base58.c`, and `slip10.c`)
 - `./formal/fuzz/run_fuzz.sh` & `node formal/fuzz/{fuzz_extension,fuzz_wc_bg,fuzz_rpc,fuzz_crypto_proto}.mjs` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, stateful USB `host.c` state-machine fuzzing, and hostile SPI/I2C Secure Element bus MITM fuzzing across `ATECC608B` + `OPTIGA` + `TROPIC01` + `se_secret_store.c` at 4.19M+ runs, plus adversarial Chrome Extension dApp, WalletConnect v2, hostile-RPC & crypto/USB-proto JS fuzzing across 153 targeted attacks + 70,000 randomized hostile payloads)
-- `lean formal/lean/IronbondProtocol.lean` (52 machine-checked Lean 4 protocol theorems with zero `sorry`)
+- `lean formal/lean/IronbondProtocol.lean` & `python3 formal/lean/conformance.py` (53 machine-checked Lean 4 protocol theorems with zero `sorry`, plus an executable Lean 4 ↔ real compiled C firmware conformance oracle verifying 1,985 exact behavioral & constant matches across 13 subsystems to catch model drift)
 - `python3 formal/diff/diff_test.py` (1,424 randomized 3-language C firmware vs. Chrome Extension JS vs. Python differential digest & refusal checks across 7 ecosystems)
 - `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit across 1,513 functions + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 113 live wipe sites)
 - `python3 formal/analyze/test_mutants.py` (security mutation testing: 20/20 lethal security regressions killed by CBMC proofs)

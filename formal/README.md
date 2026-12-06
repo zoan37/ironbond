@@ -51,12 +51,12 @@ node formal/fuzz/fuzz_rpc.mjs
 node formal/fuzz/fuzz_crypto_proto.mjs
 ```
 
-## 3. Lean 4 Protocol Theorems (`formal/lean/`)
-Zero-dependency Lean 4 machine-checked proofs (`52` theorems, `0 sorry`) of Ironbond's high-level security invariants in [`IronbondProtocol.lean`](lean/IronbondProtocol.lean):
+## 3. Lean 4 Protocol Theorems & Executable Lean ↔ C Conformance Oracle (`formal/lean/`)
+Zero-dependency Lean 4 machine-checked proofs (`53` theorems, `0 sorry`) of Ironbond's high-level security invariants in [`IronbondProtocol.lean`](lean/IronbondProtocol.lean), **mechanically cross-checked against the real compiled C firmware** via [`conformance.py`](lean/conformance.py) + [`lean_oracle.lean`](lean/lean_oracle.lean) + [`c_conformance.c`](lean/c_conformance.c) (`1,985` exhaustive + randomized checks + constant/sentinel sync across 13 subsystems — preventing model drift; caught real `signStep` terminal-stage and `vaultUnlock` final-attempt wipe drifts on its first run):
 
 - **Bootloader, WRP & rollback:** `boot_rejects_downgrade`, `boot_rejects_duplicate_keys`, `boot_pq_resilience`, `boot_rejects_tainted_slot0`, `rollback_monotonic`, `boot_wrp_and_sram_rst_required`, `fw_supply_chain_requires_hash_and_self_verify`
 - **Clear-signing UI:** `signflow_refused_never_approves`, `signflow_danger_requires_warning_and_hold`
-- **Triple-SE PIN, vault crash-safety, SLIP-10 & flashstore anti-rollback:** `wiped_never_unlocks`, `tenth_wrong_pin_wipes`, `chained_proof3_binds_prior_secrets`, `master_key_requires_all_four_factors`, `vault_interrupted_setup_spends_zero_attempts`, `vault_erase_flash_first_no_strand`, `fs_equal_gen_fails_closed`, `fs_damaged_newer_refuses_rollback`, `slip10_requires_all_hardened`
+- **Triple-SE PIN, vault crash-safety, SLIP-10 & flashstore anti-rollback:** `wiped_never_unlocks`, `tenth_wrong_pin_wipes`, `chained_proof3_binds_prior_secrets`, `master_key_requires_all_four_factors`, `vault_interrupted_setup_spends_zero_attempts`, `vault_last_attempt_wrong_wipes`, `vault_erase_flash_first_no_strand`, `fs_equal_gen_fails_closed`, `fs_damaged_newer_refuses_rollback`, `slip10_requires_all_hardened`
 - **Anti-exfil & USB-C session isolation:** `antiexfil_signature_unique`, `usb_session_epoch_blocks_stale_reply`
 - **4-Chip TRNG + physical dice:** `dice_99_exceeds_255_bits` (`6^99 > 2^255`), `dice_ge_99_exceeds_255_bits`, `framePair_injective`, `seedgen_fails_closed_on_unhealthy_{mcu,tropic,optiga,atecc}`, `seedgen_success_guarantees`, `any_honest_chip_or_dice_changes_seed`
 - **25th-word deniability & extension isolation:** `passphrase_policy_writes_zero_flash`, `extension_wallet_switch_hides_accounts`, `extension_wallet_switch_refuses_signing`, `extension_unapproved_origin_refused`
@@ -65,6 +65,7 @@ Zero-dependency Lean 4 machine-checked proofs (`52` theorems, `0 sorry`) of Iron
 
 ```sh
 lean formal/lean/IronbondProtocol.lean
+python3 formal/lean/conformance.py
 ```
 
 ## 4. 3-Language Differential Equivalence Oracle (`formal/diff/`)
@@ -83,7 +84,7 @@ python3 formal/diff/diff_test.py
 
 ## 5. Clang Static Analyzer, ARM Stack Budget, ELF Zeroize Survival & Mutation Testing (`formal/analyze/`)
 - Runs `clang --analyze` (`core,security,unix,deadcode`) over all **58 first-party firmware C files** using exact CMake `compile_commands.json` flags (`0` warnings, `0` errors). *(Caught real uninitialized read bugs in `atecc.c` and `host.c`.)*
-- Builds STM32U585 firmware with `-fstack-usage` and audits all **1,489 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
+- Builds STM32U585 firmware with `-fstack-usage` and audits all **1,513 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
 - Disassembles the compiled ARM Cortex-M33 `ironbond-app.elf` and verifies all **33 secret-handling functions retain 113 live `hw_zeroize`/`memzero` wipe sites** under `-Os` (never dead-store eliminated).
 - Runs **security mutation testing** (`python3 formal/analyze/test_mutants.py`): injects **20 lethal security regressions** (1-of-3 boot threshold, disabled anti-rollback, 50-roll dice minimum, 100 ms review guard, refused-screen approval, unhardened PQ path, dropped RLP canonicality, 4-digit PIN, unknown Seaport conduit, native value on EVM contract call, missing Solana program-ID check, dropped raw-hex blind-sign guard, unchecked Permit kind, spoofed Hyperliquid spot token name, duplicate Bitcoin prevout, unbalanced Monero input/output sum, equal-generation flashstore dual-bank ambiguity, skipped EIP-55 mixed-case checksum, mixed-case Bech32m bypass, and unhardened SLIP-10 Ed25519 derivation) and asserts **20 / 20 mutants killed (100%)**.
 

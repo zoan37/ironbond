@@ -89,6 +89,11 @@ target_link_libraries(atecc_tests se_atecc)
 add_executable(flashstore_tests test_flashstore.c)
 target_link_libraries(flashstore_tests hw)
 
+# Executable C oracle for Lean 4 <-> real C firmware conformance checking (formal/lean/conformance.py).
+add_executable(lean_c_oracle ${ROOT}/formal/lean/c_conformance.c ${ROOT}/firmware/ui/signflow.c)
+target_include_directories(lean_c_oracle PRIVATE ${ROOT}/firmware/ui/include ${ROOT}/firmware/boot/include)
+target_link_libraries(lean_c_oracle wallet hw)
+
 enable_testing()
 add_test(NAME boot COMMAND boot_tests ${ROOT}/firmware/third_party/bips/bip-0340/test-vectors.csv ${FW_IMG} ${FW_KEYS_BIN})
 add_test(NAME keystore COMMAND keystore_tests)
@@ -100,6 +105,9 @@ add_test(NAME atecc COMMAND atecc_tests)
 add_test(NAME flashstore COMMAND flashstore_tests)
 add_test(NAME verify_seed_matches_firmware COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/verify_seed.py --selftest)
 add_test(NAME host_tools COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/test_host_tools.py)
+add_test(NAME lean_conformance COMMAND ${Python3_EXECUTABLE} ${ROOT}/formal/lean/conformance.py
+    --c-oracle $<TARGET_FILE:lean_c_oracle>)
+set_tests_properties(lean_conformance PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME vendored_files_unchanged COMMAND ${Python3_EXECUTABLE} ${ROOT}/tools/vendor.py verify)
 if(VALGRIND)
     add_test(NAME constant_time COMMAND ${VALGRIND} --error-exitcode=42 --track-origins=yes $<TARGET_FILE:ctime_tests>)

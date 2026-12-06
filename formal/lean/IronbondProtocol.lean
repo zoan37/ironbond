@@ -185,40 +185,42 @@ structure InputEvent where
 
 def signStep (s : SignState) (e : InputEvent) : SignState :=
   let released := s.sawOkRelease || !e.okHeld
-  if e.reject then
-    { s with stage := .rejected, sawOkRelease := released }
-  else
-    let okReady := released && (e.now >= s.reviewSince + guardMs)
-    match s.stage with
-    | .refused  => { s with sawOkRelease := released }
-    | .approved => { s with sawOkRelease := released }
-    | .rejected => { s with sawOkRelease := released }
-    | .warning  =>
-      if e.okPressed && okReady then
-        { s with stage := .review 0, reviewSince := e.now, sawOkRelease := false, sawWarning := true }
-      else
-        { s with sawOkRelease := released }
-    | .review p =>
-      if e.prevPage && p > 0 then
-        { s with stage := .review (p - 1), reviewSince := e.now, sawOkRelease := false }
-      else if e.nextPage && p + 1 < s.pages then
+  let okReady := released && (e.now >= s.reviewSince + guardMs)
+  match s.stage with
+  | .approved => { s with sawOkRelease := released }
+  | .rejected => { s with sawOkRelease := released }
+  | .refused  =>
+    if e.reject then { s with stage := .rejected, sawOkRelease := released }
+    else { s with sawOkRelease := released }
+  | .warning  =>
+    if e.reject then { s with stage := .rejected, sawOkRelease := released }
+    else if e.okPressed && okReady then
+      { s with stage := .review 0, reviewSince := e.now, sawOkRelease := false, sawWarning := true }
+    else
+      { s with sawOkRelease := released }
+  | .review p =>
+    if e.reject then { s with stage := .rejected, sawOkRelease := released }
+    else if e.prevPage && p > 0 then
+      { s with stage := .review (p - 1), reviewSince := e.now, sawOkRelease := false }
+    else if e.nextPage && p + 1 < s.pages then
+      { s with stage := .review (p + 1), reviewSince := e.now, sawOkRelease := false }
+    else if e.okPressed && okReady then
+      if p + 1 < s.pages then
         { s with stage := .review (p + 1), reviewSince := e.now, sawOkRelease := false }
-      else if e.okPressed && okReady then
-        if p + 1 < s.pages then
-          { s with stage := .review (p + 1), reviewSince := e.now, sawOkRelease := false }
-        else if s.risk == .none then
-          { s with stage := .approved, sawOkRelease := released }
-        else
-          { s with stage := .holding p e.now, sawOkRelease := released }
+      else if s.risk == .none then
+        { s with stage := .approved, sawOkRelease := released }
       else
-        { s with sawOkRelease := released }
-    | .holding p hs =>
-      if !e.okHeld then
-        { s with stage := .review p, sawOkRelease := released }
-      else if e.now >= hs + holdMs s.risk then
-        { s with stage := .approved, sawOkRelease := released, heldEnough := true }
-      else
-        { s with sawOkRelease := released }
+        { s with stage := .holding p e.now, sawOkRelease := released }
+    else
+      { s with sawOkRelease := released }
+  | .holding p hs =>
+    if e.reject then { s with stage := .rejected, sawOkRelease := released }
+    else if !e.okHeld then
+      { s with stage := .review p, sawOkRelease := released }
+    else if e.now >= hs + holdMs s.risk then
+      { s with stage := .approved, sawOkRelease := released, heldEnough := true }
+    else
+      { s with sawOkRelease := released }
 
 def runTrace (s : SignState) : List InputEvent -> SignState
   | []      => s
@@ -228,27 +230,24 @@ def runTrace (s : SignState) : List InputEvent -> SignState
 theorem signflow_refused_never_approves (s : SignState) (es : List InputEvent)
     (href : s.stage = .refused) :
     (runTrace s es).stage ≠ .approved := by
+  have hrej : ∀ (ts : List InputEvent) (t : SignState), t.stage = .rejected -> (runTrace t ts).stage ≠ .approved := by
+    intro ts
+    induction ts with
+    | nil => intro t ht; simp [runTrace, ht]
+    | cons e' ts' ih' =>
+      intro t ht
+      simp only [runTrace]
+      apply ih'
+      simp [signStep, ht]
   induction es generalizing s with
   | nil => simp [runTrace, href]
   | cons e es ih =>
     simp only [runTrace]
     unfold signStep
+    simp only [href]
     split
-    · -- rejected stays rejected forever
-      have hrej : ∀ (t : SignState) (ts : List InputEvent), t.stage = .rejected -> (runTrace t ts).stage ≠ .approved := by
-        intro t ts
-        induction ts generalizing t with
-        | nil => intro ht; simp [runTrace, ht]
-        | cons e' ts' ih' =>
-          intro ht
-          simp only [runTrace]
-          unfold signStep
-          split
-          · exact ih' _ rfl
-          · simp [ht]; exact ih' _ rfl
-      exact hrej _ es rfl
-    · simp only [href]
-      exact ih _ rfl
+    · exact hrej es _ rfl
+    · exact ih _ rfl
 
 /-- Safety invariant for `Risk.danger` / `Risk.warn` flows starting at `Stage.warning`. -/
 def DangerInv (s : SignState) : Prop :=
@@ -262,25 +261,28 @@ theorem danger_inv_preserved (s : SignState) (e : InputEvent) (hinv : DangerInv 
     DangerInv (signStep s e) := by
   rcases hinv with ⟨hrisk, _, hrev, hhold, happ⟩
   unfold signStep
-  split
-  · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
-  · cases hst : s.stage with
-    | refused =>
-      refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
-    | approved =>
-      have h := happ hst
-      refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [h]
-    | rejected =>
-      refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
-    | warning =>
-      dsimp only
-      split
+  cases hst : s.stage with
+  | approved =>
+    have h := happ hst
+    refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [h]
+  | rejected =>
+    refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
+  | refused =>
+    dsimp only
+    split <;> (refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp)
+  | warning =>
+    dsimp only
+    split
+    · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
+    · split
       · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
       · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
-    | review p =>
-      have hw : s.sawWarning = true := hrev p hst
-      dsimp only
-      split
+  | review p =>
+    have hw : s.sawWarning = true := hrev p hst
+    dsimp only
+    split
+    · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
+    · split
       · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [hw]
       · split
         · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [hw]
@@ -295,10 +297,12 @@ theorem danger_inv_preserved (s : SignState) (e : InputEvent) (hinv : DangerInv 
               simp only [hne, Bool.false_eq_true, ↓reduceIte]
               refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [hw]
           · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [hw]
-    | holding p hs =>
-      have hw : s.sawWarning = true := hhold p hs hst
-      dsimp only
-      split
+  | holding p hs =>
+    have hw : s.sawWarning = true := hhold p hs hst
+    dsimp only
+    split
+    · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp
+    · split
       · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [hw]
       · split
         · refine ⟨hrisk, fun _ => trivial, ?_, ?_, ?_⟩ <;> simp [hw]
@@ -1129,6 +1133,7 @@ theorem msg_refuses_raw_hex_or_non_ascii (p hex : Bool)
 inductive KsUnlockRc where
   | ok
   | wrongPin
+  | wiped
   | interrupted
   | error
   deriving DecidableEq
@@ -1141,14 +1146,17 @@ structure VaultState where
   deriving DecidableEq
 
 /-- Model of `keystore_unlock` (`open_key` + dual `not_pend` guard):
-    when `ksPend = true`, returns `.interrupted` without touching any SE or spending attempts. -/
+    when `ksPend = true`, returns `.interrupted` without touching any SE or spending attempts;
+    when the last attempt fails (`se1Attempts <= 1`), wipes and returns `.wiped`. -/
 def vaultUnlock (v : VaultState) (pinCorrect : Bool) : VaultState × KsUnlockRc :=
   if v.ksPend then
     (v, .interrupted)
-  else if !v.blobExists then
+  else if !v.blobExists || v.seWiped || v.se1Attempts == 0 then
     (v, .error)
   else if pinCorrect then
     ({ v with se1Attempts := 10 }, .ok)
+  else if v.se1Attempts == 1 then
+    ({ v with se1Attempts := 0, seWiped := true, blobExists := false }, .wiped)
   else
     ({ v with se1Attempts := v.se1Attempts - 1 }, .wrongPin)
 
@@ -1168,6 +1176,17 @@ theorem vault_interrupted_setup_spends_zero_attempts (v : VaultState) (pinOk : B
     (vaultUnlock v pinOk).1.se1Attempts = v.se1Attempts ∧
     (vaultUnlock v pinOk).1.seWiped = v.seWiped := by
   simp [vaultUnlock, hpend]
+
+/-- Theorem 12.1b (Final Attempt Wrong PIN Wipes Vault):
+    With `ksPend = false`, `blobExists = true`, `seWiped = false`, and `se1Attempts = 1`,
+    a wrong PIN wipes the vault (`seWiped = true`, `blobExists = false`, `se1Attempts = 0`)
+    and returns `.wiped`. -/
+theorem vault_last_attempt_wrong_wipes (v : VaultState)
+    (hnp : v.ksPend = false) (hb : v.blobExists = true)
+    (hnw : v.seWiped = false) (h1 : v.se1Attempts = 1) :
+    let (v', rc) := vaultUnlock v false
+    rc = .wiped ∧ v'.seWiped = true ∧ v'.blobExists = false ∧ v'.se1Attempts = 0 := by
+  simp [vaultUnlock, hnp, hb, hnw, h1]
 
 /-- Theorem 12.2 (Flash-First Erase Never Strands Device):
     If `hw_storage_erase("seed")` fails (`flashEraseOk = false`), `vaultErase` returns `false`
