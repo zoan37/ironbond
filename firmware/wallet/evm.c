@@ -149,7 +149,7 @@ static int abi_address(const uint8_t *w, uint8_t out[20])
 
 static int fmt_amount(const u256_t *v, unsigned decimals, const char *symbol, char *out, size_t cap)
 {
-    char num[112];
+    char num[96];
     if (u256_to_decimal(v, decimals, num, sizeof(num)) != 0)
         return -1;
     // Never show a cut-off or "(too large)" placeholder: refuse if it cannot be displayed in full.
@@ -407,7 +407,7 @@ int evm_tx_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         return -1;
     const evm_chain_t *ch = evm_chain(tx->chain_id);
     u256_t fee;
-    char s[100];
+    char s[128];
     uint64_t fee64 = 0, sent = 0;
     bool big = u256_mul_u64(&fee, &tx->max_fee, tx->gas_limit) != 0;
     for (int i = 0; i < 24; i++)

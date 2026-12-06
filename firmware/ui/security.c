@@ -349,12 +349,15 @@ static void save(bool remember_passphrase)
     else if (!sim_se && !hw_bind)
         message("RDP0 ACTIVE", C_RED, "STM32 read protection (RDP1) is off.",
                 "Enable RDP >= 1 before setting a PIN.", "Keep your 24-word backup ready.", S_IDLE);
-    else if (keystore_setup_interrupted())
+    else if (keystore_setup_interrupted()) {
+        const char *err = keystore_last_error();
         message("PIN INTERRUPTED", C_RED, "Old PIN no longer works; seed is in RAM.",
-                "Keep your 24-word backup ready.", "Press OK to retry setting a PIN now.", S_NEW);
-    else
-        message("ERROR", C_RED, "Could not store the seed.", "If your PIN stops working, restore from",
-                "your recovery words.", S_IDLE);
+                (err && err[0]) ? err : "Keep your 24-word backup ready.", "Press OK to retry setting a PIN now.", S_NEW);
+    } else {
+        const char *err = keystore_last_error();
+        message("ERROR", C_RED, "Could not store the seed.",
+                (err && err[0]) ? err : "If your PIN stops working, restore from", "your recovery words.", S_IDLE);
+    }
 }
 
 bool security_tick(uint8_t pressed, uint8_t held)

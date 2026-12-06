@@ -162,8 +162,11 @@ static void execute(uint8_t op, uint8_t p1, uint16_t p2, const uint8_t *d, uint8
         return status(0x0F);
     }
     case ATECC_OP_COUNTER:
-        if (p1 == 1)
+        if (p1 == 1) {
+            if (chip.counter >= match_of())
+                return status(0x0F);  // real ATECC608B: Counter 0 refuses to increment past CountMatch
             chip.counter++;
+        }
         for (int i = 0; i < 4; i++)
             r[i] = (uint8_t)(chip.counter >> (8 * i));
         return respond(r, 4);

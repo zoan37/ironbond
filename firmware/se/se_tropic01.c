@@ -286,6 +286,10 @@ se_rc_t tr01_random(lt_handle_t *h, uint8_t *out, size_t len)
     return rc;
 }
 
+static char tr01_diag[20];
+const char *tr01_last_diag(void);
+const char *tr01_last_diag(void) { return tr01_diag; }
+
 se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_attempts, uint8_t secret[32])
 {
     static const uint8_t zeros[32] = {0};
@@ -295,16 +299,19 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
     uint32_t cur_seq = 0;
     se_rc_t rc = SE_ERROR;
     hw_zeroize(secret, 32);
+    snprintf(tr01_diag, sizeof(tr01_diag), "open");
     if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session(h, true) != LT_OK)
         return SE_ERROR;
     // Inspect existing journal first: fail closed on IO error. If a prior first-time
     // setup was interrupted leaving only corrupt data (no valid sibling), erase both
     // journal slots and re-initialize cleanly (keystore_setup already verified reset keys).
+    snprintf(tr01_diag, sizeof(tr01_diag), "j_io");
     int jl = load_journal(h, &prev, &cur_slot, &cur_seq);
     hw_zeroize(&prev, sizeof(prev));
     if (jl == JOURNAL_IO_ERR)
         goto out;
     if (jl == JOURNAL_CORRUPT) {
+        snprintf(tr01_diag, sizeof(tr01_diag), "j_er");
         if (lt_r_mem_data_erase(h, TR01_RMEM_SLOT) != LT_OK ||
             lt_r_mem_data_erase(h, TR01_RMEM_SLOT + 1) != LT_OK)
             goto out;
@@ -313,6 +320,7 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
     }
     // Master secret s: the chip's TRNG and the MCU's, hashed together (either one
     // being good is enough).
+    snprintf(tr01_diag, sizeof(tr01_diag), "rnd");
     if (lt_random_value_get(h, mixed, 32) != LT_OK)
         goto out;
     hw_rng_fill(mixed + 32, 32);
@@ -325,6 +333,7 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
     hmac(s, 32, (const uint8_t[]){0x01}, 1, u);  // initializes a slot
     hmac(zeros, 32, proof, 32, v);               // from the PIN proof
     for (uint8_t i = 0; i < max_attempts; i++) {
+        snprintf(tr01_diag, sizeof(tr01_diag), "md_%u", i);
         // init the slot with u; M&D with v gives w_i (and consumes it); init again.
         if (lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)i, u, ignore) != LT_OK || lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)i, v, w) != LT_OK ||
             lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)i, u, ignore) != LT_OK)
@@ -333,9 +342,11 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
         for (int b = 0; b < 32; b++)
             n.c[i][b] = s[b] ^ k[b];
     }
+    snprintf(tr01_diag, sizeof(tr01_diag), "store");
     if (store_next(h, &n, &cur_slot, &cur_seq) != LT_OK)
         goto out;
     hmac(s, 32, (const uint8_t *)"2", 1, secret);
+    tr01_diag[0] = '\0';
     rc = SE_OK;
 out:
     if (rc != SE_OK)

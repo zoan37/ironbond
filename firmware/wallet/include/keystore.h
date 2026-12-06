@@ -30,6 +30,7 @@ bool keystore_exists(void);
 bool keystore_storage_error(void);
 bool keystore_setup_interrupted(void);
 bool keystore_refill_failed(void);
+const char *keystore_last_error(void);
 // PIN: KS_PIN_MIN..KS_PIN_MAX digits. Provisions all three SEs and writes the blob.
 // After a forgotten PIN (wipe), restoring the same words sets the chips up again;
 // other words get KS_BOUND (the chips keep the reset key of the words they had).

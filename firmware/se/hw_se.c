@@ -31,6 +31,22 @@ static lt_handle_t *tr01(void)  // a fresh handle per call: the driver opens and
     return &tr;
 }
 
+extern const char *__attribute__((weak)) tr01_last_diag(void);
+extern const char *__attribute__((weak)) opt_last_diag(void);
+extern const char *__attribute__((weak)) atc_last_diag(void);
+
+const char *se_last_diag(int idx);
+const char *se_last_diag(int idx)
+{
+    if (idx == 0 && tr01_last_diag)
+        return tr01_last_diag();
+    if (idx == 1 && opt_last_diag)
+        return opt_last_diag();
+    if (idx == 2 && atc_last_diag)
+        return atc_last_diag();
+    return "";
+}
+
 const char *se_name(int idx)
 {
     return idx >= 0 && idx < SE_COUNT ? names[idx] : "?";

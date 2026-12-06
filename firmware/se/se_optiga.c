@@ -124,17 +124,28 @@ static void crypt_level(uint8_t level) { if (crypt) OPTIGA_CRYPT_SET_COMMS_PROTE
 
 #include "ifx_i2c/ifx_i2c_config.h"
 
+static char opt_diag[20];
+const char *opt_last_diag(void);
+const char *opt_last_diag(void) { return opt_diag; }
+
 void opt_clear_session_ram(void);
 void opt_clear_session_ram(void)
 {
     // Upstream ifx_i2c_prl_close() with SESSION_CONTEXT_NONE does not zero session_key
-    // or plaintext APDU frame buffers; wipe them explicitly on session close and lock.
+    // or plaintext APDU frame buffers; wipe them explicitly on session close and lock,
+    // and reset negotiation/sequence state so the next open always runs a fresh handshake.
     hw_zeroize(ifx_i2c_context_0.prl.session_key, sizeof(ifx_i2c_context_0.prl.session_key));
     hw_zeroize(ifx_i2c_context_0.prl.prl_saved_ctx.session_key, sizeof(ifx_i2c_context_0.prl.prl_saved_ctx.session_key));
     hw_zeroize(ifx_i2c_context_0.prl.random, sizeof(ifx_i2c_context_0.prl.random));
     hw_zeroize(ifx_i2c_context_0.prl.prl_txrx_buffer, sizeof(ifx_i2c_context_0.prl.prl_txrx_buffer));
     hw_zeroize(ifx_i2c_context_0.tx_frame_buffer, sizeof(ifx_i2c_context_0.tx_frame_buffer));
     hw_zeroize(ifx_i2c_context_0.rx_frame_buffer, sizeof(ifx_i2c_context_0.rx_frame_buffer));
+    ifx_i2c_context_0.prl.negotiation_state = 0;
+    ifx_i2c_context_0.prl.master_sequence_number = 0;
+    ifx_i2c_context_0.prl.slave_sequence_number = 0;
+    ifx_i2c_context_0.prl.save_slave_sequence_number = 0;
+    ifx_i2c_context_0.prl.prl_saved_ctx.negotiation_state = 0;
+    ifx_i2c_context_0.prl.prl_saved_ctx.stored_context_flag = 0;
 }
 
 static void close_app(void)
@@ -596,19 +607,24 @@ static bool opt_ensure_binding_protected(void)
 {
     uint8_t md[64];
     uint16_t md_len = sizeof(md);
+    snprintf(opt_diag, sizeof(opt_diag), "e140_rd");
     if (UTIL(optiga_util_read_metadata(util, OPT_OID_BINDING, md, &md_len)) != OPTIGA_LIB_SUCCESS)
         return false;
     const uint8_t *rv = NULL;
     uint8_t rlen = 0;
     if (metadata_find_tag(md, md_len, TAG_READ, &rv, &rlen) && rlen == 1 && rv[0] == 0xFFu)
         return true;
+    snprintf(opt_diag, sizeof(opt_diag), "e140_nc");
     if (!metadata_is_creation(md, md_len))
         return false;  // operational chip without Read=Never: refuse to trust exposed PBS
+    snprintf(opt_diag, sizeof(opt_diag), "e140_wr");
     if (!write_md(OPT_OID_BINDING, md_binding, sizeof(md_binding)))
         return false;
+    snprintf(opt_diag, sizeof(opt_diag), "e140_rd2");
     md_len = sizeof(md);
     if (UTIL(optiga_util_read_metadata(util, OPT_OID_BINDING, md, &md_len)) != OPTIGA_LIB_SUCCESS)
         return false;
+    snprintf(opt_diag, sizeof(opt_diag), "e140_tag");
     return metadata_find_tag(md, md_len, TAG_READ, &rv, &rlen) && rlen == 1 && rv[0] == 0xFFu;
 }
 
@@ -617,9 +633,11 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     uint8_t sk[32], pub65[65], cert[320], existing[320], pub_discard[100], raw_s[32], check_tag[32];
     se_rc_t rc = SE_ERROR;
     hw_zeroize(secret, 32);
+    snprintf(opt_diag, sizeof(opt_diag), "pair_open");
     if (max_attempts == 0 || opt_ensure_paired() != SE_OK || !open_app())
         return SE_ERROR;
 
+    snprintf(opt_diag, sizeof(opt_diag), "pk");
     p256_derive_key(reset_key, sk);
     if (!p256_public_key(sk, pub65))
         goto out;
@@ -632,18 +650,26 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
         anchor_ready = true;
     }
     if (!anchor_ready) {
+        snprintf(opt_diag, sizeof(opt_diag), "anc_ro");
         if (!obj_is_creation(OPT_OID_ANCHOR)) {
             rc = SE_BOUND;
             goto out;
         }
+        snprintf(opt_diag, sizeof(opt_diag), "anc_cert");
         size_t cert_len = build_anchor_cert(sk, pub65, cert);
         if (!cert_len)
             goto out;
-        if (!write_md(OPT_OID_ANCHOR, md_open_anchor, sizeof(md_open_anchor)) ||
-            !write_obj(OPT_OID_ANCHOR, cert, (uint16_t)cert_len) ||
-            !write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
+        snprintf(opt_diag, sizeof(opt_diag), "anc_md0");
+        if (!write_md(OPT_OID_ANCHOR, md_open_anchor, sizeof(md_open_anchor)))
+            goto out;
+        snprintf(opt_diag, sizeof(opt_diag), "anc_wr");
+        if (!write_obj(OPT_OID_ANCHOR, cert, (uint16_t)cert_len))
+            goto out;
+        snprintf(opt_diag, sizeof(opt_diag), "anc_md1");
+        if (!write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
             goto out;
     } else if (obj_is_creation(OPT_OID_ANCHOR)) {
+        snprintf(opt_diag, sizeof(opt_diag), "anc_md");
         // Reconcile anchor metadata in case an earlier setup was interrupted after writing cert.
         if (!write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
             goto out;
@@ -652,27 +678,40 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     // 2. Ensure E120 counter policy + F1D0 check policy are in place, and reset E120.
     // Never assume completion solely from anchor_ready: reconcile metadata if an earlier
     // setup was interrupted mid-way.
+    snprintf(opt_diag, sizeof(opt_diag), "cnt_rst");
     bool counter_reset_ok = anchor_ready && protected_reset_counter(reset_key, max_attempts);
     if (!counter_reset_ok) {
+        snprintf(opt_diag, sizeof(opt_diag), "cnt_ro");
         if (!obj_is_creation(OPT_OID_COUNTER))
             goto out;
         static const uint8_t reset_ver[] = {0x20, 0x04, TAG_VERSION, 0x02, 0x00, 0x00};
         const uint8_t init_c[8] = {0, 0, 0, 0, 0, 0, 0, max_attempts};
-        if (!write_md(OPT_OID_COUNTER, md_open, sizeof(md_open)) ||
-            !write_obj(OPT_OID_COUNTER, init_c, sizeof(init_c)) ||
-            !write_md(OPT_OID_COUNTER, reset_ver, sizeof(reset_ver)) ||
-            !write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)))
+        snprintf(opt_diag, sizeof(opt_diag), "cnt_md0");
+        if (!write_md(OPT_OID_COUNTER, md_open, sizeof(md_open)))
+            goto out;
+        snprintf(opt_diag, sizeof(opt_diag), "cnt_wr");
+        if (!write_obj(OPT_OID_COUNTER, init_c, sizeof(init_c)))
+            goto out;
+        snprintf(opt_diag, sizeof(opt_diag), "cnt_ver");
+        if (!write_md(OPT_OID_COUNTER, reset_ver, sizeof(reset_ver)))
+            goto out;
+        snprintf(opt_diag, sizeof(opt_diag), "cnt_md1");
+        if (!write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)))
             goto out;
     }
+    snprintf(opt_diag, sizeof(opt_diag), "e140");
     if (!opt_ensure_binding_protected())
         goto out;
+    snprintf(opt_diag, sizeof(opt_diag), "chk_md");
     if (obj_is_creation(OPT_OID_CHECK) && !write_md(OPT_OID_CHECK, md_check, sizeof(md_check)))
         goto out;
+    snprintf(opt_diag, sizeof(opt_diag), "key_md0");
     bool key_creation = obj_is_creation(OPT_OID_KEY);
     if (key_creation && !write_md(OPT_OID_KEY, md_open, sizeof(md_open)))
         goto out;
 
     // 3. Generate a fresh unexportable P-256 key d inside 0xE0F1 (discard public key).
+    snprintf(opt_diag, sizeof(opt_diag), "keygen");
     optiga_key_id_t key_oid = (optiga_key_id_t)OPT_OID_KEY;
     uint16_t pub_len = sizeof(pub_discard);
     if (CRYPT(optiga_crypt_ecc_generate_keypair(crypt, OPTIGA_ECC_CURVE_NIST_P_256,
@@ -680,6 +719,7 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
                                                 pub_discard, &pub_len)) != OPTIGA_LIB_SUCCESS)
         goto out;
     // Always enforce Luc(E120) AND Conf(E140) on 0xE0F1 whenever lifecycle permits.
+    snprintf(opt_diag, sizeof(opt_diag), "key_md1");
     if (key_creation && !write_md(OPT_OID_KEY, md_key, sizeof(md_key)))
         goto out;
 
@@ -692,8 +732,10 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
         uint32_t lim = ((uint32_t)cbuf[4] << 24) | ((uint32_t)cbuf[5] << 16) | ((uint32_t)cbuf[6] << 8) | cbuf[7];
         before_left = cur < lim ? (uint8_t)(lim - cur) : 0;
     }
+    snprintf(opt_diag, sizeof(opt_diag), "oprf");
     if (oprf_eval(proof, raw_s) != OPTIGA_LIB_SUCCESS)
         goto out;
+    snprintf(opt_diag, sizeof(opt_diag), "cnt_rd");
     clen = sizeof(cbuf);
     if (UTIL(optiga_util_read_data(util, OPT_OID_COUNTER, 0, cbuf, &clen)) != OPTIGA_LIB_SUCCESS || clen != 8)
         goto out;
@@ -703,14 +745,18 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
         after_left = cur < lim ? (uint8_t)(lim - cur) : 0;
     }
     // Fail closed if E0F1 did not actually enforce Luc(E120) counter decrement.
+    snprintf(opt_diag, sizeof(opt_diag), "cnt_%u_%u", before_left, after_left);
     if (before_left == 0 || after_left + 1u != before_left)
         goto out;
     derive_tagged(DOM_SEC, raw_s, secret);
     derive_tagged(DOM_CHK, raw_s, check_tag);
+    snprintf(opt_diag, sizeof(opt_diag), "chk_wr");
     if (!write_obj(OPT_OID_CHECK, check_tag, sizeof(check_tag)))
         goto out;
+    snprintf(opt_diag, sizeof(opt_diag), "pu_rst");
     if (!protected_reset_counter(reset_key, max_attempts))
         goto out;
+    opt_diag[0] = '\0';
     rc = SE_OK;
 
 out:

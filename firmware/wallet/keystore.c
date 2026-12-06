@@ -21,6 +21,25 @@
 #define PENDING_KEY "ks_pend"
 
 static bool last_refill_failed;
+static char last_setup_err[48];
+
+extern const char *__attribute__((weak)) se_last_diag(int idx);
+
+const char *keystore_last_error(void)
+{
+    return last_setup_err;
+}
+
+static void set_setup_err(const char *tag, int idx, int rc)
+{
+    const char *d = (idx >= 0 && se_last_diag) ? se_last_diag(idx) : "";
+    if (idx >= 0 && d && d[0])
+        snprintf(last_setup_err, sizeof(last_setup_err), "%s SE%d:%s (%d)", tag, idx, d, rc);
+    else if (idx >= 0)
+        snprintf(last_setup_err, sizeof(last_setup_err), "%s SE%d (%d)", tag, idx, rc);
+    else
+        snprintf(last_setup_err, sizeof(last_setup_err), "%s (%d)", tag, rc);
+}
 
 // magic "IBKS" | version | flags | salt[16] | nonce[12] | ciphertext[PAYLOAD] | tag[16]
 // Payload is fixed-size so the blob doesn't leak the passphrase length.
@@ -232,37 +251,51 @@ ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s)
     static const uint8_t pend[1] = {1};
     uint8_t salt[16], P[32], K[32], proof[32], R[32], secrets[SE_COUNT][32], k[32];
     ks_rc_t rc = KS_ERROR;
-    if (!keystore_pin_valid(pin) || !ks_secret_valid(s))
+    last_setup_err[0] = '\0';
+    if (!keystore_pin_valid(pin) || !ks_secret_valid(s)) {
+        set_setup_err("args", -1, -1);
         return KS_ERROR;
+    }
     hw_rng_fill(salt, sizeof(salt));
     stretch(pin, salt, P);
-    if (pin_key(KS_VERSION, P, K))
+    if (pin_key(KS_VERSION, P, K)) {
+        set_setup_err("dhuk", -1, -1);
         goto out;
+    }
     // Non-destructive preflight: verify every reset-key-bound chip accepts these
     // recovery words BEFORE mutating TROPIC01 or any other chip.
     for (int i = 0; i < SE_COUNT; i++) {
         reset_key(i, s, R);
         se_rc_t r = se_check_reset(i, R);
         if (r != SE_OK) {
+            set_setup_err("pre", i, (int)r);
             rc = r == SE_BOUND ? KS_BOUND : KS_ERROR;
             goto out;
         }
     }
     // Commit a durable pending marker BEFORE mutating any SE so a power cut or
     // bus fault mid-provisioning cannot strand the user in a WRONG PIN -> wipe loop.
-    if (hw_storage_write(PENDING_KEY, pend, sizeof(pend)) != 0)
+    if (hw_storage_write(PENDING_KEY, pend, sizeof(pend)) != 0) {
+        set_setup_err("pend_w", -1, -1);
         goto out;
+    }
     for (int i = 0; i < SE_COUNT; i++) {  // in order: each proof needs the earlier secrets
         proof_for(KS_VERSION, i, K, secrets, proof);
         reset_key(i, s, R);
         se_rc_t r = se_provision(i, proof, KS_ATTEMPTS, R, secrets[i]);
         if (r != SE_OK) {
+            set_setup_err("prov", i, (int)r);
             rc = r == SE_BOUND ? KS_BOUND : KS_ERROR;
             goto out;
         }
     }
-    if (derive_key(secrets, P, salt, k) == 0 && write_blob(KS_VERSION, k, salt, s) == 0 &&
-        hw_storage_erase(PENDING_KEY) == 0) {
+    if (derive_key(secrets, P, salt, k) != 0) {
+        set_setup_err("kdf", -1, -1);
+    } else if (write_blob(KS_VERSION, k, salt, s) != 0) {
+        set_setup_err("blob_w", -1, -1);
+    } else if (hw_storage_erase(PENDING_KEY) != 0) {
+        set_setup_err("pend_e", -1, -1);
+    } else {
         last_refill_failed = false;
         rc = KS_OK;
     }

@@ -72,6 +72,10 @@ A signer's checklist:
    hash is the same.
 4. Only then sign.
 
+**Operational key hygiene (important for personal boards):**
+- Never keep 2 or more signing private keys (`key0..key2.hex`) on a daily-driver host once your board holds real funds. Move keys to separate offline backups (e.g., encrypted USB drives / air-gapped storage / printed hex) and securely delete them from the online laptop (`shred -u`).
+- Even if a host holding keys were compromised, the device **still** requires a physical 3-second `OK` hold on the red `FIRMWARE` confirmation screen before installing any update — keeping `< 2` keys on any online host guarantees a compromised laptop cannot even construct a valid 2-of-3 image.
+
 ## Reproducible builds (built)
 
 - `tools/repro_build.sh` builds the U585 firmware twice in two directories and

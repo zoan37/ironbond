@@ -103,24 +103,51 @@ static se_rc_t authorize(session_t *s, const uint8_t proof[32])
     return left_of(s) ? SE_WRONG_PIN : SE_LOCKED;  // miscompare, or refused (limit reached)
 }
 
-// Advance counter 0 to (match - max) FIRST, then raise CountMatch (slot 6) to the
-// next multiple of 32 with room for max tries. Advancing the counter before raising
-// CountMatch fails CLOSED on a power cut (0 tries until 24-word recovery) rather than
-// failing open with up to (max + 31) hardware CheckMac attempts.
+static char atc_diag[20];
+const char *atc_last_diag(void);
+const char *atc_last_diag(void) { return atc_diag; }
+
+// Raise CountMatch (slot 6) to the next multiple of 32 with room for max tries, then
+// advance Counter 0 to (match - max). Writing Slot 6 first authenticates reset_key
+// immediately and ensures Counter 0 never hits the existing CountMatch ceiling on real
+// ATECC608B silicon; callers that provision a new PIN write Slot 3 (proof) AFTER refill()
+// so a power cut mid-refill fails completely closed. Sleep/wake refreshes prevent the
+// 1.3 s (0.7 s min) ATECC608B hardware watchdog from firing mid-loop.
 static se_rc_t refill(session_t *s, uint8_t max, const uint8_t reset_key[32])
 {
     uint32_t match = (s->count + max + 31u) / 32u * 32u;
     uint8_t v[32] = {0};
+    snprintf(atc_diag, sizeof(atc_diag), "ref_calc");
     if (!atecc_calc_match(match, v))
         return SE_ERROR;
     v[8] = max;
-    while (s->count < match - max)
-        if (atecc_counter(1, 0, &s->count) != ATECC_OK)
-            return SE_ERROR;
-    if (atecc_write_enc(ATC_SLOT_MATCH, ATC_SLOT_RESET, reset_key, s->sn, v) != ATECC_OK)
-        return SE_BOUND;
+    atecc_sleep();
+    snprintf(atc_diag, sizeof(atc_diag), "ref_wk0");
+    if (atecc_wake() != ATECC_OK)
+        return SE_ERROR;
+    snprintf(atc_diag, sizeof(atc_diag), "ref_wr");
+    atecc_rc_t wrc = atecc_write_enc(ATC_SLOT_MATCH, ATC_SLOT_RESET, reset_key, s->sn, v);
+    if (wrc != ATECC_OK) {
+        snprintf(atc_diag, sizeof(atc_diag), "ref_wr_%d", (int)wrc);
+        return wrc == ATECC_BUS_ERROR ? SE_ERROR : SE_BOUND;
+    }
     s->match = match;
     s->max = max;
+    uint8_t steps = 0;
+    while (s->count < match - max) {
+        if (steps && (steps & 7u) == 0) {
+            atecc_sleep();
+            snprintf(atc_diag, sizeof(atc_diag), "ref_wk_%u", (unsigned)steps);
+            if (atecc_wake() != ATECC_OK)
+                return SE_ERROR;
+        }
+        atecc_rc_t crc = atecc_counter(1, 0, &s->count);
+        if (crc != ATECC_OK) {
+            snprintf(atc_diag, sizeof(atc_diag), "ref_c_%u_%d", (unsigned)s->count, (int)crc);
+            return SE_ERROR;
+        }
+        steps++;
+    }
     return SE_OK;
 }
 
@@ -255,9 +282,16 @@ static se_rc_t atc_init_fresh_chip(void)
     uint32_t cnt = 0;
     if (atecc_counter(0, 0, &cnt) != ATECC_OK)
         goto out;
+    uint8_t init_steps = 0;
     while (cnt < 22u) {
+        if ((init_steps & 7u) == 0) {
+            atecc_sleep();
+            if (atecc_wake() != ATECC_OK)
+                goto out;
+        }
         if (atecc_counter(1, 0, &cnt) != ATECC_OK)
             goto out;
+        init_steps++;
     }
 
     // Lock Data Zone (0x17 = Lock, p1 = 0x81 = Data, no CRC).
@@ -386,11 +420,14 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     session_t s;
     uint8_t mix[64];
     hw_zeroize(secret, 32);
+    snprintf(atc_diag, sizeof(atc_diag), "args");
     if (max_attempts == 0 || max_attempts > 100)
         return SE_ERROR;
+    snprintf(atc_diag, sizeof(atc_diag), "pair");
     se_rc_t prc = atc_ensure_paired(reset_key, true, NULL);
     if (prc != SE_OK)
         return prc;
+    snprintf(atc_diag, sizeof(atc_diag), "begin");
     se_rc_t rc = begin(&s);
     if (rc != SE_OK)
         return rc;
@@ -402,6 +439,7 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     // knowing the slot-5 write key without having captured initial factory setup.
     uint8_t boot[32];
     atc_bootstrap_key(s.pair, boot);
+    snprintf(atc_diag, sizeof(atc_diag), "bind");
     bool bound = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key) == ATECC_OK ||
                  atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, boot, s.sn, reset_key) == ATECC_OK;
     hw_zeroize(boot, sizeof(boot));
@@ -411,16 +449,35 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     }
     // Secret: SHA-256(MCU TRNG || chip TRNG); either one being good is enough.
     hw_rng_fill(mix, 32);
+    snprintf(atc_diag, sizeof(atc_diag), "rnd");
     if (atecc_random(mix + 32) != ATECC_OK) {
         rc = SE_ERROR;
         goto out;
     }
     sha256_Raw(mix, sizeof(mix), secret);
-    if (atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK ||
-        atecc_write_enc(ATC_SLOT_PROOF, ATC_SLOT_RESET, reset_key, s.sn, proof) != ATECC_OK)
+    snprintf(atc_diag, sizeof(atc_diag), "sec");
+    if (atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, secret) != ATECC_OK) {
         rc = SE_ERROR;
-    else
-        rc = refill(&s, max_attempts, reset_key);  // also lifts a lockout
+        goto out;
+    }
+    // Refill CountMatch + advance Counter 0 BEFORE writing the new PIN proof (Slot 3)
+    // so a power cut mid-refill never leaves the new proof active with > max_attempts.
+    snprintf(atc_diag, sizeof(atc_diag), "refill");
+    rc = refill(&s, max_attempts, reset_key);  // also lifts a lockout
+    if (rc != SE_OK)
+        goto out;
+    atecc_sleep();
+    snprintf(atc_diag, sizeof(atc_diag), "prf_wk");
+    if (atecc_wake() != ATECC_OK) {
+        rc = SE_ERROR;
+        goto out;
+    }
+    snprintf(atc_diag, sizeof(atc_diag), "prf");
+    if (atecc_write_enc(ATC_SLOT_PROOF, ATC_SLOT_RESET, reset_key, s.sn, proof) != ATECC_OK) {
+        rc = SE_ERROR;
+        goto out;
+    }
+    atc_diag[0] = '\0';
 out:
     end(&s);
     hw_zeroize(mix, sizeof(mix));
