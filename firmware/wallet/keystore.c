@@ -18,12 +18,33 @@
 // online guessing. Tune per device: ~0.5 s on the STM32U585.
 #define PIN_STRETCH_ITERATIONS 10000
 #define BLOB_KEY "seed"
+#define PENDING_KEY "ks_pend"
+
+static bool last_refill_failed;
 
 // magic "IBKS" | version | flags | salt[16] | nonce[12] | ciphertext[PAYLOAD] | tag[16]
 // Payload is fixed-size so the blob doesn't leak the passphrase length.
 #define PAYLOAD_LEN (1 + 32 + 1 + 64)
 #define HDR_LEN (4 + 1 + 1 + 16 + 12)
 #define BLOB_LEN (HDR_LEN + PAYLOAD_LEN + 16)
+
+static bool ks_secret_valid(const ks_secret_t *s)
+{
+    if (!s)
+        return false;
+    uint32_t bad = (uint32_t)(s->entropy_len < 16) | (uint32_t)(s->entropy_len > 32) |
+                   (uint32_t)((s->entropy_len & 3) != 0);
+    uint32_t ended = 0;
+    for (int i = 0; i < 65; i++) {
+        uint32_t is_z = ct_is_zero8((uint8_t)s->passphrase[i]);
+        ended |= is_z;
+        uint32_t bad_ch = (uint32_t)((uint8_t)(s->passphrase[i] - 0x20) > 0x5E);
+        bad |= bad_ch & (1u - ended);
+    }
+    bad |= 1u - ended;  // passphrase must be NUL-terminated within 65 bytes
+    ct_declassify(&bad, sizeof(bad));
+    return !bad;
+}
 
 bool keystore_pin_valid(const char *pin)
 {
@@ -41,6 +62,26 @@ bool keystore_exists(void)
 {
     uint8_t blob[BLOB_LEN];
     return hw_storage_read(BLOB_KEY, blob, sizeof(blob)) == BLOB_LEN && !memcmp(blob, "IBKS", 4);
+}
+
+bool keystore_storage_error(void)
+{
+    uint8_t blob[BLOB_LEN];
+    if (hw_storage_read(BLOB_KEY, blob, sizeof(blob)) == HW_STORAGE_ERROR)
+        return true;
+    uint8_t pend[1];
+    return hw_storage_read(PENDING_KEY, pend, sizeof(pend)) == HW_STORAGE_ERROR;
+}
+
+bool keystore_setup_interrupted(void)
+{
+    uint8_t pend[1];
+    return hw_storage_read(PENDING_KEY, pend, sizeof(pend)) >= 0;
+}
+
+bool keystore_refill_failed(void)
+{
+    return last_refill_failed;
 }
 
 // P = PBKDF2(pin, salt).
@@ -188,9 +229,10 @@ static int write_blob(int version, const uint8_t k[32], const uint8_t salt[16], 
 
 ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s)
 {
+    static const uint8_t pend[1] = {1};
     uint8_t salt[16], P[32], K[32], proof[32], R[32], secrets[SE_COUNT][32], k[32];
     ks_rc_t rc = KS_ERROR;
-    if (!keystore_pin_valid(pin) || s->entropy_len < 16 || s->entropy_len > 32)
+    if (!keystore_pin_valid(pin) || !ks_secret_valid(s))
         return KS_ERROR;
     hw_rng_fill(salt, sizeof(salt));
     stretch(pin, salt, P);
@@ -206,6 +248,10 @@ ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s)
             goto out;
         }
     }
+    // Commit a durable pending marker BEFORE mutating any SE so a power cut or
+    // bus fault mid-provisioning cannot strand the user in a WRONG PIN -> wipe loop.
+    if (hw_storage_write(PENDING_KEY, pend, sizeof(pend)) != 0)
+        goto out;
     for (int i = 0; i < SE_COUNT; i++) {  // in order: each proof needs the earlier secrets
         proof_for(KS_VERSION, i, K, secrets, proof);
         reset_key(i, s, R);
@@ -215,8 +261,11 @@ ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s)
             goto out;
         }
     }
-    if (derive_key(secrets, P, salt, k) == 0 && write_blob(KS_VERSION, k, salt, s) == 0)
+    if (derive_key(secrets, P, salt, k) == 0 && write_blob(KS_VERSION, k, salt, s) == 0 &&
+        hw_storage_erase(PENDING_KEY) == 0) {
+        last_refill_failed = false;
         rc = KS_OK;
+    }
 out:
     hw_zeroize(P, sizeof(P));
     hw_zeroize(K, sizeof(K));
@@ -252,7 +301,7 @@ int keystore_attempts_left(void)
     for (int i = 0; i < SE_COUNT; i++) {
         uint8_t left;
         if (se_attempts_left(i, &left) != SE_OK)
-            return 0;
+            return -1;
         if (left < min)
             min = left;
     }
@@ -261,19 +310,32 @@ int keystore_attempts_left(void)
 
 int keystore_erase(void)
 {
-    int rc = hw_storage_erase(BLOB_KEY) == 0 ? 0 : -1;
+    // Delete the sealed blob FIRST: if flash erase fails, abort before wiping any SE
+    // so the device is never stranded with wiped chips and a surviving blob.
+    if (hw_storage_erase(BLOB_KEY) != 0)
+        return -1;
+    int rc = hw_storage_erase(PENDING_KEY) == 0 ? 0 : -1;
     for (int i = 0; i < SE_COUNT; i++)
         if (se_wipe(i) != SE_OK)
             rc = -1;
+    last_refill_failed = false;
     return rc;
 }
 
 // Unlocks and returns the key (and salt) so callers can decrypt or re-encrypt.
 static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], int *attempts_left)
 {
-    uint8_t P[32], K[32], proof[32], secrets[SE_COUNT][32];
+    uint8_t P[32], K[32], proof[32], secrets[SE_COUNT][32], pend[1];
     ks_rc_t rc = KS_ERROR;
+    memset(secrets, 0, sizeof(secrets));
+    memset(k, 0, 32);
     *attempts_left = keystore_attempts_left();
+    // Never touch any SE or spend an attempt if a prior setup was interrupted mid-way.
+    int prc = hw_storage_read(PENDING_KEY, pend, sizeof(pend));
+    if (prc >= 0)
+        return KS_INTERRUPTED;
+    if (prc == HW_STORAGE_ERROR)
+        return KS_ERROR;
     if (hw_storage_read(BLOB_KEY, blob, BLOB_LEN) != BLOB_LEN || memcmp(blob, "IBKS", 4) || blob[4] < 1 || blob[4] > KS_VERSION)
         return KS_NO_SEED;
     if (!keystore_pin_valid(pin))
@@ -318,14 +380,18 @@ out:
 
 ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
 {
-    uint8_t blob[BLOB_LEN], k[32], payload[PAYLOAD_LEN], tag[16];
+    uint8_t blob[BLOB_LEN], k[32], payload[PAYLOAD_LEN], tag[16], pend[1];
     chacha20poly1305_ctx c;
     volatile ks_rc_t rc = KS_ERROR;  // fail closed in stack memory so compiler cannot alias open_rc == KS_OK
     volatile int tag_ok1 = 0;
     volatile int tag_ok2 = 0;
+    volatile int not_pend1 = 0;
+    volatile int not_pend2 = 0;
+    memset(k, 0, sizeof(k));
+    not_pend1 = hw_storage_read(PENDING_KEY, pend, sizeof(pend)) == HW_STORAGE_NOT_FOUND ? 1 : 0;
     ks_rc_t open_rc = open_key(pin, blob, k, attempts_left);
-    if (open_rc != KS_OK) {
-        rc = open_rc;
+    if (open_rc != KS_OK || not_pend1 != 1) {
+        rc = open_rc != KS_OK ? open_rc : KS_INTERRUPTED;
         goto out;
     }
     _Alignas(4) uint8_t akey[32];
@@ -344,25 +410,30 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     hw_zeroize(pt, sizeof(pt));
     hw_zeroize(akey, sizeof(akey));
     hw_zeroize(nonce, sizeof(nonce));
-    // Independent dual AEAD tag check so a single instruction skip, 2-insn burst,
-    // or R0 glitch cannot wave a tampered flash blob past Poly1305 authentication.
+    // Independent dual AEAD tag check + pending-marker re-check so a single skip,
+    // 2-insn burst, or R0 glitch cannot wave a tampered blob or interrupted setup past auth.
     tag_ok1 = consteq(tag, blob + HDR_LEN + PAYLOAD_LEN, 16);
     tag_ok2 = consteq(tag, blob + HDR_LEN + PAYLOAD_LEN, 16);
+    not_pend2 = hw_storage_read(PENDING_KEY, pend, sizeof(pend)) == HW_STORAGE_NOT_FOUND ? 1 : 0;
     ct_declassify((void *)&tag_ok1, sizeof(tag_ok1));  // success or failure is visible anyway
     ct_declassify((void *)&tag_ok2, sizeof(tag_ok2));
-    if (tag_ok1 != 1 || tag_ok2 != 1 || unpack(payload, out)) {
+    if (not_pend1 != 1 || not_pend2 != 1) {
+        hw_zeroize(out, sizeof(*out));
+        rc = KS_INTERRUPTED;
+    } else if (tag_ok1 != 1 || tag_ok2 != 1 || unpack(payload, out)) {
         hw_zeroize(out, sizeof(*out));
         rc = KS_ERROR;  // corrupted blob, or a chip returned the wrong secret
     } else if (blob[4] < 2) {
-        if (tag_ok1 == 1 && tag_ok2 == 1 && keystore_setup(pin, out) == KS_OK && tag_ok1 == 1 && tag_ok2 == 1)
+        if (tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1 &&
+            keystore_setup(pin, out) == KS_OK && tag_ok1 == 1 && tag_ok2 == 1)
             rc = KS_OK;
         else
             hw_zeroize(out, sizeof(*out));  // migration failed: surface error instead of silently stranding the v1 blob
         *attempts_left = keystore_attempts_left();
-    } else if (tag_ok1 == 1 && tag_ok2 == 1) {
-        (void)refill(out);
+    } else if (tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1) {
+        last_refill_failed = !refill(out);
         *attempts_left = keystore_attempts_left();
-        if (tag_ok1 == 1 && tag_ok2 == 1)
+        if (tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1)
             rc = KS_OK;
     }
 out:
@@ -370,7 +441,7 @@ out:
     hw_zeroize(payload, sizeof(payload));
     hw_zeroize(&c, sizeof(c));
     ks_rc_t final_rc = rc;
-    if (final_rc == KS_OK && (tag_ok1 != 1 || tag_ok2 != 1)) {
+    if (final_rc == KS_OK && (tag_ok1 != 1 || tag_ok2 != 1 || not_pend1 != 1 || not_pend2 != 1)) {
         hw_zeroize(out, sizeof(*out));
         final_rc = KS_ERROR;
     }
@@ -379,6 +450,8 @@ out:
 
 ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_left)
 {
+    if (!ks_secret_valid(s))
+        return KS_ERROR;
     uint8_t blob[BLOB_LEN], k[32];
     ks_rc_t rc = open_key(pin, blob, k, attempts_left);
     if (rc == KS_OK && blob[4] < 2)
@@ -386,7 +459,7 @@ ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_lef
     else if (rc == KS_OK && write_blob(blob[4], k, blob + 6, s))
         rc = KS_ERROR;
     else if (rc == KS_OK) {
-        (void)refill(s);
+        last_refill_failed = !refill(s);
         *attempts_left = keystore_attempts_left();
     }
     hw_zeroize(k, sizeof(k));

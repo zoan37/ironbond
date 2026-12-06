@@ -1124,4 +1124,96 @@ theorem msg_refuses_raw_hex_or_non_ascii (p hex : Bool)
   · simp [hp]
   · simp [hh]
 
+/-! ## 12. Vault Interrupted-Setup, Flash-First Erase & Flashstore Anti-Rollback (`keystore.c`, `flashstore.c`) -/
+
+inductive KsUnlockRc where
+  | ok
+  | wrongPin
+  | interrupted
+  | error
+  deriving DecidableEq
+
+structure VaultState where
+  ksPend       : Bool   -- durable "ks_pend" marker written before SE provisioning
+  blobExists   : Bool
+  se1Attempts  : Nat
+  seWiped      : Bool
+  deriving DecidableEq
+
+/-- Model of `keystore_unlock` (`open_key` + dual `not_pend` guard):
+    when `ksPend = true`, returns `.interrupted` without touching any SE or spending attempts. -/
+def vaultUnlock (v : VaultState) (pinCorrect : Bool) : VaultState × KsUnlockRc :=
+  if v.ksPend then
+    (v, .interrupted)
+  else if !v.blobExists then
+    (v, .error)
+  else if pinCorrect then
+    ({ v with se1Attempts := 10 }, .ok)
+  else
+    ({ v with se1Attempts := v.se1Attempts - 1 }, .wrongPin)
+
+/-- Model of `keystore_erase` (flash-first): if blob erase fails, abort BEFORE wiping any SE. -/
+def vaultErase (v : VaultState) (flashEraseOk : Bool) : VaultState × Bool :=
+  if !flashEraseOk then
+    (v, false)
+  else
+    ({ v with blobExists := false, ksPend := false, seWiped := true }, true)
+
+/-- Theorem 12.1 (Interrupted Setup Never Spends SE Attempts):
+    While `ksPend = true`, ANY unlock attempt (right or wrong PIN) returns `.interrupted`
+    and leaves `se1Attempts` and `seWiped` strictly unchanged. -/
+theorem vault_interrupted_setup_spends_zero_attempts (v : VaultState) (pinOk : Bool)
+    (hpend : v.ksPend = true) :
+    (vaultUnlock v pinOk).2 = .interrupted ∧
+    (vaultUnlock v pinOk).1.se1Attempts = v.se1Attempts ∧
+    (vaultUnlock v pinOk).1.seWiped = v.seWiped := by
+  simp [vaultUnlock, hpend]
+
+/-- Theorem 12.2 (Flash-First Erase Never Strands Device):
+    If `hw_storage_erase("seed")` fails (`flashEraseOk = false`), `vaultErase` returns `false`
+    and NEVER wipes the secure elements while `blobExists` remains `true`. -/
+theorem vault_erase_flash_first_no_strand (v : VaultState) :
+    let (v', ok) := vaultErase v false
+    ok = false ∧ v'.seWiped = v.seWiped ∧ v'.blobExists = v.blobExists := by
+  simp [vaultErase]
+
+inductive BankStatus where
+  | none
+  | partialP
+  | valid
+  | damagedM
+  deriving DecidableEq
+
+/-- Exact model of `flashstore.c`'s dual-bank selection in `fs_init()`. -/
+def fsSelectBank (s0 s1 : BankStatus) (g0 g1 : Nat) : Option Nat :=
+  match s0, s1 with
+  | .valid, .valid =>
+      if g0 == g1 then none
+      else if g0 > g1 then some 0
+      else some 1
+  | .valid, .damagedM =>
+      if g1 > g0 then none else some 0
+  | .valid, _ => some 0
+  | .damagedM, .valid =>
+      if g0 > g1 then none else some 1
+  | _, .valid => some 1
+  | _, _ => none
+
+/-- Theorem 12.3 (Flashstore Equal-Generation Fail-Closed):
+    Two valid banks with equal generation `g0 = g1` ALWAYS fail closed (`none`). -/
+theorem fs_equal_gen_fails_closed (g : Nat) :
+    fsSelectBank .valid .valid g g = none := by
+  simp [fsSelectBank]
+
+/-- Theorem 12.4 (Flashstore Damaged Newer Bank Refuses Rollback):
+    When bank 0 is valid at `g0` and bank 1 has a damaged primary header with intact
+    mirror header at `g1 > g0` (`damagedM`), `fsSelectBank` ALWAYS returns `none`
+    (and symmetrically when bank 1 is valid and bank 0 is `damagedM` at `g0 > g1`). -/
+theorem fs_damaged_newer_refuses_rollback (g0 g1 : Nat) :
+    (g1 > g0 -> fsSelectBank .valid .damagedM g0 g1 = none) ∧
+    (g0 > g1 -> fsSelectBank .damagedM .valid g0 g1 = none) := by
+  constructor
+  · intro h; simp [fsSelectBank, h]
+  · intro h; simp [fsSelectBank, h]
+
 end Ironbond

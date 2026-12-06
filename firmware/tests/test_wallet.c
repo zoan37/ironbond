@@ -145,6 +145,15 @@ static void test_bip39(void)
     CHECK(bip39_check("abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
                       NULL, NULL) != 0, "11 words accepted");
     CHECK(bip39_check("", NULL, NULL) != 0, "empty accepted");
+    uint8_t ent_null_len[32] = {0};
+    CHECK(bip39_check(ok, ent_null_len, NULL) == 0, "bip39_check allows NULL ent_len when ent is non-NULL");
+    char small_mn[16];
+    memset(small_mn, 0xA5, sizeof(small_mn));
+    CHECK(bip39_from_entropy(ent_null_len, 16, small_mn, sizeof(small_mn)) != 0, "small buffer rejected");
+    int nonzero = 0;
+    for (size_t i = 0; i < sizeof(small_mn); i++)
+        nonzero |= small_mn[i] != 0;
+    CHECK(!nonzero, "small buffer zeroized on bip39_from_entropy error");
     uint8_t seed[64];
     CHECK(bip39_to_seed(ok, "caf\xc3\xa9", seed) != 0, "non-ASCII passphrase accepted (needs NFKD)");
 }

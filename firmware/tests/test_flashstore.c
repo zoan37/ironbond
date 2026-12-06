@@ -184,6 +184,7 @@ static void test_basic(void)
     CHECK(fs_init(&dev) == 0 && fs_read("pin", buf, sizeof buf) == -2 && fs_read("empty", buf, sizeof buf) == 0,
           "erase survives reopen");
     CHECK(fs_write("", buf, 1) == -1 && fs_write("abcdefghijklmnopqrstuvwxy", buf, 1) == -1, "name length limits");
+    CHECK(fs_erase("") == -1 && fs_erase("abcdefghijklmnopqrstuvwxy") == -1, "fs_erase rejects invalid name lengths");
     CHECK(fs_write("big", buf, FS_DATA_MAX + 1) == -1, "data length limit");
     CHECK(fs_write("toobig", flash, BANK) == -1 && fs_read("empty", buf, sizeof buf) == 0, "a record larger than a bank fails cleanly");
     CHECK(violations == 0, "no flash rule broken");
@@ -358,6 +359,12 @@ static void test_corruption_fails_closed(void)
         CHECK(fs_init(&dev) == 0 && fs_write("a", (const uint8_t *)"ok", 2) == 0 && fs_read("a", buf, sizeof buf) == 2,
               "torn first-ever format (cut %d) resumes cleanly on next boot", cut);
     }
+
+    // Equal generation in both valid banks is impossible in normal operation and must fail closed.
+    fresh();
+    fs_init(&dev);
+    memcpy(flash + BANK, flash, 32);  // duplicate valid gen=1 primary+mirror header into bank 1
+    CHECK(fs_init(&dev) == -1, "equal-generation dual valid banks fail closed");
 
     // Latched ECC fault during read of an intact committed record fails closed.
     fresh();

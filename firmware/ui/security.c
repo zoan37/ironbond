@@ -56,9 +56,24 @@ bool security_seed_stored(void)
     return stored_active && keystore_exists();
 }
 
+static bool any_se_simulated(void)
+{
+    return se_is_simulated(0) || se_is_simulated(1) || se_is_simulated(2);
+}
+
+static void fmt_attempts(char *buf, size_t cap, int left, bool full)
+{
+    if (left < 0)
+        snprintf(buf, cap, "Chip error (unknown)");
+    else if (full)
+        snprintf(buf, cap, "%d of %d", left, KS_ATTEMPTS);
+    else
+        snprintf(buf, cap, "%d attempt%s left", left, left == 1 ? "" : "s");
+}
+
 static void start_unlock(void)
 {
-    snprintf(note, sizeof(note), "%d attempts left", keystore_attempts_left());
+    fmt_attempts(note, sizeof(note), keystore_attempts_left(), false);
     pinflow_start(disp, "UNLOCK", note, 0);
     state = S_UNLOCK;
 }
@@ -73,6 +88,12 @@ bool security_init(hw_display_t *d)
 {
     disp = d;
     state = S_IDLE;
+    if (keystore_setup_interrupted()) {
+        wallet_clear();
+        message("INTERRUPTED", C_RED, "PIN setup was interrupted.", "Restore from your 24-word backup",
+                "and set a new PIN.", S_IDLE);
+        return true;
+    }
     if (!keystore_exists())
         return false;
     wallet_clear();
@@ -84,7 +105,21 @@ void security_draw_page(void)
 {
     intent_t in;
     char s[64];
-    bool sim = se_is_simulated(0) || !hw_device_bind_is_hardware();
+    bool sim = any_se_simulated() || !hw_device_bind_is_hardware();
+    if (keystore_storage_error()) {
+        intent_init(&in, "SECURITY", 0xFF4040, "STORAGE DAMAGED");
+        intent_add(&in, "Flash error", "Stored seed could not be read cleanly", 0);
+        intent_add(&in, "Recovery", "Restore from your 24-word backup after flash repair", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
+    if (keystore_setup_interrupted()) {
+        intent_init(&in, "SECURITY", 0xFF4040, "SETUP INTERRUPTED");
+        intent_add(&in, "Status", "A previous PIN setup did not finish", 0);
+        intent_add(&in, "Recovery", "Restore your 24 words, then set a new PIN here", 0);
+        review_draw(disp, &in, wallet_has_seed() ? "< > pages   OK set PIN" : "< > pages");
+        return;
+    }
     if (!keystore_exists()) {
         intent_init(&in, "SECURITY", 0x8C96FF, "No PIN set");
         intent_add(&in, "Now", "Seed lives in RAM only: gone at power-off", 0);
@@ -103,15 +138,26 @@ void security_draw_page(void)
         return;
     }
     intent_init(&in, "SECURITY", 0x8C96FF, "PIN set");
-    snprintf(s, sizeof(s), "%d of %d", keystore_attempts_left(), KS_ATTEMPTS);
+    fmt_attempts(s, sizeof(s), keystore_attempts_left(), true);
     intent_add(&in, "Attempts left", s, 0);
     intent_add(&in, "Passphrase", wallet_has_passphrase() ? "on this session" : "none this session", 0);
     intent_add(&in, "Secure chips", sim ? "SIMULATED (dev)" : "TROPIC01 + OPTIGA + ATECC608", 0);
+    if (keystore_refill_failed())
+        intent_add(&in, "Warning", "Chip refill failed: keep 24-word backup ready", 0);
     review_draw(disp, &in, "< > pages   OK lock now");
 }
 
-void security_page_ok(void)
+bool security_page_ok(void)
 {
+    if (keystore_storage_error())
+        return false;
+    if (keystore_setup_interrupted()) {
+        if (wallet_has_seed()) {
+            start_new();
+            return true;
+        }
+        return false;
+    }
     if (keystore_exists() && (stored_active || !wallet_has_seed())) {
         wallet_clear();  // forget everything in RAM; the stored seed needs the PIN again
         policy_clear_ram();
@@ -120,9 +166,12 @@ void security_page_ok(void)
         app_clear_ram();
         stored_active = false;
         start_unlock();
+        return true;
     } else if (wallet_has_seed()) {
         start_new();  // keystore_setup refuses (OTHER WORDS) if the chips belong to another seed
+        return true;
     }
+    return false;
 }
 
 static void save(bool remember_passphrase)
@@ -141,7 +190,7 @@ static void save(bool remember_passphrase)
     hw_zeroize(&s, sizeof(s));
     hw_zeroize(pass, sizeof(pass));
     hw_zeroize(first, sizeof(first));
-    bool sim = se_is_simulated(0) || !hw_device_bind_is_hardware();
+    bool sim = any_se_simulated() || !hw_device_bind_is_hardware();
     if (rc == KS_OK)
         stored_active = true;
     if (rc == KS_OK && sim)  // no secure chips: the PIN only stops someone pressing buttons
@@ -198,10 +247,17 @@ bool security_tick(uint8_t pressed, uint8_t held)
         }
         hw_zeroize(&s, sizeof(s));
         if (rc == KS_WRONG_PIN) {
-            char l[40];
-            snprintf(l, sizeof(l), "%d attempt%s left.", left, left == 1 ? "" : "s");
-            message("WRONG PIN", left <= 3 ? C_RED : C_AMBER, l,
-                    left <= 3 ? "At 0 the device erases its keys." : NULL, NULL, S_UNLOCK);
+            if (left < 0) {
+                message("WRONG PIN", C_RED, "Chip error (attempts unknown).", NULL, NULL, S_UNLOCK);
+            } else {
+                char l[40];
+                snprintf(l, sizeof(l), "%d attempt%s left.", left, left == 1 ? "" : "s");
+                message("WRONG PIN", left <= 3 ? C_RED : C_AMBER, l,
+                        left <= 3 ? "At 0 the device erases its keys." : NULL, NULL, S_UNLOCK);
+            }
+        } else if (rc == KS_INTERRUPTED) {
+            message("INTERRUPTED", C_RED, "PIN setup was interrupted.", "Restore from your 24-word backup",
+                    "and set a new PIN.", S_IDLE);
         } else if (rc == KS_WIPED || rc == KS_NO_SEED) {
             if (hw_test_seed_allowed())
                 wallet_use_test_seed();  // simulator: fall back to the public test seed

@@ -17,20 +17,24 @@ typedef struct {
 
 typedef enum {
     KS_OK = 0,
-    KS_WRONG_PIN,  // *attempts_left says how many remain
-    KS_WIPED,      // out of attempts: secrets destroyed, restore from the 24 words
-    KS_NO_SEED,    // nothing stored
+    KS_WRONG_PIN,    // *attempts_left says how many remain
+    KS_WIPED,        // out of attempts: secrets destroyed, restore from the 24 words
+    KS_NO_SEED,      // nothing stored
     KS_ERROR,
-    KS_BOUND,      // setup: the secure elements were set up with other recovery words
+    KS_BOUND,        // setup: the secure elements were set up with other recovery words
+    KS_INTERRUPTED,  // setup was cut mid-way: chips may not match blob; restore words + set PIN
 } ks_rc_t;
 
 bool keystore_exists(void);
+bool keystore_storage_error(void);
+bool keystore_setup_interrupted(void);
+bool keystore_refill_failed(void);
 // PIN: KS_PIN_MIN..KS_PIN_MAX digits. Provisions all three SEs and writes the blob.
 // After a forgotten PIN (wipe), restoring the same words sets the chips up again;
 // other words get KS_BOUND (the chips keep the reset key of the words they had).
 ks_rc_t keystore_setup(const char *pin, const ks_secret_t *s);
 ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left);
-// Minimum across the secure elements (what the screen shows before PIN entry).
+// Minimum across the secure elements, or -1 if any SE could not be queried.
 int keystore_attempts_left(void);
 // Re-encrypt with a new payload (e.g. remember or forget the passphrase); needs the PIN.
 ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_left);

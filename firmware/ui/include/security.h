@@ -10,9 +10,9 @@
 
 // At boot. Returns true if the device starts locked (a PIN is set).
 bool security_init(hw_display_t *d);
-// The SECURITY page in the app, and OK on it.
+// The SECURITY page in the app, and OK on it (returns true if a flow started).
 void security_draw_page(void);
-void security_page_ok(void);
+bool security_page_ok(void);
 // True while a security flow owns the screen and buttons.
 bool security_tick(uint8_t pressed, uint8_t held);
 // The wallet in RAM was just created or restored, so it isn't (yet) the stored one.

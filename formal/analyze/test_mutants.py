@@ -1,14 +1,11 @@
 #!/usr/bin/env python3
 """Security Mutation Testing: prove our CBMC proofs kill real security regressions.
 
-Copies Ironbond into a temporary directory, injects 14 targeted security
-regressions (weakened bootloader threshold, disabled rollback check, weakened
-dice entropy minimum, weakened 500 ms review guard, refused-screen approval,
-non-hardened PQ path, dropped RLP canonicality, weakened 4-digit PIN minimum,
-unknown Seaport conduit, native value attached to EVM contract call, missing
-Solana program-ID check, dropped raw-hex blind-sign guard, unchecked Permit kind,
-and spoofed Hyperliquid spot token name), and verifies that our formal proofs
-detect and kill 100% of mutants.
+Copies Ironbond into a temporary directory, injects 18 targeted security
+regressions across bootloader, rollback, entropy, UI approval, PQ paths, RLP,
+PIN policy, Seaport, EVM, Solana, EIP-191/SIWE, Permit, Hyperliquid, Bitcoin,
+Monero, flashstore, and EIP-55 address validation, and verifies that our formal
+proofs detect and kill 100% of mutants.
 """
 import os
 import shutil
@@ -249,6 +246,34 @@ MUTANTS = [
             f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"-I{d}/firmware/third_party/trezor_crypto/upstream/ed25519-donna",
             f"{d}/formal/cbmc/proof_monero_tx.c", f"{d}/firmware/wallet/monero_tx.c", f"{d}/firmware/wallet/feeguard.c",
+        ],
+    ),
+    (
+        "M17_flashstore_allow_equal_gen",
+        "firmware/hw/flashstore.c",
+        "if (g0 == g1)\n            return -1;",
+        "if (0 && g0 == g1)\n            return -1;",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "20", "--object-bits", "10",
+            "--function", "prove_equal_gen_refused",
+            "--unwindset", "reset_flash.0:258,sim_erase.0:130,sim_program.0:18,write_hdr_slot.0:18,is_erased.0:130,crc32.0:10,crc32.1:14,ref_crc32.0:10,ref_crc32.1:14,walk.0:5,erase_bank.0:3,program_bytes.0:3,wipe_buf.0:5,strlen.0:27,cbmc_fast_memcmp.0:4",
+            "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/hw/include",
+            f"{d}/formal/cbmc/proof_flashstore.c", f"{d}/firmware/hw/flashstore.c",
+        ],
+    ),
+    (
+        "M18_eth_skip_eip55_checksum",
+        "firmware/wallet/eth.c",
+        "if (lower && upper)",
+        "if (0 && lower && upper)",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "66", "--object-bits", "10",
+            "--unwindset", "bip39_to_seed.0:260,ct_strlen_public.0:260,hw_zeroize.0:266,prove_bip39_guards.0:18,prove_bip39_guards.1:260",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/hw/include",
+            f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"-I{d}/firmware/third_party/secp256k1/upstream/include",
+            f"{d}/formal/cbmc/proof_bip39_eth.c", f"{d}/firmware/wallet/bip39.c", f"{d}/firmware/wallet/eth.c",
         ],
     ),
 ]

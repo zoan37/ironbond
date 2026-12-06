@@ -178,7 +178,7 @@ static void draw(void)
         gfx_text(disp, 8, 60, "Your new seed is active.", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 160, "Never type your 24 words", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 178, "into a computer or phone.", 1, C_WHITE, C_BLACK);
-        if (hw_rng_is_hardware() && !se_is_simulated(0)) {
+        if (hw_rng_is_hardware() && !se_is_simulated(0) && !se_is_simulated(1) && !se_is_simulated(2)) {
             gfx_text(disp, 8, 90, "Set a PIN next to seal it", 1, C_AMBER, C_BLACK);
             gfx_text(disp, 8, 108, "into the 3 secure chips,", 1, C_AMBER, C_BLACK);
             gfx_text(disp, 8, 126, "or it clears on power-off.", 1, C_AMBER, C_BLACK);
@@ -220,6 +220,8 @@ static void setup_options(void)
     word_at(seed_words, check_pos[check_i], w, sizeof(w));
     int correct = bip39_word_index(w, strlen(w));
     hw_zeroize(w, sizeof(w));
+    if (correct < 0)
+        correct = 0;
     int slot = (int)rand_below(OPTIONS);
     for (int i = 0; i < OPTIONS; i++) {
         if (i == slot) {
@@ -264,6 +266,7 @@ static void make_seed(void)
         }
         if (sr != SE_OK) {
             hw_zeroize(samples, sizeof(samples));
+            wipe();
             error_msg = i == 0 ? "TROPIC01 TRNG failed"
                       : i == 1 ? "OPTIGA Trust M TRNG failed"
                                : "ATECC608 TRNG failed";
@@ -277,6 +280,7 @@ static void make_seed(void)
     for (size_t i = 0; i < nsrcs; i++) {
         if (entropy_health_check(srcs[i].data, srcs[i].len) != ENTROPY_OK) {
             hw_zeroize(samples, sizeof(samples));
+            wipe();
             error_msg = strcmp(srcs[i].name, "mcu") == 0        ? "MCU TRNG failed health test"
                       : strcmp(srcs[i].name, "tropic01") == 0   ? "TROPIC01 TRNG failed health test"
                       : strcmp(srcs[i].name, "optiga") == 0     ? "OPTIGA TRNG failed health test"
@@ -292,12 +296,19 @@ static void make_seed(void)
         e = entropy_final(device, dice, ent);
     if (e != ENTROPY_OK) {
         hw_zeroize(ent, sizeof(ent));
+        wipe();
         error_msg = entropy_strerror(e);
         stage = S_ERROR;
         return;
     }
-    bip39_from_entropy(device, 32, device_words, sizeof(device_words));
-    bip39_from_entropy(ent, 32, seed_words, sizeof(seed_words));
+    if (bip39_from_entropy(device, 32, device_words, sizeof(device_words)) != 0 ||
+        bip39_from_entropy(ent, 32, seed_words, sizeof(seed_words)) != 0) {
+        hw_zeroize(ent, sizeof(ent));
+        wipe();
+        error_msg = "Mnemonic encoding failed";
+        stage = S_ERROR;
+        return;
+    }
     hw_zeroize(ent, sizeof(ent));
     stage = S_DEVICE_WORDS;
 }

@@ -210,6 +210,13 @@ static int erase_bank(int b)
     return 0;
 }
 
+static void wipe_buf(uint8_t *p, size_t n)
+{
+    volatile uint8_t *vp = p;
+    while (n--)
+        *vp++ = 0;
+}
+
 // Appends one record to bank b at *at in 3 ordered stages: header, padded body,
 // then commit quad-word.
 static int append(int b, uint32_t *at, const char *name, size_t nlen, uint8_t flags, const uint8_t *data, size_t len)
@@ -234,8 +241,12 @@ static int append(int b, uint32_t *at, const char *name, size_t nlen, uint8_t fl
     wr32(cm + 4, crc);
     wr32(cm + 8, ~crc);
     uint32_t base = (uint32_t)b * dev->bank_size;
-    if (dev->program(base + *at, h) || program_bytes(base + *at + 16, body, nlen + len) ||
-        dev->program(base + *at + 16 + body_pad, cm))
+    int rc = (dev->program(base + *at, h) || program_bytes(base + *at + 16, body, nlen + len) ||
+              dev->program(base + *at + 16 + body_pad, cm))
+                 ? -1
+                 : 0;
+    wipe_buf(body, nlen + len);
+    if (rc != 0)
         return -1;
     *at += span;
     return 0;
@@ -321,6 +332,8 @@ int fs_init(const flashstore_dev_t *d)
     bool retire_other = false;
     int s0 = bank_status(0, &g0), s1 = bank_status(1, &g1);
     if (s0 == BANK_VALID && s1 == BANK_VALID) {
+        if (g0 == g1)
+            return -1;  // impossible in normal operation: ambiguous equal generations fail closed
         cur = (int32_t)(g0 - g1) > 0 ? 0 : 1;
         retire_other = true;  // finish retiring superseded bank before accepting any further writes
     } else if (s0 == BANK_VALID) {
@@ -411,7 +424,7 @@ int fs_write(const char *name, const uint8_t *buf, size_t len)
 int fs_erase(const char *name)
 {
     find_t f = {.name = name, .nlen = strlen(name)};
-    if (cur < 0)
+    if (cur < 0 || f.nlen == 0 || f.nlen > FS_NAME_MAX)
         return -1;
     if (walk(cur, find_fn, &f, NULL) < 0)
         return -1;

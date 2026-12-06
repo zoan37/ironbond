@@ -309,14 +309,18 @@ static void finish_demo(flow_result_t res)
 {
     char detail[96] = "Nothing was signed.";
     if (res == FLOW_APPROVED) {
-        uint8_t priv[32], r[32], s[32];
-        int recid;
-        if (derive_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0) {
-            snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (demo, not sent)", r[0], r[1], r[2], r[3],
-                     recid + demo_recid_offset);
-            // Demo pages never record into the real wallet's address book / policy state.
+        if (!wallet_is_test_seed()) {
+            snprintf(detail, sizeof(detail), "Demo approved (not signed with real key)");
+        } else {
+            uint8_t priv[32], r[32], s[32];
+            int recid;
+            if (derive_key(priv) == 0 && secp_sign_recoverable(demo_digest, priv, r, s, &recid) == 0) {
+                snprintf(detail, sizeof(detail), "r=0x%02x%02x%02x%02x... v=%d (demo, not sent)", r[0], r[1], r[2], r[3],
+                         recid + demo_recid_offset);
+                // Demo pages never record into the real wallet's address book / policy state.
+            }
+            hw_zeroize(priv, sizeof(priv));
         }
-        hw_zeroize(priv, sizeof(priv));
     }
     review_draw_result(disp, res == FLOW_APPROVED, detail);
     showing_result = true;
@@ -326,6 +330,12 @@ static void draw_new_seed_intro(void)
 {
     intent_t in;
     intent_init(&in, "NEW SEED", 0x28B45A, "Create a seed");
+    if (keystore_storage_error()) {
+        intent_add(&in, "STORAGE DAMAGED", "Stored flash could not be read cleanly", 0);
+        intent_add(&in, "Recovery", "Repair flash and restore from your 24-word backup", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
     if (keystore_exists()) {
         intent_add(&in, "Not now", "a seed is stored under a PIN, and the secure chips stay bound to its words", 0);
         intent_add(&in, "A new seed", "couldn't be stored here. Dev board: erase its flash to start over", 0);
@@ -454,6 +464,8 @@ void app_tick(void)
         seed_active = false;
         host_set_blocked(false);
         if (r == SEEDFLOW_DONE) {
+            host_clear_ram();
+            policy_clear_ram();
             security_seed_replaced();
             clear_cached_addrs();  // new seed: re-derive the addresses
             page = PAGE_ADDRESS;
@@ -467,6 +479,10 @@ void app_tick(void)
             return;
         pass_active = false;
         host_set_blocked(false);
+        if (r == PASSFLOW_DONE) {
+            host_clear_ram();
+            policy_clear_ram();
+        }
         clear_cached_addrs();  // passphrase may have changed the wallet
         page = r == PASSFLOW_DONE ? PAGE_ADDRESS : PAGE_PASSPHRASE;
         draw_page();
@@ -479,8 +495,11 @@ void app_tick(void)
         restore_active = false;
         host_set_blocked(false);
         clear_cached_addrs();
-        if (r == RESTORE_DONE)
+        if (r == RESTORE_DONE) {
+            host_clear_ram();
+            policy_clear_ram();
             security_seed_replaced();
+        }
         page = r == RESTORE_DONE ? PAGE_ADDRESS : PAGE_RESTORE;
         draw_page();
         return;
@@ -492,8 +511,11 @@ void app_tick(void)
         return;
     }
     if (page == PAGE_SECURITY && (pressed & BTN_MASK(BTN_APPROVE))) {
-        security_page_ok();
-        return;  // the next tick picks up the flow
+        if (security_page_ok()) {
+            sec_active = true;
+            host_set_blocked(true);
+        }
+        return;
     }
     if (page == PAGE_PASSPHRASE && (pressed & BTN_MASK(BTN_APPROVE))) {
         if (!wallet_has_seed())
@@ -504,8 +526,8 @@ void app_tick(void)
         return;
     }
     if (page == PAGE_NEW_SEED && (pressed & BTN_MASK(BTN_APPROVE))) {
-        if (keystore_exists())
-            return;  // the intro explains: the chips belong to the stored seed's words
+        if (keystore_exists() || keystore_storage_error())
+            return;  // the intro explains: the chips belong to the stored seed's words or flash is damaged
         seed_active = true;
         host_set_blocked(true);
         seedflow_start(disp);

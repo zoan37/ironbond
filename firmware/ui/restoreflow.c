@@ -191,8 +191,13 @@ static void finish(void)
     }
     gfx_clear(disp, C_BLACK);
     gfx_text_centered(disp, disp->height / 2 - 8, "Checking...", 1, C_GREY, C_BLACK);
-    wallet_set_mnemonic(m, "");
+    int set_rc = wallet_set_mnemonic(m, "");
     hw_zeroize(m, sizeof(m));
+    if (set_rc != 0) {
+        stage = R_BAD;
+        draw();
+        return;
+    }
     wallet_fingerprint(&fp);
     if (wallet_derive_eth_key("m/44'/60'/0'/0/0", priv, &why) == 0)
         eth_address(priv, addr);
@@ -302,9 +307,11 @@ restore_result_t restore_tick(uint8_t pressed, uint8_t held)
                 start_word(cur + 1);
             } else {
                 size_t pl = strlen(prefix);
-                prefix[pl] = ring[pos];
-                prefix[pl + 1] = 0;
-                update_ring();
+                if (pl + 1 < sizeof(prefix)) {
+                    prefix[pl] = ring[pos];
+                    prefix[pl + 1] = 0;
+                    update_ring();
+                }
             }
         }
         break;

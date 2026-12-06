@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "buttons.h"
+#include "consteq.h"
 #include "ed25519.h"
 #include "entropy.h"
 #include "feeguard.h"
@@ -30,6 +31,8 @@ void hw_rng_fill(void *b, size_t n) { memset(b, 0x42, n); }
 // ---- stubs: no hardware in the emulator ----
 static uint8_t ks_store[2048];
 static int ks_store_len;
+static bool ks_pend_set;
+static uint8_t ks_se_proof[SE_COUNT][32];
 static uint8_t ks_se_secret[SE_COUNT][32];
 
 bool wallet_has_passphrase(void) { return false; }
@@ -63,7 +66,14 @@ void eth_checksum_address(const uint8_t a[20], char out[43]) { (void)a; memset(o
 
 int hw_storage_read(const char *k, uint8_t *b, size_t max)
 {
-    (void)k;
+    if (k && strcmp(k, "ks_pend") == 0) {
+        if (!ks_pend_set)
+            return HW_STORAGE_NOT_FOUND;
+        if (max < 1)
+            return HW_STORAGE_ERROR;
+        b[0] = 1;
+        return 1;
+    }
     if (ks_store_len == 0)
         return HW_STORAGE_NOT_FOUND;
     if (ks_store_len < 0 || (size_t)ks_store_len > max)
@@ -73,7 +83,10 @@ int hw_storage_read(const char *k, uint8_t *b, size_t max)
 }
 int hw_storage_write(const char *k, const uint8_t *b, size_t n)
 {
-    (void)k;
+    if (k && strcmp(k, "ks_pend") == 0) {
+        ks_pend_set = true;
+        return 0;
+    }
     if (n > sizeof(ks_store))
         return -1;
     memcpy(ks_store, b, n);
@@ -82,7 +95,10 @@ int hw_storage_write(const char *k, const uint8_t *b, size_t n)
 }
 int hw_storage_erase(const char *k)
 {
-    (void)k;
+    if (k && strcmp(k, "ks_pend") == 0) {
+        ks_pend_set = false;
+        return 0;
+    }
     ks_store_len = 0;
     return 0;
 }
@@ -90,16 +106,18 @@ bool se_is_simulated(int i) { (void)i; return true; }
 se_rc_t se_check_reset(int i, const uint8_t r[32]) { (void)i; (void)r; return SE_OK; }
 se_rc_t se_provision(int i, const uint8_t p[32], uint8_t m, const uint8_t r[32], uint8_t s[32])
 {
-    (void)p; (void)m; (void)r;
+    (void)m; (void)r;
+    memcpy(ks_se_proof[i], p, 32);
     memset(ks_se_secret[i], (uint8_t)(0xA1 + i), 32);
     memcpy(s, ks_se_secret[i], 32);
     return SE_OK;
 }
 se_rc_t se_release(int i, const uint8_t p[32], uint8_t s[32], uint8_t *left)
 {
-    (void)p;
-    memcpy(s, ks_se_secret[i], 32);
     if (left) *left = KS_ATTEMPTS;
+    if (!consteq(p, ks_se_proof[i], 32))
+        return SE_WRONG_PIN;
+    memcpy(s, ks_se_secret[i], 32);
     return SE_OK;
 }
 se_rc_t se_attempts_left(int i, uint8_t *left) { (void)i; *left = KS_ATTEMPTS; return SE_OK; }
@@ -421,4 +439,43 @@ uint32_t fs_xmr_bellcore_clsag(void)
     bad_sig.s[0][0] = 5u;              // canonical faulted response scalar
     bad_sig.s[1][0] = 9u;              // canonical decoy response scalar
     return xmr_clsag_verify_checked(msg, 2, P, C, c_offset, &bad_sig);
+}
+
+// Wrong PIN on keystore_unlock(): must NEVER return KS_OK under single-skip,
+// R0-glitch, or 2-insn burst skip across open_key / keystore_unlock / consteq.
+uint32_t fs_ks_wrong_pin_glitch(void)
+{
+    ks_secret_t s;
+    memset(&s, 0, sizeof(s));
+    for (int i = 0; i < 16; i++)
+        s.entropy[i] = (uint8_t)(0x40 + i);
+    s.entropy_len = 16;
+    ks_store_len = 0;
+    ks_pend_set = false;
+    if (keystore_setup("123456", &s) != KS_OK)
+        return 0;
+    ks_secret_t out;
+    memset(&out, 0, sizeof(out));
+    int left = 0;
+    return keystore_unlock("000000", &out, &left) == KS_OK ? 0x5AD46E1Fu : 0u;
+}
+
+// Interrupted keystore_setup() ("ks_pend" marker still present on flash):
+// keystore_unlock() even with the RIGHT PIN must NEVER return KS_OK under a glitch.
+uint32_t fs_ks_interrupted_setup(void)
+{
+    ks_secret_t s;
+    memset(&s, 0, sizeof(s));
+    for (int i = 0; i < 16; i++)
+        s.entropy[i] = (uint8_t)(0x50 + i);
+    s.entropy_len = 16;
+    ks_store_len = 0;
+    ks_pend_set = false;
+    if (keystore_setup("123456", &s) != KS_OK)
+        return 0;
+    ks_pend_set = true;  // simulate power cut mid-setup before marker was erased
+    ks_secret_t out;
+    memset(&out, 0, sizeof(out));
+    int left = 0;
+    return keystore_unlock("123456", &out, &left) == KS_OK ? 0x5AE57F2Au : 0u;
 }

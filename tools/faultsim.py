@@ -43,10 +43,12 @@ FEE_ACCEPT = 0x5AC35D9E
 PQ_CHECK_OK = 0x5A3CC3A5
 SOL_CHECK_OK = 0x5A9669A5
 XMR_CHECK_OK = 0x5A3C6996
+KS_WRONG_PIN_OK = 0x5AD46E1F
+KS_INTERR_OK = 0x5AE57F2A
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
 SECP_SITES = ["check_ecdsa", "check_ecdsa_once", "check_schnorr", "check_schnorr_once"]
-KS_SITES = ["keystore_unlock", "consteq"]
+KS_SITES = ["keystore_unlock", "open_key", "keystore_pin_valid", "consteq"]
 SE_STORE_SITES = ["se_secret_store_read", "consteq"]
 POLICY_SITES = ["policy_recipient", "load_status", "consteq"]
 RB_SITES = ["rb_scan", "rb_scan_ex", "is_erased", "slot_valid"]
@@ -79,6 +81,8 @@ SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_sol_bellcore_ed25519": (0xA569965A, SOL_CHECK_OK, SOL_SITES),
     "fs_xmr_bellcore_ki": (0xA5C39669, XMR_CHECK_OK, XMR_KI_SITES),
     "fs_xmr_bellcore_clsag": (0xA5C39669, XMR_CHECK_OK, XMR_CLSAG_SITES),
+    "fs_ks_wrong_pin_glitch": (0, KS_WRONG_PIN_OK, KS_SITES),
+    "fs_ks_interrupted_setup": (0, KS_INTERR_OK, KS_SITES),
 }
 
 

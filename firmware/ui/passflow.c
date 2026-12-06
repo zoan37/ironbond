@@ -192,8 +192,7 @@ passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
 {
     if (stage == P_CONFIRM) {
         if ((pressed & BTN_MASK(BTN_APPROVE)) && apply_ok) {
-            finish();
-            forget_orig();
+            passflow_clear_ram();
             return PASSFLOW_DONE;
         }
         if (pressed & BTN_MASK(BTN_REJECT)) {
@@ -223,9 +222,8 @@ passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
         spin(1);
     else if (pressed & BTN_MASK(BTN_REJECT)) {
         if (!len) {
-            finish();
             restore_orig();
-            forget_orig();
+            passflow_clear_ram();
             return PASSFLOW_CANCELLED;
         }
         text[--len] = 0;

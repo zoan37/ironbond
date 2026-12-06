@@ -41,7 +41,7 @@ static int bit(const uint8_t *buf, size_t i)
 
 int bip39_from_entropy(const uint8_t *ent, size_t len, char *out, size_t cap)
 {
-    if (len < 16 || len > 32 || len % 4)
+    if (!ent || !out || len < 16 || len > 32 || len % 4)
         return -1;
     uint8_t buf[33], hash[32];
     memcpy(buf, ent, len);
@@ -68,6 +68,8 @@ int bip39_from_entropy(const uint8_t *ent, size_t len, char *out, size_t cap)
         }
         ct_declassify(&wl, sizeof(wl));
         if (o + wl + 2 > cap) {
+            if (cap)
+                hw_zeroize(out, cap);
             hw_zeroize(buf, sizeof(buf));
             hw_zeroize(word, sizeof(word));
             return -1;
@@ -85,6 +87,8 @@ int bip39_from_entropy(const uint8_t *ent, size_t len, char *out, size_t cap)
 
 int bip39_check(const char *mnemonic, uint8_t *ent, size_t *ent_len)
 {
+    if (!mnemonic)
+        return -1;
     uint8_t bits[33] = {0}, hash[32];
     size_t nbits = 0;
     const char *p = mnemonic;
@@ -126,7 +130,8 @@ int bip39_check(const char *mnemonic, uint8_t *ent, size_t *ent_len)
         goto fail;
     if (ent) {
         memcpy(ent, bits, elen);
-        *ent_len = elen;
+        if (ent_len)
+            *ent_len = elen;
     }
     hw_zeroize(bits, sizeof(bits));
     hw_zeroize(hash, sizeof(hash));

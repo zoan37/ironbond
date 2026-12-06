@@ -47,8 +47,13 @@ static int find(const char *n)
             return i;
     return -1;
 }
+static int storage_fails;        // simulate a flash/bus fault: writes fail
+static int storage_erase_fails;  // simulate a flash erase failure
+static int storage_read_fails;   // simulate flashstore corruption / ECC error
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 {
+    if (storage_read_fails)
+        return HW_STORAGE_ERROR;
     int i = find(name);
     if (i < 0)
         return HW_STORAGE_NOT_FOUND;
@@ -57,7 +62,6 @@ int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
     memcpy(buf, rec[i].data, rec[i].len);
     return rec[i].len;
 }
-static int storage_fails;  // simulate a flash/bus fault: writes fail
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
 {
     if (storage_fails)
@@ -75,6 +79,8 @@ int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
 }
 int hw_storage_erase(const char *name)
 {
+    if (storage_erase_fails)
+        return -1;
     int i = find(name);
     if (i >= 0)
         rec[i].name[0] = 0;
@@ -288,6 +294,49 @@ static void test_chained(void)
     keystore_erase();
     CHECK(keystore_setup("1357913579", &other) == KS_BOUND && keystore_setup("1357913579", &in) == KS_OK,
           "after erase: other words refused, same words fine");
+
+    // Round 7 vault hardening checks:
+    // 1. Invalid entropy_len (not multiple of 4) and bad passphrase rejected by setup & update.
+    ks_secret_t bad_len = in;
+    bad_len.entropy_len = 17;
+    CHECK(keystore_setup("1357913579", &bad_len) == KS_ERROR, "entropy_len=17 refused by setup");
+    CHECK(keystore_update("1357913579", &bad_len, &left) == KS_ERROR, "entropy_len=17 refused by update");
+    ks_secret_t bad_pass = in;
+    bad_pass.passphrase[0] = 0x01;
+    bad_pass.passphrase[1] = 0;
+    CHECK(keystore_setup("1357913579", &bad_pass) == KS_ERROR, "non-printable passphrase refused by setup");
+    CHECK(keystore_update("1357913579", &bad_pass, &left) == KS_ERROR, "non-printable passphrase refused by update");
+
+    // 2. Interrupted setup ("ks_pend" marker survives power cut) returns KS_INTERRUPTED
+    //    WITHOUT touching any SE or spending any PIN attempts.
+    uint8_t pend = 1;
+    CHECK(hw_storage_write("ks_pend", &pend, 1) == 0 && keystore_setup_interrupted(),
+          "simulated interrupted setup sets ks_pend");
+    uint8_t se1_before = chip_left(0);
+    CHECK(keystore_unlock("1357913579", &out, &left) == KS_INTERRUPTED && chip_left(0) == se1_before,
+          "interrupted setup returns KS_INTERRUPTED with zero attempts spent");
+    CHECK(keystore_unlock("0000000000", &out, &left) == KS_INTERRUPTED && chip_left(0) == se1_before,
+          "interrupted setup never spends attempts even on wrong PIN");
+    // Recovery: re-running keystore_setup with the same words clears ks_pend cleanly.
+    CHECK(keystore_setup("1357913579", &in) == KS_OK && !keystore_setup_interrupted() &&
+              keystore_unlock("1357913579", &out, &left) == KS_OK,
+          "fresh setup after interruption clears ks_pend and restores unlock");
+
+    // 3. Failed flash erase in keystore_erase() aborts BEFORE wiping any SE.
+    storage_erase_fails = 1;
+    CHECK(keystore_erase() == -1 && keystore_exists(), "failed blob erase aborts keystore_erase");
+    storage_erase_fails = 0;
+    CHECK(keystore_unlock("1357913579", &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32),
+          "SEs were NOT wiped when blob erase failed");
+
+    // 4. Storage read error is surfaced distinctly by keystore_storage_error() and
+    //    keystore_attempts_left() returns -1 (not 0) on SE read error.
+    storage_read_fails = 1;
+    CHECK(keystore_storage_error() && keystore_attempts_left() == -1,
+          "storage/SE read fault reports keystore_storage_error() and attempts == -1");
+    storage_read_fails = 0;
+    CHECK(!keystore_storage_error() && keystore_attempts_left() == KS_ATTEMPTS,
+          "storage/SE read returns to normal once fault clears");
 }
 
 // A seed stored before 2026-10-15 (blob v1, unchained proofs, v1 chip records)
