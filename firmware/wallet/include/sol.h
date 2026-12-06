@@ -31,3 +31,9 @@ int sol_ata(const uint8_t owner[32], const uint8_t token_program[32], const uint
 
 // "1.250000000 SOL" (exact, 9 decimals).
 void sol_format_lamports(uint64_t lamports, char *out, size_t cap);
+
+// Fault-hardened Ed25519 post-sign self-verifier: calls ed25519_sign_open() twice
+// independently against complementary Hamming-distant 32-bit sentinels.
+#define SOL_CHECK_OK  0x5A9669A5u
+#define SOL_CHECK_BAD 0xA569965Au
+uint32_t sol_verify_checked(const uint8_t *msg, size_t len, const uint8_t pub[32], const uint8_t sig[64]);

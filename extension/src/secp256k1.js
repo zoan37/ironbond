@@ -41,13 +41,14 @@ export function toBytes(v, n = 32) {
 }
 
 export function pointFromX(x, odd) {
-  if (x >= P) return null;
+  if (typeof x !== 'bigint' || x < 0n || x >= P) return null;
   const y2 = mod(x * x * x + 7n), y = pow(y2, (P + 1n) / 4n, P);
   if (mod(y * y) !== y2) return null;
   return [x, (y & 1n) === BigInt(odd) ? y : P - y];
 }
 export function parsePoint(b) {
-  if (b.length === 33 && (b[0] === 2 || b[0] === 3)) return pointFromX(toBig(b.slice(1)), b[0] === 3);
+  if (b instanceof Uint8Array && b.length === 33 && (b[0] === 2 || b[0] === 3))
+    return pointFromX(toBig(b.slice(1)), b[0] === 3);
   return null;
 }
 export const serialize33 = (pt) => Uint8Array.of(pt[1] & 1n ? 3 : 2, ...toBytes(pt[0]));

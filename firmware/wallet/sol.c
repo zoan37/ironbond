@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "base58.h"
+#include "ed25519.h"
 #include "ed25519-donna.h"
 #include "feeguard.h"
 #include "sha2.h"
@@ -382,4 +383,26 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
     if (fee_guard(in, fee, sol_total, &FEE_SOL, amt, why))
         return -1;
     return 0;
+}
+
+__attribute__((noinline)) static uint32_t sol_verify_once(const uint8_t *msg, size_t len, const uint8_t pub[32],
+                                                          const uint8_t sig[64])
+{
+    return ed25519_sign_open(msg, len, pub, sig) == 0 ? SOL_CHECK_OK : SOL_CHECK_BAD;
+}
+
+uint32_t sol_verify_checked(const uint8_t *msg, size_t len, const uint8_t pub[32], const uint8_t sig[64])
+{
+    volatile uint32_t r1 = sol_verify_once(msg, len, pub, sig);
+    volatile uint32_t rc = SOL_CHECK_BAD;
+    volatile uint32_t r2 = SOL_CHECK_BAD;
+    r2 = sol_verify_once(msg, len, pub, sig);
+    if (r1 == SOL_CHECK_OK && r2 == SOL_CHECK_OK) {
+        if (r1 == SOL_CHECK_OK && r2 == SOL_CHECK_OK)
+            rc = SOL_CHECK_OK;
+    }
+    uint32_t out = rc;
+    if (out == SOL_CHECK_OK && (r1 != SOL_CHECK_OK || r2 != SOL_CHECK_OK))
+        out = SOL_CHECK_BAD;
+    return out;
 }

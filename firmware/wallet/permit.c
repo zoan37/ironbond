@@ -79,7 +79,9 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
     const evm_chain_t *ch = evm_chain(p->chain_id);
     const evm_token_t *tok = token_info(p->chain_id, p->token);
     *why = NULL;
-    if (!ch)
+    if (p->kind != PERMIT_EIP2612 && p->kind != PERMIT2_SINGLE)
+        *why = "Unknown permit kind: refusing to sign";
+    else if (!ch)
         *why = "Unknown chain ID: refusing to sign";
     else if (!tok)
         *why = "Permit for an unknown token: refusing to blind-sign";
@@ -127,7 +129,8 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
     }
 
     // No clock on the device: "long-lived" is judged against the signature's own deadline.
-    bool long_lived = until > p->deadline + YEAR_SECONDS || until > 4102444800ull;  // > 1 year, or past 2100
+    bool long_lived = (p->deadline > UINT64_MAX - YEAR_SECONDS) || (until > p->deadline + YEAR_SECONDS) ||
+                      (until > 4102444800ull);  // > 1 year, or past 2100
     in->risk = (unlimited || long_lived) ? RISK_DANGER : RISK_WARN;
     snprintf(in->warning, sizeof(in->warning),
              "%s signature, no transaction: the spender can take %s %s later, with no further prompt.",

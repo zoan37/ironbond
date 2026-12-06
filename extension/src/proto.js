@@ -34,6 +34,8 @@ export function crc32(bytes) {
 
 export function tlv(tag, value) {
   const v = typeof value === 'string' ? enc.encode(value) : value;
+  if (!(v instanceof Uint8Array)) throw new TypeError('tlv: value must be string or Uint8Array');
+  if (v.length > 0xffff) throw new RangeError('tlv: value too large');
   const out = new Uint8Array(3 + v.length);
   out[0] = tag;
   out[1] = v.length & 0xff;
@@ -71,11 +73,13 @@ export function encodeFrame(type, seq, payload) {
 }
 
 export function parseTlv(payload) {
+  if (!(payload instanceof Uint8Array)) throw new TypeError('parseTlv: payload must be Uint8Array');
   const out = new Map();
   for (let i = 0; i < payload.length;) {
     if (i + 3 > payload.length) throw new Error('truncated TLV header');
     const tag = payload[i], n = payload[i + 1] | (payload[i + 2] << 8);
     if (i + 3 + n > payload.length) throw new Error('truncated TLV value');
+    if (out.has(tag)) throw new Error(`duplicate TLV tag 0x${tag.toString(16)}`);
     out.set(tag, payload.slice(i + 3, i + 3 + n));
     i += 3 + n;
   }
@@ -111,7 +115,8 @@ const hex = (b) => '0x' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).
 export function decodeResponse(payload) {
   const t = parseTlv(payload);
   const st = t.get(T.STATUS);
-  const out = { status: (st && st.length === 1 ? STATUS[st[0]] : undefined) ?? 'unknown' };
+  if (st && st.length !== 1) throw new Error('malformed status TLV');
+  const out = { status: (st ? STATUS[st[0]] : undefined) ?? 'unknown' };
   if (t.has(T.TEXT)) out.message = dec.decode(t.get(T.TEXT));
   if (t.has(T.ADDRESS)) out.address = dec.decode(t.get(T.ADDRESS));
   if (t.has(T.R) || t.has(T.S) || t.has(T.V)) {
@@ -123,8 +128,16 @@ export function decodeResponse(payload) {
     out.s = hex(s);
     out.v = v[0];
   }
-  if (t.has(T.PUBKEY)) out.pubkey = t.get(T.PUBKEY);
-  if (t.has(T.AE_R0)) out.r0 = t.get(T.AE_R0);
+  if (t.has(T.PUBKEY)) {
+    const pk = t.get(T.PUBKEY);
+    if (pk.length !== 33) throw new Error('malformed pubkey TLV');
+    out.pubkey = pk;
+  }
+  if (t.has(T.AE_R0)) {
+    const r0 = t.get(T.AE_R0);
+    if (r0.length !== 33) throw new Error('malformed anti-exfil r0 TLV');
+    out.r0 = r0;
+  }
   return out;
 }
 

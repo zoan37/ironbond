@@ -1382,12 +1382,12 @@ static void finish_signing(flow_result_t res)
             pq_expected_addr[0] && strcmp(address, pq_expected_addr) == 0 &&
             pq_sign(alg, pq_out, &sig_len, pq_payload, pq_payload_len, (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_sk,
                     NULL) == 0) {
-            // Post-sign self-verification (twice) before releasing: stops fault attacks on PQ signing.
-            volatile bool ok1 = pq_verify(alg, pq_out, sig_len, pq_payload, pq_payload_len,
-                                          (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_pk, pk_len);
-            volatile bool ok2 = pq_verify(alg, pq_out, sig_len, pq_payload, pq_payload_len,
-                                          (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_pk, pk_len);
-            if (!ok1 || !ok2)
+            // Post-sign self-verification (twice, Hamming-distant sentinel): stops Bellcore fault attacks.
+            volatile uint32_t pq_chk = pq_verify_checked(alg, pq_out, sig_len, pq_payload, pq_payload_len,
+                                                         (const uint8_t *)pq_ctx, strlen(pq_ctx), pq_pk, pk_len);
+            if (pq_chk != PQ_CHECK_OK)
+                fault_detected();
+            if (pq_chk != PQ_CHECK_OK)
                 fault_detected();
             uint8_t sig_hash[32];
             sha256_Raw(pq_out, sig_len, sig_hash);
@@ -1413,10 +1413,12 @@ static void finish_signing(flow_result_t res)
         if (wallet_derive_sol_key(sol_path, 4, priv, &why) == 0) {
             ed25519_publickey(priv, pub);
             ed25519_sign(sol_msg, sol_len, priv, sig);
-            // Verified before release: one skipped instruction in signing can
-            // make S = h*a, which gives the key away (see secp.c).
-            volatile int bad1 = ed25519_sign_open(sol_msg, sol_len, pub, sig), bad2 = bad1;
-            if (bad1 != 0 || bad2 != 0)
+            // Verified twice independently against a Hamming-distant sentinel before release:
+            // one skipped instruction in signing can make S = h*a, which gives the key away.
+            volatile uint32_t sol_chk = sol_verify_checked(sol_msg, sol_len, pub, sig);
+            if (sol_chk != SOL_CHECK_OK)
+                fault_detected();
+            if (sol_chk != SOL_CHECK_OK)
                 fault_detected();
             proto_tlv_add(&resp, T_SIG, sig, 64);
             proto_tlv_add(&resp, T_PUBKEY, pub, 32);

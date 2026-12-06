@@ -4,7 +4,15 @@
 
 const rotl = (x, n) => (x << n) | (x >>> (32 - n));
 
+function assertKeyNonce(key, nonce) {
+  if (!(key instanceof Uint8Array) || key.length !== 32)
+    throw new RangeError('chacha20poly1305: key must be a 32-byte Uint8Array');
+  if (!(nonce instanceof Uint8Array) || nonce.length !== 12)
+    throw new RangeError('chacha20poly1305: nonce must be a 12-byte Uint8Array');
+}
+
 function block(key32, counter, nonce12) {
+  assertKeyNonce(key32, nonce12);
   const k = new DataView(key32.buffer, key32.byteOffset, 32);
   const n = new DataView(nonce12.buffer, nonce12.byteOffset, 12);
   const s = new Uint32Array(16);
@@ -30,6 +38,8 @@ function block(key32, counter, nonce12) {
 }
 
 export function chacha20(key, counter, nonce, data) {
+  assertKeyNonce(key, nonce);
+  if (!(data instanceof Uint8Array)) throw new TypeError('chacha20: data must be Uint8Array');
   const out = new Uint8Array(data.length);
   for (let i = 0; i < data.length; i += 64) {
     const ks = block(key, counter + i / 64, nonce);
@@ -68,6 +78,9 @@ function macData(aad, ct) {
 
 // Returns ciphertext || 16-byte tag.
 export function seal(key, nonce, plaintext, aad = new Uint8Array(0)) {
+  assertKeyNonce(key, nonce);
+  if (!(plaintext instanceof Uint8Array) || !(aad instanceof Uint8Array))
+    throw new TypeError('seal: plaintext and aad must be Uint8Array');
   const polyKey = block(key, 0, nonce).subarray(0, 32);
   const ct = chacha20(key, 1, nonce, plaintext);
   const out = new Uint8Array(ct.length + 16);
@@ -78,6 +91,9 @@ export function seal(key, nonce, plaintext, aad = new Uint8Array(0)) {
 
 // Returns the plaintext, or null if the tag doesn't match.
 export function open(key, nonce, sealed, aad = new Uint8Array(0)) {
+  assertKeyNonce(key, nonce);
+  if (!(sealed instanceof Uint8Array) || !(aad instanceof Uint8Array))
+    throw new TypeError('open: sealed and aad must be Uint8Array');
   if (sealed.length < 16) return null;
   const ct = sealed.subarray(0, sealed.length - 16);
   const tag = poly1305(block(key, 0, nonce).subarray(0, 32), macData(aad, ct));

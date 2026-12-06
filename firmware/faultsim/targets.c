@@ -6,6 +6,7 @@
 #include <string.h>
 
 #include "buttons.h"
+#include "ed25519.h"
 #include "entropy.h"
 #include "feeguard.h"
 #include "fwimage.h"
@@ -14,11 +15,13 @@
 #include "intent.h"
 #include "keystore.h"
 #include "policy.h"
+#include "pq.h"
 #include "rollback.h"
 #include "se.h"
 #include "se_secret_store.h"
 #include "sha2.h"
 #include "signflow.h"
+#include "sol.h"
 
 void hw_rng_fill(void *b, size_t n) { memset(b, 0x42, n); }
 #include "../wallet/secp.c"
@@ -35,6 +38,15 @@ int wallet_aux_key(const char *domain, uint8_t key[32])
     (void)domain;
     memset(key, 0x5Au, 32);
     return 0;
+}
+int wallet_derive_pq_seed(const char *path, uint8_t *out, size_t n, const char **why)
+{
+    (void)path;
+    (void)out;
+    (void)n;
+    if (why)
+        *why = "stub";
+    return -1;
 }
 void eth_checksum_address(const uint8_t a[20], char out[43]) { (void)a; memset(out, '0', 42); out[42] = 0; }
 
@@ -339,4 +351,28 @@ uint32_t fs_fee_drainer(void)
     intent_init(&in, "BITCOIN", 0xF7931A, "Send");
     const char *why = NULL;
     return fee_guard(&in, 100000000ULL, 100000ULL, &FEE_BTC, "1 BTC", &why) == 0 ? 0x5AC35D9Eu : 0u;
+}
+
+// Bellcore fault-signature attack on NIST FIPS 204 ML-DSA-65:
+// pq_verify_checked() must NEVER return PQ_CHECK_OK for a 1-bit faulted signature.
+uint32_t fs_pq_bellcore_mldsa65(void)
+{
+    static const uint8_t msg[8] = {'b', 'e', 'l', 'l', 'c', 'o', 'r', 'e'};
+    static const uint8_t ctx[2] = {'i', 'b'};
+    return pq_verify_checked(PQ_ALG_MLDSA65, fs_pq_bad_sig, sizeof(fs_pq_bad_sig), msg, sizeof(msg),
+                             ctx, sizeof(ctx), fs_keys[0].mldsa65, PQ_MLDSA65_PK_BYTES);
+}
+
+// Bellcore fault-signature attack on Solana Ed25519:
+// sol_verify_checked() must NEVER return SOL_CHECK_OK for a 1-bit faulted signature.
+uint32_t fs_sol_bellcore_ed25519(void)
+{
+    static const uint8_t priv[32] = {1,  2,  3,  4,  5,  6,  7,  8,  9,  10, 11, 12, 13, 14, 15, 16,
+                                     17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32};
+    static const uint8_t msg[8] = {'s', 'o', 'l', 'b', 'e', 'l', 'l', '!'};
+    uint8_t pub[32], sig[64];
+    ed25519_publickey(priv, pub);
+    ed25519_sign(msg, sizeof(msg), priv, sig);
+    sig[0] ^= 1u;  // simulated Bellcore fault during signing
+    return sol_verify_checked(msg, sizeof(msg), pub, sig);
 }

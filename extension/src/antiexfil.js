@@ -31,8 +31,14 @@ export function addressOf(pub33) {
 }
 
 export async function verify({ r0, hostData, digest, pubkey, r, s, recid }) {
+  if (!(hostData instanceof Uint8Array) || hostData.length !== 32)
+    throw new AntiExfilError('bad host randomness');
+  if (!(digest instanceof Uint8Array) || digest.length !== 32)
+    throw new AntiExfilError('bad request digest');
   const R0 = parsePoint(r0), Q = parsePoint(pubkey);
   if (!R0 || !Q) throw new AntiExfilError('bad nonce point or public key');
+  if (typeof r !== 'bigint' || typeof s !== 'bigint' || r <= 0n || r >= N || s <= 0n || s >= N)
+    throw new AntiExfilError('signature scalar out of range');
   const t = toBig(await taggedHash('s2c/ecdsa/point', serialize33(R0), hostData));
   const R = add(R0, mulG(t));
   if (!R || R[0] % N !== r) throw new AntiExfilError('nonce does not include our randomness');
@@ -46,10 +52,13 @@ export async function verify({ r0, hostData, digest, pubkey, r, s, recid }) {
 // hidden data through to the dapp even when the numbers verify.
 export function canonicalSignature(out, vOffset) {
   const word = /^0x[0-9a-f]{64}$/;
-  if (typeof out.r !== 'string' || typeof out.s !== 'string' || !word.test(out.r) || !word.test(out.s))
+  if (!out || typeof out !== 'object' || typeof out.r !== 'string' || typeof out.s !== 'string' ||
+      !word.test(out.r) || !word.test(out.s))
     throw new AntiExfilError('r or s is not exactly 32 bytes');
   if (out.v !== vOffset && out.v !== vOffset + 1) throw new AntiExfilError('bad recovery id');
-  return { r: BigInt(out.r), s: BigInt(out.s), recid: out.v - vOffset };
+  const r = BigInt(out.r), s = BigInt(out.s);
+  if (r <= 0n || r >= N || s <= 0n || s >= N) throw new AntiExfilError('r or s out of curve order');
+  return { r, s, recid: out.v - vOffset };
 }
 const word = (x) => '0x' + x.toString(16).padStart(64, '0');
 

@@ -26,6 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FW = os.path.join(ROOT, "firmware")
 sys.dont_write_bytecode = True
 sys.path.insert(0, os.path.join(ROOT, "tools"))
+import mldsa65  # noqa: E402
 import sign_firmware as sf  # noqa: E402
 
 BASE, SIZE, RET = 0x20000000, 2 << 20, 0x30000000
@@ -39,6 +40,8 @@ RB_DOWNGRADE = 0x5A9D2C1B
 VT_ACCEPT = 0x5AA13F7E
 TRNG_ACCEPT = 0x5AB24C8D
 FEE_ACCEPT = 0x5AC35D9E
+PQ_CHECK_OK = 0x5A3CC3A5
+SOL_CHECK_OK = 0x5A9669A5
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
 SECP_SITES = ["check_ecdsa", "check_ecdsa_once", "check_schnorr", "check_schnorr_once"]
@@ -49,6 +52,8 @@ RB_SITES = ["rb_scan", "rb_scan_ex", "is_erased", "slot_valid"]
 VT_SITES = ["fw_check_arm_vectors", "fw_check_arm_vectors_once"]
 TRNG_SITES = ["entropy_health_check", "entropy_health_once"]
 FEE_SITES = ["fee_guard", "fee_under_limit"]
+PQ_SITES = ["pq_verify_checked", "pq_verify_once", "pq_verify", "pq_mldsa65_verify"]
+SOL_SITES = ["sol_verify_checked", "sol_verify_once"]
 SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_boot_foreign_keys": (0, FW_VALID, BOOT_SITES),
     "fs_boot_one_signature": (0, FW_VALID, BOOT_SITES),
@@ -67,6 +72,8 @@ SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_vectors_sram_entry": (0, VT_ACCEPT, VT_SITES),
     "fs_trng_stuck_zero": (0, TRNG_ACCEPT, TRNG_SITES),
     "fs_fee_drainer": (0, FEE_ACCEPT, FEE_SITES),
+    "fs_pq_bellcore_mldsa65": (0xA5C33C5A, PQ_CHECK_OK, PQ_SITES),
+    "fs_sol_bellcore_ed25519": (0xA569965A, SOL_CHECK_OK, SOL_SITES),
 }
 
 
@@ -85,10 +92,13 @@ def make_images(path):
     tampered = bytearray(signed)
     tampered[-1] ^= 1
     pubs = [sf.pubkey_from_seed(sf.test_key(i)) for i in range(3)]
+    _, pq_sk0 = mldsa65.keygen_internal(sf.test_key(0)[1])
+    pq_bad_sig = bytearray(mldsa65.sign(pq_sk0, b"bellcore", ctx=b"ib", rnd=bytes(32)))
+    pq_bad_sig[0] ^= 1  # 1-bit Bellcore fault in c_tilde (exercises full ML-DSA-65 verify path)
     with open(path, "w") as f:
         f.write("#pragma once\n#include <stdint.h>\n#include \"fwimage.h\"\n")
         f.write(c_array("fs_img_good", signed) + c_array("fs_img_foreign", foreign) + c_array("fs_img_one_sig", one))
-        f.write(c_array("fs_img_tampered", bytes(tampered)))
+        f.write(c_array("fs_img_tampered", bytes(tampered)) + c_array("fs_pq_bad_sig", bytes(pq_bad_sig)))
         f.write("static const fw_key_t fs_keys[3] = {\n")
         for pk_c, pk_pq in pubs:
             f.write("  {{" + ",".join(str(b) for b in pk_c) + "}, {" + ",".join(str(b) for b in pk_pq) + "}},\n")
@@ -99,26 +109,32 @@ def build(out, fwimage=None):
     make_images(os.path.join(out, "fs_images.h"))
     secp = os.path.join(FW, "third_party/secp256k1/upstream")
     tc = os.path.join(FW, "third_party/trezor_crypto/upstream")
+    ed = os.path.join(tc, "ed25519-donna")
     mldsa = os.path.join(FW, "third_party/mldsa_native")
     srcs = [f"{FW}/faultsim/targets.c", fwimage or f"{FW}/boot/fwimage.c", f"{FW}/boot/rollback.c", f"{secp}/src/secp256k1.c",
             f"{secp}/src/precomputed_ecmult.c", f"{secp}/src/precomputed_ecmult_gen.c", f"{tc}/sha2.c", f"{tc}/hmac.c",
             f"{tc}/memzero.c", f"{tc}/chacha20poly1305/rfc7539.c", f"{tc}/chacha20poly1305/chacha20poly1305.c",
             f"{tc}/chacha20poly1305/chacha_merged.c", f"{tc}/chacha20poly1305/poly1305-donna.c",
+            f"{ed}/curve25519-donna-32bit.c", f"{ed}/curve25519-donna-helpers.c", f"{ed}/curve25519-donna-scalarmult-base.c",
+            f"{ed}/ed25519-donna-32bit-tables.c", f"{ed}/ed25519-donna-basepoint-table.c", f"{ed}/ed25519-donna-impl-base.c",
+            f"{ed}/modm-donna-32bit.c", f"{ed}/ed25519.c",
             f"{FW}/third_party/trezor_crypto/fault_halt.c", f"{FW}/hw/zeroize.c",
             f"{FW}/wallet/keystore.c", f"{FW}/wallet/hkdf.c", f"{FW}/wallet/policy.c",
             f"{FW}/wallet/entropy.c", f"{FW}/wallet/feeguard.c",
+            f"{FW}/wallet/pq.c", f"{FW}/wallet/slh_dsa.c", f"{FW}/wallet/bech32.c", f"{FW}/wallet/bip32.c",
+            f"{FW}/wallet/sol.c", f"{FW}/wallet/base58.c",
             f"{FW}/se/se_secret_store.c", f"{tc}/consteq.c",
             f"{mldsa}/upstream/mldsa/mldsa_native.c",
             f"{FW}/ui/signflow.c", f"{FW}/ui/fault.c", f"{FW}/ui/review.c", f"{FW}/ui/gfx.c", f"{FW}/ui/font_8x16.c", f"{FW}/wallet/intent.c",
             f"{FW}/ports/stm32u585/syscalls.c"]
     incs = [out, f"{FW}/boot/include", f"{FW}/ui/include", f"{FW}/wallet/include", f"{FW}/hw/include", f"{FW}/se/include",
-            f"{secp}/include", tc, mldsa, f"{mldsa}/upstream/mldsa"]
+            f"{secp}/include", tc, ed, mldsa, f"{mldsa}/upstream/mldsa"]
     keep = [f"-Wl,--undefined={s}" for s in ["fs_boot_good", *SCENARIOS]]
     elf = os.path.join(out, "faultsim.elf")
     cmd = ["arm-none-eabi-gcc", "-mcpu=cortex-m33", "-mthumb", "-mfloat-abi=soft", "-Os", "-g", "-ffunction-sections",
            "-fdata-sections", "-nostartfiles", "--specs=nano.specs", "-Wl,--gc-sections", f"-T{FW}/faultsim/faultsim.ld",
            "-DENABLE_MODULE_RECOVERY=1", "-DENABLE_MODULE_EXTRAKEYS=1", "-DENABLE_MODULE_SCHNORRSIG=1", "-DECMULT_WINDOW_SIZE=2",
-           '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"', "-w",
+           "-Drandom_buffer=ironbond_no_software_rng", '-DMLD_CONFIG_FILE="mldsa_ironbond_config.h"', "-w",
            *[f"-I{i}" for i in incs], *srcs, *keep, "-o", elf]
     subprocess.run(cmd, check=True)
     image = os.path.join(out, "faultsim.bin")

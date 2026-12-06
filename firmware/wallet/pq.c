@@ -320,6 +320,31 @@ bool pq_verify(pq_alg_t alg, const uint8_t *sig, size_t sig_len, const uint8_t *
     return false;
 }
 
+__attribute__((noinline)) static uint32_t pq_verify_once(pq_alg_t alg, const uint8_t *sig, size_t sig_len,
+                                                         const uint8_t *msg, size_t msg_len,
+                                                         const uint8_t *ctx, size_t ctx_len,
+                                                         const uint8_t *pk, size_t pk_len)
+{
+    return pq_verify(alg, sig, sig_len, msg, msg_len, ctx, ctx_len, pk, pk_len) ? PQ_CHECK_OK : PQ_CHECK_BAD;
+}
+
+uint32_t pq_verify_checked(pq_alg_t alg, const uint8_t *sig, size_t sig_len, const uint8_t *msg, size_t msg_len,
+                           const uint8_t *ctx, size_t ctx_len, const uint8_t *pk, size_t pk_len)
+{
+    volatile uint32_t r1 = pq_verify_once(alg, sig, sig_len, msg, msg_len, ctx, ctx_len, pk, pk_len);
+    volatile uint32_t rc = PQ_CHECK_BAD;
+    volatile uint32_t r2 = PQ_CHECK_BAD;
+    r2 = pq_verify_once(alg, sig, sig_len, msg, msg_len, ctx, ctx_len, pk, pk_len);
+    if (r1 == PQ_CHECK_OK && r2 == PQ_CHECK_OK) {
+        if (r1 == PQ_CHECK_OK && r2 == PQ_CHECK_OK)
+            rc = PQ_CHECK_OK;
+    }
+    uint32_t out = rc;
+    if (out == PQ_CHECK_OK && (r1 != PQ_CHECK_OK || r2 != PQ_CHECK_OK))
+        out = PQ_CHECK_BAD;
+    return out;
+}
+
 // ---- Clear-signing structured PQ intents ------------------------------------
 
 // Strictly printable single-line ASCII (0x20..0x7E) with no leading, trailing,

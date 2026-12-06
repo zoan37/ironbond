@@ -87,6 +87,13 @@ int pq_sign(pq_alg_t alg, uint8_t *sig, size_t *sig_len, const uint8_t *msg, siz
 bool pq_verify(pq_alg_t alg, const uint8_t *sig, size_t sig_len, const uint8_t *msg, size_t msg_len,
                const uint8_t *ctx, size_t ctx_len, const uint8_t *pk, size_t pk_len);
 
+// Fault-hardened post-sign self-verifier: runs pq_verify() twice independently against
+// complementary Hamming-distant 32-bit sentinels to stop Bellcore fault attacks.
+#define PQ_CHECK_OK  0x5A3CC3A5u
+#define PQ_CHECK_BAD 0xA5C33C5Au
+uint32_t pq_verify_checked(pq_alg_t alg, const uint8_t *sig, size_t sig_len, const uint8_t *msg, size_t msg_len,
+                           const uint8_t *ctx, size_t ctx_len, const uint8_t *pk, size_t pk_len);
+
 // Clear-signing structured PQ intents (never blind-signs raw hashes):
 //   PQ_INTENT_MESSAGE:    printable UTF-8/ASCII message or sign-in statement
 //   PQ_INTENT_VAULT_TX:   PQ smart-account / vault transfer (chain, to, asset, amount, nonce)

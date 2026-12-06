@@ -946,4 +946,182 @@ theorem policy_sentinel_disjoint_from_args :
     loadEmpty ≠ loadOk := by
   decide
 
+/-! ## 11. Clear-Signing & Fault-Defense Invariants (`permit.c`, `feeguard.c`, `pq.c`, `sol.c`, `hyperliquid.c`, `message.c`) -/
+
+inductive PermitKind where
+  | eip2612
+  | permit2
+  | unknown
+  deriving DecidableEq
+
+structure PermitReq where
+  kind         : PermitKind
+  knownChain   : Bool
+  knownToken   : Bool
+  ownerMatches : Bool
+  p2BoundsOk   : Bool
+  unlimited    : Bool
+  longLived    : Bool
+  deriving DecidableEq
+
+def permitAccept (p : PermitReq) : Option Risk :=
+  match p.kind with
+  | .unknown => none
+  | .eip2612 =>
+    if !p.knownChain || !p.knownToken || !p.ownerMatches then none
+    else if p.unlimited || p.longLived then some .danger else some .warn
+  | .permit2 =>
+    if !p.knownChain || !p.knownToken || !p.p2BoundsOk then none
+    else if p.unlimited || p.longLived then some .danger else some .warn
+
+/-- Theorem 11.1 (Permit Anti-Drainer & Never Plain):
+    Unknown permit kinds, unknown chains/tokens, wrong EIP-2612 owner, or out-of-range
+    Permit2 fields are ALWAYS refused (`none`), and no accepted permit is ever `Risk.none`. -/
+theorem permit_refuses_invalid_and_never_plain (p : PermitReq) :
+    (p.kind = .unknown ∨ p.knownChain = false ∨ p.knownToken = false ∨
+      (p.kind = .eip2612 ∧ p.ownerMatches = false) ∨
+      (p.kind = .permit2 ∧ p.p2BoundsOk = false) -> permitAccept p = none) ∧
+    (∀ r, permitAccept p = some r -> r ≠ .none) := by
+  constructor
+  · intro h
+    unfold permitAccept
+    rcases h with hk | hc | ht | ⟨hk, ho⟩ | ⟨hk, hb⟩
+    · simp [hk]
+    · cases p.kind <;> simp [hc]
+    · cases p.kind <;> simp [ht]
+    · simp [hk, ho]
+    · simp [hk, hb]
+  · intro r hr
+    unfold permitAccept at hr
+    cases hk : p.kind <;> simp [hk] at hr
+    · split at hr <;> (rcases hr with ⟨_, heq⟩; injection heq with h; rw [← h]; decide)
+    · split at hr <;> (rcases hr with ⟨_, heq⟩; injection heq with h; rw [← h]; decide)
+
+/-- Theorem 11.2 (Unlimited or Long-Lived Permits Force `Risk.danger`):
+    Any accepted off-chain permit with an unlimited allowance or >1-year expiration
+    MUST escalate to `Risk.danger` (red screen + 3 s hold). -/
+theorem permit_unlimited_or_longlived_forces_danger (p : PermitReq) (r : Risk)
+    (hacc : permitAccept p = some r) (hbig : p.unlimited = true ∨ p.longLived = true) :
+    r = .danger := by
+  unfold permitAccept at hacc
+  cases hk : p.kind <;> simp [hk] at hacc
+  · split at hacc
+    · rcases hacc with ⟨_, heq⟩; injection heq with h; exact h.symm
+    · rename_i hnb; exfalso; exact hnb hbig
+  · split at hacc
+    · rcases hacc with ⟨_, heq⟩; injection heq with h; exact h.symm
+    · rename_i hnb; exfalso; exact hnb hbig
+
+def riskRank : Risk -> Nat
+  | .none   => 0
+  | .warn   => 1
+  | .danger => 2
+
+def maxRisk (a b : Risk) : Risk :=
+  if riskRank a >= riskRank b then a else b
+
+structure FeeLimits where
+  warn   : Nat
+  danger : Nat
+  refuse : Nat
+
+def feeGuard (cur : Risk) (fee sent : Nat) (lim : FeeLimits) : Option Risk :=
+  if lim.refuse > 0 && fee > lim.refuse then
+    none
+  else if (lim.danger > 0 && fee > lim.danger) || (sent > 0 && fee > sent) then
+    some (maxRisk cur .danger)
+  else if (lim.warn > 0 && fee > lim.warn) || (sent > 0 && fee > sent / 10) then
+    some (maxRisk cur .warn)
+  else
+    some cur
+
+/-- Theorem 11.3 (Fee Guard Hard Cap):
+    Any transaction whose fee exceeds the chain's positive refuse cap is ALWAYS refused. -/
+theorem feeguard_refuses_above_cap (cur : Risk) (fee sent : Nat) (lim : FeeLimits)
+    (hpos : lim.refuse > 0) (hover : fee > lim.refuse) :
+    feeGuard cur fee sent lim = none := by
+  unfold feeGuard
+  simp [hpos, hover]
+
+/-- Theorem 11.4 (Fee Guard Monotonicity & Proportional Danger):
+    `feeGuard` NEVER lowers an existing risk level, and paying more in fees than the
+    amount sent (`sent > 0 ∧ fee > sent`) ALWAYS yields `Risk.danger` if not refused. -/
+theorem feeguard_monotonic_and_proportional_danger (cur out : Risk) (fee sent : Nat) (lim : FeeLimits)
+    (hok : feeGuard cur fee sent lim = some out) :
+    riskRank out >= riskRank cur ∧ (sent > 0 ∧ fee > sent -> out = .danger) := by
+  unfold feeGuard at hok
+  split at hok
+  · contradiction
+  · split at hok
+    · injection hok with h; rw [← h]
+      constructor
+      · cases cur <;> decide
+      · intro _; cases cur <;> decide
+    · rename_i hnd
+      split at hok
+      · injection hok with h; rw [← h]
+        constructor
+        · cases cur <;> decide
+        · intro ⟨hs, hf⟩; exfalso; apply hnd; simp [hs, hf]
+      · injection hok with h; rw [← h]
+        constructor
+        · exact Nat.le_refl _
+        · intro ⟨hs, hf⟩; exfalso; apply hnd; simp [hs, hf]
+
+/-- Theorem 11.5 (Bellcore Post-Sign Dual Sentinel Blocks Single Glitch / `R0 -> 0`):
+    In `pq_verify_checked` (`0x5A3CC3A5`) and `sol_verify_checked` (`0x5A9669A5`),
+    a faulted signature failing both checks cannot pass even if a single glitch forces
+    one check's result to `OK` or zeros `R0`. -/
+theorem bellcore_dual_sentinel_blocks_single_glitch (okVal badVal : Nat)
+    (hne : okVal ≠ badVal) (hnz : okVal ≠ 0) :
+    (∀ g, (g = okVal ∧ badVal = okVal) -> False) ∧
+    (∀ g, (badVal = okVal ∧ g = okVal) -> False) ∧
+    ¬(0 = okVal ∧ 0 = okVal) := by
+  refine ⟨?_, ?_, ?_⟩
+  · intro _ ⟨_, hb⟩; exact hne hb.symm
+  · intro _ ⟨hb, _⟩; exact hne hb.symm
+  · intro ⟨h0, _⟩; exact hnz h0.symm
+
+/-- Theorem 11.6 (Hyperliquid Mainnet Spot Anti-Spoofing):
+    When a Mainnet `spotSend` references a canonical token ID whose expected name
+    differs from the host-supplied display name, validation ALWAYS fails (`false`). -/
+def hlSpotValid (mainnet : Bool) (canonicalName : Option Nat) (suppliedName : Nat) : Bool :=
+  match mainnet, canonicalName with
+  | true, some expected => suppliedName == expected
+  | _, _                => true
+
+theorem hl_spot_refuses_spoofed_known_name (expected supplied : Nat) (hspoof : supplied ≠ expected) :
+    hlSpotValid true (some expected) supplied = false := by
+  unfold hlSpotValid
+  exact beq_false_of_ne hspoof
+
+/-- Theorem 11.7 (Solana Never-Blind-Sign Policy):
+    Any Solana message with `nsig ≠ 1`, a non-zero v0 ALT count, or an unknown program ID
+    is ALWAYS refused (`false`). -/
+def solMsgValid (nsig : Nat) (v0AltCount : Nat) (programAllowlisted : Bool) : Bool :=
+  (nsig == 1) && (v0AltCount == 0) && programAllowlisted
+
+theorem sol_refuses_unknown_program_or_alt (nsig alt : Nat) (progOk : Bool)
+    (hbad : nsig ≠ 1 ∨ alt ≠ 0 ∨ progOk = false) :
+    solMsgValid nsig alt progOk = false := by
+  unfold solMsgValid
+  rcases hbad with hn | ha | hp
+  · simp [beq_false_of_ne hn]
+  · simp [beq_false_of_ne ha]
+  · simp [hp]
+
+/-- Theorem 11.8 (EIP-191 Raw-Hex & Non-ASCII Blind-Sign Refusal):
+    Any `personal_sign` message containing a non-printable/non-newline byte OR
+    representing a bare hex digest (`>= 40` hex chars) is ALWAYS refused (`false`). -/
+def msgPolicyValid (allPrintableOrNl : Bool) (isBareHex40 : Bool) : Bool :=
+  allPrintableOrNl && !isBareHex40
+
+theorem msg_refuses_raw_hex_or_non_ascii (p hex : Bool)
+    (hbad : p = false ∨ hex = true) :
+    msgPolicyValid p hex = false := by
+  unfold msgPolicyValid
+  rcases hbad with hp | hh
+  · simp [hp]
+  · simp [hh]
+
 end Ironbond

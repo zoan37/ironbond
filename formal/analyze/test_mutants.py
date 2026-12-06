@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
 """Security Mutation Testing: prove our CBMC proofs kill real security regressions.
 
-Copies Ironbond into a temporary directory, injects 12 targeted security
+Copies Ironbond into a temporary directory, injects 14 targeted security
 regressions (weakened bootloader threshold, disabled rollback check, weakened
 dice entropy minimum, weakened 500 ms review guard, refused-screen approval,
 non-hardened PQ path, dropped RLP canonicality, weakened 4-digit PIN minimum,
 unknown Seaport conduit, native value attached to EVM contract call, missing
-Solana program-ID check, and dropped raw-hex blind-sign guard), and verifies
-that our formal proofs detect and kill 100% of mutants.
+Solana program-ID check, dropped raw-hex blind-sign guard, unchecked Permit kind,
+and spoofed Hyperliquid spot token name), and verifies that our formal proofs
+detect and kill 100% of mutants.
 """
 import os
 import shutil
@@ -192,6 +193,32 @@ MUTANTS = [
             "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp", "-Dstrcmp=cbmc_fast_strcmp", "-Dstrlen=cbmc_fast_strlen",
             f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"{d}/formal/cbmc/proof_message.c", f"{d}/firmware/wallet/message.c",
+        ],
+    ),
+    (
+        "M13_permit_allow_unknown_kind",
+        "firmware/wallet/permit.c",
+        "if (p->kind != PERMIT_EIP2612 && p->kind != PERMIT2_SINGLE)",
+        "if (0 && p->kind != PERMIT_EIP2612 && p->kind != PERMIT2_SINGLE)",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
+            "--unwindset", "token_info.0:2,permit_intent.0:14,permit_intent.1:28",
+            "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/wallet/include",
+            f"{d}/formal/cbmc/proof_permit.c", f"{d}/firmware/wallet/permit.c",
+        ],
+    ),
+    (
+        "M14_hl_allow_spoofed_spot_name",
+        "firmware/wallet/hyperliquid.c",
+        "if (known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))",
+        "if (0 && known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "48", "--object-bits", "10",
+            "--function", "prove_spot_anti_spoofing",
+            "-Dsnprintf=cbmc_snprintf",
+            f"-I{d}/firmware/wallet/include",
+            f"{d}/formal/cbmc/proof_hyperliquid.c", f"{d}/firmware/wallet/hyperliquid.c",
         ],
     ),
 ]
