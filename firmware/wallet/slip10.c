@@ -9,6 +9,8 @@
 int slip10_ed25519_derive(const uint8_t *seed, size_t seed_len, const uint32_t *path, size_t n, uint8_t key[32],
                           uint8_t chain[32])
 {
+    if (!seed || !key || !chain || (n > 0 && !path))
+        return -1;
     uint8_t I[64], data[37];
     static const char curve[] = "ed25519 seed";
     hmac_sha512((const uint8_t *)curve, sizeof(curve) - 1, seed, (uint32_t)seed_len, I);

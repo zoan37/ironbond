@@ -125,6 +125,10 @@ int rb_scan_ex(const uint8_t *page, size_t page_size, rb_ecc_fault_fn take_ecc_f
             continue;
         }
         if (!e0 && e1 && !ecc1) {
+            // Re-verify mirror is genuinely erased (guards against a single skip in is_erased
+            // waving a tampered committed pair through as an uncommitted torn write).
+            if (!is_erased(s1, 16u))
+                return -1;
             // Power cut during primary quad-word write (which may read back with an ECC double error)
             // before mirror was ever programmed (s1 cleanly all-0xFF): skip this uncommitted pair.
             continue;
@@ -142,15 +146,41 @@ int rb_scan_ex(const uint8_t *page, size_t page_size, rb_ecc_fault_fn take_ecc_f
     return 0;
 }
 
+#define RB_SCAN_OK 0x5A6C3993u
+
+__attribute__((noinline)) static uint32_t rb_scan_once(const uint8_t *page, size_t page_size,
+                                                       uint32_t *out_version, uint32_t *out_next_pair)
+{
+    return rb_scan_ex(page, page_size, NULL, out_version, out_next_pair) == 0 ? RB_SCAN_OK : 0u;
+}
+
 int rb_scan(const uint8_t *page, size_t page_size, uint32_t *out_version, uint32_t *out_next_pair)
 {
     if (out_version)
         *out_version = UINT32_MAX;
     if (out_next_pair)
         *out_next_pair = 0u;
+    uint32_t v1 = UINT32_MAX, v2 = UINT32_MAX, n1 = 0u, n2 = 0u;
     volatile int rc = -1;
-    rc = rb_scan_ex(page, page_size, NULL, out_version, out_next_pair);
-    return rc;
+    volatile uint32_t ok1 = rb_scan_once(page, page_size, &v1, &n1);
+    volatile uint32_t ok2 = rb_scan_once(page, page_size, &v2, &n2);
+    if (ok1 == RB_SCAN_OK && ok2 == RB_SCAN_OK && v1 == v2 && n1 == n2) {
+        if (out_version)
+            *out_version = v1;
+        if (out_next_pair)
+            *out_next_pair = n1;
+        if (ok1 == RB_SCAN_OK && ok2 == RB_SCAN_OK)
+            rc = 0;
+    }
+    int final_rc = rc;
+    if (final_rc == 0 && (ok1 != RB_SCAN_OK || ok2 != RB_SCAN_OK || v1 != v2 || n1 != n2)) {
+        if (out_version)
+            *out_version = UINT32_MAX;
+        if (out_next_pair)
+            *out_next_pair = 0u;
+        final_rc = -1;
+    }
+    return final_rc;
 }
 
 int rb_advance_ex(const uint8_t *page, size_t page_size, uint32_t new_version,

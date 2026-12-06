@@ -45,17 +45,19 @@ SOL_CHECK_OK = 0x5A9669A5
 XMR_CHECK_OK = 0x5A3C6996
 KS_WRONG_PIN_OK = 0x5AD46E1F
 KS_INTERR_OK = 0x5AE57F2A
+RB_TAMPER_ACCEPT = 0x5AF6813B
 BOOT_SITES = ["fw_verify", "fw_check", "secp256k1_schnorrsig_verify", "secp256k1_xonly_pubkey_parse", "memcmp"]
 FLOW_SITES = ["signflow_tick", "signflow_start"]
 SECP_SITES = ["check_ecdsa", "check_ecdsa_once", "check_schnorr", "check_schnorr_once"]
 KS_SITES = ["keystore_unlock", "open_key", "keystore_pin_valid", "consteq"]
 SE_STORE_SITES = ["se_secret_store_read", "consteq"]
 POLICY_SITES = ["policy_recipient", "load_status", "consteq"]
-RB_SITES = ["rb_scan", "rb_scan_ex", "is_erased", "slot_valid"]
+RB_SITES = ["rb_scan", "rb_scan_once", "rb_scan_ex", "is_erased", "slot_valid"]
 VT_SITES = ["fw_check_arm_vectors", "fw_check_arm_vectors_once"]
 TRNG_SITES = ["entropy_health_check", "entropy_health_once"]
 FEE_SITES = ["fee_guard", "fee_under_limit"]
 PQ_SITES = ["pq_verify_checked", "pq_verify_once", "pq_verify", "pq_mldsa65_verify"]
+SLH_SITES = ["pq_verify_checked", "pq_verify_once", "pq_verify", "slh128s_verify"]
 SOL_SITES = ["sol_verify_checked", "sol_verify_once"]
 XMR_KI_SITES = ["xmr_ring1_verify_checked", "xmr_ring1_once"]
 XMR_CLSAG_SITES = ["xmr_clsag_verify_checked", "xmr_clsag_once"]
@@ -83,6 +85,8 @@ SCENARIOS = {  # name: (expected result, accept sentinel, functions to fault)
     "fs_xmr_bellcore_clsag": (0xA5C39669, XMR_CHECK_OK, XMR_CLSAG_SITES),
     "fs_ks_wrong_pin_glitch": (0, KS_WRONG_PIN_OK, KS_SITES),
     "fs_ks_interrupted_setup": (0, KS_INTERR_OK, KS_SITES),
+    "fs_pq_bellcore_slh128s": (0xA5C33C5A, PQ_CHECK_OK, SLH_SITES),
+    "fs_rb_tampered_pair": (0, RB_TAMPER_ACCEPT, RB_SITES),
 }
 
 

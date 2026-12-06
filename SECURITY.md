@@ -86,6 +86,7 @@ Three irreversible hardware locks are **deliberately left unburned on breadboard
 | One-way lock | What it blocks | Why it waits for a final soldered PCB |
 |---|---|---|
 | **STM32U585 `RDP Level 2` (`0xCC`)** | Physical SWD attach, live SRAM debug, glitching | Permanently kills SWD flashing forever |
+| **STM32U585 `WRP1A` (`0..14`, `UNLOCK=0`) + `SRAM_RST=0` / `SRAM2_RST=0`** | App-level overwrite of bootloader flash (`0x08000000..0x0801DFFF`) and warm-reset SRAM retention (`BOOT_REQUIRE_WRP` enforces both in `boot_main.c`) | Locks bootloader pages against routine dev reflashing |
 | **TROPIC01 `SH0` invalidation** | Physical SPI bus attacker opening factory-key sessions (DoS) | Mass-erasing STM32 on RDP 1 → 0 reflash wipes the MCU's slot-1 key and orphans the TROPIC01 forever |
 | **OPTIGA `LcsO = Operational`** | Physical I2C bus attacker overwriting pairing/policy metadata | Mass-erasing STM32 on reflash wipes the MCU's `E140` pairing secret |
 
@@ -100,13 +101,13 @@ Ironbond is audited continuously across multiple independent AI model families (
 - `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files in `MANIFEST.sha256`)
 - `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
-- `./formal/cbmc/run_cbmc.sh` (20 CBMC bounded model checking proofs / 18,233 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, `pq.c`/`bip32.c`, `seaport.c`, `evm.c`, `sol.c`, `message.c`, `permit.c`, `hyperliquid.c`, `btc.c`, `monero_tx.c`, `flashstore.c`, and `bip39.c`/`eth.c`)
+- `./formal/cbmc/run_cbmc.sh` (22 CBMC bounded model checking proofs / 18,977 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, `pq.c`/`bip32.c`, `seaport.c`, `evm.c`, `sol.c`, `message.c`, `permit.c`, `hyperliquid.c`, `btc.c`, `monero_tx.c`, `flashstore.c`, `bip39.c`/`eth.c`, `bech32.c`/`base58.c`, and `slip10.c`)
 - `./formal/fuzz/run_fuzz.sh` & `node formal/fuzz/{fuzz_extension,fuzz_wc_bg,fuzz_rpc,fuzz_crypto_proto}.mjs` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, stateful USB `host.c` state-machine fuzzing, and hostile SPI/I2C Secure Element bus MITM fuzzing across `ATECC608B` + `OPTIGA` + `TROPIC01` + `se_secret_store.c` at 4.19M+ runs, plus adversarial Chrome Extension dApp, WalletConnect v2, hostile-RPC & crypto/USB-proto JS fuzzing across 153 targeted attacks + 70,000 randomized hostile payloads)
-- `lean formal/lean/IronbondProtocol.lean` (48 machine-checked Lean 4 protocol theorems with zero `sorry`)
+- `lean formal/lean/IronbondProtocol.lean` (52 machine-checked Lean 4 protocol theorems with zero `sorry`)
 - `python3 formal/diff/diff_test.py` (1,424 randomized 3-language C firmware vs. Chrome Extension JS vs. Python differential digest & refusal checks across 7 ecosystems)
-- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit across 1,482 functions + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 113 live wipe sites)
-- `python3 formal/analyze/test_mutants.py` (security mutation testing: 18/18 lethal security regressions killed by CBMC proofs)
-- `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 23 `fw_verify`, `rollback.c`/`fw_check_arm_vectors`, `signflow_tick`, Bellcore `secp.c`/`pq.c`/`sol.c`/`monero_wallet.c`, `keystore_unlock`/`open_key`/`keystore_pin_valid`, `se_secret_store_read`, `policy_recipient`, `entropy_health_check` & `fee_guard` attack scenarios: 47,343 single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
+- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit across 1,489 functions + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 113 live wipe sites)
+- `python3 formal/analyze/test_mutants.py` (security mutation testing: 20/20 lethal security regressions killed by CBMC proofs)
+- `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 25 `fw_verify`, `rollback.c`/`fw_check_arm_vectors`, `signflow_tick`, Bellcore `secp.c`/`pq.c` (ML-DSA-65 & SLH-DSA-128s)/`sol.c`/`monero_wallet.c`, `keystore_unlock`/`open_key`/`keystore_pin_valid`, `se_secret_store_read`, `policy_recipient`, `entropy_health_check` & `fee_guard` attack scenarios: 58,975 single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
 
 ## Reporting a Vulnerability
 

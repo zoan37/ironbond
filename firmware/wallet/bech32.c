@@ -48,12 +48,21 @@ static int convert_bits(uint8_t *out, size_t *outlen, int outbits, const uint8_t
 int segwit_addr_encode(char *out, size_t cap, const char *hrp, int witver, const uint8_t *prog, size_t prog_len)
 {
     uint8_t data[65];
+    if (!out || !hrp || !prog)
+        return -1;
     size_t dlen = 0, hlen = strlen(hrp);
+    if (hlen == 0 || hlen > 83)
+        return -1;
+    for (size_t i = 0; i < hlen; i++) {
+        char c = hrp[i];
+        if (c < 33 || c > 126 || (c >= 'A' && c <= 'Z'))
+            return -1;
+    }
     if (witver < 0 || witver > 16 || prog_len < 2 || prog_len > 40 || (witver == 0 && prog_len != 20 && prog_len != 32))
         return -1;
     data[dlen++] = (uint8_t)witver;
     convert_bits(data, &dlen, 5, prog, prog_len, 8, 1);
-    if (hlen + 1 + dlen + 6 + 1 > cap)
+    if (hlen + 1 + dlen + 6 > 90 || hlen + 1 + dlen + 6 + 1 > cap)
         return -1;
     uint32_t chk = hrp_checksum(hrp);
     memcpy(out, hrp, hlen);
@@ -74,8 +83,10 @@ int segwit_addr_encode(char *out, size_t cap, const char *hrp, int witver, const
 
 int segwit_addr_decode(int *witver, uint8_t *prog, size_t *prog_len, const char *hrp, const char *addr)
 {
+    if (!witver || !prog || !prog_len || !hrp || !addr)
+        return -1;
     size_t len = strlen(addr), hlen = strlen(hrp);
-    if (len < 8 || len > 90 || len < hlen + 8)
+    if (hlen == 0 || len < 8 || len > 90 || len < hlen + 8)
         return -1;
     int lower = 0, upper = 0;
     for (size_t i = 0; i < len; i++) {

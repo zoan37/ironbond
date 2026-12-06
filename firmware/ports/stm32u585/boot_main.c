@@ -225,6 +225,18 @@ int main(void)
     // Clear any latched ECCC so double-error NMI address capture is armed from boot.
     FLASH->ECCR = FLASH_ECCR_ECCC;
 
+#ifdef BOOT_REQUIRE_WRP
+    // Production PCB check: require hardware write-protection (WRP1A, UNLOCK=0)
+    // across bootloader pages 0..14 and automatic SRAM erase on reset (SRAM_RST=0, SRAM2_RST=0).
+    uint32_t wrp = FLASH->WRP1AR;
+    uint32_t wrp_start = (wrp & FLASH_WRP1AR_WRP1A_PSTRT_Msk) >> FLASH_WRP1AR_WRP1A_PSTRT_Pos;
+    uint32_t wrp_end = (wrp & FLASH_WRP1AR_WRP1A_PEND_Msk) >> FLASH_WRP1AR_WRP1A_PEND_Pos;
+    uint32_t optr = FLASH->OPTR;
+    if ((wrp & FLASH_WRP1AR_UNLOCK) || wrp_start != 0u || wrp_end < 14u ||
+        (optr & (FLASH_OPTR_SRAM_RST | FLASH_OPTR_SRAM2_RST)) != 0u)
+        boot_halt("WRP or SRAM_RST not provisioned");
+#endif
+
     // Read persistent monotonic anti-rollback floor twice (fail closed with UINT32_MAX).
     const uint8_t *rb_page = (const uint8_t *)(uintptr_t)RB_PAGE_ADDR;
     uint32_t persisted_ver = UINT32_MAX, persisted_ver2 = UINT32_MAX, next_slot = 0u, next_slot2 = 0u;

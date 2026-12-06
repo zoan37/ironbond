@@ -308,6 +308,7 @@ static void xmss_treehash(const slh_ctx_t *ctx, const uint8_t sk_seed[N], uint32
                 break;
             }
         }
+        hw_zeroize(node, sizeof(node));
     }
     memcpy(root, stack, N);
     hw_zeroize(stack, sizeof(stack));
@@ -408,6 +409,7 @@ static void fors_sign_and_pk(const slh_ctx_t *ctx, const uint8_t sk_seed[N], con
                     break;
                 }
             }
+            hw_zeroize(node, sizeof(node));
         }
         memcpy(roots + i * N, stack, N);
     }

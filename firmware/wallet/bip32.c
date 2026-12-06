@@ -18,7 +18,7 @@ static int from_hmac(const uint8_t I[64], bip32_node_t *out)
 int bip32_master(const uint8_t *seed, size_t len, bip32_node_t *out)
 {
     uint8_t I[64];
-    if (!secp_ctx())
+    if (!seed || !out || !secp_ctx())
         return -1;
     hmac_sha512((const uint8_t *)"Bitcoin seed", 12, seed, len, I);
     int ok = secp256k1_ec_seckey_verify(secp_ctx(), I);  // 0 < IL < n
@@ -70,6 +70,8 @@ int bip32_child(const bip32_node_t *parent, uint32_t index, bip32_node_t *child)
 
 int bip32_parse_path(const char *s, uint32_t *path, size_t max, size_t *n)
 {
+    if (!s || !n || (max > 0 && !path))
+        return -1;
     *n = 0;
     if (s[0] != 'm')
         return -1;

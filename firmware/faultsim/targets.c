@@ -479,3 +479,31 @@ uint32_t fs_ks_interrupted_setup(void)
     int left = 0;
     return keystore_unlock("123456", &out, &left) == KS_OK ? 0x5AE57F2Au : 0u;
 }
+
+// Bellcore fault-signature attack on NIST FIPS 205 SLH-DSA-SHA2-128s:
+// pq_verify_checked() must NEVER return PQ_CHECK_OK for a faulted 7,856-byte signature.
+uint32_t fs_pq_bellcore_slh128s(void)
+{
+    static const uint8_t msg[8] = {'s', 'l', 'h', 'f', 'a', 'u', 'l', 't'};
+    static const uint8_t ctx[2] = {'i', 'b'};
+    static const uint8_t pk[PQ_SLH128S_PK_BYTES] = {
+        0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E, 0x1F,
+        0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A, 0x2B, 0x2C, 0x2D, 0x2E, 0x2F,
+    };
+    static const uint8_t bad_sig[PQ_SLH128S_SIG_BYTES] = {0xAA, 0xBB, 0xCC, 0xDD};
+    return pq_verify_checked(PQ_ALG_SLH_SHA2_128S, bad_sig, sizeof(bad_sig), msg, sizeof(msg),
+                             ctx, sizeof(ctx), pk, sizeof(pk));
+}
+
+// Tampered anti-rollback page (bit flipped in committed slot):
+// rb_scan() must NEVER return 0 (accept) under a glitch.
+uint32_t fs_rb_tampered_pair(void)
+{
+    memset(rb_page_buf, 0xFF, sizeof(rb_page_buf));
+    rb_prog_offset_cap = sizeof(rb_page_buf);
+    if (rb_advance(rb_page_buf, sizeof(rb_page_buf), 0x010204u, rb_mem_prog16) != 0)
+        return 0;
+    rb_page_buf[4] ^= 0x01u;  // tamper committed version byte inside primary slot
+    uint32_t ver = 0, next = 0;
+    return rb_scan(rb_page_buf, sizeof(rb_page_buf), &ver, &next) == 0 ? 0x5AF6813Bu : 0u;
+}

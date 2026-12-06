@@ -208,15 +208,17 @@ void hw_rng_fill(void *buf, size_t len)
                 rng_failed(start, total);
         if (sr & RNG_ERRORS)
             rng_failed(start, total);
-        uint32_t v = RNG->DR;
+        volatile uint32_t v = RNG->DR;
         if (RNG->SR & RNG_ERRORS)
             rng_failed(start, total);
         if (v == 0)  // RM0456: a zero word after an error must be discarded
             continue;
         size_t n = len < 4 ? len : 4;
-        memcpy(p, &v, n);
+        uint32_t tmp = v;
+        memcpy(p, &tmp, n);
         p += n, len -= n;
         v = 0;
+        ((volatile uint32_t *)&tmp)[0] = 0;
     }
 }
 
@@ -296,7 +298,7 @@ int hw_transport_write(const uint8_t *buf, size_t len)
     active_transport = cur_t;
     active_usb_session = cur_sess;
     if (use_usb)
-        return usb_cdc_write(buf, len);
+        return usb_cdc_write_session(buf, len, cur_sess);
     for (size_t i = 0; i < len; i++) {
         while (!(USART1->ISR & USART_ISR_TXE_TXFNF)) {
         }
@@ -470,15 +472,20 @@ static int i2c_xfer(uint8_t addr, bool read, uint8_t *buf, size_t len)
     for (;;) {
         uint32_t isr = I2C1->ISR;
         if (isr & I2C_ISR_NACKF) {  // address or data not acknowledged (ATECC: busy)
-            while (!(I2C1->ISR & I2C_ISR_STOPF) && ms - start < 20)
+            uint32_t nack_start = ms;
+            while (!(I2C1->ISR & I2C_ISR_STOPF) && ms - nack_start < 20u)
                 ;
             I2C1->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF;
             return -1;
         }
-        if (!read && (isr & I2C_ISR_TXIS) && done < len)
+        if (!read && (isr & I2C_ISR_TXIS) && done < len) {
             I2C1->TXDR = buf[done++];
-        if (read && (isr & I2C_ISR_RXNE) && done < len)
+            start = ms;
+        }
+        if (read && (isr & I2C_ISR_RXNE) && done < len) {
             buf[done++] = (uint8_t)I2C1->RXDR;
+            start = ms;
+        }
         if (isr & I2C_ISR_TCR) {  // 255 more bytes went through: the next chunk
             size_t left = len - done;
             chunk = left > 255 ? 255 : left;
@@ -607,6 +614,8 @@ static int store_program(uint32_t off, const uint8_t data[16])
         dst[i] = w[i];
     __DSB();
     __set_PRIMASK(primask);
+    for (int i = 0; i < 4; i++)
+        ((volatile uint32_t *)w)[i] = 0;
     int rc = flash_wait();
     flash_end();
     return rc;
@@ -753,6 +762,7 @@ int hw_device_bind(const uint8_t in[32], uint8_t out[32])
             uint32_t v;
             memcpy(&v, in + 16 * b + 4 * i, 4);
             SAES->DINR = v;
+            ((volatile uint32_t *)&v)[0] = 0;
         }
         if (!saes_wait(AES_ISR_CCF, true, start))
             goto out;

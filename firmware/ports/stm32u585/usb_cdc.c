@@ -35,6 +35,9 @@ static volatile bool ep1_in_busy;
 static volatile bool usb_configured;
 static volatile uint32_t usb_session;
 static uint8_t usb_config_val;
+static uint8_t ep1_out_halted;
+static uint8_t ep1_in_halted;
+static uint8_t ep2_in_halted;
 
 // Control transfer state (EP0)
 static uint8_t ep0_setup[8];
@@ -106,24 +109,29 @@ static uint16_t rx_free_space(void)
     return (uint16_t)((USB_RX_CAP - 1u) - used);
 }
 
+#define USB_SPIN_LIMIT 200000u
+
 static void fifo_flush_tx(uint32_t num)
 {
     USB_OTG_FS->GRSTCTL = USB_OTG_GRSTCTL_TXFFLSH | (num << USB_OTG_GRSTCTL_TXFNUM_Pos);
-    while (USB_OTG_FS->GRSTCTL & USB_OTG_GRSTCTL_TXFFLSH) {
+    for (uint32_t t = 0; t < USB_SPIN_LIMIT && (USB_OTG_FS->GRSTCTL & USB_OTG_GRSTCTL_TXFFLSH); t++) {
     }
 }
 
 static void fifo_flush_rx(void)
 {
     USB_OTG_FS->GRSTCTL = USB_OTG_GRSTCTL_RXFFLSH;
-    while (USB_OTG_FS->GRSTCTL & USB_OTG_GRSTCTL_RXFFLSH) {
+    for (uint32_t t = 0; t < USB_SPIN_LIMIT && (USB_OTG_FS->GRSTCTL & USB_OTG_GRSTCTL_RXFFLSH); t++) {
     }
 }
 
-static void fifo_write(uint8_t ep, const uint8_t *data, uint16_t len)
+static bool fifo_write(uint8_t ep, const uint8_t *data, uint16_t len)
 {
     uint16_t words = (uint16_t)((len + 3u) / 4u);
+    uint32_t t = 0;
     while ((USB_INEP(ep)->DTXFSTS & USB_OTG_DTXFSTS_INEPTFSAV_Msk) < words) {
+        if (++t >= USB_SPIN_LIMIT)
+            return false;
     }
     for (uint16_t i = 0; i < len; i += 4u) {
         uint32_t w = 0;
@@ -131,6 +139,35 @@ static void fifo_write(uint8_t ep, const uint8_t *data, uint16_t len)
         memcpy(&w, data + i, rem < 4u ? rem : 4u);
         USB_FIFO(ep) = w;
     }
+    return true;
+}
+
+// STM32U585 Errata ES0499 §2.25.3: for zero-length IN packets, assert SNAK,
+// wait >= 20 AHB cycles, set EPENA, wait >= 15 AHB cycles, then assert CNAK.
+static void usb_in_arm_zlp(uint8_t ep)
+{
+    USB_INEP(ep)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+    for (volatile uint32_t i = 0; i < 24u; i++) {
+        __NOP();
+    }
+    USB_INEP(ep)->DIEPTSIZ = (1u << USB_OTG_DIEPTSIZ_PKTCNT_Pos) | 0u;
+    USB_INEP(ep)->DIEPCTL |= USB_OTG_DIEPCTL_EPENA;
+    for (volatile uint32_t i = 0; i < 20u; i++) {
+        __NOP();
+    }
+    USB_INEP(ep)->DIEPCTL |= USB_OTG_DIEPCTL_CNAK;
+}
+
+static void ep0_in_abort(void)
+{
+    if (USB_INEP(0)->DIEPCTL & USB_OTG_DIEPCTL_EPENA) {
+        USB_INEP(0)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+        USB_INEP(0)->DIEPCTL |= USB_OTG_DIEPCTL_EPDIS;
+        for (uint32_t t = 0; t < USB_SPIN_LIMIT && !(USB_INEP(0)->DIEPINT & USB_OTG_DIEPINT_EPDISD); t++) {
+        }
+    }
+    USB_INEP(0)->DIEPINT = 0xFFFFFFFFu;
+    fifo_flush_tx(0u);
 }
 
 static void ep0_out_arm(void)
@@ -139,12 +176,27 @@ static void ep0_out_arm(void)
     USB_OUTEP(0)->DOEPCTL |= USB_OTG_DOEPCTL_EPENA | USB_OTG_DOEPCTL_CNAK;
 }
 
+static void ep0_stall(void)
+{
+    ep0_tx_rem = 0;
+    ep0_need_zlp = false;
+    ep0_out_expect = 0;
+    ep0_in_abort();
+    USB_INEP(0)->DIEPCTL |= USB_OTG_DIEPCTL_STALL;
+    USB_OUTEP(0)->DOEPCTL |= USB_OTG_DOEPCTL_STALL;
+    ep0_out_arm();
+}
+
 static void ep0_in_send_packet(const uint8_t *data, uint16_t len)
 {
+    if (len == 0) {
+        usb_in_arm_zlp(0u);
+        return;
+    }
     USB_INEP(0)->DIEPTSIZ = (1u << USB_OTG_DIEPTSIZ_PKTCNT_Pos) | len;
     USB_INEP(0)->DIEPCTL |= USB_OTG_DIEPCTL_EPENA | USB_OTG_DIEPCTL_CNAK;
-    if (len > 0)
-        fifo_write(0, data, len);
+    if (!fifo_write(0u, data, len))
+        ep0_stall();
 }
 
 static void ep0_in_start(const uint8_t *data, uint16_t len, uint16_t wlen)
@@ -160,18 +212,9 @@ static void ep0_in_start(const uint8_t *data, uint16_t len, uint16_t wlen)
     ep0_in_send_packet(data, chunk);
 }
 
-static void ep0_stall(void)
-{
-    ep0_tx_rem = 0;
-    ep0_need_zlp = false;
-    ep0_out_expect = 0;
-    USB_INEP(0)->DIEPCTL |= USB_OTG_DIEPCTL_STALL;
-    ep0_out_arm();
-}
-
 static void ep1_out_arm(void)
 {
-    if (!usb_configured || ep1_out_armed || rx_free_space() < EP1_MPS)
+    if (!usb_configured || ep1_out_halted || ep1_out_armed || rx_free_space() < EP1_MPS)
         return;
     ep1_out_armed = true;
     USB_OUTEP(1)->DOEPTSIZ = (1u << USB_OTG_DOEPTSIZ_PKTCNT_Pos) | EP1_MPS;
@@ -181,6 +224,9 @@ static void ep1_out_arm(void)
 static void configure_endpoints(uint8_t cfg)
 {
     usb_config_val = cfg;
+    ep1_out_halted = 0;
+    ep1_in_halted = 0;
+    ep2_in_halted = 0;
     if (cfg == 1) {
         bool had_data = usb_configured || rx_head != rx_tail;
         fifo_flush_tx(1);
@@ -208,6 +254,11 @@ static void configure_endpoints(uint8_t cfg)
         usb_configured = false;
         ep1_in_busy = false;
         ep1_out_armed = false;
+        USB_OUTEP(1)->DOEPCTL |= USB_OTG_DOEPCTL_SNAK;
+        USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+        USB_INEP(2)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+        fifo_flush_tx(1);
+        fifo_flush_tx(2);
         rx_head = rx_tail = 0;
         rx_overflow = 1;  // signal discontinuity so protocol parser resets
         USB_DEV->DAINTMSK = (1u << 0) | (1u << 16);
@@ -254,16 +305,21 @@ static void handle_setup(void)
     uint8_t bm = ep0_setup[0];
     uint8_t req = ep0_setup[1];
     uint16_t wval = (uint16_t)(ep0_setup[2] | ((uint16_t)ep0_setup[3] << 8));
+    uint16_t widx = (uint16_t)(ep0_setup[4] | ((uint16_t)ep0_setup[5] << 8));
     uint16_t wlen = (uint16_t)(ep0_setup[6] | ((uint16_t)ep0_setup[7] << 8));
     uint8_t req_type = bm & 0x60u;
+    uint8_t recip = bm & 0x1Fu;
+    bool dir_in = (bm & 0x80u) != 0u;
 
+    // Abort & flush any abandoned EP0 IN transfer so unconsumed data can never wedge TXFIFO 0.
+    ep0_in_abort();
     ep0_tx_rem = 0;
     ep0_need_zlp = false;
     ep0_out_expect = 0;
     ep0_out_got = 0;
 
     // Host-to-device control write with DATA OUT stage (e.g. CDC SET_LINE_CODING)
-    if ((bm & 0x80u) == 0 && wlen > 0) {
+    if (!dir_in && wlen > 0) {
         if (req_type == 0x20u && req == 0x20u && wlen <= sizeof(ep0_out_buf)) {
             ep0_out_expect = wlen;
             ep0_out_req = req;
@@ -277,36 +333,130 @@ static void handle_setup(void)
     if (req_type == 0x00u) {  // Standard request
         switch (req) {
             case 0x00:  // GET_STATUS
+                if (!dir_in || wval != 0u || wlen != 2u) {
+                    ep0_stall();
+                    return;
+                }
                 ep0_scratch[0] = 0;
                 ep0_scratch[1] = 0;
+                if (recip == 0x02u) {  // Endpoint status
+                    if (widx == 0x00u || widx == 0x80u)
+                        ep0_scratch[0] = 0;
+                    else if (widx == 0x01u)
+                        ep0_scratch[0] = ep1_out_halted;
+                    else if (widx == 0x81u)
+                        ep0_scratch[0] = ep1_in_halted;
+                    else if (widx == 0x82u)
+                        ep0_scratch[0] = ep2_in_halted;
+                    else {
+                        ep0_stall();
+                        return;
+                    }
+                } else if (recip > 0x01u) {
+                    ep0_stall();
+                    return;
+                }
                 ep0_in_start(ep0_scratch, 2, wlen);
                 return;
             case 0x01:  // CLEAR_FEATURE
             case 0x03:  // SET_FEATURE
-                ep0_in_start(NULL, 0, 0);
+                if (dir_in || wlen != 0u || recip != 0x02u || wval != 0u) {
+                    ep0_stall();
+                    return;
+                }
+                if (widx == 0x01u) {
+                    if (req == 0x03) {
+                        ep1_out_halted = 1;
+                        USB_OUTEP(1)->DOEPCTL |= USB_OTG_DOEPCTL_STALL;
+                    } else {
+                        ep1_out_halted = 0;
+                        ep1_out_armed = false;
+                        USB_OUTEP(1)->DOEPCTL = (USB_OUTEP(1)->DOEPCTL & ~USB_OTG_DOEPCTL_STALL) |
+                                                USB_OTG_DOEPCTL_SD0PID_SEVNFRM;
+                        ep1_out_arm();
+                    }
+                    ep0_in_start(NULL, 0, 0);
+                    return;
+                }
+                if (widx == 0x81u) {
+                    if (req == 0x03) {
+                        ep1_in_halted = 1;
+                        USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_STALL;
+                    } else {
+                        ep1_in_halted = 0;
+                        ep1_in_busy = false;
+                        fifo_flush_tx(1u);
+                        USB_INEP(1)->DIEPCTL = (USB_INEP(1)->DIEPCTL & ~USB_OTG_DIEPCTL_STALL) |
+                                               USB_OTG_DIEPCTL_SD0PID_SEVNFRM;
+                    }
+                    ep0_in_start(NULL, 0, 0);
+                    return;
+                }
+                if (widx == 0x82u) {
+                    if (req == 0x03) {
+                        ep2_in_halted = 1;
+                        USB_INEP(2)->DIEPCTL |= USB_OTG_DIEPCTL_STALL;
+                    } else {
+                        ep2_in_halted = 0;
+                        fifo_flush_tx(2u);
+                        USB_INEP(2)->DIEPCTL = (USB_INEP(2)->DIEPCTL & ~USB_OTG_DIEPCTL_STALL) |
+                                               USB_OTG_DIEPCTL_SD0PID_SEVNFRM;
+                    }
+                    ep0_in_start(NULL, 0, 0);
+                    return;
+                }
+                ep0_stall();
                 return;
             case 0x05:  // SET_ADDRESS (DWC2: write DAD before Status IN ZLP)
+                if (dir_in || wval > 127u || widx != 0u || wlen != 0u) {
+                    ep0_stall();
+                    return;
+                }
                 USB_DEV->DCFG = (USB_DEV->DCFG & ~USB_OTG_DCFG_DAD_Msk) |
                                 (((uint32_t)(wval & 0x7Fu)) << USB_OTG_DCFG_DAD_Pos);
                 ep0_in_start(NULL, 0, 0);
                 return;
             case 0x06:  // GET_DESCRIPTOR
+                if (!dir_in) {
+                    ep0_stall();
+                    return;
+                }
                 handle_get_descriptor(wval, wlen);
                 return;
             case 0x08:  // GET_CONFIGURATION
+                if (!dir_in || wval != 0u || widx != 0u || wlen != 1u) {
+                    ep0_stall();
+                    return;
+                }
                 ep0_scratch[0] = usb_config_val;
                 ep0_in_start(ep0_scratch, 1, wlen);
                 return;
             case 0x09:  // SET_CONFIGURATION
+                if (dir_in || wval > 1u || widx != 0u || wlen != 0u) {
+                    ep0_stall();
+                    return;
+                }
                 usb_session++;
-                configure_endpoints((uint8_t)(wval & 0xFFu));
+                configure_endpoints((uint8_t)wval);
                 ep0_in_start(NULL, 0, 0);
                 return;
             case 0x0A:  // GET_INTERFACE
+                if (!dir_in || wval != 0u || widx > 1u || wlen != 1u) {
+                    ep0_stall();
+                    return;
+                }
                 ep0_scratch[0] = 0;
                 ep0_in_start(ep0_scratch, 1, wlen);
                 return;
             case 0x0B:  // SET_INTERFACE
+                if (dir_in || wval != 0u || widx > 1u || wlen != 0u) {
+                    ep0_stall();
+                    return;
+                }
+                if (widx == 1u && usb_configured) {
+                    USB_OUTEP(1)->DOEPCTL |= USB_OTG_DOEPCTL_SD0PID_SEVNFRM;
+                    USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_SD0PID_SEVNFRM;
+                }
                 ep0_in_start(NULL, 0, 0);
                 return;
             default:
@@ -318,10 +468,18 @@ static void handle_setup(void)
     if (req_type == 0x20u) {  // CDC Class request
         switch (req) {
             case 0x21:  // GET_LINE_CODING
+                if (!dir_in) {
+                    ep0_stall();
+                    return;
+                }
                 ep0_in_start(cdc_line_coding, sizeof(cdc_line_coding), wlen);
                 return;
             case 0x22:  // SET_CONTROL_LINE_STATE (DTR/RTS)
             case 0x23:  // SEND_BREAK
+                if (dir_in || wlen != 0u) {
+                    ep0_stall();
+                    return;
+                }
                 ep0_in_start(NULL, 0, 0);
                 return;
             default:
@@ -363,7 +521,7 @@ static void handle_rxflvl(void)
             }
             return;
         }
-        if (ep == 1) {
+        if (ep == 1 && usb_configured) {
             for (uint16_t i = 0; i < bcnt; i += 4u) {
                 uint32_t w = USB_FIFO(0);
                 uint16_t rem = (uint16_t)(bcnt - i);
@@ -402,6 +560,9 @@ void OTG_FS_IRQHandler(void)
         USB_DEV->DCFG &= ~USB_OTG_DCFG_DAD_Msk;
         usb_configured = false;
         usb_config_val = 0;
+        ep1_out_halted = 0;
+        ep1_in_halted = 0;
+        ep2_in_halted = 0;
         ep1_in_busy = false;
         ep1_out_armed = false;
         ep0_tx_rem = 0;
@@ -569,42 +730,57 @@ uint32_t usb_cdc_session_id(void)
     return usb_session;
 }
 
-static bool ep1_send_packet(const uint8_t *data, uint16_t len)
+static bool ep1_send_packet(const uint8_t *data, uint16_t len, uint32_t expected_session)
 {
     uint32_t start = hw_millis();
     while (ep1_in_busy) {
-        if (!usb_configured || hw_millis() - start > 500u)
+        if (!usb_configured || ep1_in_halted || usb_session != expected_session || hw_millis() - start > 500u)
             return false;
     }
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
-    if (!usb_configured) {
+    if (!usb_configured || ep1_in_halted || usb_session != expected_session) {
         __set_PRIMASK(primask);
         return false;
     }
     ep1_in_busy = true;
-    USB_INEP(1)->DIEPTSIZ = (1u << USB_OTG_DIEPTSIZ_PKTCNT_Pos) | len;
-    USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_EPENA | USB_OTG_DIEPCTL_CNAK;
-    if (len > 0)
-        fifo_write(1, data, len);
+    bool ok = true;
+    if (len == 0) {
+        usb_in_arm_zlp(1u);
+    } else {
+        USB_INEP(1)->DIEPTSIZ = (1u << USB_OTG_DIEPTSIZ_PKTCNT_Pos) | len;
+        USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_EPENA | USB_OTG_DIEPCTL_CNAK;
+        ok = fifo_write(1u, data, len);
+        if (!ok) {
+            ep1_in_busy = false;
+            fifo_flush_tx(1u);
+        }
+    }
     __set_PRIMASK(primask);
-    return true;
+    return ok;
+}
+
+int usb_cdc_write_session(const uint8_t *buf, size_t len, uint32_t expected_session)
+{
+    if (!usb_configured || usb_session != expected_session)
+        return -1;
+    size_t sent = 0;
+    while (sent < len) {
+        uint16_t chunk = (uint16_t)(len - sent > EP1_MPS ? EP1_MPS : len - sent);
+        if (!ep1_send_packet(buf + sent, chunk, expected_session))
+            return usb_session != expected_session ? -1 : (int)sent;
+        sent += chunk;
+    }
+    if (len > 0 && (len % EP1_MPS) == 0) {
+        if (!ep1_send_packet(NULL, 0, expected_session) && usb_session != expected_session)
+            return -1;
+    }
+    return (int)sent;
 }
 
 int usb_cdc_write(const uint8_t *buf, size_t len)
 {
-    if (!usb_configured)
-        return 0;
-    size_t sent = 0;
-    while (sent < len) {
-        uint16_t chunk = (uint16_t)(len - sent > EP1_MPS ? EP1_MPS : len - sent);
-        if (!ep1_send_packet(buf + sent, chunk))
-            return (int)sent;
-        sent += chunk;
-    }
-    if (len > 0 && (len % EP1_MPS) == 0)
-        (void)ep1_send_packet(NULL, 0);  // ZLP terminates exact-multiple transfer
-    return (int)sent;
+    return usb_cdc_write_session(buf, len, usb_session);
 }
 
 static bool rx_take_overflow(void)

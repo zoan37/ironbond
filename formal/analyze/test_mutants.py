@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Security Mutation Testing: prove our CBMC proofs kill real security regressions.
 
-Copies Ironbond into a temporary directory, injects 18 targeted security
+Copies Ironbond into a temporary directory, injects 20 targeted security
 regressions across bootloader, rollback, entropy, UI approval, PQ paths, RLP,
 PIN policy, Seaport, EVM, Solana, EIP-191/SIWE, Permit, Hyperliquid, Bitcoin,
-Monero, flashstore, and EIP-55 address validation, and verifies that our formal
-proofs detect and kill 100% of mutants.
+Monero, flashstore, EIP-55, Bech32/Bech32m, and SLIP-10 Ed25519 hardening, and
+verifies that our formal proofs detect and kill 100% of mutants.
 """
 import os
 import shutil
@@ -256,8 +256,7 @@ MUTANTS = [
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "20", "--object-bits", "10",
             "--function", "prove_equal_gen_refused",
-            "--unwindset", "reset_flash.0:258,sim_erase.0:130,sim_program.0:18,write_hdr_slot.0:18,is_erased.0:130,crc32.0:10,crc32.1:14,ref_crc32.0:10,ref_crc32.1:14,walk.0:5,erase_bank.0:3,program_bytes.0:3,wipe_buf.0:5,strlen.0:27,cbmc_fast_memcmp.0:4",
-            "-Dmemcmp=cbmc_fast_memcmp",
+            "--unwindset", "reset_flash.0:258,sim_erase.0:130,sim_program.0:18,write_hdr_slot.0:18,is_erased.0:130,crc32.0:10,crc32.1:14,ref_crc32.0:10,ref_crc32.1:14,walk.0:5,erase_bank.0:3,program_bytes.0:3,wipe_buf.0:5,fs_eq_flash.0:4,fs_copy_from_flash.0:4,strlen.0:27",
             f"-I{d}/firmware/hw/include",
             f"{d}/formal/cbmc/proof_flashstore.c", f"{d}/firmware/hw/flashstore.c",
         ],
@@ -274,6 +273,33 @@ MUTANTS = [
             f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"-I{d}/firmware/third_party/secp256k1/upstream/include",
             f"{d}/formal/cbmc/proof_bip39_eth.c", f"{d}/firmware/wallet/bip39.c", f"{d}/firmware/wallet/eth.c",
+        ],
+    ),
+    (
+        "M19_bech32_allow_mixed_case",
+        "firmware/wallet/bech32.c",
+        "if (lower && upper)\n        return -1;",
+        "if (0 && lower && upper)\n        return -1;",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "40", "--object-bits", "10",
+            "--function", "prove_segwit_v1_roundtrip_and_mixed_case",
+            "--unwindset", "convert_bits.0:4,convert_bits.1:56,segwit_addr_encode.0:4,segwit_addr_encode.1:56,segwit_addr_encode.2:8,segwit_addr_encode.3:8,segwit_addr_decode.0:64,segwit_addr_decode.1:64,segwit_addr_decode.2:4,segwit_addr_decode.3:62,strlen.0:64,hrp_checksum.0:4,hrp_checksum.1:4,prove_segwit_v1_roundtrip_and_mixed_case.2:66",
+            "-Dstrchr=cbmc_fast_strchr",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"{d}/formal/cbmc/proof_bech32_base58.c", f"{d}/firmware/wallet/bech32.c", f"{d}/firmware/wallet/base58.c",
+        ],
+    ),
+    (
+        "M20_slip10_allow_unhardened",
+        "firmware/wallet/slip10.c",
+        "if (!(path[i] & BIP32_HARDENED)) {",
+        "if (0 && !(path[i] & BIP32_HARDENED)) {",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "68", "--object-bits", "10",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/hw/include",
+            f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"-I{d}/firmware/third_party/secp256k1/upstream/include",
+            f"{d}/formal/cbmc/proof_slip10_bip32.c", f"{d}/firmware/wallet/bip32.c", f"{d}/firmware/wallet/slip10.c",
         ],
     ),
 ]

@@ -244,7 +244,8 @@ def _pk_encode(rho, t1):
 
 
 def _pk_decode(pk):
-    assert len(pk) == PK_BYTES
+    if len(pk) != PK_BYTES:
+        raise ValueError(f"ML-DSA-65 pubkey must be {PK_BYTES} bytes, got {len(pk)}")
     rho = pk[:32]
     t1 = [_simple_bit_unpack(pk[32 + 320 * i:32 + 320 * (i + 1)], 10) for i in range(K)]
     return rho, t1
@@ -258,7 +259,8 @@ def _sk_encode(rho, K_key, tr, s1, s2, t0):
 
 
 def _sk_decode(sk):
-    assert len(sk) == SK_BYTES
+    if len(sk) != SK_BYTES:
+        raise ValueError(f"ML-DSA-65 seckey must be {SK_BYTES} bytes, got {len(sk)}")
     rho, K_key, tr = sk[:32], sk[32:64], sk[64:128]
     off = 128
     s1 = [_bit_unpack(sk[off + 128 * i:off + 128 * (i + 1)], ETA, 4) for i in range(L)]
@@ -394,6 +396,8 @@ def sign_internal(sk, msg, rnd=None):
 
 def verify_internal(pk, msg, sig):
     """FIPS 204 Algorithm 8 (ML-DSA.Verify_internal) for ML-DSA-65."""
+    if len(pk) != PK_BYTES:
+        return False
     dec = _sig_decode(sig)
     if dec is None:
         return False

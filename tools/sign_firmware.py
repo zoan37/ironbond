@@ -10,9 +10,9 @@ A release needs 2 of the 3 hybrid firmware keys; each signer slot carries BOTH
 a BIP340 Schnorr signature (64 B) AND an ML-DSA-65 signature (3309 B):
 
     sign_firmware.py keygen key1.hex                       # 64-byte hybrid seed -> prints pubkey file
-    sign_firmware.py create build/u585/ironbond-u585.bin fw.img --version 0.2.0
-    sign_firmware.py sign fw.img --key key1.hex --index 0
-    sign_firmware.py sign fw.img --key key3.hex --index 2
+    sign_firmware.py create build/u585/ironbond-app.bin fw.img --version 0.2.0
+    sign_firmware.py sign fw.img --key key1.hex --index 0 --expect-payload-sha256 <sha256>
+    sign_firmware.py sign fw.img --key key3.hex --index 2 --expect-payload-sha256 <sha256>
     sign_firmware.py verify fw.img --pubkeys keys.bin
 
 --test-keys uses three public, deterministic hybrid keys for CI. Never ship with them.
@@ -23,6 +23,7 @@ import os
 import struct
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # Never write __pycache__ into the vendored tree: tools/vendor.py verify flags it.
@@ -68,13 +69,15 @@ def pubkey_from_seed(key_pair):
 
 
 def pack_pubkeys(pubkeys):
-    assert len(pubkeys) == FW_KEYS
+    if len(pubkeys) != FW_KEYS:
+        raise ValueError(f"expected {FW_KEYS} hybrid pubkeys, got {len(pubkeys)}")
     return b"".join(pk_c + pk_pq for pk_c, pk_pq in pubkeys)
 
 
 def unpack_pubkeys(blob):
     unit = 32 + FW_PQ_PK_SIZE
-    assert len(blob) == FW_KEYS * unit
+    if len(blob) != FW_KEYS * unit:
+        raise ValueError(f"pubkey bundle must be {FW_KEYS * unit} bytes, got {len(blob)}")
     return [(blob[i * unit:i * unit + 32], blob[i * unit + 32:(i + 1) * unit]) for i in range(FW_KEYS)]
 
 
@@ -88,12 +91,18 @@ def signing_hash(header):
 
 
 def parse_version(s):
-    a, b, c = (int(x) for x in s.split("."))
-    assert all(0 <= x < 256 for x in (a, b, c))
+    parts = s.split(".")
+    if len(parts) != 3:
+        raise ValueError(f"version must be MAJOR.MINOR.PATCH, got {s!r}")
+    a, b, c = (int(x) for x in parts)
+    if not all(0 <= x < 256 for x in (a, b, c)):
+        raise ValueError(f"version components must be 0..255, got {s!r}")
     return a << 16 | b << 8 | c
 
 
 def create(payload, version, build_id):
+    if len(build_id) != 20:
+        raise ValueError(f"build_id must be 20 bytes, got {len(build_id)}")
     fields = (FW_MAGIC, FW_FORMAT, 0, version, len(payload), hashlib.sha256(payload).digest(),
               build_id, bytes(FW_KEYS * 64), bytes(FW_KEYS * FW_PQ_SIG_SIZE))
     return HEADER.pack(*fields) + payload
@@ -126,16 +135,23 @@ def format_image_summary(image):
 
 
 def sign(image, key_pair, index):
-    assert 0 <= index < FW_KEYS
+    if not (0 <= index < FW_KEYS):
+        raise ValueError(f"signer index must be 0..{FW_KEYS - 1}, got {index}")
     why = check_header(image)
     if why:
         raise ValueError(why)
     sk_c, sk_pq_seed = key_pair
-    _, sk_pq = mldsa65.keygen_internal(sk_pq_seed)
+    pk_c = bip340.pubkey_gen(sk_c)
+    pk_pq, sk_pq = mldsa65.keygen_internal(sk_pq_seed)
     header = bytearray(image[:FW_HEADER_SIZE])
     digest = signing_hash(header)
     sig_c = bip340.schnorr_sign(digest, sk_c, os.urandom(32))
     sig_pq = mldsa65.sign(sk_pq, digest, ctx=TAG, rnd=os.urandom(32))
+    # Post-sign self-verification (guards against host memory/CPU faults before writing image).
+    if not bip340.schnorr_verify(digest, pk_c, sig_c):
+        raise RuntimeError("BIP340 post-sign self-verification failed")
+    if not mldsa65.verify(pk_pq, digest, sig_pq, ctx=TAG):
+        raise RuntimeError("ML-DSA-65 post-sign self-verification failed")
     header[SIGS_AT + 64 * index:SIGS_AT + 64 * (index + 1)] = sig_c
     header[PQ_SIGS_AT + FW_PQ_SIG_SIZE * index:PQ_SIGS_AT + FW_PQ_SIG_SIZE * (index + 1)] = sig_pq
     header[MASK_AT] |= 1 << index
@@ -227,10 +243,19 @@ def main():
         try:
             build = bytes.fromhex(subprocess.run(["git", "-C", ROOT, "rev-parse", "HEAD"],
                                                  capture_output=True, text=True).stdout.strip())
+            if len(build) != 20:
+                build = bytes(20)
         except ValueError:
             build = bytes(20)
-        open(args.out, "wb").write(create(open(args.payload, "rb").read(), parse_version(args.version), build))
+        payload = open(args.payload, "rb").read()
+        if len(payload) > 0x1CC000:
+            raise ValueError(f"payload ({len(payload)} B) exceeds STM32U585 app slot (1884160 B)")
+        open(args.out, "wb").write(create(payload, parse_version(args.version), build))
     elif args.cmd == "sign":
+        if not args.test_keys and not args.key:
+            ap.error("provide --key <file> or --test-keys")
+        if not args.test_keys and not args.expect_payload_sha256:
+            ap.error("production signing requires --expect-payload-sha256 <hex> (verify reproducible build hash first)")
         kp = test_key(args.index) if args.test_keys else load_key_file(args.key)
         with open(args.image, "rb") as f:
             raw_img = f.read()
@@ -241,14 +266,24 @@ def main():
         if args.expect_payload_sha256 and phash_hex != args.expect_payload_sha256.strip().lower():
             raise ValueError(f"payload SHA-256 mismatch: image has {phash_hex}, expected {args.expect_payload_sha256}")
         signed = sign(raw_img, kp, args.index)
-        tmp = args.image + ".signing"
-        with open(tmp, "wb") as f:
-            f.write(signed)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp, args.image)
+        img_dir = os.path.dirname(os.path.abspath(args.image)) or "."
+        fd, tmp = tempfile.mkstemp(prefix=".ib-sign-", dir=img_dir)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(signed)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, args.image)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
         print(f"signed slot {args.index}: {format_image_summary(signed)}")
     elif args.cmd == "verify":
+        if not args.test_keys and not args.pubkeys:
+            ap.error("provide --pubkeys <file> or --test-keys")
         pubs = [pubkey_from_seed(test_key(i)) for i in range(FW_KEYS)] if args.test_keys \
             else unpack_pubkeys(open(args.pubkeys, "rb").read())
         ok, msg = verify(open(args.image, "rb").read(), pubs, parse_version(args.min_version))
@@ -261,8 +296,11 @@ def main():
         pubs = [pubkey_from_seed(test_key(i)) for i in range(FW_KEYS)]
         open(args.keys_out, "wb").write(pack_pubkeys(pubs))
         ok, msg = verify(img, pubs)
-        assert ok, msg
+        if not ok:
+            raise RuntimeError(f"test-image self-verify failed: {msg}")
     elif args.cmd == "header":
+        if not args.test_keys and not args.pubkeys:
+            ap.error("provide --pubkeys <file> or --test-keys")
         pubs = [pubkey_from_seed(test_key(i)) for i in range(FW_KEYS)] if args.test_keys \
             else unpack_pubkeys(open(args.pubkeys, "rb").read())
         check_distinct_pubkeys(pubs)

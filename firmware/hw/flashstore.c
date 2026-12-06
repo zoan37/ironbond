@@ -180,10 +180,25 @@ typedef struct {
     bool found;
 } find_t;
 
+// Explicit byte-wise flash reads avoid ARMv8-M unaligned UsageFaults on Device-nGnRnE regions.
+static bool fs_eq_flash(const uint8_t *flash_p, const char *mem_p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        if (flash_p[i] != (uint8_t)mem_p[i])
+            return false;
+    return true;
+}
+
+static void fs_copy_from_flash(uint8_t *dst, const uint8_t *flash_p, size_t n)
+{
+    for (size_t i = 0; i < n; i++)
+        dst[i] = flash_p[i];
+}
+
 static void find_fn(const rec_t *r, void *ctx)
 {
     find_t *f = ctx;
-    if (r->valid && r->name_len == f->nlen && !memcmp(bank(cur) + r->off + 16, f->name, f->nlen)) {
+    if (r->valid && r->name_len == f->nlen && fs_eq_flash(bank(cur) + r->off + 16, f->name, f->nlen)) {
         f->last = *r;
         f->found = true;
     }
@@ -227,9 +242,9 @@ static int append(int b, uint32_t *at, const char *name, size_t nlen, uint8_t fl
     uint32_t span = 16u + body_pad + 16u;
     if (*at + span > dev->bank_size)
         return -1;
-    memcpy(body, name, nlen);
+    fs_copy_from_flash(body, (const uint8_t *)name, nlen);
     if (len)
-        memcpy(body + nlen, data, len);
+        fs_copy_from_flash(body + nlen, data, len);
     memset(h, 0xFF, 16);
     h[0] = (uint8_t)REC_MAGIC, h[1] = (uint8_t)(REC_MAGIC >> 8), h[2] = (uint8_t)nlen, h[3] = flags;
     wr32(h + 4, (uint32_t)len);
@@ -281,7 +296,7 @@ static void copy_fn(const rec_t *r, void *ctx)
 {
     copy_t *c = ctx;
     const uint8_t *name = bank(cur) + r->off + 16;
-    if (!r->valid || c->err || (c->skip && r->name_len == c->skip_len && !memcmp(name, c->skip, c->skip_len)))
+    if (!r->valid || c->err || (c->skip && r->name_len == c->skip_len && fs_eq_flash(name, c->skip, c->skip_len)))
         return;
     find_t f = {.name = (const char *)name, .nlen = r->name_len};
     if (walk(cur, find_fn, &f, NULL) < 0) {
@@ -394,7 +409,7 @@ int fs_read(const char *name, uint8_t *buf, size_t cap)
     if (f.last.data_len > cap)
         return -1;  // HW_STORAGE_ERROR
     (void)take_ecc_fault();
-    memcpy(buf, bank(cur) + f.last.off + 16 + f.last.name_len, f.last.data_len);
+    fs_copy_from_flash(buf, bank(cur) + f.last.off + 16 + f.last.name_len, f.last.data_len);
     if (take_ecc_fault()) {
         memset(buf, 0, cap);
         return -1;
