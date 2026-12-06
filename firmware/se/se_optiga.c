@@ -846,10 +846,14 @@ se_rc_t opt_random(uint8_t *out, size_t len)
     if (!out || len == 0)
         return SE_ERROR;
     // Use shielded I2C encryption whenever the platform binding secret is already paired;
-    // before first PIN setup (unpaired factory chip), fall back to plain TRNG read.
+    // before first PIN setup (unpaired factory chip: SE_SECRET_NOT_FOUND), fall back to plain TRNG read.
+    // Fail closed on SE_SECRET_ERROR (corrupted/tampered optiga_pbs) — never silently downgrade to plaintext.
     uint8_t pbs[OPTIGA_SHARED_SECRET_MAX_LENGTH];
-    bool shielded = (se_secret_store_read("optiga_pbs", pbs, sizeof(pbs)) == SE_SECRET_OK);
+    int sr = se_secret_store_read("optiga_pbs", pbs, sizeof(pbs));
     hw_zeroize(pbs, sizeof(pbs));
+    if (sr != SE_SECRET_OK && sr != SE_SECRET_NOT_FOUND)
+        return SE_ERROR;
+    bool shielded = (sr == SE_SECRET_OK);
     if (!open_app())
         return SE_ERROR;
     se_rc_t rc = SE_OK;

@@ -56,6 +56,7 @@
 
 bool nondet_bool(void);
 uint8_t nondet_u8(void);
+uint32_t nondet_uint32_t(void);
 uint64_t nondet_u64(void);
 
 // ---- Fast exact snprintf / memcmp stubs ----
@@ -550,9 +551,48 @@ static void prove_host_bisim_step(void)
     assert(c_reply == lean_reply);
 }
 
+static void prove_psbt_sig_poll_bounded_session(void)
+{
+    uint32_t t0 = nondet_uint32_t();
+    g_now = t0;
+    host_clear_ram();
+    blocked = false;
+    sigs_ready = true;
+    nsig = 1u;
+    sigs_fetched_mask = 0u;
+    session_start_ms = t0;
+    session_rx_ms = t0;
+
+    // Session is active immediately after approval.
+    assert(host_session_active(t0));
+
+    // First fetch of idx=0 at t0 + 10000 refreshes session_rx_ms.
+    g_now = t0 + 10000u;
+    g_has_rx_frame = true;
+    g_rx_msg_type = MSG_PSBT_SIG;
+    (void)host_tick(0u, 0u);
+    assert(session_rx_ms == t0 + 10000u);
+    assert(host_session_active(t0 + 25000u));
+
+    // Repeated poll of the SAME idx=0 at t0 + 25000 MUST NOT refresh session_rx_ms!
+    g_now = t0 + 25000u;
+    g_has_rx_frame = true;
+    g_rx_msg_type = MSG_PSBT_SIG;
+    (void)host_tick(0u, 0u);
+    assert(session_rx_ms == t0 + 10000u);
+    // Therefore idle auto-lock is NOT postponed past t0 + 10000 + HOST_SESSION_IDLE_MS!
+    assert(!host_session_active(t0 + 10000u + HOST_SESSION_IDLE_MS));
+
+    // And even if session_rx_ms were refreshed right up to the deadline, the hard
+    // HOST_SESSION_MAX_MS cap from approval ALWAYS terminates host_session_active().
+    session_rx_ms = t0 + HOST_SESSION_MAX_MS - 1u;
+    assert(!host_session_active(t0 + HOST_SESSION_MAX_MS));
+}
+
 int main(void)
 {
     prove_host_bisim_init();
     prove_host_bisim_step();
+    prove_psbt_sig_poll_bounded_session();
     return 0;
 }

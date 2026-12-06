@@ -216,18 +216,26 @@ async function refreshSites() {
   } catch { /* ignore */ }
 }
 
-function promptApproveOrigin(origin, walletChanged = false) {
+function shortAddr(addr) {
+  return typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr)
+    ? `${addr.slice(0, 6)}…${addr.slice(-4)}`
+    : '';
+}
+
+function promptApproveOrigin(origin, walletChanged = false, address = '') {
   if (pendingSitePrompt)
     return Promise.resolve({ error: { code: -32002, message: 'Another website connection prompt is already open in the Ironbond device tab.' } });
   const box = document.getElementById('site-proposal');
   if (!box) return Promise.resolve({ result: false });
   pendingSitePrompt = true;
-  log(walletChanged ? `wallet changed: re-approval requested for ${origin}` : `connection request from ${origin}`);
+  const label = shortAddr(address);
+  const acctSuffix = label ? ` (${label})` : '';
+  log(walletChanged ? `wallet changed: re-approval requested for ${origin}${acctSuffix}` : `connection request from ${origin}${acctSuffix}`);
   return new Promise((resolve) => {
     box.hidden = false;
     box.textContent = walletChanged
-      ? `Active wallet changed: ${origin} was previously connected to a different wallet. Connect the current wallet to ${origin}? `
-      : `${origin} wants to connect to your Ironbond device (view your address and send signing requests). `;
+      ? `Active wallet changed: ${origin} was previously connected to a different wallet. Connect current wallet${acctSuffix} to ${origin}? `
+      : `${origin} wants to connect to your Ironbond wallet${acctSuffix} (view your address and send signing requests). `;
     const yes = document.createElement('button');
     const no = document.createElement('button');
     yes.id = 'site-approve';
@@ -258,7 +266,7 @@ async function serve(method, params) {
   }
   if (method === 'approveOrigin') {
     if (!params?.[0]) return { result: false };
-    return promptApproveOrigin(String(params[0]), Boolean(params[1]));
+    return promptApproveOrigin(String(params[0]), Boolean(params[1]), typeof params[2] === 'string' ? params[2] : '');
   }
   if (!client) return { error: { code: 4900, message: 'Ironbond device is not connected.' } };
   if (method === 'address') {
@@ -277,7 +285,7 @@ async function serve(method, params) {
       me = await account();
       const sessionAddr = params[3];
       if (sessionAddr && me.address.toLowerCase() !== String(sessionAddr).toLowerCase())
-        throw new Refused('Connected device account does not match this WalletConnect session.');
+        throw new Refused('Ironbond account unavailable; connect with eth_requestAccounts.');
       if (String(params[0]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       td = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
       const activeChain = params[2] !== undefined ? BigInt(params[2]) : null;
@@ -303,7 +311,7 @@ async function serve(method, params) {
       me = await account();
       const sessionAddr = params[4];
       if (sessionAddr && me.address.toLowerCase() !== String(sessionAddr).toLowerCase())
-        throw new Refused('Connected device account does not match this WalletConnect session.');
+        throw new Refused('Ironbond account unavailable; connect with eth_requestAccounts.');
       if (String(params[1]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       req = personalSignToRequest(params[0], params[2], DEFAULT_PATH, params[3]);
       if (params[3] && req.bytes && /wants you to sign in/.test(new TextDecoder().decode(req.bytes)))
@@ -327,7 +335,7 @@ async function serve(method, params) {
       return { error: { code: 4100, message: e instanceof AntiExfilError ? e.message : 'Could not read the address from the Ironbond device.' } };
     }
     if (!expectedAccount || me.address.toLowerCase() !== String(expectedAccount).toLowerCase()) {
-      return { error: { code: 4100, message: 'Connected device account changed during transaction preparation.' } };
+      return { error: { code: 4100, message: 'Ironbond account unavailable; connect with eth_requestAccounts.' } };
     }
     const unsigned = unsignedTx(tx);
     const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, unsigned)) };

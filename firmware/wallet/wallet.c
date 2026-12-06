@@ -22,9 +22,9 @@
 static const char TEST_MNEMONIC[] =
     "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about";
 
-static uint8_t active_seed[BIP39_SEED_LEN];
-static char active_mnemonic[BIP39_MAX_MNEMONIC];  // kept so a passphrase can be applied or changed
-static char active_passphrase[WALLET_MAX_PASSPHRASE + 1];
+static HW_SECRET_BSS uint8_t active_seed[BIP39_SEED_LEN];
+static HW_SECRET_BSS char active_mnemonic[BIP39_MAX_MNEMONIC];  // kept so a passphrase can be applied or changed
+static HW_SECRET_BSS char active_passphrase[WALLET_MAX_PASSPHRASE + 1];
 static bool seed_set, seed_is_test, has_passphrase;
 
 const char *wallet_status(void)

@@ -14,7 +14,7 @@ static const char RING[] = "D0123456789";  // D = done
 #define REPEAT_EVERY_MS 90
 
 static hw_display_t *disp;
-static char pin[KS_PIN_MAX + 1];
+static HW_SECRET_BSS char pin[KS_PIN_MAX + 1];
 static int len, pos, cancellable;
 static const char *title, *note;
 static uint8_t repeat_btn;

@@ -42,6 +42,18 @@ else
     if arm-none-eabi-readelf -lW "$elf" | grep LOAD | grep -q 'RWE'; then
         echo "FAIL: a segment is both writable and executable"; fail=1
     fi
+    # Verify persistent seed/mnemonic/passphrase buffers reside in RDP1-protected SRAM2 (0x20030000..0x2003FFFF).
+    for sec_sym in active_seed active_mnemonic active_passphrase; do
+        addr=$(echo "$syms" | awk -v s="$sec_sym" '$3 == s { print $1; exit }')
+        if [ -z "$addr" ]; then
+            echo "FAIL: secret symbol $sec_sym missing from $elf"; fail=1
+        else
+            dec=$((0x$addr))
+            if [ "$dec" -lt $((0x20030000)) ] || [ "$dec" -ge $((0x20040000)) ]; then
+                echo "FAIL: $sec_sym at 0x$addr is outside RDP1-protected SRAM2 (0x20030000..0x2003FFFF)"; fail=1
+            fi
+        fi
+    done
 fi
 # secp256k1-zkp is a test oracle only (docs/anti-exfil.md); it must never reach firmware.
 if echo "$syms" | grep -qE ' [Tt] secp256k1_(ecdsa_s2c|anti_exfil|ecdsa_anti_exfil|rangeproof|surjectionproof|pedersen)'; then

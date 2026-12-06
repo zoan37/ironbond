@@ -12,6 +12,8 @@
 #include "seedflow.h"
 #include "wallet.h"
 
+__attribute__((weak)) void ironbond_se_clear_ram(void) {}
+
 void ironbond_emergency_scrub(void);
 void ironbond_emergency_scrub(void)
 {
@@ -24,6 +26,7 @@ void ironbond_emergency_scrub(void)
     seedflow_clear_ram();
     policy_clear_ram();
     wallet_clear();
+    ironbond_se_clear_ram();
 }
 
 void fault_detected(void)

@@ -1264,24 +1264,27 @@ structure BootProvision where
   wrpEnd       : Nat
   sramRstHigh  : Bool
   sram2RstHigh : Bool
+  swapBank     : Bool
   deriving DecidableEq
 
-/-- Exact model of `boot_main.c` (`BOOT_REQUIRE_WRP` production PCB gate):
-    requires WRP1A locked (`UNLOCK=0`) across bootloader pages `0..14` and
+/-- Exact model of `boot_gates.h:boot_wrp_provisioned()` (`BOOT_REQUIRE_WRP` production PCB gate):
+    requires WRP1A locked (`UNLOCK=0`) across exact bootloader pages `0..14` (leaving page 15
+    writable for rollback updates), `SWAP_BANK=0` (so physical Bank 1 maps to `0x08000000`), and
     both `SRAM_RST` and `SRAM2_RST` active-low (`0`) so SRAM auto-erases on reset. -/
 def bootWrpProvisioned (p : BootProvision) : Bool :=
-  !p.wrpUnlocked && (p.wrpStart == 0) && (p.wrpEnd >= 14) && !p.sramRstHigh && !p.sram2RstHigh
+  !p.wrpUnlocked && (p.wrpStart == 0) && (p.wrpEnd == 14) &&
+  !p.sramRstHigh && !p.sram2RstHigh && !p.swapBank
 
-/-- Theorem 13.2 (Production Boot Requires Locked WRP 0..14 and Auto-Erase SRAM):
-    If `bootWrpProvisioned p = true`, then WRP is locked across pages `0..14` and
-    both hardware SRAM reset-erase option bits are active. -/
+/-- Theorem 13.2 (Production Boot Requires Exact WRP 0..14, SWAP_BANK=0 and Auto-Erase SRAM):
+    If `bootWrpProvisioned p = true`, then WRP is locked across exact pages `0..14`,
+    `SWAP_BANK = 0`, and both hardware SRAM reset-erase option bits are active. -/
 theorem boot_wrp_and_sram_rst_required (p : BootProvision)
     (hok : bootWrpProvisioned p = true) :
-    p.wrpUnlocked = false ∧ p.wrpStart = 0 ∧ p.wrpEnd ≥ 14 ∧
-    p.sramRstHigh = false ∧ p.sram2RstHigh = false := by
+    p.wrpUnlocked = false ∧ p.wrpStart = 0 ∧ p.wrpEnd = 14 ∧
+    p.sramRstHigh = false ∧ p.sram2RstHigh = false ∧ p.swapBank = false := by
   unfold bootWrpProvisioned at hok
-  simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq, decide_eq_true_eq] at hok
-  exact ⟨hok.1.1.1.1, hok.1.1.1.2, hok.1.1.2, hok.1.2, hok.2⟩
+  simp only [Bool.and_eq_true, Bool.not_eq_true', beq_iff_eq] at hok
+  exact ⟨hok.1.1.1.1.1, hok.1.1.1.1.2, hok.1.1.1.2, hok.1.1.2, hok.1.2, hok.2⟩
 
 /-- Model of `slip10_ed25519_derive()`: accepts a path iff every element has the hardened bit set. -/
 def slip10PathValid : List Bool -> Bool
@@ -1312,5 +1315,66 @@ theorem fw_supply_chain_requires_hash_and_self_verify (h b m : Bool)
   · simp [hh]
   · simp [hb]
   · simp [hm]
+
+/-! ## 14. Bitcoin Mainnet Clear-Signing Policy (`btc.c` + `feeguard.c`) -/
+
+/-- Exact model of `btc_tx_intent()` on Bitcoin Mainnet (`FEE_BTC` + standard script
+    allowlist + balance conservation + sat/vB fee-rate escalation). -/
+def btcMainAccept (totalIn totalOut sent vsize : Nat) (scriptsOk : Bool) : Option Risk :=
+  if totalOut > totalIn || !scriptsOk || vsize == 0 then
+    none
+  else
+    let fee := totalIn - totalOut
+    let rate10 := (fee * 10) / vsize
+    let lim : FeeLimits := { warn := 50000, danger := 200000, refuse := 1000000 }
+    match feeGuard .none fee sent lim with
+    | none   => none
+    | some r =>
+      if rate10 > 10000 then some (maxRisk r .danger)
+      else if rate10 > 3000 then some (maxRisk r .warn)
+      else some r
+
+/-- Theorem 14.1 (Bitcoin Imbalance, Non-Standard Script, or >0.01 BTC Fee Refusal):
+    Outputs exceeding inputs, any non-standard/OP_RETURN output script, zero vsize,
+    or a fee above `FEE_BTC.refuse` (1,000,000 sat = 0.01 BTC) is ALWAYS refused. -/
+theorem btc_refuses_imbalance_bad_script_or_over_cap
+    (totalIn totalOut sent vsize : Nat) (scriptsOk : Bool)
+    (hbad : totalOut > totalIn ∨ scriptsOk = false ∨ vsize = 0 ∨ totalIn - totalOut > 1000000) :
+    btcMainAccept totalIn totalOut sent vsize scriptsOk = none := by
+  unfold btcMainAccept
+  rcases hbad with ho | hs | hv | hf
+  · simp [ho]
+  · simp [hs]
+  · simp [hv]
+  · by_cases hcond : (totalOut > totalIn || !scriptsOk || vsize == 0) = true
+    · simp [hcond]
+    · simp [hcond, feeGuard, hf]
+
+/-- Theorem 14.2 (Bitcoin Extreme Fee Rate or Proportional Fee Forces `Risk.danger`):
+    Any accepted Mainnet Bitcoin transaction with fee rate `> 1000 sat/vB` (`rate10 > 10000`)
+    or `sent > 0 ∧ fee > sent` MUST carry `Risk.danger` (red warning + 3 s hold). -/
+theorem btc_extreme_feerate_forces_danger
+    (totalIn totalOut sent vsize : Nat) (scriptsOk : Bool) (r : Risk)
+    (hacc : btcMainAccept totalIn totalOut sent vsize scriptsOk = some r)
+    (hhigh : ((totalIn - totalOut) * 10) / vsize > 10000 ∨ (sent > 0 ∧ totalIn - totalOut > sent)) :
+    r = .danger := by
+  unfold btcMainAccept at hacc
+  split at hacc
+  · contradiction
+  · dsimp only at hacc
+    cases hfg : feeGuard .none (totalIn - totalOut) sent { warn := 50000, danger := 200000, refuse := 1000000 } with
+    | none => simp [hfg] at hacc
+    | some r0 =>
+      simp only [hfg] at hacc
+      rcases hhigh with hrate | hprop
+      · simp only [hrate, ↓reduceIte, Option.some.injEq] at hacc
+        rw [← hacc]; cases r0 <;> decide
+      · have hr0 : r0 = .danger := (feeguard_monotonic_and_proportional_danger _ _ _ _ _ hfg).2 hprop
+        subst hr0
+        split at hacc
+        · injection hacc with h; rw [← h]; decide
+        · split at hacc
+          · injection hacc with h; rw [← h]; decide
+          · injection hacc with h; exact h.symm
 
 end Ironbond

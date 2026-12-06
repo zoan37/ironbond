@@ -109,7 +109,9 @@ static uint16_t rx_free_space(void)
     return (uint16_t)((USB_RX_CAP - 1u) - used);
 }
 
+#ifndef USB_SPIN_LIMIT
 #define USB_SPIN_LIMIT 200000u
+#endif
 
 static void fifo_flush_tx(uint32_t num)
 {

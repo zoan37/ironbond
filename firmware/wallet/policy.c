@@ -41,7 +41,7 @@ _Static_assert(SEAL_LEN <= 2048u, "policy book must fit inside FS_DATA_MAX (2048
 // Passphrase (25th-word) wallets keep policy books strictly in RAM so signing
 // from a hidden wallet leaves zero flashstore fingerprint or record (plausible
 // deniability + prevents typo'd passphrases from exhausting flashstore).
-static _Alignas(4) book_t ram_recip, ram_agent, work_book;
+static HW_SECRET_BSS _Alignas(4) book_t ram_recip, ram_agent, work_book;
 static bool ram_recip_set, ram_agent_set;
 static uint32_t ram_fp;
 
@@ -110,8 +110,8 @@ static void ram_sync_fp(uint32_t fp)
 // Always leaves *b in a sanitized empty state on error; never publishes unvalidated bytes.
 static int load_status(int kind, book_t *b)
 {
-    static _Alignas(4) uint8_t sealed[SEAL_LEN];
-    static _Alignas(4) book_t plain;
+    static HW_SECRET_BSS _Alignas(4) uint8_t sealed[SEAL_LEN];
+    static HW_SECRET_BSS _Alignas(4) book_t plain;
     char name[16];
     uint8_t key[32], tag[16];
     chacha20poly1305_ctx c;

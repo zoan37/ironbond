@@ -65,7 +65,7 @@ static bool is_xmr_watch;         // Monero view-key export (approval, no signat
 static bool is_xmr_ki;            // Monero key image sync (approval opens the session)
 static bool is_xmr_tx;            // Monero transfer under review
 static bool xmr_tx_ready;         // ...approved and built: parts and CLSAGs can be fetched
-static xmr_tx_t xtx;              // points into upload[]
+static HW_SECRET_BSS xmr_tx_t xtx;  // points into upload[] (holds blinding masks while signing)
 static uint64_t xmr_ki_left;      // key images the approved sync may still return (0 = no session)
 static uint64_t xmr_ki_asked;     // outputs in the sync waiting for approval
 static uint32_t xmr_path[3];
@@ -79,8 +79,11 @@ static bool ae;                   // this request uses anti-exfil
 static uint8_t ae_commits[MAX_SIGS][32];
 static uint32_t ae_since;
 static uint32_t session_rx_ms;
+static uint32_t session_start_ms;
+static uint32_t sigs_fetched_mask;
 #define AE_TIMEOUT_MS 30000
 #define HOST_SESSION_IDLE_MS 30000u
+#define HOST_SESSION_MAX_MS 420000u  // 5m idle + up to 2m active multi-packet fetch extension
 
 static void ae_cancel(void);
 
@@ -89,10 +92,15 @@ static void host_reset_session(bool cancel_ui)
     xmr_ki_left = 0;
     xmr_tx_ready = false;
     xmr_tx_clear(&xtx);
+    if (upload_len) {
+        hw_zeroize(upload, sizeof(upload));
+        upload_len = 0;
+    }
     if (sigs_ready) {
         hw_zeroize(sigs, sizeof(sigs));
         sigs_ready = false;
     }
+    sigs_fetched_mask = 0;
     if (pq_out_len) {
         hw_zeroize(pq_out, sizeof(pq_out));
         pq_out_len = 0;
@@ -163,7 +171,8 @@ bool host_waiting_for_user(void)
 bool host_session_active(uint32_t now_ms)
 {
     bool approved_transfer = xmr_ki_left > 0 || xmr_tx_ready || sigs_ready;
-    return approved_transfer && (now_ms - session_rx_ms < HOST_SESSION_IDLE_MS);
+    return approved_transfer && (now_ms - session_rx_ms < HOST_SESSION_IDLE_MS) &&
+           (now_ms - session_start_ms < HOST_SESSION_MAX_MS);
 }
 
 static void respond(uint8_t status, const char *text);
@@ -756,9 +765,14 @@ static void handle_psbt_sig(void)
     static const uint8_t allowed[] = {T_INDEX};
     uint8_t idx;
     begin_response();
-    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !tlv_fixed(T_INDEX, &idx, 1) || !sigs_ready || idx >= nsig) {
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !tlv_fixed(T_INDEX, &idx, 1) || !sigs_ready ||
+        idx >= nsig || idx >= (sizeof(btx.in) / sizeof(btx.in[0]))) {
         respond(ST_BAD_REQUEST, sigs_ready ? "Malformed request" : "No signed PSBT");
         return;
+    }
+    if (!(sigs_fetched_mask & (1u << idx))) {
+        sigs_fetched_mask |= (1u << idx);
+        session_rx_ms = hw_millis();
     }
     if (btx.in[idx].kind == BTC_P2TR) {  // BIP340: 64 bytes + the sighash type (0 = DEFAULT)
         proto_tlv_add(&resp, T_SIG, sigs[idx], 64);
@@ -1199,8 +1213,7 @@ static void handle(void)
         xmr_tx_clear(&xtx);
     }
     if ((req.type == MSG_XMR_KEY_IMAGE && xmr_ki_left > 0) ||
-        ((req.type == MSG_XMR_TX_PART || req.type == MSG_XMR_TX_BP || req.type == MSG_XMR_TX_CLSAG) && xmr_tx_ready) ||
-        (req.type == MSG_PSBT_SIG && sigs_ready))
+        ((req.type == MSG_XMR_TX_PART || req.type == MSG_XMR_TX_BP || req.type == MSG_XMR_TX_CLSAG) && xmr_tx_ready))
         session_rx_ms = hw_millis();
     switch (req.type) {
     case MSG_INFO: {
@@ -1323,6 +1336,8 @@ static void handle_ae_reveal(void)
         released = ok;
     } else if (ok) {
         sigs_ready = true;
+        sigs_fetched_mask = 0;
+        session_start_ms = session_rx_ms = hw_millis();
         respond(ST_OK, NULL);
         released = true;
     } else {
@@ -1347,14 +1362,14 @@ static void finish_signing(flow_result_t res)
     if (res == FLOW_APPROVED && is_xmr_ki) {
         REQUIRE_APPROVED(res);
         xmr_ki_left = xmr_ki_asked;  // the session opens only here
-        session_rx_ms = hw_millis();
+        session_start_ms = session_rx_ms = hw_millis();
         respond(ST_OK, NULL);
         snprintf(detail, sizeof(detail), "Sending key images...");
     } else if (res == FLOW_APPROVED && is_xmr_tx) {
         REQUIRE_APPROVED(res);
         if (xmr_tx_build(&xtx) == 0) {
             xmr_tx_ready = true;
-            session_rx_ms = hw_millis();
+            session_start_ms = session_rx_ms = hw_millis();
             respond(ST_OK, NULL);
             snprintf(detail, sizeof(detail), "Building the transaction with your computer...");
         } else {
@@ -1471,7 +1486,8 @@ static void finish_signing(flow_result_t res)
         hw_zeroize(priv, sizeof(priv));
         if (ok) {
             sigs_ready = true;
-            session_rx_ms = hw_millis();
+            sigs_fetched_mask = 0;
+            session_start_ms = session_rx_ms = hw_millis();
             respond(ST_OK, NULL);
             snprintf(detail, sizeof(detail), "Signed %d input%s. Your computer collects the signatures.", nsig,
                      nsig == 1 ? "" : "s");

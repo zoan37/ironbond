@@ -55,6 +55,7 @@ inductive CExpr where
   | ge   (a b : CExpr)
   | add  (a b : CExpr)
   | sub  (a b : CExpr)
+  | mul  (a b : CExpr)
   | div  (a b : CExpr)
   | ite  (c t f : CExpr)
 
@@ -75,6 +76,7 @@ abbrev Env := String -> CVal
   | .ge  a b   => .bv (decide ((eval env a).asNat >= (eval env b).asNat))
   | .add a b   => .nv ((eval env a).asNat + (eval env b).asNat)
   | .sub a b   => .nv ((eval env a).asNat - (eval env b).asNat)
+  | .mul a b   => .nv ((eval env a).asNat * (eval env b).asNat)
   | .div a b   => .nv ((eval env a).asNat / (eval env b).asNat)
   | .ite c t f => if (eval env c).asBool then eval env t else eval env f
 
@@ -1185,6 +1187,161 @@ theorem ast_hostStep_reply_sound (s : HostState) (e : HostEvent) :
       simp [h, ast_hostStep_reply, hostBusyNow, hostStep, env_host, encodeHostEvent, encodeHostUI, encodeHostReply, eval, CVal.asBool, CVal.asNat]
 
 -- ============================================================================
+-- 15. Bitcoin Mainnet, STM32U585 Boot WRP / USB Session & Extension Isolation
+-- ============================================================================
+
+def ast_btcMainAccept : CExpr :=
+  let totalIn  := CExpr.var "totalIn"
+  let totalOut := CExpr.var "totalOut"
+  let sent     := CExpr.var "sent"
+  let vsize    := CExpr.var "vsize"
+  let fee      := CExpr.sub totalIn totalOut
+  let rate10   := CExpr.div (CExpr.mul fee (.u64 10)) vsize
+  let badBase  := CExpr.or (CExpr.gt totalOut totalIn)
+                    (CExpr.or (CExpr.not (.var "scriptsOk")) (CExpr.eq vsize (.u64 0)))
+  let isRefuse := CExpr.gt fee (.u64 1000000)
+  let isDanger := CExpr.or (CExpr.gt fee (.u64 200000))
+                    (CExpr.or (CExpr.and (CExpr.gt sent (.u64 0)) (CExpr.gt fee sent))
+                              (CExpr.gt rate10 (.u64 10000)))
+  let isWarn   := CExpr.or (CExpr.gt fee (.u64 50000))
+                    (CExpr.or (CExpr.and (CExpr.gt sent (.u64 0)) (CExpr.gt fee (CExpr.div sent (.u64 10))))
+                              (CExpr.gt rate10 (.u64 3000)))
+  CExpr.ite (CExpr.or badBase isRefuse) (.u64 0)
+    (CExpr.ite isDanger (.u64 3)
+      (CExpr.ite isWarn (.u64 2) (.u64 1)))
+
+def env_btcMain (totalIn totalOut sent vsize : Nat) (scriptsOk : Bool) : Env
+  | "totalIn"   => .nv totalIn
+  | "totalOut"  => .nv totalOut
+  | "sent"      => .nv sent
+  | "vsize"     => .nv vsize
+  | "scriptsOk" => .bv scriptsOk
+  | _           => .nv 0
+
+/-- Soundness Theorem B29: `ast_btcMainAccept` equals `encodeOptRisk (btcMainAccept ...)` on ALL inputs. -/
+theorem ast_btcMainAccept_sound (totalIn totalOut sent vsize : Nat) (scriptsOk : Bool) :
+    (eval (env_btcMain totalIn totalOut sent vsize scriptsOk) ast_btcMainAccept).asNat =
+    encodeOptRisk (btcMainAccept totalIn totalOut sent vsize scriptsOk) := by
+  unfold ast_btcMainAccept btcMainAccept feeGuard env_btcMain
+  simp only [eval, CVal.asBool_bv, CVal.asNat_nv, maxRisk, riskRank]
+  by_cases h1 : totalOut > totalIn
+  · simp [h1, encodeOptRisk]
+  · cases scriptsOk
+    · simp [h1, encodeOptRisk]
+    · by_cases h2 : vsize = 0
+      · simp [h1, h2, encodeOptRisk]
+      · by_cases h3 : totalIn - totalOut > 1000000
+        · simp [h1, h2, h3, encodeOptRisk]
+        · by_cases h4 : totalIn - totalOut > 200000
+          · simp [h1, h2, h3, h4, encodeOptRisk]
+          · by_cases h5 : sent > 0 ∧ totalIn - totalOut > sent
+            · simp [h1, h2, h3, h4, h5.1, h5.2, encodeOptRisk]
+            · by_cases h6 : ((totalIn - totalOut) * 10) / vsize > 10000
+              · by_cases h7 : totalIn - totalOut > 50000
+                · simp [h1, h2, h3, h4, h5, h6, h7, encodeOptRisk]
+                · by_cases h8 : sent > 0 ∧ totalIn - totalOut > sent / 10
+                  · have h5' : ¬(totalIn - totalOut > sent) := fun hm => h5 ⟨h8.1, hm⟩
+                    simp [h1, h2, h3, h4, h5', h6, h7, h8.1, h8.2, encodeOptRisk]
+                  · simp [h1, h2, h3, h4, h5, h6, h7, h8, encodeOptRisk]
+              · by_cases h7 : totalIn - totalOut > 50000
+                · simp [h1, h2, h3, h4, h5, h6, h7, encodeOptRisk]
+                · by_cases h8 : sent > 0 ∧ totalIn - totalOut > sent / 10
+                  · have h5' : ¬(totalIn - totalOut > sent) := fun hm => h5 ⟨h8.1, hm⟩
+                    by_cases h9 : ((totalIn - totalOut) * 10) / vsize > 3000 <;>
+                      simp [h1, h2, h3, h4, h5', h6, h7, h8.1, h8.2, h9, encodeOptRisk]
+                  · by_cases h9 : ((totalIn - totalOut) * 10) / vsize > 3000
+                    · simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, encodeOptRisk]
+                    · simp [h1, h2, h3, h4, h5, h6, h7, h8, h9, encodeOptRisk]
+
+def ast_bootWrpProvisioned : CExpr :=
+  CExpr.and (CExpr.not (.var "wrpUnlocked"))
+    (CExpr.and (CExpr.eq (.var "wrpStart") (.u64 0))
+      (CExpr.and (CExpr.eq (.var "wrpEnd") (.u64 14))
+        (CExpr.and (CExpr.not (.var "sramRstHigh"))
+          (CExpr.and (CExpr.not (.var "sram2RstHigh")) (CExpr.not (.var "swapBank"))))))
+
+def env_bootWrp (p : BootProvision) : Env
+  | "wrpUnlocked"  => .bv p.wrpUnlocked
+  | "wrpStart"     => .nv p.wrpStart
+  | "wrpEnd"       => .nv p.wrpEnd
+  | "sramRstHigh"  => .bv p.sramRstHigh
+  | "sram2RstHigh" => .bv p.sram2RstHigh
+  | "swapBank"     => .bv p.swapBank
+  | _              => .nv 0
+
+/-- Soundness Theorem B30: `ast_bootWrpProvisioned` equals `Ironbond.bootWrpProvisioned` on ALL inputs. -/
+theorem ast_bootWrpProvisioned_sound (p : BootProvision) :
+    (eval (env_bootWrp p) ast_bootWrpProvisioned).asBool = bootWrpProvisioned p := by
+  rcases p with ⟨u, st, en, s1, s2, sb⟩
+  unfold ast_bootWrpProvisioned bootWrpProvisioned env_bootWrp
+  cases u <;> cases s1 <;> cases s2 <;> cases sb <;> simp [eval, CVal.asBool, CVal.asNat]
+
+def ast_usbPacketAllowed : CExpr :=
+  CExpr.and (.var "configured")
+    (CExpr.and (CExpr.not (.var "halted"))
+      (CExpr.eq (.var "curSession") (.var "expectedSession")))
+
+def env_usbSession (cfg halt : Bool) (cur exp : Nat) : Env
+  | "configured"      => .bv cfg
+  | "halted"          => .bv halt
+  | "curSession"      => .nv cur
+  | "expectedSession" => .nv exp
+  | _                 => .nv 0
+
+/-- Soundness Theorem B31: `ast_usbPacketAllowed` equals `Ironbond.usbPacketAllowed` on ALL inputs. -/
+theorem ast_usbPacketAllowed_sound (cfg halt : Bool) (cur exp : Nat) :
+    (eval (env_usbSession cfg halt cur exp) ast_usbPacketAllowed).asBool =
+    usbPacketAllowed cfg halt cur exp := by
+  unfold ast_usbPacketAllowed usbPacketAllowed env_usbSession
+  cases cfg <;> cases halt <;> simp [eval, CVal.asBool, CVal.asNat]
+
+def ast_extAccountsExposed : CExpr :=
+  CExpr.and (.var "hasBinding") (CExpr.eq (.var "boundAddr") (.var "activeAddr"))
+
+def ast_extCanSign : CExpr :=
+  CExpr.and (.var "hasBinding") (CExpr.eq (.var "boundAddr") (.var "activeAddr"))
+
+def ast_extCanSwitchChain : CExpr :=
+  .var "hasBinding"
+
+def env_ext (bound : Option Nat) (activeAddr : Nat) : Env
+  | "hasBinding" => .bv bound.isSome
+  | "boundAddr"  => .nv (bound.getD 0)
+  | "activeAddr" => .nv activeAddr
+  | _            => .nv 0
+
+/-- Soundness Theorem B32: `ast_extAccountsExposed` equals `!(extEthAccounts b origin activeAddr).isEmpty`. -/
+theorem ast_extAccountsExposed_sound (b : OriginBindings) (origin activeAddr : Nat) :
+    (eval (env_ext (b origin) activeAddr) ast_extAccountsExposed).asBool =
+    !(extEthAccounts b origin activeAddr).isEmpty := by
+  unfold ast_extAccountsExposed extEthAccounts env_ext
+  cases hb : b origin with
+  | none => rfl
+  | some a =>
+    by_cases h : a = activeAddr
+    · subst h; simp [eval, CVal.asBool, CVal.asNat]
+    · simp [h, Ne.symm h, eval, CVal.asBool, CVal.asNat]
+
+/-- Soundness Theorem B33: `ast_extCanSign` equals `Ironbond.extCanSign b origin activeAddr`. -/
+theorem ast_extCanSign_sound (b : OriginBindings) (origin activeAddr : Nat) :
+    (eval (env_ext (b origin) activeAddr) ast_extCanSign).asBool =
+    extCanSign b origin activeAddr := by
+  unfold ast_extCanSign extCanSign env_ext
+  cases hb : b origin with
+  | none => rfl
+  | some a =>
+    by_cases h : a = activeAddr
+    · subst h; simp [eval, CVal.asBool, CVal.asNat]
+    · simp [beq_false_of_ne h, beq_false_of_ne (Ne.symm h), eval, CVal.asBool, CVal.asNat]
+
+/-- Soundness Theorem B34: `ast_extCanSwitchChain` equals `Ironbond.extCanSwitchChain b origin`. -/
+theorem ast_extCanSwitchChain_sound (b : OriginBindings) (origin activeAddr : Nat) :
+    (eval (env_ext (b origin) activeAddr) ast_extCanSwitchChain).asBool =
+    extCanSwitchChain b origin := by
+  unfold ast_extCanSwitchChain extCanSwitchChain env_ext
+  cases hb : b origin <;> rfl
+
+-- ============================================================================
 -- Minimal Deterministic C99 Pretty-Printer (~30 lines TCB)
 -- ============================================================================
 
@@ -1203,6 +1360,7 @@ def emitExpr : CExpr -> String
   | .ge  a b   => s!"(({emitExpr a}) >= ({emitExpr b}))"
   | .add a b   => s!"(({emitExpr a}) + ({emitExpr b}))"
   | .sub a b   => s!"(({emitExpr a}) - ({emitExpr b}))"
+  | .mul a b   => s!"(({emitExpr a}) * ({emitExpr b}))"
   | .div a b   => s!"(({emitExpr a}) / ({emitExpr b}))"
   | .ite c t f => s!"(({emitExpr c}) ? ({emitExpr t}) : ({emitExpr f}))"
 
@@ -1326,6 +1484,47 @@ def emitHeader : String :=
     "static inline uint64_t lean_spec_host_step_reply(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {",
     s!"    return {emitExpr ast_hostStep_reply};",
     "}",
+    "",
+    "static inline uint64_t lean_spec_btc_main_accept(uint64_t totalIn, uint64_t totalOut, uint64_t sent, uint64_t vsize, bool scriptsOk) {",
+    s!"    return {emitExpr ast_btcMainAccept};",
+    "}",
+    "",
+    "static inline bool lean_spec_boot_wrp_provisioned(bool wrpUnlocked, uint64_t wrpStart, uint64_t wrpEnd, bool sramRstHigh, bool sram2RstHigh, bool swapBank) {",
+    s!"    return {emitExpr ast_bootWrpProvisioned};",
+    "}",
+    "",
+    "static inline bool lean_spec_usb_packet_allowed(bool configured, bool halted, uint64_t curSession, uint64_t expectedSession) {",
+    s!"    return {emitExpr ast_usbPacketAllowed};",
+    "}",
+    ""
+  ]
+
+def emitJsExpr : CExpr -> String
+  | .var x     => x
+  | .u64 n     => s!"{n}n"
+  | .bool b    => if b then "true" else "false"
+  | .not e     => s!"(!({emitJsExpr e}))"
+  | .and a b   => s!"(({emitJsExpr a}) && ({emitJsExpr b}))"
+  | .or  a b   => s!"(({emitJsExpr a}) || ({emitJsExpr b}))"
+  | .eq  a b   => s!"(({emitJsExpr a}) === ({emitJsExpr b}))"
+  | .ne  a b   => s!"(({emitJsExpr a}) !== ({emitJsExpr b}))"
+  | .lt  a b   => s!"(({emitJsExpr a}) < ({emitJsExpr b}))"
+  | .le  a b   => s!"(({emitJsExpr a}) <= ({emitJsExpr b}))"
+  | .gt  a b   => s!"(({emitJsExpr a}) > ({emitJsExpr b}))"
+  | .ge  a b   => s!"(({emitJsExpr a}) >= ({emitJsExpr b}))"
+  | .add a b   => s!"(({emitJsExpr a}) + ({emitJsExpr b}))"
+  | .sub a b   => s!"(({emitJsExpr a}) - ({emitJsExpr b}))"
+  | .mul a b   => s!"(({emitJsExpr a}) * ({emitJsExpr b}))"
+  | .div a b   => s!"(({emitJsExpr a}) / ({emitJsExpr b}))"
+  | .ite c t f => s!"(({emitJsExpr c}) ? ({emitJsExpr t}) : ({emitJsExpr f}))"
+
+def emitJsModule : String :=
+  String.intercalate "\n" [
+    "// AUTO-GENERATED BY LEAN 4 (formal/lean/VerifiedCBridge.lean). DO NOT EDIT BY HAND.",
+    "// Pretty-printed directly from proved CExpr ASTs (extEthAccounts / extCanSign / extCanSwitchChain).",
+    s!"export const leanSpecExtAccountsExposed = (hasBinding, boundAddr, activeAddr) => {emitJsExpr ast_extAccountsExposed};",
+    s!"export const leanSpecExtCanSign = (hasBinding, boundAddr, activeAddr) => {emitJsExpr ast_extCanSign};",
+    s!"export const leanSpecExtCanSwitchChain = (hasBinding) => {emitJsExpr ast_extCanSwitchChain};",
     ""
   ]
 

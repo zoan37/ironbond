@@ -47,6 +47,7 @@ add_custom_command(TARGET ironbond-app.elf POST_BUILD
 # 3. Hybrid PQ Bootloader (IBFW v2: 2-of-3 BIP340 Schnorr + NIST FIPS 204 ML-DSA-65)
 set(IRONBOND_BOOT_KEYS_HEADER "" CACHE FILEPATH "C header defining boot_keys[FW_KEYS] for production signing")
 option(IRONBOND_ALLOW_TEST_BOOT_KEYS "Allow public deterministic --test-keys in ironbond-boot (DEV/CI ONLY)" OFF)
+option(IRONBOND_REQUIRE_WRP "Require hardware WRP1A (pages 0..14) + SRAM_RST=0 + SRAM2_RST=0 in ironbond-boot (PRODUCTION)" OFF)
 if(IRONBOND_BOOT_KEYS_HEADER)
     get_filename_component(BOOT_KEYS_DIR "${IRONBOND_BOOT_KEYS_HEADER}" DIRECTORY)
     set(BOOT_KEYS_DEP "${IRONBOND_BOOT_KEYS_HEADER}")
@@ -71,6 +72,9 @@ add_executable(ironbond-boot.elf
     ${TP}/cmsis_u5/upstream/Source/Templates/system_stm32u5xx.c
     ${TP}/cmsis_u5/upstream/Source/Templates/gcc/startup_stm32u585xx.s)
 target_include_directories(ironbond-boot.elf PRIVATE "${BOOT_KEYS_DIR}")
+if(IRONBOND_REQUIRE_WRP)
+    target_compile_definitions(ironbond-boot.elf PRIVATE BOOT_REQUIRE_WRP=1)
+endif()
 target_link_libraries(ironbond-boot.elf boot secp256k1 mldsa_native trezor_crypto)
 target_link_options(ironbond-boot.elf PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_boot.ld
                     -Wl,-Map=ironbond-boot.map -Wl,--print-memory-usage)

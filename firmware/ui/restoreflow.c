@@ -20,15 +20,16 @@ typedef enum { R_COUNT, R_WORD, R_BAD, R_CONFIRM } stage_t;
 static hw_display_t *disp;
 static stage_t stage;
 static int nwords, count_choice, cur;  // cur: index of the word being entered
-static int words[24];
-static char prefix[9];
+static HW_SECRET_BSS int words[24];
+static HW_SECRET_BSS char prefix[9];
 static char ring[28];  // ACCEPT (optional) + valid next letters
 static int ring_len, pos, accept_idx;
 static uint8_t repeat_btn;
 static uint32_t held_since, last_repeat;
 // The wallet as it was before, to put back if the user cancels at the end.
-static uint8_t prev_entropy[32], prev_len;
-static char prev_pass[WALLET_MAX_PASSPHRASE + 1];
+static HW_SECRET_BSS uint8_t prev_entropy[32];
+static uint8_t prev_len;
+static HW_SECRET_BSS char prev_pass[WALLET_MAX_PASSPHRASE + 1];
 static bool had_prev;
 
 static const int COUNTS[] = {12, 18, 24};

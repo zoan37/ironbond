@@ -471,8 +471,8 @@ void app_tick(void)
     // dispatch so an open host request, passphrase prompt, or PIN-change screen cannot keep
     // secrets in RAM indefinitely. Pause idle lock only while an already-approved host transfer
     // (Monero sync/tx or PSBT signature collection) is actively exchanging frames.
-    if (!security_is_locked() && !host_session_active(now) && (now - last_activity_ms >= IDLE_LOCK_MS) &&
-        security_seed_stored()) {
+    if (!security_is_locked() && (now - last_activity_ms >= IDLE_LOCK_MS) && !host_session_active(now) &&
+        security_can_lock()) {
         if (security_lock_now()) {
             host_set_blocked(true);
             host_active = false;

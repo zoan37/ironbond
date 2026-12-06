@@ -399,8 +399,8 @@ static void fill_trng_sample(uint8_t buf[ENTROPY_SAMPLE_LEN], bool healthy, uint
 static void cmd_entropy(char *args)
 {
     unsigned mcuOk = 0, tr01Ok = 0, optOk = 0, ateccPres = 0, ateccOk = 0, diceSane = 0;
-    char dice_str[256] = {0};
-    if (sscanf(args, "%u %u %u %u %u %u %255s", &mcuOk, &tr01Ok, &optOk, &ateccPres, &ateccOk, &diceSane, dice_str) != 7) {
+    char dice_str[1025] = {0};
+    if (sscanf(args, "%u %u %u %u %u %u %1024s", &mcuOk, &tr01Ok, &optOk, &ateccPres, &ateccOk, &diceSane, dice_str) != 7) {
         printf("ERR_CMD\n");
         return;
     }

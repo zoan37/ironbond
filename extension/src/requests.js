@@ -137,7 +137,7 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   );
   if (spec.kind === 3) {
     p = concat(p, tlv(T.HL_AGENT, reqStr(m.agentAddress, 'agentAddress')),
-      tlv(T.HL_AGENT_NAME, m.agentName === undefined ? '' : reqStr(m.agentName, 'agentName')));
+      tlv(T.HL_AGENT_NAME, reqStr(m.agentName, 'agentName')));
   } else if (spec.kind === 4 || spec.kind === 5) {
     p = concat(p, tlv(T.HL_WEI, u64Checked(m.wei, 'wei')));
   } else if (spec.kind === 6) {

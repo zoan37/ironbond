@@ -30,10 +30,10 @@ typedef enum {
 
 static hw_display_t *disp;
 static stage_t stage, quit_return_stage;
-static char dice[160];
+static HW_SECRET_BSS char dice[1025];  // up to 1024 physical dice rolls (~2647 bits) + NUL
 static int nrolls, choice;
-static uint8_t device[32];
-static char device_words[BIP39_MAX_MNEMONIC], seed_words[BIP39_MAX_MNEMONIC];
+static HW_SECRET_BSS uint8_t device[32];
+static HW_SECRET_BSS char device_words[BIP39_MAX_MNEMONIC], seed_words[BIP39_MAX_MNEMONIC];
 static int check_pos[CHECKS], check_i, options[OPTIONS], opt_sel;
 static bool check_started;
 static const char *error_msg;
@@ -287,7 +287,7 @@ static void setup_options(void)
 static void make_seed(void)
 {
     static const char *const se_src_names[SE_COUNT] = {"tropic01", "optiga", "atecc608"};
-    static uint8_t samples[ENTROPY_MAX_SOURCES][ENTROPY_SAMPLE_LEN];
+    static HW_SECRET_BSS uint8_t samples[ENTROPY_MAX_SOURCES][ENTROPY_SAMPLE_LEN];
     entropy_source_t srcs[ENTROPY_MAX_SOURCES];
     uint8_t ent[32];
     size_t nsrcs = 0;
@@ -364,6 +364,10 @@ static void make_seed(void)
         return;
     }
     hw_zeroize(ent, sizeof(ent));
+    // dice[] and device[] are no longer needed once device_words & seed_words are formatted.
+    hw_zeroize(dice, sizeof(dice));
+    hw_zeroize(device, sizeof(device));
+    nrolls = 0;
     stage = S_DEVICE_WORDS;
 }
 

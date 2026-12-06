@@ -199,6 +199,8 @@ static void rng_init(void)
     (void)RNG->DR;  // discard first word after conditioning reset
     if (RNG->SR & RNG_ERRORS)
         rng_failed(NULL, 0);
+    // Lock NIST SP 800-90B RNG configuration until system reset.
+    RNG->CR |= RNG_CR_CONFIGLOCK;
 }
 
 void hw_rng_fill(void *buf, size_t len)
@@ -667,10 +669,32 @@ void FLASH_IRQHandler(void)
         FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
 }
 
+extern uint8_t _ssecret_bss[];
+extern uint8_t _esecret_bss[];
+
+// Stack-free fatal fault handler: disables IRQs, scrubs .secret_bss (SRAM2)
+// directly without calling into potentially overflowed stack frames, and
+// triggers a hardware system reset (activating SRAM_RST / SRAM2_RST erase).
+static void __attribute__((noreturn)) fatal_scrub_and_reset(void)
+{
+    __disable_irq();
+    for (volatile uint8_t *p = (volatile uint8_t *)_ssecret_bss; p < (volatile uint8_t *)_esecret_bss; p++)
+        *p = 0;
+    __DSB();
+    NVIC_SystemReset();
+    for (;;) {
+    }
+}
+
+void HardFault_Handler(void) { fatal_scrub_and_reset(); }
+void MemManage_Handler(void) { fatal_scrub_and_reset(); }
+void BusFault_Handler(void) { fatal_scrub_and_reset(); }
+void UsageFault_Handler(void) { fatal_scrub_and_reset(); }
+
 // A double ECC error while reading flash raises NMI. In the store it means a
 // torn or damaged quad-word: record the fault so flashstore fails closed on
 // committed records while allowing recovery of an uncommitted tail write.
-// Anywhere else (the firmware itself) it's fatal.
+// Anywhere else (the firmware itself) it's fatal: scrub secrets and reset.
 void NMI_Handler(void)
 {
     uint32_t e = FLASH->ECCR;
@@ -682,8 +706,7 @@ void NMI_Handler(void)
         FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
         return;
     }
-    for (;;)
-        ;
+    fatal_scrub_and_reset();
 }
 
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)

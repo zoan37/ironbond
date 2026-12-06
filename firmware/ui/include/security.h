@@ -26,6 +26,8 @@ bool security_tick(uint8_t pressed, uint8_t held);
 void security_seed_replaced(void);
 // The session passphrase in RAM was changed via PASSPHRASE flow.
 void security_passphrase_changed(void);
+// True when a PIN-protected keystore exists in flash (not interrupted) so idle lock can engage.
+bool security_can_lock(void);
 // True when the wallet in RAM is the one stored under the PIN (and setup is not interrupted).
 bool security_seed_stored(void);
 // True when a passphrase is stored encrypted under the PIN in flash.

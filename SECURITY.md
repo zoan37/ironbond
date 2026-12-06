@@ -20,16 +20,16 @@ Ironbond never relies on any single chip — or even on all four chips together 
      ```
      All raw TRNG sample buffers are immediately zeroized (`hw_zeroize`), and `device` is shown as 24 optional **`DEVICE WORDS`**.
 
-2. **Mandatory physical dice (99+ rolls = ≥ 255.9 bits):**
-   - You must roll physical dice at least **99 times** (up to 159 rolls).
+2. **Mandatory physical dice (99–1,024 rolls = ≥ 255.9 bits):**
+   - You must roll physical dice at least **99 times** (up to **1,024 rolls** = ~2,647 bits).
    - `entropy_dice_sanity()` rejects fake/typed patterns (any face `< 3` times, runs of `8+` identical rolls, or `>50%` ascending `123456...` / descending `654321...` steps).
    - Final 256-bit BIP39 seed entropy:
      ```text
      seed_entropy = SHA-256("ironbond/seed-entropy/v2" || device[32] || u32_be(rolls) || dice_ascii)
      ```
-   - **Defense-in-depth:** Even if all four silicon TRNGs were compromised, 99 fair dice rolls alone provide ~256 bits of true entropy. Even if dice were biased, any single honest silicon TRNG provides 256 bits of hardware entropy.
+   - **Defense-in-depth:** Even if all silicon TRNGs were compromised, 99 fair dice rolls alone provide ~256 bits of true entropy. Even if dice were biased, any single honest silicon TRNG provides 256 bits of hardware entropy.
    - **Offline verification:** Run `python3 tools/verify_seed.py` on an air-gapped machine with `DEVICE WORDS` + your dice rolls to confirm the device genuinely mixed your dice into the displayed device words.
-   - **Mandatory backup check:** Before activating the new seed, the device quizzes 4 random word positions and immediately wipes `dice`, `device`, `device_words`, `seed_words`, and raw entropy from RAM.
+   - **Mandatory backup check:** Raw `samples`, `dice`, and `device` bytes are zeroized immediately once the words are formatted; before activating the new seed, the device quizzes **all 24 words** in Fisher-Yates shuffled order and immediately wipes `device_words`, `seed_words`, and raw entropy from RAM.
 
 ---
 
@@ -71,7 +71,7 @@ Like every open-MCU hardware wallet (STM32U585 running auditable C instead of a 
 | **Unplugged / powered off** | No | No — SRAM is volatile (empty) and Flash is blocked by `RDP Level 1` |
 | **Plugged in, LOCKED (PIN screen)** | No | No — SRAM holds no seed and Flash is blocked by `RDP Level 1` |
 | **Plugged in, UNLOCKED, debugger unplugged** | **No** | No — no SWD probe attached |
-| **Plugged in, UNLOCKED, debugger wired (`RDP 1`)** | No | **YES** — per ST RM0456, `RDP Level 1` blocks Flash/SRAM2 over SWD, but still permits debugger reads of general `SRAM1` (`0x20000000`) |
+| **Plugged in, UNLOCKED, debugger wired (`RDP 1`)** | No | **Transient stack only** — persistent secrets (`active_seed`, `active_mnemonic`, `active_passphrase`, `dice`, TRNG `samples`, `xtx`, policy books, OPTIGA session contexts) reside in **SRAM2 (`0x20030000..0x2003FFFF`)**, which is hardware-blocked from SWD at `RDP Level 1` and auto-erased on reset (`SRAM2_RST=0`), and verified by `tools/check_firmware.sh`. However, `RDP 1` still allows SWD reads of `SRAM1`/`SRAM3` (holding live call-stack signing temporaries), and full physical SWD lock-out requires `RDP Level 2`. |
 | **Plugged in, UNLOCKED (final PCB at `RDP 2`)** | No | **No** — SWD/JTAG debug interface is permanently fused off forever |
 
 ### Mandatory operational rules on a breadboard (`RDP Level 1`)
@@ -86,7 +86,7 @@ Three irreversible hardware locks are **deliberately left unburned on breadboard
 | One-way lock | What it blocks | Why it waits for a final soldered PCB |
 |---|---|---|
 | **STM32U585 `RDP Level 2` (`0xCC`)** | Physical SWD attach, live SRAM debug, glitching | Permanently kills SWD flashing forever |
-| **STM32U585 `WRP1A` (`0..14`, `UNLOCK=0`) + `SRAM_RST=0` / `SRAM2_RST=0`** | App-level overwrite of bootloader flash (`0x08000000..0x0801DFFF`) and warm-reset SRAM retention (`BOOT_REQUIRE_WRP` enforces both in `boot_main.c`) | Locks bootloader pages against routine dev reflashing |
+| **STM32U585 `WRP1A` (`0..14`, `UNLOCK=0`) + `SWAP_BANK=0` + `SRAM_RST=0` / `SRAM2_RST=0`** | App-level overwrite of bootloader flash (`0x08000000..0x0801DFFF`), bank-swap WRP bypass, and warm-reset SRAM retention (`-DIRONBOND_REQUIRE_WRP=ON` enforces all five via `boot_wrp_provisioned()`) | Locks bootloader pages against routine dev reflashing |
 | **TROPIC01 `SH0` invalidation** | Physical SPI bus attacker opening factory-key sessions (DoS) | Mass-erasing STM32 on RDP 1 → 0 reflash wipes the MCU's slot-1 key and orphans the TROPIC01 forever |
 | **OPTIGA `LcsO = Operational`** | Physical I2C bus attacker overwriting pairing/policy metadata | Mass-erasing STM32 on reflash wipes the MCU's `E140` pairing secret |
 
@@ -94,18 +94,18 @@ Three irreversible hardware locks are **deliberately left unburned on breadboard
 
 ## 5. Verification & Audits
 
-Ironbond is audited continuously across multiple independent AI model families (Codex `gpt-6-astra` and Claude Opus 5.5 high-effort reviews) alongside automated verification:
+Ironbond is audited continuously across multiple independent AI model families (Codex `gpt-6.1-sol`, Claude Opus 5.5, and Gemini 4 Neon High) alongside automated verification:
 
-- `ctest --test-dir build/tests` (17 suites with Lean 4 + optional `tropic01_model` with `TVL_VENV`: official crypto vectors, Valgrind constant-time + canary, ~5,500 flashstore power-cut tests, bootloader rollback/ECC tests, triple-SE driver tests, host tools, Lean 4 ↔ C conformance, extension tests)
+- `ctest --test-dir build/tests` (17 suites with Lean 4 + optional `tropic01_model` with `TVL_VENV`: official crypto vectors, Valgrind constant-time + canary, ~5,500 flashstore power-cut tests, bootloader rollback/ECC tests, triple-SE driver tests, host tools, Lean 4 ↔ C/JS conformance, extension tests)
 - `python3 tools/sim_protocol_test.py` (end-to-end host protocol + anti-exfil)
 - `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files in `MANIFEST.sha256`)
-- `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments)
+- `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments, and SRAM2 placement of persistent secrets on STM32U585)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
-- `./formal/cbmc/run_cbmc.sh` (26 CBMC bounded model checking proofs / 21,965 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, `pq.c`/`bip32.c`, `seaport.c`, `evm.c`, `sol.c`, `message.c`, `permit.c`, `hyperliquid.c`, `btc.c`, `monero_tx.c`, `flashstore.c`, `bip39.c`/`eth.c`, `bech32.c`/`base58.c`, `slip10.c`, `policy.c`, and `host.c` — including symbolic `∀`-equivalence proofs against Lean-emitted `formal/cbmc/lean_spec_gen.h` across 15 core C modules and full-state single-step inductive bisimulations of `signflow.c`, `keystore.c`, `policy.c`, and `host.c`)
+- `./formal/cbmc/run_cbmc.sh` (27 CBMC bounded model checking proofs / 34 runs / 22,477 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, `pq.c`/`bip32.c`, `seaport.c`, `evm.c`, `sol.c`, `message.c`, `permit.c`, `hyperliquid.c`, `btc.c`, `monero_tx.c`, `flashstore.c`, `bip39.c`/`eth.c`, `bech32.c`/`base58.c`, `slip10.c`, `policy.c`, `host.c`, and STM32U585 `boot_gates.h`/`usb_cdc.c` — including symbolic `∀`-equivalence proofs against Lean-emitted `formal/cbmc/lean_spec_gen.h` across 17 core C modules plus the Chrome Extension JS bridge = 18 bridged modules total, and full-state single-step inductive bisimulations of `signflow.c`, `keystore.c`, `policy.c`, and `host.c`)
 - `./formal/fuzz/run_fuzz.sh` & `node formal/fuzz/{fuzz_extension,fuzz_wc_bg,fuzz_rpc,fuzz_crypto_proto}.mjs` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, stateful USB `host.c` state-machine fuzzing, and hostile SPI/I2C Secure Element bus MITM fuzzing across `ATECC608B` + `OPTIGA` + `TROPIC01` + `se_secret_store.c` at 4.19M+ runs, plus adversarial Chrome Extension dApp, WalletConnect v2, hostile-RPC & crypto/USB-proto JS fuzzing across 153 targeted attacks + 70,000 randomized hostile payloads)
-- `lean formal/lean/IronbondProtocol.lean`, `VerifiedCBridge.lean` & `python3 formal/lean/conformance.py` (81 machine-checked Lean 4 theorems with zero `sorry` — 53 protocol theorems + 28 deep-embedded C AST soundness theorems emitting `formal/cbmc/lean_spec_gen.h` — plus byte-for-byte header freshness verification and 2,014 executable Lean 4 ↔ compiled C checks across 13 subsystems)
+- `lean formal/lean/IronbondProtocol.lean`, `VerifiedCBridge.lean` & `python3 formal/lean/conformance.py` (89 machine-checked Lean 4 theorems with zero `sorry` — 55 protocol theorems + 34 deep-embedded C/JS AST soundness theorems emitting `formal/cbmc/lean_spec_gen.h` and `formal/lean/lean_spec_gen.mjs` — plus byte-for-byte freshness verification, extension `background.js` TOCTOU/deniability bridge, and 2,066 executable Lean 4 ↔ compiled C/JS checks across 13 subsystems)
 - `python3 formal/diff/diff_test.py` (1,424 randomized 3-language C firmware vs. Chrome Extension JS vs. Python differential digest & refusal checks across 7 ecosystems)
-- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit across 1,513 functions + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 113 live wipe sites)
+- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 58 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit across 1,526 functions + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 113 live wipe sites)
 - `python3 formal/analyze/test_mutants.py` (security mutation testing: 20/20 lethal security regressions killed by CBMC proofs)
 - `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 25 `fw_verify`, `rollback.c`/`fw_check_arm_vectors`, `signflow_tick`, Bellcore `secp.c`/`pq.c` (ML-DSA-65 & SLH-DSA-128s)/`sol.c`/`monero_wallet.c`, `keystore_unlock`/`open_key`/`keystore_pin_valid`, `se_secret_store_read`, `policy_recipient`, `entropy_health_check` & `fee_guard` attack scenarios: 58,975 single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
 

@@ -25,7 +25,8 @@ static hw_display_t *disp;
 static state_t state;
 static state_t after_message;  // where OK on a message screen goes
 static bool msg_can_recover;   // X on this message screen escapes lock to S_IDLE for RESTORE recovery
-static char first[KS_PIN_MAX + 1], note[40];
+static HW_SECRET_BSS char first[KS_PIN_MAX + 1];
+static char note[40];
 static uint32_t remember_since;
 static bool remember_released;
 #define REMEMBER_GUARD_MS 500u
@@ -73,6 +74,8 @@ void security_clear_ram(void)
     state = S_IDLE;
 }
 
+extern void ironbond_se_clear_ram(void);
+
 static void clear_all_ram(void)
 {
     hw_zeroize(first, sizeof(first));
@@ -85,6 +88,7 @@ static void clear_all_ram(void)
     seedflow_clear_ram();
     host_clear_ram();
     app_clear_ram();
+    ironbond_se_clear_ram();
     stored_active = false;
     stored_has_passphrase = false;
     stored_matches_session = false;
@@ -110,6 +114,11 @@ void security_passphrase_changed(void)
     else
         stored_matches_session =
             stored_fp_valid && wallet_has_passphrase() && wallet_fingerprint(&cur_fp) == 0 && cur_fp == stored_fp;
+}
+
+bool security_can_lock(void)
+{
+    return keystore_exists() && !keystore_setup_interrupted();
 }
 
 bool security_seed_stored(void)

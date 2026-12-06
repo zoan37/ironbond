@@ -203,8 +203,21 @@ void pal_os_memset(void *b, uint32_t v, uint32_t n) { memset(b, (int)v, n); }
 // the DHUK (docs/key-storage.md). The two library contexts are RAM-only.
 
 #define PBS_NAME "optiga_pbs"
-static uint8_t comms_ctx[64], app_ctx[APP_CONTEXT_SIZE + 64];
+static HW_SECRET_BSS uint8_t comms_ctx[64], app_ctx[APP_CONTEXT_SIZE + 64];
 static uint16_t comms_ctx_len, app_ctx_len;
+
+void ironbond_se_clear_ram(void);
+void ironbond_se_clear_ram(void)
+{
+    hw_zeroize(comms_ctx, sizeof(comms_ctx));
+    hw_zeroize(app_ctx, sizeof(app_ctx));
+    comms_ctx_len = 0;
+    app_ctx_len = 0;
+    for (int i = 0; i < POOL_SLOTS; i++) {
+        hw_zeroize(pool[i].b, POOL_SLOT_SIZE);
+        pool_used[i] = false;
+    }
+}
 
 static pal_status_t ram_read(const uint8_t *src, uint16_t len, uint8_t *out, uint16_t *out_len)
 {

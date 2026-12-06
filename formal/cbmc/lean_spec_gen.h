@@ -116,3 +116,15 @@ static inline uint64_t lean_spec_host_step_xmr_ki_left(bool blocked, uint64_t ui
 static inline uint64_t lean_spec_host_step_reply(bool blocked, uint64_t ui, bool sigsReady, uint64_t xmrKiLeft, uint64_t event) {
     return ((((event) == (3ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (2ULL) : (0ULL))) : (((((event) == (4ULL))) ? (((blocked) ? (0ULL) : (((((ui) == (1ULL))) ? (4ULL) : (0ULL))))) : (((((event) == (5ULL))) ? (((blocked) ? (0ULL) : (((((((ui) == (1ULL))) || (((ui) == (2ULL))))) ? (3ULL) : (0ULL))))) : (((((event) == (6ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (2ULL) : (((sigsReady) ? (4ULL) : (3ULL))))) : (((((event) == (7ULL))) ? (((((blocked) || (((((ui) == (1ULL))) || (((ui) == (2ULL))))))) ? (2ULL) : (((((xmrKiLeft) > (0ULL))) ? (5ULL) : (3ULL))))) : (0ULL))))))))));
 }
+
+static inline uint64_t lean_spec_btc_main_accept(uint64_t totalIn, uint64_t totalOut, uint64_t sent, uint64_t vsize, bool scriptsOk) {
+    return ((((((((totalOut) > (totalIn))) || ((((!(scriptsOk))) || (((vsize) == (0ULL))))))) || (((((totalIn) - (totalOut))) > (1000000ULL))))) ? (0ULL) : (((((((((totalIn) - (totalOut))) > (200000ULL))) || (((((((sent) > (0ULL))) && (((((totalIn) - (totalOut))) > (sent))))) || (((((((((totalIn) - (totalOut))) * (10ULL))) / (vsize))) > (10000ULL))))))) ? (3ULL) : (((((((((totalIn) - (totalOut))) > (50000ULL))) || (((((((sent) > (0ULL))) && (((((totalIn) - (totalOut))) > (((sent) / (10ULL))))))) || (((((((((totalIn) - (totalOut))) * (10ULL))) / (vsize))) > (3000ULL))))))) ? (2ULL) : (1ULL))))));
+}
+
+static inline bool lean_spec_boot_wrp_provisioned(bool wrpUnlocked, uint64_t wrpStart, uint64_t wrpEnd, bool sramRstHigh, bool sram2RstHigh, bool swapBank) {
+    return (((!(wrpUnlocked))) && (((((wrpStart) == (0ULL))) && (((((wrpEnd) == (14ULL))) && ((((!(sramRstHigh))) && ((((!(sram2RstHigh))) && ((!(swapBank))))))))))));
+}
+
+static inline bool lean_spec_usb_packet_allowed(bool configured, bool halted, uint64_t curSession, uint64_t expectedSession) {
+    return ((configured) && ((((!(halted))) && (((curSession) == (expectedSession))))));
+}

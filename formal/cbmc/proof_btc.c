@@ -25,6 +25,7 @@
 #include "feeguard.h"
 #include "hyperliquid.h"
 #include "intent.h"
+#include "lean_spec_gen.h"
 #include "sha2.h"
 #include "wallet.h"
 
@@ -283,6 +284,14 @@ void prove_btc_intent_safety(void)
     int rc = btc_tx_intent(&tx, &in, &why);
 
     uint64_t total_out = pay_amt + chg_amt;  // <= 2 * BTC_MAX_MONEY: no overflow
+
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence over ALL symbolic
+    // (in_amt, pay_amt, chg_amt <= BTC_MAX_MONEY) and symbolic output script type:
+    // shipping btc_tx_intent() + fee_guard() == Lean-proved lean_spec_btc_main_accept().
+    uint64_t c_res = (rc != 0) ? 0ULL : ((uint64_t)in.risk + 1ULL);
+    uint64_t lean_res = lean_spec_btc_main_accept(in_amt, total_out, pay_amt, 138ULL, script_sel != 2);
+    assert(c_res == lean_res);
+
     if (total_out > in_amt) {
         assert(rc == -1 && why != NULL);
         return;

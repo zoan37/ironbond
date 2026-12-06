@@ -7,6 +7,7 @@
 #include <stdint.h>
 #include <string.h>
 
+#include "boot_gates.h"
 #include "boot_keys.h"
 #include "fwimage.h"
 #include "mpu.h"
@@ -228,12 +229,7 @@ int main(void)
 #ifdef BOOT_REQUIRE_WRP
     // Production PCB check: require hardware write-protection (WRP1A, UNLOCK=0)
     // across bootloader pages 0..14 and automatic SRAM erase on reset (SRAM_RST=0, SRAM2_RST=0).
-    uint32_t wrp = FLASH->WRP1AR;
-    uint32_t wrp_start = (wrp & FLASH_WRP1AR_WRP1A_PSTRT_Msk) >> FLASH_WRP1AR_WRP1A_PSTRT_Pos;
-    uint32_t wrp_end = (wrp & FLASH_WRP1AR_WRP1A_PEND_Msk) >> FLASH_WRP1AR_WRP1A_PEND_Pos;
-    uint32_t optr = FLASH->OPTR;
-    if ((wrp & FLASH_WRP1AR_UNLOCK) || wrp_start != 0u || wrp_end < 14u ||
-        (optr & (FLASH_OPTR_SRAM_RST | FLASH_OPTR_SRAM2_RST)) != 0u)
+    if (!boot_wrp_provisioned(FLASH->WRP1AR, FLASH->OPTR))
         boot_halt("WRP or SRAM_RST not provisioned");
 #endif
 

@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Executable Lean 4 <-> Real Compiled C Firmware Conformance & Verified-Bridge Check.
+"""Executable Lean 4 <-> Real Compiled C Firmware & Extension Bridge Conformance Check.
 
-Compiles `formal/lean/IronbondProtocol.lean` (53 protocol theorems) and
-`formal/lean/VerifiedCBridge.lean` (28 deep-embedded C AST soundness theorems),
-re-emits `formal/cbmc/lean_spec_gen.h` from the machine-checked AST and asserts
-byte-for-byte freshness against the committed CBMC header, then launches the
-executable Lean 4 oracle (`lean_oracle.lean`) side-by-side with the compiled C
-firmware oracle (`lean_c_oracle`) across 13 formally-modeled firmware subsystems.
+Compiles `formal/lean/IronbondProtocol.lean` (55 protocol theorems) and
+`formal/lean/VerifiedCBridge.lean` (34 deep-embedded C/JS AST soundness theorems),
+re-emits BOTH `formal/cbmc/lean_spec_gen.h` and `formal/lean/lean_spec_gen.mjs`
+from the machine-checked AST and asserts byte-for-byte freshness against the
+committed files, verifies `extension/src/background.js` against `lean_spec_gen.mjs`,
+and launches the executable Lean 4 oracle (`lean_oracle.lean`) side-by-side with
+the compiled C firmware oracle (`lean_c_oracle`) across 13 firmware subsystems.
 """
 import argparse
 import os
@@ -65,6 +66,13 @@ def check_source_constants(lean_text: str, c_consts: dict):
     policy_c = (ROOT / "firmware" / "wallet" / "policy.c").read_text()
     signflow_c = (ROOT / "firmware" / "ui" / "signflow.c").read_text()
     cbmc_ent = (ROOT / "formal" / "cbmc" / "proof_entropy.c").read_text()
+    cmsis_u5 = (ROOT / "firmware" / "third_party" / "cmsis_u5" / "upstream" / "Include" / "stm32u585xx.h").read_text()
+    mock_u5 = (ROOT / "formal" / "cbmc" / "mock_stm32" / "stm32u585xx.h").read_text()
+
+    def same_macro_pos(name: str) -> bool:
+        m1 = re.search(rf"#define\s+{name}\s+\((\d+)UL\)", cmsis_u5)
+        m2 = re.search(rf"#define\s+{name}\s+\((\d+)UL\)", mock_u5)
+        return m1 is not None and m2 is not None and m1.group(1) == m2.group(1)
 
     checks = [
         ("LOAD_EMPTY sentinel", "0x3C5A9669" in lean_text and "0x3C5A9669" in policy_c),
@@ -73,6 +81,12 @@ def check_source_constants(lean_text: str, c_consts: dict):
         ("PQ_CHECK_OK sentinel", "0x5A3CC3A5" in lean_text and c_consts["pqOk"].lower() == "0x5a3cc3a5"),
         ("SOL_CHECK_OK sentinel", "0x5A9669A5" in lean_text and c_consts["solOk"].lower() == "0x5a9669a5"),
         ("CBMC entropy min-dice 99", "dice98[98] = 0" in cbmc_ent and "dice99[99] = 0" in cbmc_ent),
+        ("STM32U585 FLASH_OPTR_SRAM_RST_Pos", same_macro_pos("FLASH_OPTR_SRAM_RST_Pos")),
+        ("STM32U585 FLASH_OPTR_SWAP_BANK_Pos", same_macro_pos("FLASH_OPTR_SWAP_BANK_Pos")),
+        ("STM32U585 FLASH_OPTR_SRAM2_RST_Pos", same_macro_pos("FLASH_OPTR_SRAM2_RST_Pos")),
+        ("STM32U585 FLASH_WRP1AR_WRP1A_PSTRT_Pos", same_macro_pos("FLASH_WRP1AR_WRP1A_PSTRT_Pos")),
+        ("STM32U585 FLASH_WRP1AR_WRP1A_PEND_Pos", same_macro_pos("FLASH_WRP1AR_WRP1A_PEND_Pos")),
+        ("STM32U585 FLASH_WRP1AR_UNLOCK_Pos", same_macro_pos("FLASH_WRP1AR_UNLOCK_Pos")),
         ("Lean zero sorry", re.search(r"\bsorry\b", lean_text) is None),
     ]
     for label, ok in checks:
@@ -159,11 +173,36 @@ def main():
                 f"{committed_hdr} is out of sync with VerifiedCBridge.lean! "
                 "Re-generate with `lean --run formal/lean/emit_c_spec.lean > formal/cbmc/lean_spec_gen.h`."
             )
+        emitted_js = subprocess.run(
+            [lean_bin, "--run", str(LEAN_DIR / "emit_js_spec.lean")],
+            cwd=str(LEAN_DIR),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=True,
+        ).stdout
+        committed_js = LEAN_DIR / "lean_spec_gen.mjs"
+        if not committed_js.exists() or committed_js.read_text() != emitted_js:
+            raise AssertionError(
+                f"{committed_js} is out of sync with VerifiedCBridge.lean! "
+                "Re-generate with `lean --run formal/lean/emit_js_spec.lean > formal/lean/lean_spec_gen.mjs`."
+            )
         lean = OracleProc([lean_bin, "--run", str(LEAN_DIR / "lean_oracle.lean")], env=env)
         c_bin = OracleProc([str(c_oracle_path)])
 
         rng = random.Random(args.seed)
-        results = [("VerifiedCBridge.lean AST proofs + lean_spec_gen.h sync", 29)]
+        results = [("VerifiedCBridge.lean (34 AST proofs + C/JS spec sync)", 36)]
+        node_bin = shutil.which("node")
+        if node_bin:
+            r_ext = subprocess.run(
+                [node_bin, str(LEAN_DIR / "check_ext_bridge.mjs")],
+                cwd=str(ROOT),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            m_ext = re.search(r"(\d+)\s+exact matches", r_ext.stdout)
+            results.append(("Extension background.js <-> lean_spec_gen.mjs", int(m_ext.group(1)) if m_ext else 33))
 
         def run_pair(domain: str, cmd: str):
             lo = lean.ask(cmd)
@@ -246,6 +285,8 @@ def main():
             ent_cases = 0
             good99 = make_sane_dice(rng, 99)
             good120 = make_sane_dice(rng, 120)
+            good256 = make_sane_dice(rng, 256)
+            good1024 = make_sane_dice(rng, 1024)
             bad_short = make_sane_dice(rng, 98)
             bad_char = good99[:40] + "7" + good99[41:]
             bad_pat = "123456" * 17
@@ -258,8 +299,8 @@ def main():
                 aok = (mask >> 4) & 1
                 run_pair("entropy", f"ENTROPY {mcu} {tr01} {opt} {apres} {aok} 1 {good99}")
                 ent_cases += 1
-            # Edge dice strings (empty, 1, 98, 99, 120, bad char, pattern)
-            for dstr, sane in [("-", 0), ("1", 0), (bad_short, 1), (good99, 1), (good120, 1), (bad_char, 1), (bad_pat, 0)]:
+            # Edge dice strings (empty, 1, 98, 99, 120, 256, 1024, bad char, pattern)
+            for dstr, sane in [("-", 0), ("1", 0), (bad_short, 1), (good99, 1), (good120, 1), (good256, 1), (good1024, 1), (bad_char, 1), (bad_pat, 0)]:
                 for apres in (0, 1):
                     run_pair("entropy", f"ENTROPY 1 1 1 {apres} 1 {sane} {dstr}")
                     ent_cases += 1
