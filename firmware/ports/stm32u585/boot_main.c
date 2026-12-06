@@ -9,19 +9,14 @@
 
 #include "boot_gates.h"
 #include "boot_keys.h"
+#include "boot_stage.h"
 #include "fwimage.h"
 #include "mpu.h"
 #include "rollback.h"
 #include "stm32u585xx.h"
 
-#define RB_PAGE_ADDR   0x0801E000u  // Dedicated 8 KB monotonic anti-rollback page (page 15)
 #define RB_PAGE_SIZE   FLASH_PAGE_SIZE
-#define APP_HDR_ADDR   0x08020000u
-#define APP_CODE_ADDR  (APP_HDR_ADDR + FW_HEADER_SIZE)  // 0x08024000
-#define APP_END_ADDR   0x081F0000u                      // Bank 2 flashstore starts at 0x081F0000
-#define APP_MAX_SIZE   (APP_END_ADDR - APP_CODE_ADDR)
-#define APP_VT_WORDS   142u                             // STM32U585 full vector table (568 bytes; verified in stm32u585_app.ld)
-#define APP_VT_BYTES   (APP_VT_WORDS * 4u)
+#define APP_MAX_SIZE   APP_MAX_PAYLOAD
 #define BOOT_FLASH_ERR (FLASH_NSSR_OPERR | FLASH_NSSR_PROGERR | FLASH_NSSR_WRPERR | FLASH_NSSR_PGAERR | \
                         FLASH_NSSR_SIZERR | FLASH_NSSR_PGSERR)
 
@@ -166,6 +161,7 @@ static int boot_rb_program16(uint32_t off, const uint8_t data[16])
 
 static volatile uint32_t boot_rb_ecc_faults;
 static volatile uint32_t boot_app_ecc_faults;
+static volatile uint32_t boot_stage_ecc_faults;
 
 static void boot_cache_invalidate(void)
 {
@@ -174,6 +170,66 @@ static void boot_cache_invalidate(void)
         while (ICACHE->SR & ICACHE_SR_BUSYF) {
         }
     }
+}
+
+static int boot_flash_erase_page(uint32_t logical_addr)
+{
+    if ((logical_addr & (FW_PAGE_SIZE - 1u)) != 0u)
+        return -1;
+    // Strict address fence: ONLY Slot A (0x08020000..0x080FDFFF) or Slot B/commit (0x08100000..0x081DFFFF).
+    // Never bootloader pages 0..14, never rollback page 15, never Bank 2 flashstore 0x081F0000..0x081FFFFF.
+    bool in_slot_a = (logical_addr >= APP_HDR_ADDR && logical_addr < APP_SLOT_END);
+    bool in_slot_b = (logical_addr >= STAGE_HDR_ADDR && logical_addr < STAGE_END_ADDR);
+    if (!in_slot_a && !in_slot_b)
+        return -1;
+
+    if (FLASH->NSCR & FLASH_NSCR_LOCK) {
+        FLASH->NSKEYR = 0x45670123u;
+        FLASH->NSKEYR = 0xCDEF89ABu;
+    }
+    if (boot_flash_wait() != 0) {
+        FLASH->NSCR |= FLASH_NSCR_LOCK;
+        return -1;
+    }
+    bool swap = (FLASH->OPTR & FLASH_OPTR_SWAP_BANK) != 0u;
+    bool phys_bank2 = in_slot_b != swap;
+    uint32_t page = (logical_addr & 0xFFFFFu) / FW_PAGE_SIZE;
+    uint32_t bker = phys_bank2 ? FLASH_NSCR_BKER : 0u;
+    FLASH->NSCR = (FLASH->NSCR & ~(FLASH_NSCR_PNB_Msk | FLASH_NSCR_BKER | FLASH_NSCR_PG)) | FLASH_NSCR_PER | bker |
+                  (page << FLASH_NSCR_PNB_Pos);
+    FLASH->NSCR |= FLASH_NSCR_STRT;
+    int rc = boot_flash_wait();
+    FLASH->NSCR &= ~(FLASH_NSCR_PER | FLASH_NSCR_BKER | FLASH_NSCR_PNB_Msk);
+    FLASH->NSCR |= FLASH_NSCR_LOCK;
+    boot_cache_invalidate();
+    return rc;
+}
+
+static int boot_slot_a_program16(uint32_t logical_addr, const uint8_t data[16])
+{
+    if ((logical_addr & 15u) != 0u || logical_addr < APP_HDR_ADDR || logical_addr + 16u > APP_SLOT_END)
+        return -1;
+    if (FLASH->NSCR & FLASH_NSCR_LOCK) {
+        FLASH->NSKEYR = 0x45670123u;
+        FLASH->NSKEYR = 0xCDEF89ABu;
+    }
+    if (boot_flash_wait() != 0) {
+        FLASH->NSCR |= FLASH_NSCR_LOCK;
+        return -1;
+    }
+    uint32_t w[4];
+    memcpy(w, data, 16u);
+    volatile uint32_t *dst = (volatile uint32_t *)(uintptr_t)logical_addr;
+    FLASH->NSCR |= FLASH_NSCR_PG;
+    __disable_irq();
+    for (int i = 0; i < 4; i++)
+        dst[i] = w[i];
+    __DSB();
+    __enable_irq();
+    int rc = boot_flash_wait();
+    FLASH->NSCR &= ~FLASH_NSCR_PG;
+    FLASH->NSCR |= FLASH_NSCR_LOCK;
+    return rc;
 }
 
 static bool boot_take_rb_ecc_fault(void)
@@ -189,8 +245,16 @@ static bool boot_take_rb_ecc_fault(void)
     return hit;
 }
 
-// Handle flash ECC double errors (NMI) on the anti-rollback page or app slot so a
-// power-cut torn quad-word during rb_advance() or flashing never hangs the bootloader.
+// Promptly clear single-bit ECC corrections so subsequent ECCD NMIs always capture
+// the faulting address rather than freezing on a stale ECCC (RM0456 sec 7.3.2).
+void FLASH_IRQHandler(void)
+{
+    if (FLASH->ECCR & FLASH_ECCR_ECCC)
+        FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
+}
+
+// Handle flash ECC double errors (NMI) on the anti-rollback page, Slot A, or Slot B so a
+// power-cut torn quad-word during rb_advance(), staging, or A/B copy never hangs the bootloader.
 void NMI_Handler(void)
 {
     uint32_t e = FLASH->ECCR;
@@ -203,13 +267,19 @@ void NMI_Handler(void)
         if (logical_addr >= RB_PAGE_ADDR && logical_addr < RB_PAGE_ADDR + RB_PAGE_SIZE) {
             boot_rb_ecc_faults++;
             boot_cache_invalidate();
-            FLASH->ECCR = FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
+            FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
             return;
         }
-        if (logical_addr >= APP_HDR_ADDR && logical_addr < APP_END_ADDR) {
+        if (logical_addr >= APP_HDR_ADDR && logical_addr < APP_SLOT_END) {
             boot_app_ecc_faults++;
             boot_cache_invalidate();
-            FLASH->ECCR = FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
+            FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
+            return;
+        }
+        if (logical_addr >= STAGE_HDR_ADDR && logical_addr < STAGE_END_ADDR) {
+            boot_stage_ecc_faults++;
+            boot_cache_invalidate();
+            FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
             return;
         }
     }
@@ -218,13 +288,117 @@ void NMI_Handler(void)
 
 static volatile const uint32_t k_boot_valid = FW_VALID;
 static volatile const uint32_t k_boot_valid_inv = ~FW_VALID;
+static volatile const uint32_t k_commit_valid = FW_COMMIT_VALID;
+static volatile const uint32_t k_commit_valid_inv = ~FW_COMMIT_VALID;
+
+// Power-cut-safe A/B update installer: if Bank 2 Slot B has a matching user-approved
+// commit record at STAGE_COMMIT_ADDR (dual-checked against Hamming-distant sentinels),
+// passes full glitch-hardened 2-of-3 hybrid Schnorr + ML-DSA-65 + ARM vector verification
+// with version >= min_ver, AND the anti-rollback page has room if version advances,
+// copy Slot B -> Slot A, re-verify Slot A, advance rollback floor, and ONLY THEN clear
+// Slot B's commit marker & header.
+static void boot_try_install_stage(const uint8_t *rb_page, uint32_t persisted_ver, uint32_t next_slot, uint32_t min_ver)
+{
+    FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
+    boot_stage_ecc_faults = 0u;
+    const fw_stage_commit_t *commit = (const fw_stage_commit_t *)(uintptr_t)STAGE_COMMIT_ADDR;
+    const uint8_t *stage_img = (const uint8_t *)(uintptr_t)STAGE_HDR_ADDR;
+    const fw_header_t *stage_hdr = (const fw_header_t *)stage_img;
+
+    // First independent glitch-hardened commit check (prevents unapproved USB upload from installing).
+    volatile uint32_t c1 = fw_stage_commit_check(commit, stage_hdr);
+    if (boot_stage_ecc_faults != 0u || c1 != k_commit_valid || ~c1 != k_commit_valid_inv)
+        return;
+
+    uint32_t stage_payload_sz = le32((const uint8_t *)&stage_hdr->payload_size);
+    if (boot_stage_ecc_faults != 0u || stage_payload_sz < APP_VT_BYTES || stage_payload_sz > APP_MAX_SIZE)
+        return;
+
+    uint32_t stage_ver = 0u;
+    const char *why = "stage verify failed";
+    volatile uint32_t r = fw_verify(stage_img, (size_t)FW_HEADER_SIZE + stage_payload_sz, boot_keys, min_ver,
+                                    &stage_ver, &why);
+    if (boot_stage_ecc_faults != 0u || r != k_boot_valid || ~r != k_boot_valid_inv)
+        return;
+    if (stage_ver < min_ver)
+        return;
+
+    uint32_t smsp1 = 0u, sentry1 = 0u, smsp2 = 0u, sentry2 = 0u;
+    const char *vwhy = "stage vectors invalid";
+    volatile int vrc1 = fw_check_arm_vectors((const uint8_t *)(uintptr_t)STAGE_CODE_ADDR, stage_payload_sz,
+                                             APP_CODE_ADDR, APP_VT_WORDS, 0x20000000u, 0x200C0000u, &smsp1, &sentry1,
+                                             &vwhy);
+    volatile int vrc2 = fw_check_arm_vectors((const uint8_t *)(uintptr_t)STAGE_CODE_ADDR, stage_payload_sz,
+                                             APP_CODE_ADDR, APP_VT_WORDS, 0x20000000u, 0x200C0000u, &smsp2, &sentry2,
+                                             &vwhy);
+    if (boot_stage_ecc_faults != 0u || vrc1 != 0 || vrc2 != 0 || smsp1 != smsp2 || sentry1 != sentry2)
+        return;
+
+    // Pre-erase rollback capacity check: if the 256-entry append-only rollback log is full
+    // and stage_ver > persisted_ver, retire the un-installable commit BEFORE touching Slot A.
+    bool rb_has_room = (stage_ver <= persisted_ver) || (next_slot < (RB_PAGE_SIZE / RB_PAIR_SIZE));
+    if (!rb_has_room) {
+        (void)boot_flash_erase_page(STAGE_COMMIT_ADDR);
+        return;
+    }
+
+    // Second independent glitch-hardened commit check right before erasing Slot A!
+    volatile uint32_t c2 = fw_stage_commit_check(commit, stage_hdr);
+    if (boot_stage_ecc_faults != 0u || c2 != k_commit_valid || ~c2 != k_commit_valid_inv)
+        return;
+    if (!boot_stage_should_install(c2 == k_commit_valid, r == k_boot_valid, vrc1 == 0 && vrc2 == 0,
+                                   boot_stage_ecc_faults != 0u, rb_has_room, stage_ver, min_ver))
+        return;
+
+    boot_set_status("BOOT_UPD:", "copying slot B->A");
+    uint32_t total = (uint32_t)FW_HEADER_SIZE + stage_payload_sz;
+    uint32_t pages = (total + FW_PAGE_SIZE - 1u) / FW_PAGE_SIZE;
+    for (uint32_t p = 0u; p < pages; p++) {
+        if (boot_flash_erase_page(APP_HDR_ADDR + p * FW_PAGE_SIZE) != 0)
+            boot_halt("update erase failed");
+    }
+    for (uint32_t off = 0u; off < total; off += 16u) {
+        uint8_t qword[16];
+        memset(qword, 0xFF, sizeof(qword));
+        uint32_t chunk = (total - off >= 16u) ? 16u : (total - off);
+        memcpy(qword, stage_img + off, chunk);
+        if (boot_stage_ecc_faults != 0u)
+            boot_halt("stage read ECC during copy");
+        if (boot_slot_a_program16(APP_HDR_ADDR + off, qword) != 0)
+            boot_halt("update program failed");
+    }
+    boot_cache_invalidate();
+
+    // Verify Slot A matches Slot B byte-for-byte and passes full cryptographic verification
+    // BEFORE advancing rollback or clearing Slot B's commit marker!
+    FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
+    boot_app_ecc_faults = 0u;
+    const uint8_t *dst_img = (const uint8_t *)(uintptr_t)APP_HDR_ADDR;
+    if (memcmp(dst_img, stage_img, total) != 0 || boot_app_ecc_faults != 0u || boot_stage_ecc_faults != 0u)
+        boot_halt("update verify mismatch");
+
+    uint32_t installed_ver = 0u;
+    volatile uint32_t r2 = fw_verify(dst_img, total, boot_keys, min_ver, &installed_ver, &why);
+    if (boot_app_ecc_faults != 0u || r2 != k_boot_valid || ~r2 != k_boot_valid_inv || installed_ver != stage_ver)
+        boot_halt("installed app verify failed");
+
+    if (rb_advance_ex(rb_page, RB_PAGE_SIZE, installed_ver, boot_rb_program16, boot_take_rb_ecc_fault) != 0)
+        boot_halt("update rollback advance failed");
+
+    // Slot A is now verified and active: retire Slot B commit marker and header.
+    (void)boot_flash_erase_page(STAGE_COMMIT_ADDR);
+    (void)boot_flash_erase_page(STAGE_HDR_ADDR);
+    boot_set_status("BOOT_UPD:", "complete");
+}
 
 int main(void)
 {
     stm32_boot_mpu_init();
     boot_clock_160mhz();
-    // Clear any latched ECCC so double-error NMI address capture is armed from boot.
-    FLASH->ECCR = FLASH_ECCR_ECCC;
+    // Clear any latched ECCC and enable FLASH_IRQn so ECCC never freezes ECCD address capture.
+    FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
+    NVIC_EnableIRQ(FLASH_IRQn);
+    __enable_irq();
 
 #ifdef BOOT_REQUIRE_WRP
     // Production PCB check: require hardware write-protection (WRP1A, UNLOCK=0)
@@ -243,6 +417,17 @@ int main(void)
         boot_halt("rollback state corrupt");
     uint32_t min_ver = persisted_ver > BOOT_MIN_VERSION ? persisted_ver : BOOT_MIN_VERSION;
 
+    // Check Bank 2 Staging Slot B for a user-approved, 2-of-3 signed A/B firmware update.
+    boot_try_install_stage(rb_page, persisted_ver, next_slot, min_ver);
+
+    // Re-read rollback floor in case an update just raised it.
+    rb_rc1 = rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver, &next_slot);
+    if (rb_rc1 != 0 || persisted_ver == UINT32_MAX)
+        boot_halt("rollback state corrupt");
+    if (persisted_ver > min_ver)
+        min_ver = persisted_ver;
+
+    FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
     boot_app_ecc_faults = 0u;
     const uint8_t *img = (const uint8_t *)(uintptr_t)APP_HDR_ADDR;
     const fw_header_t *hdr = (const fw_header_t *)img;

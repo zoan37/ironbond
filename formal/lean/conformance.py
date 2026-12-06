@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Executable Lean 4 <-> Real Compiled C Firmware & Extension Bridge Conformance Check.
 
-Compiles `formal/lean/IronbondProtocol.lean` (55 protocol theorems) and
-`formal/lean/VerifiedCBridge.lean` (34 deep-embedded C/JS AST soundness theorems),
+Compiles `formal/lean/IronbondProtocol.lean` (57 protocol theorems) and
+`formal/lean/VerifiedCBridge.lean` (35 deep-embedded C/JS AST soundness theorems),
 re-emits BOTH `formal/cbmc/lean_spec_gen.h` and `formal/lean/lean_spec_gen.mjs`
 from the machine-checked AST and asserts byte-for-byte freshness against the
 committed files, verifies `extension/src/background.js` against `lean_spec_gen.mjs`,
@@ -191,7 +191,7 @@ def main():
         c_bin = OracleProc([str(c_oracle_path)])
 
         rng = random.Random(args.seed)
-        results = [("VerifiedCBridge.lean (34 AST proofs + C/JS spec sync)", 36)]
+        results = [("VerifiedCBridge.lean (35 AST proofs + C/JS spec sync)", 37)]
         node_bin = shutil.which("node")
         if node_bin:
             r_ext = subprocess.run(

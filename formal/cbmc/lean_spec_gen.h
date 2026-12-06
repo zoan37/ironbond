@@ -128,3 +128,7 @@ static inline bool lean_spec_boot_wrp_provisioned(bool wrpUnlocked, uint64_t wrp
 static inline bool lean_spec_usb_packet_allowed(bool configured, bool halted, uint64_t curSession, uint64_t expectedSession) {
     return ((configured) && ((((!(halted))) && (((curSession) == (expectedSession))))));
 }
+
+static inline bool lean_spec_boot_stage_install_ok(bool commitMatches, bool stageFwValid, bool stageVecOk, bool stageEccErr, bool rbHasRoom, uint64_t stageVer, uint64_t minVer) {
+    return ((commitMatches) && (((stageFwValid) && (((stageVecOk) && ((((!(stageEccErr))) && (((rbHasRoom) && (((stageVer) >= (minVer))))))))))));
+}

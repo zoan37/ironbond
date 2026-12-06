@@ -1,14 +1,17 @@
-/* STM32U585xI Signed Application slot: 0x08024000..0x081EFFFF (1840 KB).
+/* STM32U585xI Signed Application Slot A: 0x08024000..0x080FDFFF (872 KB).
    Preceded by:
-     0x08000000..0x0801FFFF (128 KB): ironbond-boot (Hybrid PQ Bootloader)
-     0x08020000..0x08023FFF ( 16 KB): IBFW v2 header (fw_header_t)
+     0x08000000..0x0801DFFF (120 KB): ironbond-boot (Hybrid PQ Bootloader)
+     0x0801E000..0x0801FFFF (  8 KB): monotonic anti-rollback page
+     0x08020000..0x08023FFF ( 16 KB): Slot A IBFW v2 header (fw_header_t)
    Followed by:
+     0x08100000..0x081DDFFF (888 KB): Bank 2 A/B Update Staging Slot B
+     0x081DE000..0x081DFFFF (  8 KB): Slot B commit marker page
      0x081F0000..0x081FFFFF ( 64 KB): Bank 2 flashstore (hw_stm32.c) */
 ENTRY(Reset_Handler)
 
 MEMORY
 {
-  FLASH (rx)  : ORIGIN = 0x08024000, LENGTH = 1840K
+  FLASH (rx)  : ORIGIN = 0x08024000, LENGTH = 872K
   SRAM1 (rw)  : ORIGIN = 0x20000000, LENGTH = 192K
   SRAM2 (rw)  : ORIGIN = 0x20030000, LENGTH = 64K   /* RDP1-protected from SWD + auto-erased on reset (SRAM2_RST=0) */
   SRAM3 (rw)  : ORIGIN = 0x20040000, LENGTH = 512K

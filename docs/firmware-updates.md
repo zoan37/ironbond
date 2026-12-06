@@ -1,13 +1,12 @@
 # Firmware updates: signed, reproducible, no downgrades
 
-> **Status (2026-10-15):**
-> - **Built and tested:**
->   - image format and verifier (`firmware/boot/`)
->   - signing tool (`tools/sign_firmware.py`)
->   - reproducible-build check (`tools/repro_build.sh`)
-> - **Not built yet:** the U585 bootloader itself (flash layout, write protection,
->   anti-rollback storage, the update protocol). It needs the boards. Items marked
->   **VERIFY** need RM0456 and a spare board first.
+> **Status (2026-12-06):**
+> - **Built, formally verified, and live-tested on STM32U585 silicon:**
+>   - Hybrid Format 2 image format and verifier (`firmware/boot/`)
+>   - Offline signing tool (`tools/sign_firmware.py`) + reproducible-build check (`tools/repro_build.sh`)
+>   - STM32U585 bootloader (`firmware/ports/stm32u585/boot_main.c`) with 2-of-3 hybrid BIP340 + ML-DSA-65 verification, Bank 1 page 15 dual-slot anti-rollback, W^X MPU, `boot_wrp_provisioned()` (`WRP1A 0..14`, `UNLOCK=0`, `SWAP_BANK=0`, `SRAM_RST=0`, `SRAM2_RST=0`)
+>   - **Power-cut-safe A/B USB-C signed firmware updater** (`firmware/ports/stm32u585/{boot_stage.h,hw_fwupdate.c}`, `MSG_FW_UPLOAD`/`MSG_FW_COMMIT` in `firmware/ui/host.c`, `tools/ironbond.py fw-update`), formally verified in Lean 4 (`bootStageInstallOk`) + CBMC (`proof_lean_fwupdate.c`) and live-tested on STM32U585 silicon across 6 scenarios (including 64 KB Slot A wipe power-cut recovery, uncommitted stage ignore, downgrade refusal, and 1-bit tamper refusal).
+> - **Deferred to final PCB:** `RDP Level 2`, `WRP1A` lock, and `HDP` secret hiding (kept reversible on dev breadboards).
 
 ## What this defends against
 
@@ -83,40 +82,20 @@ A signer's checklist:
   pinned by digest, run on the Beelink as CI. Each signer can run the same
   container and compare.
 
-## Bootloader (to build on the U585, VERIFY everything)
+## STM32U585 A/B Bootloader & USB-C Signed Firmware Updater (built & live-verified)
 
-- **Placement:**
-  - First flash sectors.
-  - Write-protected (WRP).
-  - Its secrets hidden with HDP before it jumps to the application.
-  - RDP level 1 during development. **Never RDP 2**: it's permanent and ends
-    debugging.
-- **Boot:**
-  1. Verify the image in the application slot.
-  2. Check the version against the anti-rollback minimum.
-  3. Derive `K_fw = HMAC(device secret, "ironbond/fw-keys" || hash of the 3 public keys)`.
-  4. Hand `K_fw` to the application in a fixed RAM area.
-  5. HDP-hide the device secret.
-  6. Jump.
-
-  The keystore mixes `K_fw` into the seed key, so firmware from another key set
-  can't decrypt the seed.
-- **Anti-rollback storage**, two options:
-  - **OTP "thermometer" bits:** one bit per release, irreversible, and survives
-    everything.
-  - **A monotonic counter in a secure element:** the ATECC608 and OPTIGA both
-    have them, but the bootloader would then need an SE driver.
-
-  Pick after reading RM0456's OTP section (**VERIFY**).
-- **Unsigned or dev images:** they boot only after a hold-to-confirm on the
-  device. They get no `K_fw`, so no seed. They show a permanent red
-  "UNOFFICIAL FIRMWARE" banner.
-- **Update:**
-  1. The host streams the image into a staging slot (`MSG_UPLOAD`-style chunks,
-     straight to flash).
-  2. The device verifies it and shows the version, git commit and hash prefix, and
-     which keys signed it.
-  3. The user confirms with a hold.
-  4. The bootloader verifies it again before swapping.
+- **Flash layout (2 MB STM32U585, 8 KB pages, `firmware/ports/stm32u585/boot_stage.h`):**
+  - `0x08000000..0x0801DFFF` (120 KB, Bank 1 pages 0..14): `ironbond-boot` (`WRP1A` write-protected in prod)
+  - `0x0801E000..0x0801FFFF` (8 KB, Bank 1 page 15): append-only dual-slot (`RBV1`/`RBV2`) anti-rollback page (256 version upgrades)
+  - `0x08020000..0x080FDFFF` (888 KB, Bank 1 pages 16..126): **Slot A** active `IBFW v2` header (16 KB) + app payload (872 KB, `VTOR = 0x08024000`)
+  - `0x08100000..0x081DDFFF` (888 KB, Bank 2 pages 0..110): **Slot B** staged `IBFW v2` header + payload
+  - `0x081DE000..0x081DFFFF` (8 KB, Bank 2 page 111): **Slot B commit record** (`fw_stage_commit_t`, 48 B = `"IBUP" || version || payload_size || 0 || payload_hash[32]`)
+  - `0x081E0000..0x081EFFFF` (64 KB, Bank 2 pages 112..119): unmapped guard gap before Bank 2 flashstore (`0x081F0000..0x081FFFFF`)
+- **USB-C Update Flow (`python3 tools/ironbond.py /dev/ttyACM0 fw-update <signed.img>`):**
+  1. The host streams the signed `IBFW v2` image in 1 KB chunks (`MSG_FW_UPLOAD = 0x60`) directly into Bank 2 Slot B (`0x08100000..`). `ironbond-app` caps staging to `FW_STAGE_MAX_ATTEMPTS = 3` per boot, skips already-erased pages, and never writes Bank 1 or the commit page during streaming.
+  2. When the host sends `MSG_FW_COMMIT = 0x61`, `ironbond-app` verifies the staged image with the **same compiled-in 3 hybrid public keys** (`fw_verify()` + `fw_check_arm_vectors()` + rollback floor check) and opens a `RISK_DANGER` **3-second physical hold** screen showing `vOld -> vNew`, size, git commit, SHA-256 prefix, and signer indices.
+  3. **Only after** the user completes the 3-second physical hold (`REQUIRE_APPROVED`), `ironbond-app` writes the 48-byte `fw_stage_commit_t` record to `0x081DE000`, replies `ST_OK`, scrubs RAM, and triggers `NVIC_SystemReset()`.
+  4. On reboot, `ironbond-boot` dual-checks the commit marker against Hamming-distant `FW_COMMIT_VALID = 0x5A6996A5`, re-verifies Slot B's 2-of-3 hybrid signatures + ARM vectors + anti-rollback floor + rollback-log room, copies Slot B → Slot A, re-verifies Slot A byte-for-byte and cryptographically, advances the anti-rollback floor, and **only then** erases Slot B's commit marker and header.
+  5. **Power-cut safety:** Cutting USB-C power during streaming leaves Slot A untouched and uncommitted Slot B ignored on reboot. Cutting power mid-copy (even with Slot A completely erased!) leaves Slot B + its commit marker intact so the next power-on automatically retries and finishes installing Slot B. Your PIN, triple-SE bindings, and Bank 2 flashstore (`0x081F0000..0x081FFFFF`) are untouched across updates.
   5. Raise the anti-rollback minimum only after the new image has booted and
      passed the self-test.

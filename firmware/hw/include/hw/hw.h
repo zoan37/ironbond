@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #include "hw/display.h"
+#include "hw/fwupdate.h"
 #include "hw/gpio.h"
 #include "hw/i2c.h"
 #include "hw/rng.h"

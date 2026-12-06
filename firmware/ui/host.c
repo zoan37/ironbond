@@ -61,6 +61,9 @@ static uint8_t pq_out[PQ_MAX_SIG_BYTES];    // staged PQ pubkey or signature for
 static size_t pq_out_len;
 static bool pq_show_addr;         // H_SHOW_ADDRESS is for a PQ address (returns T_HASH/T_LEN/T_PQ_ALG too)
 static uint8_t pq_show_hash[32];
+static bool is_fw_update;         // signed A/B firmware update waiting for 3s DANGER confirmation
+static bool fw_staging;           // signed A/B firmware upload currently in progress in Slot B
+static hw_fw_info_t fw_info;
 static bool is_xmr_watch;         // Monero view-key export (approval, no signature)
 static bool is_xmr_ki;            // Monero key image sync (approval opens the session)
 static bool is_xmr_tx;            // Monero transfer under review
@@ -106,6 +109,11 @@ static void host_reset_session(bool cancel_ui)
         pq_out_len = 0;
     }
     pq_show_addr = false;
+    if (is_fw_update || fw_staging) {
+        hw_fw_stage_abort();
+        is_fw_update = false;
+        fw_staging = false;
+    }
     if (state == H_AE_WAIT || (cancel_ui && state != H_IDLE)) {
         ae_cancel();
         state = H_IDLE;
@@ -142,6 +150,7 @@ void host_clear_ram(void)
     hw_zeroize(pq_ctx, sizeof(pq_ctx));
     hw_zeroize(pq_expected_addr, sizeof(pq_expected_addr));
     hw_zeroize(pq_show_hash, sizeof(pq_show_hash));
+    hw_zeroize(&fw_info, sizeof(fw_info));
     hw_zeroize(path, sizeof(path));
     hw_zeroize(address, sizeof(address));
     hw_zeroize(&req, sizeof(req));
@@ -300,6 +309,7 @@ static void reset_sign_modes(void)
     is_xmr_ki = false;
     is_xmr_tx = false;
     is_pq = false;
+    is_fw_update = false;
     ae = false;
 }
 
@@ -307,6 +317,10 @@ static void reset_sign_modes(void)
 // screen up until the user dismisses it.
 static void refuse(const char *why)
 {
+    if (is_fw_update || fw_staging) {
+        hw_fw_stage_abort();
+        fw_staging = false;
+    }
     reset_sign_modes();
     begin_response();
     respond(ST_REFUSED, why);
@@ -1198,6 +1212,110 @@ static void handle_pq_sign(void)
     review_intent(0);
 }
 
+static void fmt_hex_prefix(const uint8_t *src, size_t nbytes, char *out, size_t cap)
+{
+    static const char H[] = "0123456789abcdef";
+    size_t i = 0;
+    for (; i < nbytes && i * 2 + 2 < cap; i++) {
+        out[i * 2] = H[src[i] >> 4];
+        out[i * 2 + 1] = H[src[i] & 0x0Fu];
+    }
+    out[i * 2] = '\0';
+}
+
+static void handle_fw_upload(void)
+{
+    static const uint8_t allowed[] = {T_OFFSET, T_DATA};
+    uint64_t off = 0;
+    uint16_t len = 0;
+    const uint8_t *data = proto_tlv_get(&req, T_DATA, &len);
+    begin_response();
+    if (!hw_fw_update_supported()) {
+        respond(ST_REFUSED, "Firmware updates require the signed bootloader");
+        return;
+    }
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_OFFSET, &off) || !data ||
+        len == 0 || off > UINT32_MAX) {
+        respond(ST_BAD_REQUEST, "Malformed firmware upload chunk");
+        return;
+    }
+    if (off == 0) {
+        int brc = hw_fw_stage_begin();
+        if (brc != 0) {
+            fw_staging = false;
+            respond(ST_REFUSED,
+                    brc == -2 ? "Too many update attempts; reboot to retry" : "Could not prepare firmware staging slot");
+            return;
+        }
+        fw_staging = true;
+    }
+    if (!fw_staging || hw_fw_stage_write((uint32_t)off, data, len) != 0) {
+        hw_fw_stage_abort();
+        fw_staging = false;
+        respond(ST_BAD_REQUEST, "Firmware upload out of order or too large");
+        return;
+    }
+    respond(ST_OK, NULL);
+}
+
+static void handle_fw_commit(void)
+{
+    static const uint8_t allowed[] = {T_LEN, T_HASH};
+    uint64_t len = 0;
+    uint8_t want[32];
+    const char *why = NULL;
+    bool was_staging = fw_staging;
+    reset_sign_modes();
+    if (!hw_fw_update_supported()) {
+        refuse("Firmware updates require the signed bootloader");
+        return;
+    }
+    if (!was_staging || !proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
+        !tlv_fixed(T_HASH, want, 32) || len > UINT32_MAX) {
+        hw_fw_stage_abort();
+        fw_staging = false;
+        refuse("Malformed firmware commit request");
+        return;
+    }
+    if (hw_fw_stage_verify((uint32_t)len, want, &fw_info, &why) != 0) {
+        hw_fw_stage_abort();
+        fw_staging = false;
+        refuse(why ? why : "Firmware verification failed");
+        return;
+    }
+    char ver_str[40], sz_str[24], commit_str[20], hash_str[20], signers[32];
+    unsigned nmaj = (unsigned)((fw_info.version >> 16) & 0xFFu);
+    unsigned nmin = (unsigned)((fw_info.version >> 8) & 0xFFu);
+    unsigned npat = (unsigned)(fw_info.version & 0xFFu);
+    if (fw_info.current_version > 0) {
+        unsigned cmaj = (unsigned)((fw_info.current_version >> 16) & 0xFFu);
+        unsigned cmin = (unsigned)((fw_info.current_version >> 8) & 0xFFu);
+        unsigned cpat = (unsigned)(fw_info.current_version & 0xFFu);
+        snprintf(ver_str, sizeof(ver_str), "v%u.%u.%u -> v%u.%u.%u", cmaj, cmin, cpat, nmaj, nmin, npat);
+    } else {
+        snprintf(ver_str, sizeof(ver_str), "v%u.%u.%u", nmaj, nmin, npat);
+    }
+    snprintf(sz_str, sizeof(sz_str), "%lu KB", (unsigned long)((fw_info.payload_size + 1023u) / 1024u));
+    fmt_hex_prefix(fw_info.build_id, 8, commit_str, sizeof(commit_str));
+    fmt_hex_prefix(fw_info.payload_hash, 8, hash_str, sizeof(hash_str));
+    snprintf(signers, sizeof(signers), "%s%s%s(2-of-3 PQ)",
+             (fw_info.sig_mask & 1u) ? "#0 " : "",
+             (fw_info.sig_mask & 2u) ? "#1 " : "",
+             (fw_info.sig_mask & 4u) ? "#2 " : "");
+
+    intent_init(&intent, "FIRMWARE", 0xFF4040, "Update firmware");
+    intent_add(&intent, "Version", ver_str, 0);
+    intent_add(&intent, "Size", sz_str, 0);
+    intent_add(&intent, "Commit", commit_str, 0);
+    intent_add(&intent, "SHA-256", hash_str, 0);
+    intent_add(&intent, "Signers", signers, 0);
+    intent.risk = RISK_DANGER;
+    snprintf(intent.warning, sizeof(intent.warning),
+             "Install 2-of-3 PQ-signed firmware and reboot. Hold OK 3s to confirm.");
+    is_fw_update = true;
+    review_intent(0);
+}
+
 static void handle_ae_reveal(void);
 
 static void handle(void)
@@ -1253,6 +1371,8 @@ static void handle(void)
     case MSG_XMR_TX_PART: handle_xmr_tx_part(); break;
     case MSG_XMR_TX_BP: handle_xmr_tx_bp(); break;
     case MSG_XMR_TX_CLSAG: handle_xmr_tx_clsag(); break;
+    case MSG_FW_UPLOAD: handle_fw_upload(); break;
+    case MSG_FW_COMMIT: handle_fw_commit(); break;
     default:
         begin_response();
         respond(ST_BAD_REQUEST, "Unknown request type");
@@ -1359,7 +1479,24 @@ static void finish_signing(flow_result_t res)
     begin_response();
     if (res != FLOW_APPROVED && is_xmr_tx)
         xmr_tx_clear(&xtx);  // rejected: forget the request
-    if (res == FLOW_APPROVED && is_xmr_ki) {
+    if (res != FLOW_APPROVED && is_fw_update) {
+        hw_fw_stage_abort();
+        fw_staging = false;
+    }
+    if (res == FLOW_APPROVED && is_fw_update) {
+        REQUIRE_APPROVED(res);
+        fw_staging = false;
+        if (hw_fw_stage_commit(&fw_info) == 0) {
+            respond(ST_OK, "Update committed; rebooting");
+            reset_sign_modes();
+            review_draw_result(disp, true, "Installing firmware & rebooting...");
+            hw_fw_reboot();
+            return;
+        }
+        hw_fw_stage_abort();
+        respond(ST_REFUSED, "Could not commit firmware update");
+        res = FLOW_REJECTED;
+    } else if (res == FLOW_APPROVED && is_xmr_ki) {
         REQUIRE_APPROVED(res);
         xmr_ki_left = xmr_ki_asked;  // the session opens only here
         session_start_ms = session_rx_ms = hw_millis();

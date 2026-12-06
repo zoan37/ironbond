@@ -630,6 +630,20 @@ static int store_program(uint32_t off, const uint8_t data[16])
 }
 
 static volatile uint32_t store_ecc_faults;
+static volatile uint32_t stage_ecc_faults;
+
+bool hw_stm32_take_stage_ecc_fault(void);
+bool hw_stm32_take_stage_ecc_fault(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    bool hit = stage_ecc_faults != 0u;
+    stage_ecc_faults = 0u;
+    if (FLASH->ECCR & FLASH_ECCR_ECCC)
+        FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
+    __set_PRIMASK(primask);
+    return hit;
+}
 
 static bool store_take_ecc_fault(void)
 {
@@ -702,6 +716,14 @@ void NMI_Handler(void)
     bool in_store_bank = !(e & FLASH_ECCR_SYSF_ECC) && (((e & FLASH_ECCR_BK_ECC) != 0) == store_in_bank2());
     if ((e & FLASH_ECCR_ECCD) && in_store_bank && addr >= STORE_FIRST_PAGE * STORE_PAGE) {
         store_ecc_faults++;
+        store_cache_invalidate();
+        FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
+        return;
+    }
+    // Torn quad-word in Bank 2 A/B firmware staging Slot B (0x08100000..0x081DFFFF):
+    // record fault so hw_fw_stage_verify() fails closed cleanly without rebooting.
+    if ((e & FLASH_ECCR_ECCD) && in_store_bank && addr < 0x000E0000u) {
+        stage_ecc_faults++;
         store_cache_invalidate();
         FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
         return;

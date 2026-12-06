@@ -37,6 +37,7 @@ T_PATH, T_RAW = 0x01, 0x02
 T_AE_COMMIT, T_AE_DATA, T_AE_R0 = 0x40, 0x41, 0x42
 MSG_SIGN_MESSAGE, MSG_SIGN_SEAPORT, T_MSG = 0x14, 0x15, 0x50
 MSG_UPLOAD, MSG_SIGN_PSBT, MSG_PSBT_SIG, MSG_GET_XPUB, MSG_DOWNLOAD = 0x20, 0x21, 0x22, 0x23, 0x24
+MSG_FW_UPLOAD, MSG_FW_COMMIT = 0x60, 0x61
 MSG_PQ_GET_PUBKEY, MSG_PQ_SHOW_ADDRESS, MSG_PQ_SIGN = 0x50, 0x51, 0x52
 T_PQ_ALG, T_PQ_KIND, T_PQ_CHAIN, T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT = 0x80, 0x81, 0x82, 0x83, 0x84, 0x85
 T_PQ_NONCE, T_PQ_VAULT = 0x86, 0x87
@@ -1074,6 +1075,22 @@ def pq_sign_fw(dev, path, header_prefix68):
     return out, sig
 
 
+def fw_update(dev, img: bytes, chunk: int = 512):
+    if len(img) < 16384 + 568 or img[:4] != b"IBFW" or img[4] != 2:
+        raise ValueError("Not a valid IBFW v2 signed firmware image")
+    payload_sz = struct.unpack_from("<I", img, 12)[0]
+    if 16384 + payload_sz != len(img):
+        raise ValueError(f"Image size mismatch: header payload_size={payload_sz}, file={len(img)}")
+    total = len(img)
+    for off in range(0, total, chunk):
+        r = result(dev.request(MSG_FW_UPLOAD, tlv(T_OFFSET, struct.pack("<Q", off)) + tlv(T_DATA, img[off:off + chunk])))
+        if r["status"] != "ok":
+            return r
+    digest = hashlib.sha256(img).digest()
+    print(f"Uploaded {total} bytes ({total // 1024} KB). Confirm on device screen (hold OK 3s)...", file=sys.stderr)
+    return result(dev.request(MSG_FW_COMMIT, tlv(T_LEN, struct.pack("<Q", total)) + tlv(T_HASH, digest)))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("target", help="tcp:HOST:PORT or a serial device path")
@@ -1136,6 +1153,8 @@ def main():
     pv.add_argument("--alg", choices=["mldsa65", "slh128s"], default="mldsa65")
     pv.add_argument("--account", type=int, default=0)
     pv.add_argument("--index", type=int, default=0)
+    fu = sub.add_parser("fw-update", help="upload & install a 2-of-3 PQ-signed IBFW v2 firmware image over USB-C")
+    fu.add_argument("image", help="path to signed ironbond-app.img")
     args = ap.parse_args()
 
     dev = Device(args.target)
@@ -1192,6 +1211,8 @@ def main():
     elif args.cmd == "pq-sign-vault":
         out, _ = pq_sign_vault(dev, pq_path(args.alg, args.account, args.index),
                                args.chain, args.vault, args.to, args.asset, args.amount, args.nonce)
+    elif args.cmd == "fw-update":
+        out = fw_update(dev, open(args.image, "rb").read())
     else:
         out = sign_hl(dev, args.kind, args.path, not args.testnet, args.sig_chain, args.to, args.amount,
                       args.token, args.agent, args.agent_name, args.time, args.wei, args.flag)

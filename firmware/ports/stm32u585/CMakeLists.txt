@@ -34,17 +34,7 @@ set_target_properties(ironbond-u585.elf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_
 add_custom_command(TARGET ironbond-u585.elf POST_BUILD
     COMMAND arm-none-eabi-objcopy -O binary ironbond-u585.elf ironbond-u585.bin)
 
-# 2. Signed application slot at 0x08024000 (verified & launched by ironbond-boot)
-add_executable(ironbond-app.elf ${STM32_COMMON_SRCS})
-target_compile_definitions(ironbond-app.elf PRIVATE VECT_TAB_OFFSET=0x24000UL)
-target_link_libraries(ironbond-app.elf ui lcd wallet hw secp256k1 trezor_crypto)
-target_link_options(ironbond-app.elf PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_app.ld
-                    -Wl,-Map=ironbond-app.map -Wl,--print-memory-usage)
-set_target_properties(ironbond-app.elf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_app.ld)
-add_custom_command(TARGET ironbond-app.elf POST_BUILD
-    COMMAND arm-none-eabi-objcopy -O binary ironbond-app.elf ironbond-app.bin)
-
-# 3. Hybrid PQ Bootloader (IBFW v2: 2-of-3 BIP340 Schnorr + NIST FIPS 204 ML-DSA-65)
+# 2. Hybrid PQ Bootloader keys (shared by ironbond-boot and ironbond-app's A/B updater)
 set(IRONBOND_BOOT_KEYS_HEADER "" CACHE FILEPATH "C header defining boot_keys[FW_KEYS] for production signing")
 option(IRONBOND_ALLOW_TEST_BOOT_KEYS "Allow public deterministic --test-keys in ironbond-boot (DEV/CI ONLY)" OFF)
 option(IRONBOND_REQUIRE_WRP "Require hardware WRP1A (pages 0..14) + SRAM_RST=0 + SRAM2_RST=0 in ironbond-boot (PRODUCTION)" OFF)
@@ -66,6 +56,19 @@ else()
         "Pass -DIRONBOND_BOOT_KEYS_HEADER=/path/to/boot_keys.h for production, "
         "or -DIRONBOND_ALLOW_TEST_BOOT_KEYS=ON for dev/CI builds.")
 endif()
+
+# 2a. Signed application slot at 0x08024000 (verified & launched by ironbond-boot; supports A/B USB-C updates)
+add_executable(ironbond-app.elf ${STM32_COMMON_SRCS} hw_fwupdate.c "${BOOT_KEYS_DEP}")
+target_include_directories(ironbond-app.elf PRIVATE "${BOOT_KEYS_DIR}")
+target_compile_definitions(ironbond-app.elf PRIVATE VECT_TAB_OFFSET=0x24000UL)
+target_link_libraries(ironbond-app.elf ui lcd wallet boot hw secp256k1 mldsa_native trezor_crypto)
+target_link_options(ironbond-app.elf PRIVATE -T${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_app.ld
+                    -Wl,-Map=ironbond-app.map -Wl,--print-memory-usage)
+set_target_properties(ironbond-app.elf PROPERTIES LINK_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/stm32u585_app.ld)
+add_custom_command(TARGET ironbond-app.elf POST_BUILD
+    COMMAND arm-none-eabi-objcopy -O binary ironbond-app.elf ironbond-app.bin)
+
+# 3. Hybrid PQ Bootloader (IBFW v2: 2-of-3 BIP340 Schnorr + NIST FIPS 204 ML-DSA-65)
 
 add_executable(ironbond-boot.elf
     boot_main.c syscalls.c "${BOOT_KEYS_DEP}"

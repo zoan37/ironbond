@@ -97,6 +97,15 @@ static bool g_reply_has_ki_tlv;
 uint32_t hw_millis(void) { return g_now; }
 const char *hw_port_name(void) { return "cbmc"; }
 void hw_rng_fill(void *buf, size_t len) { memset(buf, 0x33, len); }
+bool hw_fw_update_supported(void) { return false; }
+int hw_fw_stage_begin(void) { return -1; }
+int hw_fw_stage_write(uint32_t offset, const uint8_t *data, size_t len) { (void)offset; (void)data; (void)len; return -1; }
+int hw_fw_stage_verify(uint32_t total_len, const uint8_t expected_img_sha256[32], hw_fw_info_t *info, const char **why) {
+    (void)total_len; (void)expected_img_sha256; (void)info; if (why) *why = "unsupported"; return -1;
+}
+int hw_fw_stage_commit(const hw_fw_info_t *info) { (void)info; return -1; }
+void hw_fw_stage_abort(void) {}
+void hw_fw_reboot(void) {}
 void hw_zeroize(void *p, size_t n)
 {
     // Fast bounded zeroize for CBMC (avoids 32KB upload[] byte-loop blowup;

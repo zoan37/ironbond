@@ -1341,6 +1341,31 @@ theorem ast_extCanSwitchChain_sound (b : OriginBindings) (origin activeAddr : Na
   unfold ast_extCanSwitchChain extCanSwitchChain env_ext
   cases hb : b origin <;> rfl
 
+def ast_bootStageInstallOk : CExpr :=
+  CExpr.and (.var "commitMatches")
+    (CExpr.and (.var "stageFwValid")
+      (CExpr.and (.var "stageVecOk")
+        (CExpr.and (CExpr.not (.var "stageEccErr"))
+          (CExpr.and (.var "rbHasRoom")
+            (CExpr.ge (.var "stageVer") (.var "minVer"))))))
+
+def env_bootStage (cm fw vec ecc rb : Bool) (sv mv : Nat) : Env
+  | "commitMatches" => .bv cm
+  | "stageFwValid"  => .bv fw
+  | "stageVecOk"    => .bv vec
+  | "stageEccErr"   => .bv ecc
+  | "rbHasRoom"     => .bv rb
+  | "stageVer"      => .nv sv
+  | "minVer"        => .nv mv
+  | _               => .nv 0
+
+/-- Soundness Theorem B35: `ast_bootStageInstallOk` equals `Ironbond.bootStageInstallOk` on ALL inputs. -/
+theorem ast_bootStageInstallOk_sound (cm fw vec ecc rb : Bool) (sv mv : Nat) :
+    (eval (env_bootStage cm fw vec ecc rb sv mv) ast_bootStageInstallOk).asBool =
+    bootStageInstallOk cm fw vec ecc rb sv mv := by
+  unfold ast_bootStageInstallOk bootStageInstallOk env_bootStage
+  cases cm <;> cases fw <;> cases vec <;> cases ecc <;> cases rb <;> simp [eval, CVal.asBool, CVal.asNat]
+
 -- ============================================================================
 -- Minimal Deterministic C99 Pretty-Printer (~30 lines TCB)
 -- ============================================================================
@@ -1495,6 +1520,10 @@ def emitHeader : String :=
     "",
     "static inline bool lean_spec_usb_packet_allowed(bool configured, bool halted, uint64_t curSession, uint64_t expectedSession) {",
     s!"    return {emitExpr ast_usbPacketAllowed};",
+    "}",
+    "",
+    "static inline bool lean_spec_boot_stage_install_ok(bool commitMatches, bool stageFwValid, bool stageVecOk, bool stageEccErr, bool rbHasRoom, uint64_t stageVer, uint64_t minVer) {",
+    s!"    return {emitExpr ast_bootStageInstallOk};",
     "}",
     ""
   ]

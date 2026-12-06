@@ -50,6 +50,9 @@ enum {
     MSG_XMR_TX_PART = 0x45,    // T_XMR_PART (0 keys, 1 output, 2 input) [, T_INDEX] -> the part's TLVs
     MSG_XMR_TX_BP = 0x46,      // T_HASH: keccak of the range proof's A, A1, B, r1, s1, d1, L[], R[]
     MSG_XMR_TX_CLSAG = 0x47,   // T_INDEX -> T_DATA (s[16] || c1 || D, 576 bytes), once per input
+    // Signed A/B Firmware Update (IBFW v2, 2-of-3 hybrid Schnorr + ML-DSA-65):
+    MSG_FW_UPLOAD = 0x60,     // T_OFFSET (u64), T_DATA (<=512B) -> ok (streams into Bank 2 Slot B)
+    MSG_FW_COMMIT = 0x61,     // T_LEN (u64), T_HASH (32B SHA-256 of .img) -> ok after 3s DANGER hold, then reboots
     MSG_SIGN_SOL = 0x30,      // T_PATH m/44'/501'/a'/0', T_RAW (message) [, T_SOL_OWNERS] -> T_SIG, T_PUBKEY (32)
     MSG_RESPONSE = 0x80,
 };
