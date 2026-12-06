@@ -10,6 +10,7 @@ target_include_directories(optiga PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ${U}/includ
                            ${U}/include/common ${U}/include/comms ${U}/include/ifx_i2c ${U}/include/pal)
 target_compile_definitions(optiga PUBLIC OPTIGA_LIB_EXTERNAL="ironbond_optiga_config.h")
 # Reviewed: an intentional fall-through (upstream's lint comment), partial struct
-# initializers, and callback casts.
+# initializers, and callback casts. Keep -fno-builtin-memset so -Os cannot
+# dead-store-eliminate the secret_input wipe in ifx_i2c_presentation_layer.c.
 target_compile_options(optiga PRIVATE -Wno-error -Wno-implicit-fallthrough -Wno-missing-field-initializers
-                       -Wno-cast-function-type)
+                       -Wno-cast-function-type -fno-builtin-memset)

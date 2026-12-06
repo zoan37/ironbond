@@ -58,6 +58,7 @@ static size_t pq_payload_len;
 static char pq_ctx[40];
 static char pq_expected_addr[PQ_ADDR_MAX];  // reviewed signing identity; re-checked before signing
 static uint8_t pq_out[PQ_MAX_SIG_BYTES];    // staged PQ pubkey or signature for MSG_DOWNLOAD
+static HW_SECRET_BSS uint8_t pq_sk[PQ_MAX_SK_BYTES];
 static size_t pq_out_len;
 static bool pq_show_addr;         // H_SHOW_ADDRESS is for a PQ address (returns T_HASH/T_LEN/T_PQ_ALG too)
 static uint8_t pq_show_hash[32];
@@ -147,6 +148,7 @@ void host_clear_ram(void)
     sol_len = 0;
     hw_zeroize(pq_payload, sizeof(pq_payload));
     pq_payload_len = 0;
+    hw_zeroize(pq_sk, sizeof(pq_sk));
     hw_zeroize(pq_ctx, sizeof(pq_ctx));
     hw_zeroize(pq_expected_addr, sizeof(pq_expected_addr));
     hw_zeroize(pq_show_hash, sizeof(pq_show_hash));
@@ -179,7 +181,7 @@ bool host_waiting_for_user(void)
 
 bool host_session_active(uint32_t now_ms)
 {
-    bool approved_transfer = xmr_ki_left > 0 || xmr_tx_ready || sigs_ready;
+    bool approved_transfer = xmr_ki_left > 0 || xmr_tx_ready || sigs_ready || fw_staging;
     return approved_transfer && (now_ms - session_rx_ms < HOST_SESSION_IDLE_MS) &&
            (now_ms - session_start_ms < HOST_SESSION_MAX_MS);
 }
@@ -1248,6 +1250,7 @@ static void handle_fw_upload(void)
             return;
         }
         fw_staging = true;
+        session_start_ms = session_rx_ms = hw_millis();
     }
     if (!fw_staging || hw_fw_stage_write((uint32_t)off, data, len) != 0) {
         hw_fw_stage_abort();
@@ -1283,12 +1286,12 @@ static void handle_fw_commit(void)
         refuse(why ? why : "Firmware verification failed");
         return;
     }
-    char ver_str[40], sz_str[24], commit_str[20], hash_str[20], signers[32];
-    unsigned nmaj = (unsigned)((fw_info.version >> 16) & 0xFFu);
+    char ver_str[44], sz_str[24], commit_str[20], hash_str[20], signers[32];
+    unsigned nmaj = (unsigned)(fw_info.version >> 16);
     unsigned nmin = (unsigned)((fw_info.version >> 8) & 0xFFu);
     unsigned npat = (unsigned)(fw_info.version & 0xFFu);
     if (fw_info.current_version > 0) {
-        unsigned cmaj = (unsigned)((fw_info.current_version >> 16) & 0xFFu);
+        unsigned cmaj = (unsigned)(fw_info.current_version >> 16);
         unsigned cmin = (unsigned)((fw_info.current_version >> 8) & 0xFFu);
         unsigned cpat = (unsigned)(fw_info.current_version & 0xFFu);
         snprintf(ver_str, sizeof(ver_str), "v%u.%u.%u -> v%u.%u.%u", cmaj, cmin, cpat, nmaj, nmin, npat);
@@ -1330,8 +1333,13 @@ static void handle(void)
         xmr_tx_ready = false;  // anything else (e.g. a new upload) ends a Monero transfer
         xmr_tx_clear(&xtx);
     }
+    if (req.type != MSG_FW_UPLOAD && req.type != MSG_FW_COMMIT && fw_staging) {
+        hw_fw_stage_abort();
+        fw_staging = false;
+    }
     if ((req.type == MSG_XMR_KEY_IMAGE && xmr_ki_left > 0) ||
-        ((req.type == MSG_XMR_TX_PART || req.type == MSG_XMR_TX_BP || req.type == MSG_XMR_TX_CLSAG) && xmr_tx_ready))
+        ((req.type == MSG_XMR_TX_PART || req.type == MSG_XMR_TX_BP || req.type == MSG_XMR_TX_CLSAG) && xmr_tx_ready) ||
+        (req.type == MSG_FW_UPLOAD && fw_staging))
         session_rx_ms = hw_millis();
     switch (req.type) {
     case MSG_INFO: {
@@ -1529,7 +1537,7 @@ static void finish_signing(flow_result_t res)
         hw_zeroize(view, sizeof(view));
     } else if (res == FLOW_APPROVED && is_pq) {
         REQUIRE_APPROVED(res);
-        static uint8_t pq_pk[PQ_MAX_PK_BYTES], pq_sk[PQ_MAX_SK_BYTES];
+        static uint8_t pq_pk[PQ_MAX_PK_BYTES];
         size_t pk_len = 0, sk_len = 0, sig_len = 0;
         pq_alg_t alg = 0;
         const char *why = NULL;

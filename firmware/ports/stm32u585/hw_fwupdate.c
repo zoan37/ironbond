@@ -245,6 +245,7 @@ int hw_fw_stage_verify(uint32_t total_len, const uint8_t expected_img_sha256[32]
     bool hash_ok = consteq(digest, expected_img_sha256, 32u);
     hw_zeroize(digest, sizeof(digest));
     if (hw_stm32_take_stage_ecc_fault() || !hash_ok) {
+        stage_active = false;
         *why = "Staged image hash mismatch";
         return -1;
     }
@@ -252,6 +253,7 @@ int hw_fw_stage_verify(uint32_t total_len, const uint8_t expected_img_sha256[32]
     // 2. Verify payload_size matches exact uploaded total_len (no trailing unsigned bytes).
     uint32_t payload_sz = fw_stage_le32((const uint8_t *)&hdr->payload_size);
     if (payload_sz < APP_VT_BYTES || payload_sz > APP_MAX_PAYLOAD || (uint32_t)FW_HEADER_SIZE + payload_sz != total_len) {
+        stage_active = false;
         *why = "Payload size mismatch";
         return -1;
     }
@@ -260,15 +262,20 @@ int hw_fw_stage_verify(uint32_t total_len, const uint8_t expected_img_sha256[32]
     uint32_t cur_ver = active_slot_version();
     uint32_t new_ver = 0u;
     volatile uint32_t r = fw_verify(img, total_len, boot_keys, cur_ver, &new_ver, why);
-    if (hw_stm32_take_stage_ecc_fault() || r != FW_VALID || ~r != ~FW_VALID)
+    if (hw_stm32_take_stage_ecc_fault() || r != FW_VALID || ~r != ~FW_VALID) {
+        stage_active = false;
         return -1;
+    }
 
     // 4. Verify STM32U585 142-word vector table bounds for Slot A execution (0x08024000).
     uint32_t msp = 0u, entry = 0u;
     if (fw_check_arm_vectors((const uint8_t *)(uintptr_t)STAGE_CODE_ADDR, payload_sz, APP_CODE_ADDR, APP_VT_WORDS,
-                             0x20000000u, 0x200C0000u, &msp, &entry, why) != 0)
+                             0x20000000u, 0x200C0000u, &msp, &entry, why) != 0) {
+        stage_active = false;
         return -1;
+    }
     if (hw_stm32_take_stage_ecc_fault()) {
+        stage_active = false;
         *why = "Flash ECC error reading staged image";
         return -1;
     }
@@ -325,17 +332,11 @@ void hw_fw_stage_abort(void)
     (void)stage_erase_page(STAGE_HDR_ADDR);
 }
 
+extern void __attribute__((noreturn)) hw_fatal_scrub_and_reset(void);
+
 void hw_fw_reboot(void)
 {
-    // Allow final USB-C ST_OK packet to flush before scrubbing RAM and resetting into ironbond-boot.
+    // Allow final USB-C ST_OK packet to flush before scrubbing ALL SRAM + turning off backlight + resetting.
     hw_delay_ms(150u);
-    __disable_irq();
-    if (ironbond_emergency_scrub)
-        ironbond_emergency_scrub();
-    for (volatile uint8_t *p = (volatile uint8_t *)_ssecret_bss; p < (volatile uint8_t *)_esecret_bss; p++)
-        *p = 0;
-    __DSB();
-    NVIC_SystemReset();
-    for (;;) {
-    }
+    hw_fatal_scrub_and_reset();
 }

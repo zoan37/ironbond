@@ -147,15 +147,16 @@ static int abi_address(const uint8_t *w, uint8_t out[20])
     return 0;
 }
 
-static void fmt_amount(const u256_t *v, unsigned decimals, const char *symbol, char *out, size_t cap)
+static int fmt_amount(const u256_t *v, unsigned decimals, const char *symbol, char *out, size_t cap)
 {
-    char num[100];
-    if (u256_to_decimal(v, decimals, num, sizeof(num)))
-        snprintf(num, sizeof(num), "(too large)");
-    // Never show a cut-off amount: if it doesn't fit, say so instead.
+    char num[112];
+    if (u256_to_decimal(v, decimals, num, sizeof(num)) != 0)
+        return -1;
+    // Never show a cut-off or "(too large)" placeholder: refuse if it cannot be displayed in full.
     int n = snprintf(out, cap, "%s %s", num, symbol);
     if (n < 0 || (size_t)n >= cap)
-        snprintf(out, cap, "(too long to show)");
+        return -1;
+    return 0;
 }
 
 static void add_address(intent_t *in, const char *label, const uint8_t a[20])
@@ -165,20 +166,19 @@ static void add_address(intent_t *in, const char *label, const uint8_t a[20])
     intent_add(in, label, s, 1);
 }
 
-static void add_fee(intent_t *in, const evm_tx_t *tx, const evm_chain_t *ch)
+static int add_fee(intent_t *in, const evm_tx_t *tx, const evm_chain_t *ch)
 {
     u256_t fee;
-    char s[100];
-    if (u256_mul_u64(&fee, &tx->max_fee, tx->gas_limit))
-        snprintf(s, sizeof(s), "(overflow)");
-    else
-        fmt_amount(&fee, 18, ch->native, s, sizeof(s));
+    char s[sizeof(in->fields[0].value)];
+    if (u256_mul_u64(&fee, &tx->max_fee, tx->gas_limit) || fmt_amount(&fee, 18, ch->native, s, sizeof(s)) != 0)
+        return -1;
     intent_add(in, "Max network fee", s, 0);
+    return 0;
 }
 
 static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
 {
-    char s[100];
+    char s[sizeof(in->fields[0].value)];
     const evm_chain_t *ch = evm_chain(tx->chain_id);
     if (!ch) {
         *why = "Unknown chain ID: refusing to sign";
@@ -195,12 +195,18 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
 
     if (tx->data_len == 0) {
         intent_init(in, ch->name, ch->rgb, "Send");
-        fmt_amount(&tx->value, 18, ch->native, s, sizeof(s));
+        if (fmt_amount(&tx->value, 18, ch->native, s, sizeof(s)) != 0) {
+            *why = "Amount too large to display safely";
+            return -1;
+        }
         intent_add(in, "Amount", s, 0);
         add_address(in, "To", tx->to);
         in->has_recipient = 1;
         memcpy(in->recipient, tx->to, 20);
-        add_fee(in, tx, ch);
+        if (add_fee(in, tx, ch) != 0) {
+            *why = "Fee too large to display safely";
+            return -1;
+        }
         return 0;
     }
 
@@ -245,11 +251,17 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         if (tok) {
             snprintf(s, sizeof(s), "Transfer %s", tok->symbol);
             intent_init(in, ch->name, ch->rgb, s);
-            fmt_amount(&third, tok->decimals, tok->symbol, s, sizeof(s));
+            if (fmt_amount(&third, tok->decimals, tok->symbol, s, sizeof(s)) != 0) {
+                *why = "Amount too large to display safely";
+                return -1;
+            }
             intent_add(in, "Amount", s, 0);
             add_address(in, "From (owner)", from_addr);
             add_address(in, "To", to_addr);
-            add_fee(in, tx, ch);
+            if (add_fee(in, tx, ch) != 0) {
+                *why = "Fee too large to display safely";
+                return -1;
+            }
         } else {
             intent_init(in, ch->name, ch->rgb, "Send NFT");
             char tid[120], tval[128];
@@ -267,7 +279,10 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
             add_address(in, "NFT contract", tx->to);
             add_address(in, "From (owner)", from_addr);
             add_address(in, "To", to_addr);
-            add_fee(in, tx, ch);
+            if (add_fee(in, tx, ch) != 0) {
+                *why = "Fee too large to display safely";
+                return -1;
+            }
             if (sel == SEL_TRANSFER_FROM) {
                 if (u256_gte_u64(&third, 1000000000ULL)) {
                     in->risk = RISK_DANGER;
@@ -307,7 +322,10 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         intent_init(in, ch->name, ch->rgb, on ? "Approve ALL NFTs" : "Revoke operator");
         add_address(in, on ? "Operator" : "Operator removed", who);
         add_address(in, "Collection contract", tx->to);
-        add_fee(in, tx, ch);
+        if (add_fee(in, tx, ch) != 0) {
+            *why = "Fee too large to display safely";
+            return -1;
+        }
         if (on) {
             in->risk = RISK_DANGER;
             snprintf(in->warning, sizeof(in->warning),
@@ -332,10 +350,16 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
     if (sel == SEL_TRANSFER) {
         snprintf(s, sizeof(s), "Send %s", tok->symbol);
         intent_init(in, ch->name, ch->rgb, s);
-        fmt_amount(&amount, tok->decimals, tok->symbol, s, sizeof(s));
+        if (fmt_amount(&amount, tok->decimals, tok->symbol, s, sizeof(s)) != 0) {
+            *why = "Amount too large to display safely";
+            return -1;
+        }
         intent_add(in, "Amount", s, 0);
         add_address(in, "To", who);
-        add_fee(in, tx, ch);
+        if (add_fee(in, tx, ch) != 0) {
+            *why = "Fee too large to display safely";
+            return -1;
+        }
         in->has_recipient = 1;
         memcpy(in->recipient, who, 20);
         return 0;
@@ -348,11 +372,16 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         intent_init(in, ch->name, ch->rgb, s);
         if (unlimited)
             snprintf(s, sizeof(s), "UNLIMITED %s", tok->symbol);
-        else
-            fmt_amount(&amount, tok->decimals, tok->symbol, s, sizeof(s));
+        else if (fmt_amount(&amount, tok->decimals, tok->symbol, s, sizeof(s)) != 0) {
+            *why = "Allowance too large to display safely";
+            return -1;
+        }
         intent_add(in, sel == SEL_INCREASE_ALLOWANCE ? "Increase allowance by" : "Allowance", s, 0);
         add_address(in, "Spender", who);
-        add_fee(in, tx, ch);
+        if (add_fee(in, tx, ch) != 0) {
+            *why = "Fee too large to display safely";
+            return -1;
+        }
         if (unlimited) {
             in->risk = RISK_DANGER;
             snprintf(in->warning, sizeof(in->warning),

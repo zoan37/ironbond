@@ -14,8 +14,15 @@
 
 static const char *const names[SE_COUNT] = {"TROPIC01", "OPTIGA Trust M", "ATECC608"};
 
-static lt_ctx_trezor_crypto_t tr_crypto;
-static lt_handle_t tr;
+static HW_SECRET_BSS lt_ctx_trezor_crypto_t tr_crypto;
+static HW_SECRET_BSS lt_handle_t tr;
+
+void hw_se_clear_ram(void);
+void hw_se_clear_ram(void)
+{
+    hw_zeroize(&tr, sizeof(tr));
+    hw_zeroize(&tr_crypto, sizeof(tr_crypto));
+}
 
 static lt_handle_t *tr01(void)  // a fresh handle per call: the driver opens and closes its own session
 {

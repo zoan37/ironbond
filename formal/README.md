@@ -3,7 +3,7 @@
 Six complementary programmatic verification layers covering Ironbond's C firmware, host protocol state machine, cross-language digest equivalence, compiled ARM Cortex-M33 machine code, and high-level security protocol:
 
 ## 1. CBMC Bounded Model Checking & Lean ↔ C Symbolic Equivalence (`formal/cbmc/`)
-Formally verifies the **actual C firmware source code** (`28 / 28` proofs, `35` runs, `22,612` formal properties, `0` failed; supports `CBMC_JOBS=N` parallel execution) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, custom security assertions, and **machine-checked symbolic equivalence against Lean 4-generated [`lean_spec_gen.h`](cbmc/lean_spec_gen.h)** over **all** symbolic inputs:
+Formally verifies the **actual C firmware source code** (`28 / 28` proofs, `35` runs, `22,747` formal properties, `0` failed; supports `CBMC_JOBS=N` parallel execution) against out-of-bounds memory access, pointer errors, signed/unsigned overflow, division by zero, undefined shifts, custom security assertions, and **machine-checked symbolic equivalence against Lean 4-generated [`lean_spec_gen.h`](cbmc/lean_spec_gen.h)** over **all** symbolic inputs:
 
 - [`proof_rlp.c`](cbmc/proof_rlp.c) → `firmware/wallet/rlp.c`: cursor monotonicity, slice containment, strict single-byte and numeric canonicality.
 - [`proof_proto.c`](cbmc/proof_proto.c) → `firmware/ui/proto.c`: TLV allowlist enforcement, duplicate-tag rejection, printable-ASCII NUL-termination.
@@ -94,8 +94,8 @@ python3 formal/diff/diff_test.py
 
 ## 5. Clang Static Analyzer, ARM Stack Budget, ELF Zeroize Survival & Mutation Testing (`formal/analyze/`)
 - Runs `clang --analyze` (`core,security,unix,deadcode`) over all **59 first-party firmware C files** using exact CMake `compile_commands.json` flags (`0` warnings, `0` errors). *(Caught real uninitialized read bugs in `atecc.c` and `host.c`.)*
-- Builds STM32U585 firmware with `-fstack-usage` and audits all **1,555 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
-- Disassembles the compiled ARM Cortex-M33 `ironbond-app.elf` and verifies all **33 secret-handling functions retain 114 live `hw_zeroize`/`memzero` wipe sites** under `-Os` (never dead-store eliminated).
+- Builds STM32U585 firmware with `-fstack-usage` and audits all **1,568 ARM Cortex-M33 functions** (max frame `15,616 B <= 20,480 B` out of ~497 KB free SRAM; `0` first-party dynamic stack allocations).
+- Disassembles the compiled ARM Cortex-M33 `ironbond-app.elf` and verifies all **36 secret-handling functions retain 137 live `hw_zeroize`/`memzero` wipe sites** plus OPTIGA PRL's `memset(secret_input, 0, ...)` under `-Os` (never dead-store eliminated).
 - Runs **security mutation testing** (`python3 formal/analyze/test_mutants.py`): injects **20 lethal security regressions** (1-of-3 boot threshold, disabled anti-rollback, 50-roll dice minimum, 100 ms review guard, refused-screen approval, unhardened PQ path, dropped RLP canonicality, 4-digit PIN, unknown Seaport conduit, native value on EVM contract call, missing Solana program-ID check, dropped raw-hex blind-sign guard, unchecked Permit kind, spoofed Hyperliquid spot token name, duplicate Bitcoin prevout, unbalanced Monero input/output sum, equal-generation flashstore dual-bank ambiguity, skipped EIP-55 mixed-case checksum, mixed-case Bech32m bypass, and unhardened SLIP-10 Ed25519 derivation) and asserts **20 / 20 mutants killed (100%)**.
 
 ```sh

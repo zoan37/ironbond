@@ -27,7 +27,7 @@ static HW_SECRET_BSS char first_text[WALLET_MAX_PASSPHRASE + 1];
 static int first_len;
 static uint32_t held_since, last_repeat;
 static uint8_t repeat_btn;
-static char shown_fp[12], shown_addr[ETH_ADDR_STR];
+static HW_SECRET_BSS char shown_fp[12], shown_addr[ETH_ADDR_STR];
 // The passphrase in use before this flow: the preview applies a candidate, and
 // anything but "OK use it" puts this one back.
 static HW_SECRET_BSS char orig[WALLET_MAX_PASSPHRASE + 1];

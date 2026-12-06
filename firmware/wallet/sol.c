@@ -251,7 +251,10 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             snprintf(label, sizeof(label), "%s to", amt);
             base58_encode(KEY(x->acc[1]), 32, addr, sizeof(addr));
             intent_add(in, label, addr, 1);
-            sol_total += lamports;
+            if (__builtin_add_overflow(sol_total, lamports, &sol_total)) {
+                *why = "Transfer total overflows";
+                return -1;
+            }
             transfers++;
         } else if (!memcmp(pid, ATA_PROGRAM, 32) && (x->dlen == 0 || (x->dlen == 1 && x->data[0] <= 1)) && x->nacc == 6) {
             // Create / CreateIdempotent: [payer, ata, owner, mint, system, token program]
@@ -275,8 +278,11 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             }
             created_sym[created] = ctok->symbol;
             created_owner[created] = owner;
-            rent += 2039280;  // rent-exempt minimum for a classic 165-byte SPL token account
-            sol_total += 2039280;
+            if (__builtin_add_overflow(rent, 2039280ULL, &rent) ||
+                __builtin_add_overflow(sol_total, 2039280ULL, &sol_total)) {
+                *why = "Transfer total overflows";
+                return -1;
+            }
             created++;
         } else if ((!memcmp(pid, TOKEN_PROGRAM, 32) || !memcmp(pid, TOKEN_2022_PROGRAM, 32)) && x->dlen == 10 &&
                    x->data[0] == 12 && x->nacc == 4) {

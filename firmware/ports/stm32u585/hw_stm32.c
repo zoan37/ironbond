@@ -157,16 +157,16 @@ void hw_delay_ms(uint32_t d)
 
 // Strong override in firmware/ui/fault.c wipes all RAM secrets; weak no-op in bootloader.
 extern void __attribute__((weak)) ironbond_emergency_scrub(void);
+void __attribute__((naked, noreturn)) hw_fatal_scrub_and_reset(void);
 
-static void rng_failed(uint8_t *start, size_t n)
+static void __attribute__((noreturn)) rng_failed(uint8_t *start, size_t n)
 {
     __disable_irq();
     for (size_t i = 0; i < n; i++)  // nothing from this request may be used
         ((volatile uint8_t *)start)[i] = 0;
-    if (ironbond_emergency_scrub)
-        ironbond_emergency_scrub();
-    for (;;) {  // seed or clock error: halt, never hand out bytes
-    }
+    // Wipe ALL SRAM (SRAM1+SRAM2+SRAM3), turn off LCD backlight, and force hardware reset
+    // so neither stack secrets nor 24-word seed screens can linger on hardware RNG failure.
+    hw_fatal_scrub_and_reset();
 }
 
 static void rng_init(void)
@@ -683,27 +683,57 @@ void FLASH_IRQHandler(void)
         FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
 }
 
-extern uint8_t _ssecret_bss[];
-extern uint8_t _esecret_bss[];
-
-// Stack-free fatal fault handler: disables IRQs, scrubs .secret_bss (SRAM2)
-// directly without calling into potentially overflowed stack frames, and
-// triggers a hardware system reset (activating SRAM_RST / SRAM2_RST erase).
-static void __attribute__((noreturn)) fatal_scrub_and_reset(void)
+// Pure-register, stack-free fatal fault & emergency reset handler:
+//   1. Disables all maskable IRQs (cpsid i).
+//   2. Clears LCD backlight GPIO (PB10, GPIOB->BSRR = 1 << 26) so seed words vanish immediately.
+//   3. Clears MSPLIM and resets MSP = _estack so MSPLIM stack-overflow faults cannot lock up.
+//   4. Zeroes ALL 768 KB of STM32U585 SRAM1+SRAM2+SRAM3 (0x20000000..0x200C0000) in registers.
+//   5. Triggers hardware SYSRESETREQ via SCB->AIRCR (0xE000ED0C = 0x05FA0004).
+void __attribute__((naked, noreturn)) hw_fatal_scrub_and_reset(void)
 {
-    __disable_irq();
-    for (volatile uint8_t *p = (volatile uint8_t *)_ssecret_bss; p < (volatile uint8_t *)_esecret_bss; p++)
-        *p = 0;
-    __DSB();
-    NVIC_SystemReset();
-    for (;;) {
-    }
+    __asm__ __volatile__(
+        "cpsid i\n"
+        // Turn off LCD backlight (PB10 reset = 1 << 26 -> GPIOB->BSRR @ 0x42020418) if GPIOB clock is enabled.
+        "ldr r0, =0x46020C8C\n"
+        "ldr r1, [r0]\n"
+        "tst r1, #2\n"
+        "beq 0f\n"
+        "ldr r0, =0x42020418\n"
+        "movs r1, #1\n"
+        "lsls r1, r1, #26\n"
+        "str r1, [r0]\n"
+        "0:\n"
+        // Reset MSPLIM = 0 and MSP = _estack so stack-overflow faults cannot double-fault/lockup.
+        "movs r0, #0\n"
+        "msr msplim, r0\n"
+        "ldr r1, =_estack\n"
+        "mov sp, r1\n"
+        // Zero all 768 KB of SRAM1+SRAM2+SRAM3 (0x20000000..0x200C0000) without touching stack.
+        "ldr r1, =0x20000000\n"
+        "ldr r2, =0x200C0000\n"
+        "1:\n"
+        "str r0, [r1], #4\n"
+        "cmp r1, r2\n"
+        "blo 1b\n"
+        "dsb sy\n"
+        // Hardware system reset (SCB->AIRCR = VECTKEY | SYSRESETREQ).
+        "ldr r0, =0xE000ED0C\n"
+        "ldr r1, =0x05FA0004\n"
+        "str r1, [r0]\n"
+        "dsb sy\n"
+        "2:\n"
+        "b 2b\n"
+        ::: "memory");
 }
 
-void HardFault_Handler(void) { fatal_scrub_and_reset(); }
-void MemManage_Handler(void) { fatal_scrub_and_reset(); }
-void BusFault_Handler(void) { fatal_scrub_and_reset(); }
-void UsageFault_Handler(void) { fatal_scrub_and_reset(); }
+void __attribute__((naked)) HardFault_Handler(void)   { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
+void __attribute__((naked)) MemManage_Handler(void)   { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
+void __attribute__((naked)) BusFault_Handler(void)    { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
+void __attribute__((naked)) UsageFault_Handler(void)  { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
+void __attribute__((naked)) SecureFault_Handler(void) { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
+void __attribute__((naked)) SVC_Handler(void)         { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
+void __attribute__((naked)) PendSV_Handler(void)      { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
+void __attribute__((naked)) DebugMon_Handler(void)    { __asm__ __volatile__("b hw_fatal_scrub_and_reset\n"); }
 
 // A double ECC error while reading flash raises NMI. In the store it means a
 // torn or damaged quad-word: record the fault so flashstore fails closed on
@@ -728,7 +758,7 @@ void NMI_Handler(void)
         FLASH->ECCR = (e & FLASH_ECCR_ECCIE) | FLASH_ECCR_ECCD | (e & FLASH_ECCR_ECCC);
         return;
     }
-    fatal_scrub_and_reset();
+    hw_fatal_scrub_and_reset();
 }
 
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)

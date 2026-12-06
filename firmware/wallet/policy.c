@@ -43,7 +43,7 @@ _Static_assert(SEAL_LEN <= 2048u, "policy book must fit inside FS_DATA_MAX (2048
 // deniability + prevents typo'd passphrases from exhausting flashstore).
 static HW_SECRET_BSS _Alignas(4) book_t ram_recip, ram_agent, work_book;
 static bool ram_recip_set, ram_agent_set;
-static uint32_t ram_fp;
+static HW_SECRET_BSS uint32_t ram_fp;
 
 static int save(book_t *b);
 
@@ -316,7 +316,7 @@ int policy_apply(intent_t *in, const char **why)
             return -1;
         }
         if (wallet_has_passphrase())
-            intent_add(in, "Agent history", "Passphrase wallet (RAM-only, resets on reboot)", 0);
+            intent_add(in, "Agent history", "Passphrase wallet (RAM-only, resets on lock, reboot, or passphrase change)", 0);
     }
     if (in->has_recipient) {
         int uses = 0;

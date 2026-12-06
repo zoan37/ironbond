@@ -238,9 +238,9 @@ static bool boot_take_rb_ecc_fault(void)
     __disable_irq();
     bool hit = boot_rb_ecc_faults != 0u;
     boot_rb_ecc_faults = 0u;
-    // Clear any single-bit ECCC so future ECCD address capture/NMI is never masked.
+    // Clear any single-bit ECCC while preserving ECCIE so FLASH_IRQHandler stays active.
     if (FLASH->ECCR & FLASH_ECCR_ECCC)
-        FLASH->ECCR = FLASH_ECCR_ECCC;
+        FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
     __set_PRIMASK(primask);
     return hit;
 }
@@ -334,9 +334,10 @@ static void boot_try_install_stage(const uint8_t *rb_page, uint32_t persisted_ve
     if (boot_stage_ecc_faults != 0u || vrc1 != 0 || vrc2 != 0 || smsp1 != smsp2 || sentry1 != sentry2)
         return;
 
-    // Pre-erase rollback capacity check: if the 256-entry append-only rollback log is full
-    // and stage_ver > persisted_ver, retire the un-installable commit BEFORE touching Slot A.
-    bool rb_has_room = (stage_ver <= persisted_ver) || (next_slot < (RB_PAGE_SIZE / RB_PAIR_SIZE));
+    // Pre-erase rollback capacity check: if the append-only rollback log does not have at
+    // least 2 slots remaining (current + 1 power-cut recovery slot) when version advances,
+    // retire the un-installable commit BEFORE touching Slot A.
+    bool rb_has_room = (stage_ver <= persisted_ver) || (next_slot + 1u < (RB_PAGE_SIZE / RB_PAIR_SIZE));
     if (!rb_has_room) {
         (void)boot_flash_erase_page(STAGE_COMMIT_ADDR);
         return;

@@ -364,7 +364,24 @@ static bool printable_text(const uint8_t *s, size_t n)
     return true;
 }
 
-static bool safe_field(const char *s, size_t max_len)
+static bool safe_chain(const char *s, size_t max_len)
+{
+    if (!s || !s[0])
+        return false;
+    size_t n = strlen(s);
+    if (n > max_len || s[0] == ' ' || s[n - 1] == ' ')
+        return false;
+    for (size_t i = 0; i < n; i++) {
+        uint8_t c = (uint8_t)s[i];
+        if (c < 0x20 || c > 0x7E || c == '|' || c == '=')
+            return false;
+        if (c == ' ' && i > 0 && s[i - 1] == ' ')
+            return false;
+    }
+    return true;
+}
+
+static bool safe_token(const char *s, size_t max_len)
 {
     if (!s || !s[0])
         return false;
@@ -373,7 +390,7 @@ static bool safe_field(const char *s, size_t max_len)
         return false;
     for (size_t i = 0; i < n; i++) {
         uint8_t c = (uint8_t)s[i];
-        if (c < 0x20 || c > 0x7E || c == '|')
+        if (c <= 0x20 || c > 0x7E || c == '|' || c == '=')
             return false;
     }
     return true;
@@ -450,7 +467,7 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
         *why = "PQ path does not match algorithm";
         return -1;
     }
-    if (!safe_field(req->signer_addr, PQ_ADDR_MAX - 1) || strncmp(req->signer_addr, "ibpq1", 5) != 0) {
+    if (!safe_token(req->signer_addr, PQ_ADDR_MAX - 1) || strncmp(req->signer_addr, "ibpq1", 5) != 0) {
         *why = "Missing signing PQ address";
         return -1;
     }
@@ -487,8 +504,8 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
     }
 
     if (req->kind == PQ_INTENT_VAULT_TX) {
-        if (!safe_field(req->chain, 24) || !safe_field(req->vault, 80) || !safe_field(req->to, 80) ||
-            !safe_field(req->asset, 16) || !valid_amount(req->amount)) {
+        if (!safe_chain(req->chain, 24) || !safe_token(req->vault, 80) || !safe_token(req->to, 80) ||
+            !safe_token(req->asset, 16) || !valid_amount(req->amount)) {
             *why = "Invalid PQ vault transfer fields";
             return -1;
         }

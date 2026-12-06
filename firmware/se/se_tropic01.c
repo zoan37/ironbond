@@ -51,7 +51,7 @@ static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
     if (ret == LT_OK) {
         int n = hw_storage_read(STPUB_NAME, pinned, sizeof(pinned));
         if (n == (int)sizeof(pinned))
-            ret = memcmp(pinned, stpub, sizeof(stpub)) ? LT_FAIL : LT_OK;  // not the chip we set up with
+            ret = consteq(pinned, stpub, sizeof(stpub)) ? LT_OK : LT_FAIL;  // not the chip we set up with
         else if (n == HW_STORAGE_NOT_FOUND && may_pin)
             ret = hw_storage_write(STPUB_NAME, stpub, sizeof(stpub)) == 0 ? LT_OK : LT_FAIL;  // first setup only
         else
@@ -226,6 +226,19 @@ int tr01_selftest_ro(lt_handle_t *h, char *out, size_t cap)
     if (ret != LT_OK) {
         lt_deinit(h);
         snprintf(out, cap, "TR01:cert_err(%d)", (int)ret);
+        return -1;
+    }
+    // If a TROPIC01 identity key is already pinned, verify this chip matches it (detects swapped chip).
+    uint8_t pinned[TR01_STPUB_LEN];
+    int pn = hw_storage_read(STPUB_NAME, pinned, sizeof(pinned));
+    if (pn == (int)sizeof(pinned) && !consteq(pinned, stpub, sizeof(stpub))) {
+        lt_deinit(h);
+        snprintf(out, cap, "TR01:stpub_mismatch");
+        return -1;
+    }
+    if (pn != HW_STORAGE_NOT_FOUND && pn != (int)sizeof(pinned)) {
+        lt_deinit(h);
+        snprintf(out, cap, "TR01:pin_err");
         return -1;
     }
     ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);

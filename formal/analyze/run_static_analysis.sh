@@ -222,6 +222,7 @@ MUST_WIPE = [
     "host_clear_ram", "passflow_clear_ram", "policy_clear_ram", "app_clear_ram",
     "hkdf_sha256", "slip10_ed25519_derive", "bip32_derive", "bip32_master", "bip32_child",
     "bip39_to_seed", "xmr_onetime", "xmr_key_image", "xmr_tx_build", "xmr_tx_clear", "xmr_clsag_sign",
+    "opt_clear_session_ram", "hw_se_clear_ram", "p256_hash_to_point",
 ]
 failed = []
 total_wipes = 0
@@ -232,10 +233,18 @@ for fn in MUST_WIPE:
     if not matches or wipes == 0:
         failed.append(fn)
 
+# Also confirm -fno-builtin-memset kept the secret_input wipe after pal_crypt_tls_prf_sha256 in OPTIGA PRL!
+prl_body = "\n".join(funcs.get("ifx_i2c_prl_event_handler", []))
+prf_pos = prl_body.find("<pal_crypt_tls_prf_sha256>")
+prl_wipes = len(re.findall(r"\bb[l]?(?:\.w)?\s+[0-9a-f]+\s+<memset", prl_body[prf_pos:])) if prf_pos >= 0 else 0
+if prf_pos < 0 or prl_wipes == 0:
+    print("FAIL: OPTIGA ifx_i2c_prl_event_handler lost its memset(secret_input, 0, ...) wipe under -Os!")
+    sys.exit(1)
+
 if failed:
     print(f"FAIL: {len(failed)} secret-handling function(s) have 0 live wipe calls in ARM ELF: {failed}")
     sys.exit(1)
-print(f"PASS: all {len(MUST_WIPE)} secret-handling functions retain live hw_zeroize/memzero calls ({total_wipes} total wipe sites) under ARM -Os.")
+print(f"PASS: all {len(MUST_WIPE)} secret-handling functions retain live hw_zeroize/memzero calls ({total_wipes} total wipe sites) + OPTIGA PRL memset ({prl_wipes} sites) under ARM -Os.")
 PY
 }
 

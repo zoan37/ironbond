@@ -42,8 +42,8 @@ else
     if arm-none-eabi-readelf -lW "$elf" | grep LOAD | grep -q 'RWE'; then
         echo "FAIL: a segment is both writable and executable"; fail=1
     fi
-    # Verify persistent seed/mnemonic/passphrase buffers reside in RDP1-protected SRAM2 (0x20030000..0x2003FFFF).
-    for sec_sym in active_seed active_mnemonic active_passphrase; do
+    # Verify persistent seed/mnemonic/passphrase/SE/PQ buffers reside in RDP1-protected SRAM2 (0x20030000..0x2003FFFF).
+    for sec_sym in active_seed active_mnemonic active_passphrase pq_sk tr tr_crypto pool; do
         addr=$(echo "$syms" | awk -v s="$sec_sym" '$3 == s { print $1; exit }')
         if [ -z "$addr" ]; then
             echo "FAIL: secret symbol $sec_sym missing from $elf"; fail=1

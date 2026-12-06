@@ -74,12 +74,17 @@ async function checkAccount(id, address) {
   toDevice('warn', [activeWarningFor(address)]);  // preserves active warnings on other chains for this address
 }
 
+// Uniform web-origin error returned whenever the device is unplugged, locked, busy,
+// or active on a different (e.g. hidden 25th-word) wallet so connected decoy sites
+// cannot distinguish "locked/unplugged" from "unlocked on a hidden wallet".
+const WEB_WALLET_UNAVAILABLE = 'Ironbond wallet is not available; unlock or connect with eth_requestAccounts.';
+
 async function sendTransaction(tx, id, expectedAccount = null, source = null, isRelayed = false) {  // id fixed for the whole request, even if the dapp switches chains
   const acct = await toDevice('address', []);
-  if (acct.error) return acct;
+  if (acct.error) return isRelayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
   if (expectedAccount && acct.result.toLowerCase() !== expectedAccount.toLowerCase())
     return err(4100, isRelayed ? 'Connected device account does not match this WalletConnect session.'
-      : 'Ironbond account unavailable; connect with eth_requestAccounts.');
+      : WEB_WALLET_UNAVAILABLE);
   await checkAccount(id, acct.result);
   let full;
   try {
@@ -284,11 +289,11 @@ async function handle({ method, params }, origin, relayed = null) {
       const denied = ensureAuthorized();
       if (denied) return denied;
       const acct = await toDevice('address', []);
-      if (acct.error) return acct;
+      if (acct.error) return relayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
       const expected = relayed ? relayed.address : approvedOrigins.get(origin);
       if (expected && acct.result.toLowerCase() !== expected.toLowerCase())
         return err(4100, relayed ? 'Connected device account does not match this WalletConnect session.'
-          : 'Ironbond account unavailable; connect with eth_requestAccounts.');
+          : WEB_WALLET_UNAVAILABLE);
       if (relayed?.address && String(params?.[0] ?? '').toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input
@@ -304,11 +309,11 @@ async function handle({ method, params }, origin, relayed = null) {
       const denied = ensureAuthorized();
       if (denied) return denied;
       const acct = await toDevice('address', []);
-      if (acct.error) return acct;
+      if (acct.error) return relayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
       const expected = relayed ? relayed.address : approvedOrigins.get(origin);
       if (expected && acct.result.toLowerCase() !== expected.toLowerCase())
         return err(4100, relayed ? 'Connected device account does not match this WalletConnect session.'
-          : 'Ironbond account unavailable; connect with eth_requestAccounts.');
+          : WEB_WALLET_UNAVAILABLE);
       if (relayed?.address && String(params?.[1] ?? '').toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input

@@ -269,6 +269,21 @@ async function serve(method, params) {
     return promptApproveOrigin(String(params[0]), Boolean(params[1]), typeof params[2] === 'string' ? params[2] : '');
   }
   if (!client) return { error: { code: 4900, message: 'Ironbond device is not connected.' } };
+  // Serialize all USB client operations (including the full two-step anti-exfil
+  // signWithAntiExfil exchange) so background eth_accounts polling never collides
+  // with or aborts an approved signature during H_AE_WAIT.
+  return withClient(() => serveClient(method, params));
+}
+
+let clientQueue = Promise.resolve();
+function withClient(fn) {
+  const run = clientQueue.then(fn, fn);
+  clientQueue = run.then(() => {}, () => {});
+  return run;
+}
+
+async function serveClient(method, params) {
+  if (!client) return { error: { code: 4900, message: 'Ironbond device is not connected.' } };
   if (method === 'address') {
     try {
       return { result: (await account()).address };  // checked against its public key: only a real address gets out
@@ -413,15 +428,23 @@ function renderSessions() {
   }
 }
 
-function showProposal(p) {
+async function showProposal(p) {
   const box = $('wc-proposal');
   if (!box.hidden) {  // never overwrite a pending proposal while the user may be clicking Approve
     wc.reject(p.id).catch(() => {});
     log(`WalletConnect: rejected overlapping proposal from ${p.peer.name ?? 'an app'}`);
     return;
   }
+  const initial = await serve('address', []);
+  if (initial.error) {
+    wc.reject(p.id).catch(() => {});
+    log(`WalletConnect: rejected proposal from ${p.peer.name ?? 'an app'} (connect & unlock device first)`);
+    return;
+  }
+  const initialAddr = initial.result;
+  const shortAddr = `${initialAddr.slice(0, 8)}...${initialAddr.slice(-6)}`;
   box.hidden = false;
-  box.textContent = `${p.peer.name ?? 'An app'} (${p.peer.url ?? 'no URL'}) wants to use this device. `;
+  box.textContent = `${p.peer.name ?? 'An app'} (${p.peer.url ?? 'no URL'}) wants to connect to active wallet ${shortAddr}. `;
   const yes = document.createElement('button'), no = document.createElement('button');
   yes.id = 'wc-approve';
   yes.textContent = 'Approve';
@@ -432,15 +455,16 @@ function showProposal(p) {
     if (busy) return;
     busy = true;
     yes.disabled = no.disabled = true;
+    // Re-verify active address after approval to prevent hidden-wallet switch TOCTOU.
     const addr = await serve('address', []);
-    if (addr.error) {
-      busy = false;
-      yes.disabled = no.disabled = false;
-      return log(`WalletConnect: connect the device first (${addr.error.message})`);
+    if (addr.error || addr.result.toLowerCase() !== initialAddr.toLowerCase()) {
+      try { await wc.reject(p.id); } catch { /* ignore */ }
+      done('WalletConnect: cancelled because active wallet changed or disconnected');
+      return;
     }
     try {
       await wc.approve(p.id, addr.result, CHAIN_IDS);
-      done(`WalletConnect: connected to ${p.peer.name ?? 'app'}`);
+      done(`WalletConnect: connected to ${p.peer.name ?? 'app'} (${shortAddr})`);
     } catch (e) { done(`WalletConnect: could not connect (${e.message})`); }
   };
   no.onclick = async () => {

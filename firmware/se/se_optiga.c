@@ -122,6 +122,21 @@ static void crypt_level(uint8_t level) { if (crypt) OPTIGA_CRYPT_SET_COMMS_PROTE
 #define UTIL_PLAIN(call) ((session_poisoned || !util) ? OPTIGA_COMMS_ERROR : (util_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call)))
 #define CRYPT_PLAIN(call) ((session_poisoned || !crypt) ? OPTIGA_COMMS_ERROR : (crypt_level(OPTIGA_COMMS_NO_PROTECTION), op_status = OPTIGA_LIB_BUSY, finish(call)))
 
+#include "ifx_i2c/ifx_i2c_config.h"
+
+void opt_clear_session_ram(void);
+void opt_clear_session_ram(void)
+{
+    // Upstream ifx_i2c_prl_close() with SESSION_CONTEXT_NONE does not zero session_key
+    // or plaintext APDU frame buffers; wipe them explicitly on session close and lock.
+    hw_zeroize(ifx_i2c_context_0.prl.session_key, sizeof(ifx_i2c_context_0.prl.session_key));
+    hw_zeroize(ifx_i2c_context_0.prl.prl_saved_ctx.session_key, sizeof(ifx_i2c_context_0.prl.prl_saved_ctx.session_key));
+    hw_zeroize(ifx_i2c_context_0.prl.random, sizeof(ifx_i2c_context_0.prl.random));
+    hw_zeroize(ifx_i2c_context_0.prl.prl_txrx_buffer, sizeof(ifx_i2c_context_0.prl.prl_txrx_buffer));
+    hw_zeroize(ifx_i2c_context_0.tx_frame_buffer, sizeof(ifx_i2c_context_0.tx_frame_buffer));
+    hw_zeroize(ifx_i2c_context_0.rx_frame_buffer, sizeof(ifx_i2c_context_0.rx_frame_buffer));
+}
+
 static void close_app(void)
 {
     if (!session_poisoned && util) {
@@ -136,6 +151,7 @@ static void close_app(void)
         optiga_crypt_destroy(crypt);
     util = NULL;
     crypt = NULL;
+    opt_clear_session_ram();
     // Note: if a timeout poisoned the vendored static comms state, keep session_poisoned
     // sticky until reboot (fail-closed) rather than touching wedged upstream internals.
 }

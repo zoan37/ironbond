@@ -34,7 +34,8 @@ static HW_SECRET_BSS char dice[1025];  // up to 1024 physical dice rolls (~2647 
 static int nrolls, choice;
 static HW_SECRET_BSS uint8_t device[32];
 static HW_SECRET_BSS char device_words[BIP39_MAX_MNEMONIC], seed_words[BIP39_MAX_MNEMONIC];
-static int check_pos[CHECKS], check_i, options[OPTIONS], opt_sel;
+static HW_SECRET_BSS int check_pos[CHECKS], options[OPTIONS];
+static int check_i, opt_sel;
 static bool check_started;
 static const char *error_msg;
 static char trng_summary[36];

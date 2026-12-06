@@ -75,9 +75,9 @@ enum {
     PAGE__COUNT = PAGE_FIRST_DEMO + DEMO_COUNT
 };
 
-static char test_address[ETH_ADDR_STR];
-static char pq_mldsa_addr[PQ_ADDR_MAX];
-static char pq_slh_addr[PQ_ADDR_MAX];
+static HW_SECRET_BSS char test_address[ETH_ADDR_STR];
+static HW_SECRET_BSS char pq_mldsa_addr[PQ_ADDR_MAX];
+static HW_SECRET_BSS char pq_slh_addr[PQ_ADDR_MAX];
 static char selftest_msg[32];
 static int selftest_rc = -1;
 

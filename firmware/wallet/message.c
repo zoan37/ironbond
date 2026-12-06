@@ -76,22 +76,69 @@ static bool line_is(const line_t *l, const char *key, const char **value, size_t
 }
 
 // "https://app.example.com:443/path" or "app.example.com" -> host[:port], lowercased.
-static void host_of(const char *s, size_t n, char *out, size_t cap)
+// Only strips a valid leading RFC 3986 scheme (never scans past '/', '?', '#'),
+// and fails closed (returns false) if the host is empty or would truncate.
+static bool host_of(const char *s, size_t n, char *out, size_t cap)
 {
+    if (!s || !n || !out || cap < 2)
+        return false;
     const char *p = s, *end = s + n;
-    for (const char *q = s; q + 2 < end; q++)
-        if (q[0] == ':' && q[1] == '/' && q[2] == '/') {
-            p = q + 3;
-            break;
+    // Strip leading RFC 3986 scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) "://"
+    if ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) {
+        for (const char *q = s + 1; q + 2 < end; q++) {
+            char c = *q;
+            if (c == ':' && q[1] == '/' && q[2] == '/') {
+                p = q + 3;
+                break;
+            }
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
+            if (!ok)
+                break;
         }
+    }
     const char *h = p;
     for (const char *q = p; q < end && *q != '/' && *q != '?' && *q != '#'; q++)
         if (*q == '@')
             h = q + 1;  // drop user:pass@
     size_t o = 0;
-    for (const char *q = h; q < end && *q != '/' && *q != '?' && *q != '#' && o + 1 < cap; q++)
+    for (const char *q = h; q < end && *q != '/' && *q != '?' && *q != '#'; q++) {
+        if (o + 1 >= cap)
+            return false;  // never silently truncate host (prevents prefix-collision bypass)
         out[o++] = (*q >= 'A' && *q <= 'Z') ? (char)(*q + 32) : *q;
+    }
     out[o] = 0;
+    return o > 0;
+}
+
+static bool valid_siwe_domain(const char *s, size_t n)
+{
+    if (!n)
+        return false;
+    // ERC-4361 permits an optional leading RFC 3986 scheme ("https://app.example.com"),
+    // followed strictly by authority (host[:port]) with no path, query, fragment, userinfo, or spaces.
+    size_t i = 0;
+    if ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) {
+        for (size_t q = 1; q + 2 < n; q++) {
+            char c = s[q];
+            if (c == ':' && s[q + 1] == '/' && s[q + 2] == '/') {
+                i = q + 3;
+                break;
+            }
+            bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                      (c >= '0' && c <= '9') || c == '+' || c == '-' || c == '.';
+            if (!ok)
+                break;
+        }
+    }
+    if (i >= n)
+        return false;
+    for (; i < n; i++) {
+        char c = s[i];
+        if (c == '/' || c == '?' || c == '#' || c == '@' || c == ' ')
+            return false;
+    }
+    return true;
 }
 
 static const char SIWE_TAIL[] = " wants you to sign in with your Ethereum account:";
@@ -102,13 +149,14 @@ static int siwe_intent(const char *m, size_t len, const char *signer, intent_t *
     line_t l, addr;
     next_line(m, len, &pos, &l);
     size_t dlen = l.len - (sizeof(SIWE_TAIL) - 1);
-    if (!dlen || dlen > (size_t)VALUE_MAX)
+    if (!dlen || dlen > (size_t)VALUE_MAX || !valid_siwe_domain(l.p, dlen))
         goto bad;
     intent_init(in, "SIGN IN", 0x9BE1A0, "Sign in");
     if (add_long(in, "Website", l.p, dlen))
         goto bad;
-    char dhost[100];
-    host_of(l.p, dlen, dhost, sizeof(dhost));
+    char dhost[VALUE_MAX + 1];
+    if (!host_of(l.p, dlen, dhost, sizeof(dhost)))
+        goto bad;
 
     if (!next_line(m, len, &pos, &addr) || addr.len != 42 || addr.p[0] != '0' || addr.p[1] != 'x' ||
         !is_hex(addr.p + 2, 40))
@@ -140,7 +188,7 @@ static int siwe_intent(const char *m, size_t len, const char *signer, intent_t *
         {"Not Before: ", "Not before", false}, {"Request ID: ", "Request ID", false},
     };
     size_t k = 0;  // fields must appear in this order (EIP-4361 ABNF)
-    char uhost[100] = "";
+    char uhost[VALUE_MAX + 1] = "";
     bool have_exp = false;
     while (next_line(m, len, &pos, &l)) {
         if (pos > len && l.len == 0)
@@ -160,8 +208,8 @@ static int siwe_intent(const char *m, size_t len, const char *signer, intent_t *
             goto bad;
         if (!strcmp(keys[k].key, "Version: ") && (vlen != 1 || v[0] != '1'))
             goto bad;
-        if (!strcmp(keys[k].key, "URI: "))
-            host_of(v, vlen, uhost, sizeof(uhost));
+        if (!strcmp(keys[k].key, "URI: ") && !host_of(v, vlen, uhost, sizeof(uhost)))
+            goto bad;
         if (!strcmp(keys[k].key, "Expiration Time: "))
             have_exp = true;
         if (!strcmp(keys[k].key, "Chain ID: ")) {

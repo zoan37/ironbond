@@ -285,7 +285,8 @@ for (const hasBinding of [false, true]) {
   checks++;
 }
 
-// 8. Plausible deniability: locked/disconnected device returns uniform [] on eth_accounts (indistinguishable from wallet switch)
+// 8. Plausible deniability: locked/disconnected device returns uniform [] on eth_accounts
+// AND identical 4100 error on signing calls (indistinguishable from switched hidden wallet)
 {
   const denOrigin = 'https://deniable.example';
   attachPagePort(denOrigin);
@@ -294,8 +295,13 @@ for (const hasBinding of [false, true]) {
   assert.deepEqual(await sendPageRpc(denOrigin, 'eth_requestAccounts'), { result: [ADDR_DECOY] });
   deviceAddrError = { code: 4900, message: 'Ironbond device is not connected.' };
   const lockedRes = await sendPageRpc(denOrigin, 'eth_accounts');
+  const lockedSign = await sendPageRpc(denOrigin, 'personal_sign', ['0x6869', ADDR_DECOY]);
   deviceAddrError = null;
+  activeDeviceAddr = ADDR_HIDDEN;
+  const hiddenSign = await sendPageRpc(denOrigin, 'personal_sign', ['0x6869', ADDR_DECOY]);
   assert.deepEqual(lockedRes, { result: [] }, 'disconnected/locked device must return [] like switched wallet');
+  assert.deepEqual(lockedSign, hiddenSign, 'signing error on disconnected/locked must match switched hidden wallet');
+  assert.equal(lockedSign.error?.code, 4100);
   await sendDeviceMgmt('site-revoke', { origin: denOrigin });
   checks++;
 }

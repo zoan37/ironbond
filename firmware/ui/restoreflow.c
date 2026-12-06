@@ -22,8 +22,9 @@ static stage_t stage;
 static int nwords, count_choice, cur;  // cur: index of the word being entered
 static HW_SECRET_BSS int words[24];
 static HW_SECRET_BSS char prefix[9];
-static char ring[28];  // ACCEPT (optional) + valid next letters
-static int ring_len, pos, accept_idx;
+static HW_SECRET_BSS char ring[28];  // ACCEPT (optional) + valid next letters
+static int ring_len, pos;
+static HW_SECRET_BSS int accept_idx;
 static uint8_t repeat_btn;
 static uint32_t held_since, last_repeat;
 // The wallet as it was before, to put back if the user cancels at the end.

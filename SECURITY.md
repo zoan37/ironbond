@@ -4,15 +4,15 @@ This document explains how Ironbond generates seeds, prevents seed/key leakage, 
 
 ---
 
-## 1. Seed Generation: 4-Vendor Hardware TRNGs + Mandatory Physical Dice
+## 1. Seed Generation: Multi-Vendor Hardware TRNGs + Mandatory Physical Dice
 
-Ironbond never relies on any single chip — or even on all four chips together — for seed entropy ([`firmware/ui/seedflow.c`](firmware/ui/seedflow.c), [`firmware/wallet/entropy.c`](firmware/wallet/entropy.c)).
+Ironbond never relies on any single chip — or even on all silicon chips together — for seed entropy ([`firmware/ui/seedflow.c`](firmware/ui/seedflow.c), [`firmware/wallet/entropy.c`](firmware/wallet/entropy.c)).
 
-1. **Four independent silicon TRNGs (up to 4,096 raw bytes):**
+1. **Independent silicon TRNGs (3,072 bytes on a brand-new board, up to 4,096 bytes once ATECC608B is config-locked):**
    - **STM32U585** NIST SP 800-90B hardware TRNG (`"mcu"`, `CONDRST` health-tested, fails closed on any seed/clock error)
    - **TROPIC01** hardware TRNG over its pinned X25519 + AES-GCM session (`"tropic01"`)
    - **OPTIGA Trust M** hardware TRNG (`"optiga"`)
-   - **ATECC608B** hardware TRNG (`"atecc608"` — once config-locked; on a brand-new factory-unlocked chip before first PIN setup, the remaining 3 hardware TRNGs = 3,072 bytes + 99+ dice are used)
+   - **ATECC608B** hardware TRNG (`"atecc608"` — only available after its Config Zone is locked; because `NEW SEED` runs before initial PIN setup on a brand-new unlocked chip, initial seed creation mixes the 3 independent hardware TRNGs above = 3,072 raw bytes + 99–1,024 physical dice rolls)
    - Every source independently passes NIST SP 800-90B **Repetition Count Test** (RCT, cutoff 11) and **Adaptive Proportion Test** (APT, window 512, cutoff 178). Any hardware error or health-test failure aborts seed creation — **there is no fallback to software PRNG**.
    - Device entropy is hashed with explicit length-prefixed source names:
      ```text
@@ -101,11 +101,11 @@ Ironbond is audited continuously across multiple independent AI model families (
 - `python3 tools/vendor.py verify` (SHA-256 verification of all 304 vendored files in `MANIFEST.sha256`)
 - `./tools/check_firmware.sh` (verifies hardware RNG, zero simulator symbols, zero `RWX` segments, and SRAM2 placement of persistent secrets on STM32U585)
 - `./tools/repro_build.sh` (asserts byte-for-byte identical SHA-256 across all 6 ARM outputs)
-- `./formal/cbmc/run_cbmc.sh` (28 CBMC bounded model checking proofs / 35 runs / 22,612 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, `pq.c`/`bip32.c`, `seaport.c`, `evm.c`, `sol.c`, `message.c`, `permit.c`, `hyperliquid.c`, `btc.c`, `monero_tx.c`, `flashstore.c`, `bip39.c`/`eth.c`, `bech32.c`/`base58.c`, `slip10.c`, `policy.c`, `host.c`, and STM32U585 `boot_gates.h`/`usb_cdc.c`/`boot_stage.h` — including symbolic `∀`-equivalence proofs against Lean-emitted `formal/cbmc/lean_spec_gen.h` across 18 core C modules plus the Chrome Extension JS bridge = 19 bridged modules total, and full-state single-step inductive bisimulations of `signflow.c`, `keystore.c`, `policy.c`, and `host.c`)
+- `./formal/cbmc/run_cbmc.sh` (28 CBMC bounded model checking proofs / 35 runs / 22,747 formal properties directly on `rlp.c`, `proto.c`, `u256.c`, `signflow.c`, `fwimage.c`/`rollback.c`, `entropy.c`, `feeguard.c`, `keystore.c`, `pq.c`/`bip32.c`, `seaport.c`, `evm.c`, `sol.c`, `message.c`, `permit.c`, `hyperliquid.c`, `btc.c`, `monero_tx.c`, `flashstore.c`, `bip39.c`/`eth.c`, `bech32.c`/`base58.c`, `slip10.c`, `policy.c`, `host.c`, and STM32U585 `boot_gates.h`/`usb_cdc.c`/`boot_stage.h` — including symbolic `∀`-equivalence proofs against Lean-emitted `formal/cbmc/lean_spec_gen.h` across 18 core C modules plus the Chrome Extension JS bridge = 19 bridged modules total, and full-state single-step inductive bisimulations of `signflow.c`, `keystore.c`, `policy.c`, and `host.c`)
 - `./formal/fuzz/run_fuzz.sh` & `node formal/fuzz/{fuzz_extension,fuzz_wc_bg,fuzz_rpc,fuzz_crypto_proto}.mjs` (Clang libFuzzer + ASan/UBSan across all 8 attack-surface parsers, `flashstore.c` + AEAD `policy.c`, stateful USB `host.c` state-machine fuzzing, and hostile SPI/I2C Secure Element bus MITM fuzzing across `ATECC608B` + `OPTIGA` + `TROPIC01` + `se_secret_store.c` at 4.19M+ runs, plus adversarial Chrome Extension dApp, WalletConnect v2, hostile-RPC & crypto/USB-proto JS fuzzing across 153 targeted attacks + 70,000 randomized hostile payloads)
 - `lean formal/lean/IronbondProtocol.lean`, `VerifiedCBridge.lean` & `python3 formal/lean/conformance.py` (92 machine-checked Lean 4 theorems with zero `sorry` — 57 protocol theorems + 35 deep-embedded C/JS AST soundness theorems emitting `formal/cbmc/lean_spec_gen.h` and `formal/lean/lean_spec_gen.mjs` — plus byte-for-byte freshness verification, extension `background.js` TOCTOU/deniability bridge, and 2,067 executable Lean 4 ↔ compiled C/JS checks across 13 subsystems)
 - `python3 formal/diff/diff_test.py` (1,424 randomized 3-language C firmware vs. Chrome Extension JS vs. Python differential digest & refusal checks across 7 ecosystems)
-- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 59 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit across 1,555 functions + ARM ELF `hw_zeroize` survival check across 33 secret-handling functions / 114 live wipe sites)
+- `./formal/analyze/run_static_analysis.sh` (Clang Static Analyzer across all 59 first-party C files with 0 warnings + ARM Cortex-M33 `-fstack-usage` audit across 1,568 functions + ARM ELF `hw_zeroize` survival check across 36 secret-handling functions / 137 live wipe sites + OPTIGA PRL `memset` under `-Os`)
 - `python3 formal/analyze/test_mutants.py` (security mutation testing: 20/20 lethal security regressions killed by CBMC proofs)
 - `python3 tools/faultsim.py --r0-glitch --double-skip` (Unicorn Cortex-M33 fault-injection simulation across 25 `fw_verify`, `rollback.c`/`fw_check_arm_vectors`, `signflow_tick`, Bellcore `secp.c`/`pq.c` (ML-DSA-65 & SLH-DSA-128s)/`sol.c`/`monero_wallet.c`, `keystore_unlock`/`open_key`/`keystore_pin_valid`, `se_secret_store_read`, `policy_recipient`, `entropy_health_check` & `fee_guard` attack scenarios: 58,975 single-skip, `R0`-flip, and 2-insn burst glitches, 0 bypasses)
 

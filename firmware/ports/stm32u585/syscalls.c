@@ -5,8 +5,19 @@
 #include <stdint.h>
 #include <sys/stat.h>
 
-// Strong override provided by firmware/ui/fault.c in the main app; weak no-op in bootloader.
+// Strong overrides provided by firmware/ui/fault.c and hw_stm32.c in the main app;
+// weak fallbacks in bootloader / minimal targets.
 void __attribute__((weak)) ironbond_emergency_scrub(void) {}
+void __attribute__((weak, noreturn)) hw_fatal_scrub_and_reset(void);
+void __attribute__((weak, noreturn)) hw_fatal_scrub_and_reset(void)
+{
+#if defined(__arm__) || defined(__thumb__)
+    __asm__ __volatile__("cpsid i" ::: "memory");
+#endif
+    ironbond_emergency_scrub();
+    for (;;) {
+    }
+}
 
 extern char _heap_start;  // linker script: start of heap
 extern char _heap_end;    // linker script: exclusive end of heap (== _stack_limit == MSPLIM)
@@ -39,10 +50,5 @@ int _kill(int pid, int sig) { (void)pid, (void)sig; errno = EINVAL; return -1; }
 void _exit(int code)
 {
     (void)code;
-#if defined(__arm__) || defined(__thumb__)
-    __asm__ __volatile__("cpsid i" ::: "memory");
-#endif
-    ironbond_emergency_scrub();
-    for (;;) {
-    }
+    hw_fatal_scrub_and_reset();
 }

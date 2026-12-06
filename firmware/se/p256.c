@@ -483,24 +483,25 @@ bool p256_hash_to_point(const uint8_t msg[32], uint8_t pt65[65])
         0x00000000u, 0x40000000u, 0xC0000000u, 0x3FFFFFFFu,
     };
     static const char domain[] = "ironbond/opt-h2c/v1";
-    u256 b_mont;
+    u256 b_mont, x = {0}, d = {0}, xm = {0}, x2 = {0}, x3 = {0}, x3m = {0};
+    u256 rhs = {0}, ym = {0}, y2 = {0}, y_plain = {0}, neg = {0};
+    uint8_t digest[32] = {0};
+    SHA256_CTX h;
+    bool ok = false;
     fp_to_mont(b_mont, P256_B);
 
     for (uint32_t ctr = 0; ctr < 256; ctr++) {
-        uint8_t digest[32], c = (uint8_t)ctr;
-        SHA256_CTX h;
+        uint8_t c = (uint8_t)ctr;
         sha256_Init(&h);
         sha256_Update(&h, (const uint8_t *)domain, sizeof(domain) - 1);
         sha256_Update(&h, msg, 32);
         sha256_Update(&h, &c, 1);
         sha256_Final(&h, digest);
 
-        u256 x, d;
         u256_from_be(x, digest);
         if (u256_sub(d, x, P256_P) != 1u)
             continue;  // x >= p
 
-        u256 xm, x2, x3, x3m, rhs, ym, y2, y_plain;
         fp_to_mont(xm, x);
         fp_sqr(x2, xm);
         fp_mul(x3, x2, xm);
@@ -516,17 +517,30 @@ bool p256_hash_to_point(const uint8_t msg[32], uint8_t pt65[65])
 
         fp_from_mont(y_plain, ym);
         if (y_plain[0] & 1u) {
-            u256 neg;
             u256_sub(neg, P256_P, y_plain);
             memcpy(y_plain, neg, sizeof(u256));
         }
         pt65[0] = 0x04;
         u256_to_be(pt65 + 1, x);
         u256_to_be(pt65 + 33, y_plain);
-        hw_zeroize(digest, sizeof(digest));
-        return true;
+        ok = true;
+        break;
     }
-    return false;
+    hw_zeroize(&h, sizeof(h));
+    hw_zeroize(digest, sizeof(digest));
+    hw_zeroize(b_mont, sizeof(b_mont));
+    hw_zeroize(x, sizeof(x));
+    hw_zeroize(d, sizeof(d));
+    hw_zeroize(xm, sizeof(xm));
+    hw_zeroize(x2, sizeof(x2));
+    hw_zeroize(x3, sizeof(x3));
+    hw_zeroize(x3m, sizeof(x3m));
+    hw_zeroize(rhs, sizeof(rhs));
+    hw_zeroize(ym, sizeof(ym));
+    hw_zeroize(y2, sizeof(y2));
+    hw_zeroize(y_plain, sizeof(y_plain));
+    hw_zeroize(neg, sizeof(neg));
+    return ok;
 }
 
 bool p256_ecdh(const uint8_t sk[32], const uint8_t peer_pub65[65], uint8_t shared32[32])

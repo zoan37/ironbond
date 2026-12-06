@@ -118,7 +118,7 @@ void security_passphrase_changed(void)
 
 bool security_can_lock(void)
 {
-    return keystore_exists() && !keystore_setup_interrupted();
+    return stored_active || (keystore_exists() && !keystore_setup_interrupted());
 }
 
 bool security_seed_stored(void)
@@ -262,7 +262,7 @@ void security_draw_page(void)
 
 bool security_lock_now(void)
 {
-    if (!keystore_exists())
+    if (!stored_active && !keystore_exists())
         return false;
     host_cancel_pending("Device locked");
     clear_all_ram();
@@ -272,6 +272,9 @@ bool security_lock_now(void)
 
 bool security_page_ok(void)
 {
+    // Always allow locking an unlocked stored session even if flashstore later hit a read error.
+    if (stored_active || (keystore_exists() && !keystore_setup_interrupted() && !wallet_has_seed()))
+        return security_lock_now();
     if (keystore_storage_error())
         return false;
     if (keystore_setup_interrupted()) {
@@ -281,9 +284,7 @@ bool security_page_ok(void)
         }
         return false;
     }
-    if (keystore_exists() && (stored_active || !wallet_has_seed())) {
-        return security_lock_now();
-    } else if (wallet_has_seed()) {
+    if (wallet_has_seed()) {
         start_new();  // keystore_setup refuses (OTHER WORDS) if the chips belong to another seed
         return true;
     }

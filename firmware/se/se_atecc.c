@@ -103,10 +103,10 @@ static se_rc_t authorize(session_t *s, const uint8_t proof[32])
     return left_of(s) ? SE_WRONG_PIN : SE_LOCKED;  // miscompare, or refused (limit reached)
 }
 
-// Raise the match to the next multiple of 32 with room for max tries, then advance
-// counter 0 to (match - max). Needs the reset key, so only the holder of the
-// recovery words can give tries back; writing the match first only ever adds
-// tries, so a power cut between the two steps gives an attacker nothing.
+// Advance counter 0 to (match - max) FIRST, then raise CountMatch (slot 6) to the
+// next multiple of 32 with room for max tries. Advancing the counter before raising
+// CountMatch fails CLOSED on a power cut (0 tries until 24-word recovery) rather than
+// failing open with up to (max + 31) hardware CheckMac attempts.
 static se_rc_t refill(session_t *s, uint8_t max, const uint8_t reset_key[32])
 {
     uint32_t match = (s->count + max + 31u) / 32u * 32u;
@@ -114,13 +114,13 @@ static se_rc_t refill(session_t *s, uint8_t max, const uint8_t reset_key[32])
     if (!atecc_calc_match(match, v))
         return SE_ERROR;
     v[8] = max;
+    while (s->count < match - max)
+        if (atecc_counter(1, 0, &s->count) != ATECC_OK)
+            return SE_ERROR;
     if (atecc_write_enc(ATC_SLOT_MATCH, ATC_SLOT_RESET, reset_key, s->sn, v) != ATECC_OK)
         return SE_BOUND;
     s->match = match;
     s->max = max;
-    while (s->count < match - max)
-        if (atecc_counter(1, 0, &s->count) != ATECC_OK)
-            return SE_ERROR;
     return SE_OK;
 }
 

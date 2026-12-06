@@ -160,7 +160,7 @@ void pal_os_lock_exit_critical_section(void) {}
 
 #define POOL_SLOTS 4
 #define POOL_SLOT_SIZE 1024
-static union { uint8_t b[POOL_SLOT_SIZE]; uint64_t align; } pool[POOL_SLOTS];
+static HW_SECRET_BSS union { uint8_t b[POOL_SLOT_SIZE]; uint64_t align; } pool[POOL_SLOTS];
 static bool pool_used[POOL_SLOTS];
 
 void *pal_os_malloc(uint32_t n)
@@ -206,6 +206,9 @@ void pal_os_memset(void *b, uint32_t v, uint32_t n) { memset(b, (int)v, n); }
 static HW_SECRET_BSS uint8_t comms_ctx[64], app_ctx[APP_CONTEXT_SIZE + 64];
 static uint16_t comms_ctx_len, app_ctx_len;
 
+extern void __attribute__((weak)) opt_clear_session_ram(void);
+extern void __attribute__((weak)) hw_se_clear_ram(void);
+
 void ironbond_se_clear_ram(void);
 void ironbond_se_clear_ram(void)
 {
@@ -217,6 +220,10 @@ void ironbond_se_clear_ram(void)
         hw_zeroize(pool[i].b, POOL_SLOT_SIZE);
         pool_used[i] = false;
     }
+    if (opt_clear_session_ram)
+        opt_clear_session_ram();
+    if (hw_se_clear_ram)
+        hw_se_clear_ram();
 }
 
 static pal_status_t ram_read(const uint8_t *src, uint16_t len, uint8_t *out, uint16_t *out_len)
