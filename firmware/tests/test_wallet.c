@@ -21,6 +21,7 @@
 #include "sha2.h"
 #include "evm.h"
 #include "permit.h"
+#include "policy.h"
 #include "seaport.h"
 #include "hyperliquid.h"
 #include "feeguard.h"
@@ -1668,6 +1669,49 @@ static void test_monero_tx(void)
     bad[off_pos - buf - 3] = 2;  // coinbase flag byte right before ring_size & real_index
     CHECK(xmr_tx_parse(bad, total_len, path, &tx, &in, &why) != 0, "XMRTX1 refuses invalid coinbase flag > 1");
 
+    // Round 11: xmr_tx_parse error exit MUST clear partially parsed input masks & key images.
+    memcpy(bad, buf, total_len);
+    bad[total_len] = 0xAA;  // trailing byte fails AFTER input 0's mask and key_image were computed
+    CHECK(xmr_tx_parse(bad, total_len + 1, path, &tx, &in, &why) != 0, "XMRTX1 fails on trailing byte");
+    uint8_t zeros[32] = {0};
+    CHECK(memcmp(tx.in[0].mask, zeros, 32) == 0 && memcmp(tx.in[0].key_image, zeros, 32) == 0,
+          "XMRTX1 parse failure wipes tx->in[0] mask and key_image");
+
+    // Round 11: HL_SPOT_SEND forbids whitespace in token name and formats Token ID as is_address=1.
+    hl_action_t spot;
+    memset(&spot, 0, sizeof(spot));
+    spot.kind = HL_SPOT_SEND;
+    spot.mainnet = true;
+    spot.signature_chain_id = 42161;
+    spot.time_or_nonce = 1700000000000ULL;
+    snprintf(spot.destination, sizeof(spot.destination), "0x7a16ff8270133f063aab6c9977183d9e72835428");
+    snprintf(spot.amount, sizeof(spot.amount), "10");
+    snprintf(spot.token, sizeof(spot.token), "000 USDC:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    CHECK(hl_intent(&spot, &in, &why) != 0, "HL_SPOT_SEND refuses whitespace in token name");
+    snprintf(spot.token, sizeof(spot.token), "MEME:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    CHECK(hl_intent(&spot, &in, &why) == 0 && in.risk == RISK_WARN, "HL_SPOT_SEND accepts unverified non-space token");
+    bool tok_is_addr = false;
+    for (int f = 0; f < in.nfields; f++)
+        if (strcmp(in.fields[f].label, "Token ID") == 0 && in.fields[f].is_address == 1)
+            tok_is_addr = true;
+    CHECK(tok_is_addr, "HL_SPOT_SEND marks Token ID as is_address=1 for 4-char grouping");
+
+    // Round 11: policy_apply RECIPIENT_LOOKALIKE preserves prior warning (e.g. unverified spot token).
+    // Use a passphrase session so policy.c exercises its in-RAM recipient book (test_wallet stubs flash).
+    policy_clear_ram();
+    CHECK(wallet_set_passphrase("r11-policy") == 0, "set passphrase for RAM policy test");
+    intent_t rec_in;
+    memset(&rec_in, 0, sizeof(rec_in));
+    rec_in.has_recipient = 1;
+    eth_parse_address("0x7a16ff8270133f063aab6c9977183d9e72835428", rec_in.recipient);
+    CHECK(policy_record(&rec_in) == 0, "policy records known recipient");
+    snprintf(spot.destination, sizeof(spot.destination), "0x7a16ff8270999999999999999999999999995428");
+    CHECK(hl_intent(&spot, &in, &why) == 0 && policy_apply(&in, &why) == 0 && in.risk == RISK_DANGER &&
+              strstr(in.warning, "LOOKALIKE") && strstr(in.warning, "Also:") && strstr(in.warning, "Unverified"),
+          "RECIPIENT_LOOKALIKE escalates to DANGER while preserving prior warning");
+    policy_clear_ram();
+    CHECK(wallet_set_passphrase("") == 0, "restore default empty passphrase");
+
     // Bitcoin duplicate-prevout & unallocated SegWit v2+ refusal checks.
     static const uint8_t dup_tx[] = {
         0x02, 0x00, 0x00, 0x00,  // version
@@ -1697,6 +1741,24 @@ static void test_monero_tx(void)
           "BTC refuses unallocated SegWit v2 output script");
     CHECK(btc_script_address(sw_v1_bad, sizeof(sw_v1_bad), BTC_COIN_MAIN, addr_out, sizeof(addr_out)) != 0,
           "BTC refuses non-32-byte SegWit v1 output script");
+
+    // Round 11: Dogecoin > 21M DOGE builds intent cleanly without uint64 overflow.
+    static const uint8_t doge_p2pkh[25] = {
+        0x76, 0xa9, 0x14, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 0x88, 0xac,
+    };
+    memset(&btx, 0, sizeof(btx));
+    btx.coin = BTC_COIN_DOGE;
+    btx.version = 1;
+    btx.base_size = 192;
+    btx.nin = 1;
+    btx.in[0].kind = BTC_P2PKH;
+    btx.in[0].sequence = 0xffffffffu;
+    btx.in[0].amount = 50000000ULL * 100000000ULL;  // 50M DOGE (> 21M BTC_MAX_MONEY)
+    btx.nout = 1;
+    btx.out[0].amount = 49999999ULL * 100000000ULL;  // 1 DOGE fee
+    btx.out[0].script = doge_p2pkh;
+    btx.out[0].script_len = sizeof(doge_p2pkh);
+    CHECK(btc_tx_intent(&btx, &in, &why) == 0 && !in.overflow, "DOGE > 21M DOGE intent succeeds cleanly");
 }
 
 int main(void)

@@ -20,5 +20,13 @@ void host_set_blocked(bool blocked);
 // True while a request waits for the user (for the simulator's auto-approve mode).
 bool host_waiting_for_user(void);
 
+// True while an already-approved multi-frame host session (Monero key-image sync,
+// Monero tx build/sign, PSBT/PQ download) is actively exchanging frames.
+bool host_session_active(uint32_t now_ms);
+
+// Explicitly reject any pending host prompt (e.g. before locking the device) so
+// the computer is notified immediately instead of waiting for a timeout.
+void host_cancel_pending(const char *reason);
+
 // Wipe all RAM-resident host session buffers (addresses, intents, uploads, digests).
 void host_clear_ram(void);

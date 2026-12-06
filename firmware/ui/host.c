@@ -78,17 +78,17 @@ static bool blocked;
 static bool ae;                   // this request uses anti-exfil
 static uint8_t ae_commits[MAX_SIGS][32];
 static uint32_t ae_since;
+static uint32_t session_rx_ms;
 #define AE_TIMEOUT_MS 30000
+#define HOST_SESSION_IDLE_MS 30000u
 
 static void ae_cancel(void);
 
 static void host_reset_session(bool cancel_ui)
 {
     xmr_ki_left = 0;
-    if (xmr_tx_ready) {
-        xmr_tx_ready = false;
-        xmr_tx_clear(&xtx);
-    }
+    xmr_tx_ready = false;
+    xmr_tx_clear(&xtx);
     if (sigs_ready) {
         hw_zeroize(sigs, sizeof(sigs));
         sigs_ready = false;
@@ -117,6 +117,7 @@ void host_set_blocked(bool b)
 void host_clear_ram(void)
 {
     host_reset_session(true);
+    xmr_tx_clear(&xtx);
     hw_zeroize(&rx, sizeof(rx));
     proto_rx_init(&rx);
     hw_zeroize(sigs, sizeof(sigs));
@@ -157,6 +158,24 @@ static bool pending(void)
 bool host_waiting_for_user(void)
 {
     return pending();
+}
+
+bool host_session_active(uint32_t now_ms)
+{
+    bool approved_transfer = xmr_ki_left > 0 || xmr_tx_ready || sigs_ready;
+    return approved_transfer && (now_ms - session_rx_ms < HOST_SESSION_IDLE_MS);
+}
+
+static void respond(uint8_t status, const char *text);
+static void begin_response(void);
+
+void host_cancel_pending(const char *reason)
+{
+    if (pending()) {
+        begin_response();
+        respond(ST_REJECTED, reason ? reason : "Cancelled on device");
+    }
+    host_reset_session(true);
 }
 
 static void respond(uint8_t status, const char *text)
@@ -551,7 +570,15 @@ static void show_address_screen(void)
     show_addr_released = false;
     if (wallet_is_test_seed())
         intent_add(&intent, "Seed (PUBLIC test seed)", "anyone can spend from it: never send funds", 0);
+    if (intent.overflow) {
+        pq_show_addr = false;
+        begin_response();
+        respond(ST_REFUSED, "Address details did not fit on screen");
+        state = H_IDLE;
+        return;
+    }
     review_draw(disp, &intent, "X no match   OK match");
+    state = H_SHOW_ADDRESS;
 }
 
 static void handle_address(bool show)
@@ -585,9 +612,9 @@ static void handle_address(bool show)
         intent_init(&intent, "MONERO", 0xFF6600, "Verify address");
         intent_add(&intent, "Does your computer show", "exactly this address?", 0);
         intent_add(&intent, "Address", address, 1);
-        intent_add(&intent, path, idx, 0);
+        intent_add(&intent, "Index", idx, 0);
+        intent_add(&intent, "Path", path, 0);
         show_address_screen();
-        state = H_SHOW_ADDRESS;
         return;
     }
     bool sol = get_path() && !strncmp(path, "m/44'/501'", 10);
@@ -608,7 +635,6 @@ static void handle_address(bool show)
         intent_add(&intent, "Address", address, 1);
         intent_add(&intent, "Path", path, 0);
         show_address_screen();
-        state = H_SHOW_ADDRESS;
         return;
     }
     bool doge = get_path() && !strncmp(path, "m/44'/3'/", 9);
@@ -629,7 +655,6 @@ static void handle_address(bool show)
         intent_add(&intent, "Address", address, 1);
         intent_add(&intent, "Path", path, 0);
         show_address_screen();
-        state = H_SHOW_ADDRESS;
         return;
     }
     if (btc || !proto_tlv_check(&req, allowed, 1) || !get_path() || !derive_address(&why)) {
@@ -650,7 +675,6 @@ static void handle_address(bool show)
     intent_add(&intent, "Address", address, 1);
     intent_add(&intent, "Path", path, 0);
     show_address_screen();
-    state = H_SHOW_ADDRESS;
 }
 
 // ---- Bitcoin ----
@@ -668,8 +692,9 @@ static void handle_upload(void)
     if (off == 0)
         upload_len = 0;
     if (off != upload_len || len > sizeof(upload) - upload_len) {
+        bool out_of_order = (off != upload_len);
         upload_len = 0;
-        respond(ST_BAD_REQUEST, off != upload_len ? "Upload out of order" : "Too large for this device (32 KB)");
+        respond(ST_BAD_REQUEST, out_of_order ? "Upload out of order" : "Too large for this device (32 KB)");
         return;
     }
     memcpy(upload + upload_len, data, len);
@@ -1070,7 +1095,6 @@ static void handle_pq_address(bool show)
     intent_add(&intent, "Path", path, 0);
     intent_add(&intent, "Scheme", pq_alg_name(alg), 0);
     show_address_screen();
-    state = H_SHOW_ADDRESS;
 }
 
 static void handle_pq_sign(void)
@@ -1174,6 +1198,10 @@ static void handle(void)
         xmr_tx_ready = false;  // anything else (e.g. a new upload) ends a Monero transfer
         xmr_tx_clear(&xtx);
     }
+    if ((req.type == MSG_XMR_KEY_IMAGE && xmr_ki_left > 0) ||
+        ((req.type == MSG_XMR_TX_PART || req.type == MSG_XMR_TX_BP || req.type == MSG_XMR_TX_CLSAG) && xmr_tx_ready) ||
+        (req.type == MSG_PSBT_SIG && sigs_ready))
+        session_rx_ms = hw_millis();
     switch (req.type) {
     case MSG_INFO: {
         char text[256];
@@ -1319,12 +1347,14 @@ static void finish_signing(flow_result_t res)
     if (res == FLOW_APPROVED && is_xmr_ki) {
         REQUIRE_APPROVED(res);
         xmr_ki_left = xmr_ki_asked;  // the session opens only here
+        session_rx_ms = hw_millis();
         respond(ST_OK, NULL);
         snprintf(detail, sizeof(detail), "Sending key images...");
     } else if (res == FLOW_APPROVED && is_xmr_tx) {
         REQUIRE_APPROVED(res);
         if (xmr_tx_build(&xtx) == 0) {
             xmr_tx_ready = true;
+            session_rx_ms = hw_millis();
             respond(ST_OK, NULL);
             snprintf(detail, sizeof(detail), "Building the transaction with your computer...");
         } else {
@@ -1441,6 +1471,7 @@ static void finish_signing(flow_result_t res)
         hw_zeroize(priv, sizeof(priv));
         if (ok) {
             sigs_ready = true;
+            session_rx_ms = hw_millis();
             respond(ST_OK, NULL);
             snprintf(detail, sizeof(detail), "Signed %d input%s. Your computer collects the signatures.", nsig,
                      nsig == 1 ? "" : "s");

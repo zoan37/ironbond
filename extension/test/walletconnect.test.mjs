@@ -119,5 +119,51 @@ ok('session namespaces: shared chains/methods offered; eth_sign never; unsupport
   assert.equal(asked.length, 2);
   assert.ok(!w.sessions.has(topic) && !w.keys.has(topic), 'expired session and its key are dropped');
   ok('an expired session is refused (6100) and forgotten, even with the tab still open');
+
+  // Round 11: transient reply publish failure is safely retried on redelivery without re-executing onRequest.
+  addSession(['personal_sign'], now + 3600);
+  const dupId = ++id;
+  let failOnce = true;
+  const origPub = w.publish;
+  w.publish = async (t2, payload) => {
+    if (failOnce) { failOnce = false; throw new Error('transient relay error'); }
+    return origPub(t2, payload);
+  };
+  const env = encodeEnvelope(key, { id: dupId, jsonrpc: '2.0', method: 'wc_sessionRequest',
+    params: { chainId: 'eip155:1', request: { method: 'personal_sign', params: [] } } });
+  const beforeAsked = asked.length;
+  const beforeReplies = replies.length;
+  await w.onMessage(topic, env);
+  assert.equal(asked.length, beforeAsked + 1);
+  assert.equal(replies.length, beforeReplies);
+  await w.onMessage(topic, env);  // relay redelivery
+  assert.equal(asked.length, beforeAsked + 1, 'redelivered request MUST NOT re-execute or re-sign');
+  assert.equal(replies.length, beforeReplies + 1, 'cached terminal reply is resent on redelivery');
+  assert.equal(last().result, '0xok');
+  ok('transient relay publish failure replays cached terminal result without re-signing');
+
+  // Round 11: stop() cancels pending reconnect timers so no ghost socket opens later.
+  let wsCreated = 0;
+  class FakeWS {
+    constructor() {
+      wsCreated++;
+      this.closed = false;
+      setTimeout(() => { if (!this.closed) this.onopen?.(); }, 5);
+    }
+    close() { this.closed = true; this.onclose?.(); }
+    send() {}
+  }
+  const w2 = new WalletConnectWallet({
+    projectId: 'x', metadata: {}, WebSocketImpl: FakeWS,
+    store: { get: async () => ({}), set: async () => {} },
+  });
+  w2.backoff = 20;
+  await w2.start();
+  assert.equal(wsCreated, 1);
+  w2.ws.onclose();  // schedules reconnect timer in 20ms
+  w2.stop();        // must cancel timer and prevent any further socket creation
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(wsCreated, 1, 'stopped WalletConnect instance must never open a reconnect socket');
+  ok('stop() cancels reconnect timers and prevents zombie sockets');
 }
 console.log(`PASS (${n})`);

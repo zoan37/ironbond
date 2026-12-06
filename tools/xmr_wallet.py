@@ -48,6 +48,8 @@ class XmrWallet:
     def __init__(self, dev, wallet_rpc, daemon_url, account=0):
         self.dev, self.w, self.daemon, self.account = dev, wallet_rpc, xt.Daemon(daemon_url), account
         self.path = f"m/44'/128'/{account}'"
+        self._tx_cache = {}
+        self._ring_cache = {}
 
     def device_address(self):
         return cw.result(self.dev.request(cw.MSG_GET_ADDRESS, cw.tlv(cw.T_PATH, self.path)))["address"]
@@ -72,7 +74,7 @@ class XmrWallet:
     def open(self):
         self.w("open_wallet", {"filename": self.filename(), "password": ""})
 
-    def outputs(self):
+    def outputs(self, all_accounts=False, skip_spent=False):
         view = bytes.fromhex(self.w("query_key", {"key_type": "view_key"})["key"])
         cache = {}
 
@@ -81,29 +83,42 @@ class XmrWallet:
                 a = self.w("get_address", {"account_index": sub[0], "address_index": [sub[1]]})["addresses"][0]["address"]
                 cache[sub] = xt.b58decode_monero(a)[1:33]
             return cache[sub]
-        transfers = self.w("incoming_transfers", {"transfer_type": "all", "verbose": True}).get("transfers", [])
-        return transfers, xt.owned_outputs(self.daemon, transfers, view, spend_pub)
+        params = {"transfer_type": "all", "verbose": True}
+        if all_accounts:
+            params["all_accounts"] = True
+        try:
+            transfers = self.w("incoming_transfers", params).get("transfers", [])
+        except RuntimeError:
+            if not all_accounts:
+                raise
+            transfers = self.w("incoming_transfers", {"transfer_type": "all", "verbose": True}).get("transfers", [])
+        return transfers, xt.owned_outputs(self.daemon, transfers, view, spend_pub,
+                                           tx_cache=self._tx_cache, skip_spent=skip_spent)
 
     def sync(self):
         """Refresh, then have the device sign key images for every output (one approval)."""
         self.open()
         self.w("refresh")
-        transfers, owned = self.outputs()
+        # Request all internal wallet2 accounts so transfer ordering matches import_key_images(offset=0).
+        transfers, owned = self.outputs(all_accounts=True, skip_spent=False)
         if not transfers:
             return {"outputs": 0}
         by_key = {o["P"]: o for o in owned}
+        missing = [t["pubkey"] for t in transfers if bytes.fromhex(t["pubkey"]) not in by_key]
+        if missing:
+            raise RuntimeError(f"could not derive tx pubkey for {len(missing)} transfer(s); aborting key-image sync")
         r = cw.result(self.dev.request(MSG_XMR_KI_SYNC, cw.tlv(cw.T_PATH, self.path) + cw.tlv(cw.T_LEN, struct.pack("<Q", len(transfers)))))
         if r["status"] != "ok":
             raise RuntimeError(f"device: {r}")
         signed = []
-        for t in transfers:  # in the wallet's order, as import_key_images expects
+        for t in transfers:  # in the wallet's global m_transfers order, as import_key_images expects
             o = by_key[bytes.fromhex(t["pubkey"])]
             resp = self.dev.request(MSG_XMR_KEY_IMAGE, cw.tlv(T_XMR_TXPUB, o["tx_pub"]) + cw.tlv(T_XMR_INDEX, struct.pack("<I", o["out_index"])) +
                                     cw.tlv(T_XMR_OUTKEY, o["P"]) + cw.tlv(T_XMR_SUB, struct.pack("<II", o["major"], o["minor"])))
             if cw.result(resp)["status"] != "ok":
                 raise RuntimeError(f"device refused a key image: {cw.result(resp)}")
             signed.append({"key_image": resp[T_XMR_KI].hex(), "signature": resp[cw.T_SIG].hex()})
-        imp = self.w("import_key_images", {"signed_key_images": signed})
+        imp = self.w("import_key_images", {"offset": 0, "signed_key_images": signed})
         return {"outputs": len(signed), "spent": imp["spent"], "unspent": imp["unspent"]}
 
     def balance(self):
@@ -115,12 +130,14 @@ class XmrWallet:
 
     def send(self, address, amount):
         self.sync()
-        _, owned = self.outputs()
-        srcs, dests, fee = xt.plan_transfer(self.daemon, owned, [(address, amount)])
+        _, owned = self.outputs(all_accounts=False, skip_spent=True)
+        srcs, dests, fee = xt.plan_transfer(self.daemon, owned, [(address, amount)], ring_cache=self._ring_cache)
         tx, info = xt.sign_with_device(self.dev, cw, self.path, fee, dests, srcs)  # review + approval on the device
         res = self.daemon.other("send_raw_transaction", {"tx_as_hex": tx.hex(), "do_not_relay": False})
         if res.get("status") != "OK" or res.get("not_relayed"):
             raise RuntimeError(f"daemon rejected the transaction: {res}")
+        for s in srcs:
+            self._ring_cache.pop(s["global"], None)
         return info["txid"], fee
 
 

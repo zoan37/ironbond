@@ -83,6 +83,26 @@ const u8Checked = (v, label = 'uint8') => {
   return u8(Number(x));
 };
 
+const DOMAIN_FIELDS = [
+  ['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address'], ['salt', 'bytes32'],
+];
+const sameSchema = (decl, fields) =>
+  Array.isArray(decl) && decl.length === fields.length &&
+  decl.every((f, i) => f && f.name === fields[i][0] && f.type === fields[i][1]);
+
+const domainSchemaMatches = (td, fields) => {
+  const d = td?.domain;
+  if (!d || typeof d !== 'object' || Array.isArray(d)) return false;
+  const allowed = new Set(fields.map(([n]) => n));
+  for (const k of Object.keys(d)) {
+    if (d[k] !== undefined && !allowed.has(k)) return false;
+  }
+  const decl = td.types?.EIP712Domain?.length
+    ? td.types.EIP712Domain
+    : DOMAIN_FIELDS.filter(([n]) => d[n] !== undefined).map(([name, type]) => ({ name, type }));
+  return sameSchema(decl, fields);
+};
+
 // eth_signTypedData_v4 -> SIGN_HL payload, for Hyperliquid user actions only.
 export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
@@ -92,11 +112,10 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
   if (td.domain?.name === 'Exchange')
     throw new Refused('Hyperliquid trading (L1) actions are not signed by the cold key. Approve an agent wallet for trading.');
   if (!spec || td.domain?.name !== 'HyperliquidSignTransaction' || td.domain?.version !== '1' ||
-      String(td.domain?.verifyingContract ?? '').toLowerCase() !== ZERO_ADDR)
+      String(td.domain?.verifyingContract ?? '').toLowerCase() !== ZERO_ADDR ||
+      !domainSchemaMatches(td, [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]))
     throw new Refused('Ironbond can only sign requests it can fully decode and show you.');
-  const rawDecl = Array.isArray(td.types?.[td.primaryType]) ? td.types[td.primaryType] : null;
-  if (!rawDecl || rawDecl.length !== spec.fields.length ||
-      rawDecl.some((f, i) => !f || f.name !== spec.fields[i][0] || f.type !== spec.fields[i][1]))
+  if (!sameSchema(td.types?.[td.primaryType], spec.fields))
     throw new Refused('Unexpected fields in Hyperliquid request.');
   const m = td.message;
   if (!m || typeof m !== 'object') throw new Refused('Malformed Hyperliquid message.');
@@ -155,24 +174,26 @@ const u256 = (v) => {
   for (let i = 31; i >= 0; i--) { out[i] = Number(x & 0xffn); x >>= 8n; }
   return out;
 };
-const sameFields = (decl, names) => JSON.stringify((decl || []).map((f) => f.name)) === JSON.stringify(names);
-
 // eth_signTypedData_v4 -> SIGN_PERMIT payload, or throws Refused.
 export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
+  if (!td || typeof td !== 'object') throw new Refused('Malformed typed data request.');
   const d = td.domain || {}, m = td.message || {};
-  if (td.primaryType === 'Permit' && sameFields(td.types.Permit, ['owner', 'spender', 'value', 'nonce', 'deadline'])) {
+  if (td.primaryType === 'Permit' &&
+      domainSchemaMatches(td, [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]) &&
+      sameSchema(td.types?.Permit, [['owner', 'address'], ['spender', 'address'], ['value', 'uint256'], ['nonce', 'uint256'], ['deadline', 'uint256']])) {
+    if (d.version === undefined) throw new Refused('Malformed EIP-2612 permit domain (missing version).');
     if (String(m.owner).toLowerCase() !== account.toLowerCase()) throw new Refused('This permit is for a different account.');
     let p = concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(0)), tlv(T.P_CHAIN, u64Checked(d.chainId, 'chainId')),
       tlv(T.P_TOKEN, hexBytes(d.verifyingContract, 20)), tlv(T.P_NAME, String(d.name ?? '')),
       tlv(T.P_SPENDER, hexBytes(m.spender, 20)), tlv(T.P_VALUE, u256(m.value)), tlv(T.P_NONCE, u256(m.nonce)),
-      tlv(T.P_DEADLINE, u64Checked(m.deadline, 'deadline')));
-    if (d.version !== undefined) p = concat(p, tlv(T.P_VERSION, String(d.version)));
+      tlv(T.P_DEADLINE, u64Checked(m.deadline, 'deadline')), tlv(T.P_VERSION, String(d.version)));
     return { type: MSG.SIGN_PERMIT, payload: p };
   }
   if (td.primaryType === 'PermitSingle' && d.name === 'Permit2' && String(d.verifyingContract).toLowerCase() === PERMIT2 &&
-      sameFields(td.types.PermitSingle, ['details', 'spender', 'sigDeadline']) &&
-      sameFields(td.types.PermitDetails, ['token', 'amount', 'expiration', 'nonce'])) {
+      domainSchemaMatches(td, [['name', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]) &&
+      sameSchema(td.types?.PermitSingle, [['details', 'PermitDetails'], ['spender', 'address'], ['sigDeadline', 'uint256']]) &&
+      sameSchema(td.types?.PermitDetails, [['token', 'address'], ['amount', 'uint160'], ['expiration', 'uint48'], ['nonce', 'uint48']])) {
     const det = m.details || {};
     return {
       type: MSG.SIGN_PERMIT,
@@ -192,13 +213,24 @@ const u64Safe = (v) => u64Checked(v, 'Seaport field');
 
 export function seaportTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
+  if (!td || typeof td !== 'object') throw new Refused('Malformed typed data request.');
   const d = td.domain || {}, m = td.message || {};
   if (td.primaryType !== 'OrderComponents' || d.name !== 'Seaport' || String(d.version) !== '1.6' ||
       String(d.verifyingContract).toLowerCase() !== SEAPORT_1_6 ||
-      !sameFields(td.types?.OrderComponents, ['offerer', 'zone', 'offer', 'consideration', 'orderType',
-        'startTime', 'endTime', 'zoneHash', 'salt', 'conduitKey', 'counter']) ||
-      !sameFields(td.types?.OfferItem, ['itemType', 'token', 'identifierOrCriteria', 'startAmount', 'endAmount']) ||
-      !sameFields(td.types?.ConsiderationItem, ['itemType', 'token', 'identifierOrCriteria', 'startAmount', 'endAmount', 'recipient']))
+      !domainSchemaMatches(td, [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]) ||
+      !sameSchema(td.types?.OrderComponents, [
+        ['offerer', 'address'], ['zone', 'address'], ['offer', 'OfferItem[]'], ['consideration', 'ConsiderationItem[]'],
+        ['orderType', 'uint8'], ['startTime', 'uint256'], ['endTime', 'uint256'], ['zoneHash', 'bytes32'],
+        ['salt', 'uint256'], ['conduitKey', 'bytes32'], ['counter', 'uint256'],
+      ]) ||
+      !sameSchema(td.types?.OfferItem, [
+        ['itemType', 'uint8'], ['token', 'address'], ['identifierOrCriteria', 'uint256'],
+        ['startAmount', 'uint256'], ['endAmount', 'uint256'],
+      ]) ||
+      !sameSchema(td.types?.ConsiderationItem, [
+        ['itemType', 'uint8'], ['token', 'address'], ['identifierOrCriteria', 'uint256'],
+        ['startAmount', 'uint256'], ['endAmount', 'uint256'], ['recipient', 'address'],
+      ]))
     throw new Refused('Ironbond can only sign Seaport 1.6 OrderComponents it can fully decode.');
   if (String(m.offerer).toLowerCase() !== account.toLowerCase())
     throw new Refused('This Seaport order is for a different account.');

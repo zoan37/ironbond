@@ -253,6 +253,16 @@ static void prove_spot_anti_spoofing(void)
     why = NULL;
     assert(hl_intent(&a, &in, &why) == -1);
     assert(why != NULL);
+
+    // Case D: Whitespace inside HL_SPOT_SEND token name MUST ALWAYS be refused (prevents
+    // visual spoofing like "000 USDC:0x..." or "USDC :0x...").
+    memcpy(a.token, "MEME:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 40);
+    uint8_t sp_pos = nondet_uchar();
+    __CPROVER_assume(sp_pos < 4);
+    a.token[sp_pos] = ' ';
+    why = NULL;
+    assert(hl_intent(&a, &in, &why) == -1);
+    assert(why != NULL);
 }
 
 int main(void)

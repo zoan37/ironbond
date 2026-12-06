@@ -71,8 +71,10 @@ static void dsha256_final(SHA256_CTX *c, uint8_t out[32])
     sha256_Raw(out, 32, out);
 }
 
+#define DOGE_MAX_OUTPUT_SHIBES (10000000000ULL * 100000000ULL)  // 10B DOGE per input/output (fits display & sums)
+
 // ---- unsigned transaction ----
-static int parse_tx_body(rd_t *r, btc_tx_t *tx, const char **why)
+static int parse_tx_body(rd_t *r, btc_tx_t *tx, uint64_t max_amt, const char **why)
 {
     const uint8_t *start = r->p;
     tx->version = (uint32_t)rd_le(r, 4);
@@ -112,7 +114,7 @@ static int parse_tx_body(rd_t *r, btc_tx_t *tx, const char **why)
         o->script_len = (size_t)sl;
         o->script = sl > 10000 ? (r->err = true, NULL) : rd_bytes(r, (size_t)sl);
         o->is_change = false;
-        if (o->amount > BTC_MAX_MONEY)
+        if (o->amount > max_amt)
             r->err = true;
     }
     tx->locktime = (uint32_t)rd_le(r, 4);
@@ -124,17 +126,22 @@ static int parse_tx_body(rd_t *r, btc_tx_t *tx, const char **why)
     return 0;
 }
 
-int btc_parse_unsigned_tx(const uint8_t *raw, size_t len, btc_tx_t *tx, const char **why)
+static int parse_unsigned_tx_limit(const uint8_t *raw, size_t len, uint64_t max_amt, btc_tx_t *tx, const char **why)
 {
     rd_t r = {raw, raw + len, false};
     memset(tx, 0, sizeof(*tx));
-    if (parse_tx_body(&r, tx, why))
+    if (parse_tx_body(&r, tx, max_amt, why))
         return -1;
     if (r.p != r.end) {
         *why = "Malformed transaction (trailing bytes)";
         return -1;
     }
     return 0;
+}
+
+int btc_parse_unsigned_tx(const uint8_t *raw, size_t len, btc_tx_t *tx, const char **why)
+{
+    return parse_unsigned_tx_limit(raw, len, BTC_MAX_MONEY, tx, why);
 }
 
 // A previous transaction (any serialization): its txid, and output `vout`.
@@ -280,7 +287,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
     bool have_tx = false;
     while ((rc = next_kv(&r, &kv)) == 1) {
         if (kv.key[0] == 0x00) {  // PSBT_GLOBAL_UNSIGNED_TX
-            if (have_tx || kv.klen != 1 || btc_parse_unsigned_tx(kv.val, kv.vlen, tx, why))
+            if (have_tx || kv.klen != 1 || parse_unsigned_tx_limit(kv.val, kv.vlen, DOGE_MAX_OUTPUT_SHIBES, tx, why))
                 goto bad;
             have_tx = true;
         } else if (kv.key[0] == 0xfb) {  // PSBT_GLOBAL_VERSION
@@ -400,7 +407,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             *why = "An input is missing its previous transaction (needed to verify the amount)";
             return -1;
         }
-        if (in->amount > BTC_MAX_MONEY) {
+        if (in->amount > DOGE_MAX_OUTPUT_SHIBES) {
             *why = "Malformed PSBT";
             return -1;
         }
@@ -481,6 +488,18 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             return -1;
         }
         tx->coin = coin;
+        if (coin != BTC_COIN_DOGE && in->amount > BTC_MAX_MONEY) {
+            *why = "Malformed PSBT";
+            return -1;
+        }
+    }
+    if (tx->coin != BTC_COIN_DOGE) {
+        for (size_t i = 0; i < tx->nout; i++) {
+            if (tx->out[i].amount > BTC_MAX_MONEY) {
+                *why = "Malformed transaction";
+                return -1;
+            }
+        }
     }
 
     for (size_t i = 0; i < tx->nout; i++) {
@@ -727,10 +746,17 @@ int btc_script_address(const uint8_t *s, size_t n, uint32_t coin, char *out, siz
 int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
 {
     uint64_t total_in = 0, total_out = 0, sent = 0;
-    for (size_t i = 0; i < tx->nin; i++)
-        total_in += tx->in[i].amount;  // <= 24 * MAX_MONEY: no overflow
+    for (size_t i = 0; i < tx->nin; i++) {
+        if (__builtin_add_overflow(total_in, tx->in[i].amount, &total_in)) {
+            *why = "Transaction input total overflows";
+            return -1;
+        }
+    }
     for (size_t i = 0; i < tx->nout; i++) {
-        total_out += tx->out[i].amount;
+        if (__builtin_add_overflow(total_out, tx->out[i].amount, &total_out)) {
+            *why = "Transaction output total overflows";
+            return -1;
+        }
         if (!tx->out[i].is_change)
             sent += tx->out[i].amount;
     }
@@ -782,7 +808,8 @@ int btc_tx_intent(const btc_tx_t *tx, intent_t *in, const char **why)
         segwit |= tx->in[i].kind != BTC_P2PKH;
     }
     weight += segwit ? 2 : 0;
-    uint64_t vsize = (weight + 3) / 4, rate10 = fee * 10 / vsize;
+    uint64_t vsize = (weight + 3) / 4;
+    uint64_t rate10 = (!doge && fee <= UINT64_MAX / 10) ? (fee * 10 / vsize) : 0;
     btc_format_amount(fee, tx->coin, s, sizeof(s));
     if (!doge)
         snprintf(s + strlen(s), sizeof(s) - strlen(s), " (%llu.%llu sat/vB)", (unsigned long long)(rate10 / 10),

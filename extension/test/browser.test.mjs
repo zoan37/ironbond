@@ -48,6 +48,20 @@ try {
   const acct = await acctReq;
   check(acct.r?.[0]?.toLowerCase() === ACCOUNT, `eth_requestAccounts -> ${acct.r?.[0] ?? acct.message}`);
   check((await call('eth_chainId')).r === '0x1', 'eth_chainId');
+  // Round 11: wallet_switchEthereumChain emits chainChanged to subscribed dapps.
+  await cdp.evaluate(dapp, `window.__events = []; window.ethereum.on('chainChanged', (c) => window.__events.push(c));`);
+  check((await call('wallet_switchEthereumChain', [{ chainId: '0xa4b1' }])).r === null, 'wallet_switchEthereumChain -> Arbitrum (0xa4b1)');
+  for (let i = 0; i < 20; i++) {
+    if ((await cdp.evaluate(dapp, `window.__events.length`)) > 0) break;
+    await new Promise((r) => setTimeout(r, 25));
+  }
+  check((await cdp.evaluate(dapp, `window.__events[0]`)) === '0xa4b1', 'chainChanged event delivered to dapp');
+  check((await call('wallet_switchEthereumChain', [{ chainId: '0x1' }])).r === null, 'switched back to Ethereum (0x1)');
+  // Round 11: opening a second disconnected device.html tab must NOT break request routing.
+  const devUrlBase = (await cdp.evaluate(h.dev, `location.origin + '/device.html'`));
+  await cdp.page(devUrlBase);
+  await new Promise((r) => setTimeout(r, 150));
+  check((await call('eth_accounts')).r?.[0]?.toLowerCase() === ACCOUNT, 'second disconnected device tab does not break eth_accounts');
   check((await call('eth_getBalance', [ACCOUNT, 'latest'])).r === '0xde0b6b3a7640000', 'read-only call forwarded to the RPC');
   check((await call('eth_sign', [ACCOUNT, '0x' + '11'.repeat(32)])).code === 4200, 'eth_sign refused');
 

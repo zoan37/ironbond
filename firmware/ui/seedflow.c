@@ -202,7 +202,7 @@ static void draw(void)
             gfx_text_centered(disp, 128 + i * 38, w, 1, i == opt_sel ? C_BLACK : C_WHITE, bg);
         }
         hw_zeroize(w, sizeof(w));
-        footer("< > move  X words  OK pick");
+        footer("< > move   OK pick");
         break;
     }
     case S_CHECK_WRONG:
@@ -461,8 +461,6 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
             opt_sel = (opt_sel + OPTIONS - 1) % OPTIONS;
         else if (right)
             opt_sel = (opt_sel + 1) % OPTIONS;
-        else if (x)
-            stage = S_SEED_WORDS;
         else if (ok) {
             char w[16];
             word_at(seed_words, check_pos[check_i], w, sizeof(w));
@@ -484,8 +482,12 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
         }
         break;
     case S_CHECK_WRONG:
-        if (ok)
+        if (ok) {
+            // Restart & reshuffle the backup check so peeking at S_SEED_WORDS cannot turn the quiz open-book.
+            check_started = false;
+            check_i = 0;
             stage = S_SEED_WORDS;
+        }
         break;
     case S_FINISHED:
         if (ok)

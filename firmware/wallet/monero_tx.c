@@ -89,7 +89,8 @@ static const uint8_t *take(rd_t *r, size_t n)
         }                                 \
     } while (0)
 
-int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in, const char **why)
+static int xmr_tx_parse_inner(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in,
+                              const char **why)
 {
     rd_t r = {buf, buf + len};
     const uint8_t *q;
@@ -243,6 +244,14 @@ int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_
             intent_add(in, "Change back to you", acct, 0);
         }
     return 0;
+}
+
+int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in, const char **why)
+{
+    int rc = xmr_tx_parse_inner(buf, len, path, tx, in, why);
+    if (rc != 0)
+        xmr_tx_clear(tx);
+    return rc;
 }
 
 // ---- building it (after approval) ------------------------------------------------------------

@@ -122,6 +122,7 @@ static int load_status(int kind, book_t *b)
         if (wallet_fingerprint(&fp) != 0)
             return LOAD_ERR;
         ram_sync_fp(fp);
+        init_empty_book(b, kind);  // ram_sync_fp() may call policy_clear_ram(), which wipes work_book
         bool set = (kind == BOOK_RECIPIENTS) ? ram_recip_set : ram_agent_set;
         if (!set) {
             // Logically delete any legacy plaintext v2 book left by earlier firmware
@@ -329,14 +330,26 @@ int policy_apply(intent_t *in, const char **why)
             snprintf(s, sizeof(s), "sent here %d time%s before", uses, uses == 1 ? "" : "s");
             intent_add(in, "Recipient", s, 0);
             break;
-        case RECIPIENT_LOOKALIKE:
+        case RECIPIENT_LOOKALIKE: {
             eth_checksum_address(similar, addr);
             in->risk = RISK_DANGER;
-            snprintf(in->warning, sizeof(in->warning),
-                     "This address LOOKS LIKE one you used (%.6s...%s) but is DIFFERENT. Likely an "
-                     "address-poisoning scam.", addr, addr + 38);
+            if (in->warning[0]) {
+                char prev[sizeof(in->warning)];
+                memcpy(prev, in->warning, sizeof(prev));
+                int n = snprintf(in->warning, sizeof(in->warning),
+                                 "LOOKALIKE of %.6s...%s (address-poisoning scam)! Also: ", addr, addr + 38);
+                if (n > 0 && (size_t)n < sizeof(in->warning) - 1) {
+                    size_t avail = sizeof(in->warning) - 1 - (size_t)n;
+                    snprintf(in->warning + n, avail + 1, "%.*s", (int)avail, prev);
+                }
+            } else {
+                snprintf(in->warning, sizeof(in->warning),
+                         "This address LOOKS LIKE one you used (%.6s...%s) but is DIFFERENT. Likely an "
+                         "address-poisoning scam.", addr, addr + 38);
+            }
             intent_add(in, "Recipient", "LOOKALIKE of a known address", 0);
             break;
+        }
         case RECIPIENT_NEW:
             if (in->risk < RISK_WARN) {
                 in->risk = RISK_WARN;

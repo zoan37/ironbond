@@ -178,9 +178,14 @@ export class WalletConnectWallet {
     this.pairings = new Map();   // topic -> { symKey, expiry }
     this.proposals = new Map();  // id -> { params, pairingTopic }
     this.pending = new Map();    // relay request id -> { resolve, reject }
-    this.seen = new Set();       // topic:id of handled requests (relays may redeliver)
+    this.seen = new Set();       // topic:id of handled non-request messages (relays may redeliver)
+    this.inFlight = new Set();   // topic:id of wc_sessionRequest currently executing
+    this.replyCache = new Map(); // topic:id -> { result, error, replyTag } for safe redelivery without re-signing
     this.subs = new Map();       // topic -> relay subscription id
     this.backoff = 1000;
+    this.stopped = false;
+    this.connGen = 0;
+    this.reconnectTimer = null;
   }
 
   async start() {
@@ -216,30 +221,66 @@ export class WalletConnectWallet {
   // ---- relay connection ----
 
   async connect() {
+    if (this.stopped) return;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    const gen = ++this.connGen;
     const jwt = await relayJwt(this.ed.privateKey, this.ed.publicRaw, this.relayUrl);
+    if (this.stopped || gen !== this.connGen) return;
     const url = `${this.relayUrl}/?auth=${jwt}&projectId=${encodeURIComponent(this.projectId)}&ua=${encodeURIComponent('wc-2/js-ironbond/browser')}`;
     await new Promise((resolve, reject) => {
       const ws = new this.WS(url);
       this.ws = ws;
-      ws.onopen = () => { this.backoff = 1000; resolve(); };
+      ws.onopen = () => {
+        if (this.stopped || gen !== this.connGen) {
+          ws.close();
+          reject(new Error('WalletConnect stopped'));
+          return;
+        }
+        this.backoff = 1000;
+        resolve();
+      };
       ws.onerror = () => reject(new Error('Could not reach the WalletConnect relay.'));
       ws.onmessage = (e) => {
+        if (this.stopped || gen !== this.connGen) return;
         this.onRelay(typeof e.data === 'string' ? e.data : td.decode(e.data))
           .catch((err) => this.log(`WalletConnect: relay handler error (${err?.message || err})`));
       };
       ws.onclose = () => {
+        if (this.ws === ws) this.ws = null;
         for (const p of this.pending.values()) p.reject(new Error('relay connection closed'));
         this.pending.clear();
-        if (this.stopped) return;
+        if (this.stopped || gen !== this.connGen) return;
         this.log('WalletConnect relay disconnected; reconnecting...');
-        setTimeout(() => this.connect().catch(() => {}), this.backoff);
+        this.reconnectTimer = setTimeout(() => {
+          this.reconnectTimer = null;
+          if (!this.stopped && gen === this.connGen) this.connect().catch(() => {});
+        }, this.backoff);
         this.backoff = Math.min(this.backoff * 2, 30000);
       };
     });
-    for (const topic of this.keys.keys()) await this.subscribe(topic);
+    if (this.stopped || gen !== this.connGen) return;
+    for (const topic of this.keys.keys()) {
+      if (this.stopped || gen !== this.connGen) return;
+      await this.subscribe(topic);
+    }
   }
 
-  stop() { this.stopped = true; this.ws?.close(); }
+  stop() {
+    this.stopped = true;
+    this.connGen++;
+    if (this.reconnectTimer !== null) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = null;
+    }
+    for (const p of this.pending.values()) p.reject(new Error('WalletConnect stopped'));
+    this.pending.clear();
+    const ws = this.ws;
+    this.ws = null;
+    ws?.close();
+  }
 
   relay(method, params) {
     const id = payloadId();
@@ -288,11 +329,17 @@ export class WalletConnectWallet {
     if (typeof p.method !== 'string') return;  // response (no method) or malformed non-string method
     if (typeof p.id !== 'number' && typeof p.id !== 'string') return;
     const seenKey = `${topic}:${p.id}`;
-    if (this.seen.has(seenKey)) return;
-    this.seen.add(seenKey);
     const replyTag = Object.hasOwn(TAGS, p.method) ? TAGS[p.method][1] : 1109;
     const reply = (result, error) => this.publish(topic, error ? { id: p.id, jsonrpc: '2.0', error } : { id: p.id, jsonrpc: '2.0', result },
       replyTag, TTL.short).catch((e) => this.log(`WalletConnect: reply failed (${e.message})`));
+    if (p.method === 'wc_sessionRequest') {
+      const cached = this.replyCache.get(seenKey);
+      if (cached) return reply(cached.result, cached.error);
+      if (this.inFlight.has(seenKey)) return;
+    } else {
+      if (this.seen.has(seenKey)) return;
+      this.seen.add(seenKey);
+    }
     switch (p.method) {
       case 'wc_sessionPropose': {
         const pair = this.pairings.get(topic);
@@ -320,36 +367,47 @@ export class WalletConnectWallet {
         // delivery within the same millisecond without replaying persisted IDs).
         const seenIds = Array.isArray(s.seenIds) ? s.seenIds : [];
         if (seenIds.includes(p.id)) return;
-        seenIds.push(p.id);
-        if (seenIds.length > 256) seenIds.splice(0, seenIds.length - 256);
-        s.seenIds = seenIds;
-        await this.save();
-        if (!isPlainObject(p.params) || !isPlainObject(p.params.request))
-          return reply(undefined, { code: -32602, message: 'Malformed session request' });
-        const { request, chainId } = p.params;
-        const now = Date.now() / 1000;
-        if (!(s.expiry > now)) {  // sessions are only pruned on load: a long-open tab must check here
-          await reply(undefined, { code: 6100, message: 'Session expired' });
-          return this.forget(topic);
-        }
-        // sign-client 2.x puts the request's deadline in request.expiryTimestamp (seconds).
-        const rawDeadline = request.expiryTimestamp !== undefined ? request.expiryTimestamp : p.params.expiryTimestamp;
-        if (rawDeadline !== undefined && rawDeadline !== null) {
-          if (typeof rawDeadline !== 'number' || !Number.isFinite(rawDeadline) || rawDeadline <= 0)
-            return reply(undefined, { code: 8000, message: 'Invalid request expiryTimestamp' });
-          if (rawDeadline < now) return reply(undefined, { code: 8000, message: 'Request expired' });
-        }
-        if (typeof chainId !== 'string' || !s.namespaces.eip155.chains.includes(chainId))
-          return reply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
-        if (typeof request.method !== 'string' || !(s.namespaces.eip155.methods ?? []).includes(request.method))  // only what the session granted
-          return reply(undefined, { code: 5101, message: `${request.method} is not in this session` });
-        let out;
+        this.inFlight.add(seenKey);
+        const cacheAndReply = (result, error) => {
+          this.replyCache.set(seenKey, { result, error, replyTag });
+          while (this.replyCache.size > 256)
+            this.replyCache.delete(this.replyCache.keys().next().value);
+          return reply(result, error);
+        };
         try {
-          out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request.method, params: request.params, chainId: Number(chainId.split(':')[1]) });
-        } catch (err) {
-          return reply(undefined, { code: -32603, message: err?.message || 'Internal request handler error' });
+          seenIds.push(p.id);
+          if (seenIds.length > 256) seenIds.splice(0, seenIds.length - 256);
+          s.seenIds = seenIds;
+          await this.save();
+          if (!isPlainObject(p.params) || !isPlainObject(p.params.request))
+            return cacheAndReply(undefined, { code: -32602, message: 'Malformed session request' });
+          const { request, chainId } = p.params;
+          const now = Date.now() / 1000;
+          if (!(s.expiry > now)) {  // sessions are only pruned on load: a long-open tab must check here
+            await cacheAndReply(undefined, { code: 6100, message: 'Session expired' });
+            return this.forget(topic);
+          }
+          // sign-client 2.x puts the request's deadline in request.expiryTimestamp (seconds).
+          const rawDeadline = request.expiryTimestamp !== undefined ? request.expiryTimestamp : p.params.expiryTimestamp;
+          if (rawDeadline !== undefined && rawDeadline !== null) {
+            if (typeof rawDeadline !== 'number' || !Number.isFinite(rawDeadline) || rawDeadline <= 0)
+              return cacheAndReply(undefined, { code: 8000, message: 'Invalid request expiryTimestamp' });
+            if (rawDeadline < now) return cacheAndReply(undefined, { code: 8000, message: 'Request expired' });
+          }
+          if (typeof chainId !== 'string' || !s.namespaces.eip155.chains.includes(chainId))
+            return cacheAndReply(undefined, { code: 5100, message: `Chain ${chainId} is not in this session` });
+          if (typeof request.method !== 'string' || !(s.namespaces.eip155.methods ?? []).includes(request.method))  // only what the session granted
+            return cacheAndReply(undefined, { code: 5101, message: `${request.method} is not in this session` });
+          let out;
+          try {
+            out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request.method, params: request.params, chainId: Number(chainId.split(':')[1]) });
+          } catch (err) {
+            return cacheAndReply(undefined, { code: -32603, message: err?.message || 'Internal request handler error' });
+          }
+          return cacheAndReply(out?.result, out?.error);
+        } finally {
+          this.inFlight.delete(seenKey);
         }
-        return reply(out?.result, out?.error);
       }
       case 'wc_sessionPing':
       case 'wc_pairingPing':
@@ -424,6 +482,8 @@ export class WalletConnectWallet {
   async forget(topic) {
     this.sessions.delete(topic);
     this.keys.delete(topic);
+    const prefix = `${topic}:`;
+    for (const k of [...this.replyCache.keys()]) if (k.startsWith(prefix)) this.replyCache.delete(k);
     if (this.subs.has(topic)) await this.relay('irn_unsubscribe', { topic, id: this.subs.get(topic) }).catch(() => {});
     this.subs.delete(topic);
     await this.save();

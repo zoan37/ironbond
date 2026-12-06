@@ -97,15 +97,102 @@ async function sendTransaction(tx, id, expectedAccount = null, source = null) { 
   }
 }
 
-chrome.action.onClicked.addListener(() => chrome.tabs.create({ url: chrome.runtime.getURL('device.html') }));
+// Dedicated device-tab port registry (prevents duplicate-tab message races) and
+// origin-scoped page ports for EIP-1193 state events (chainChanged, accountsChanged).
+const devicePorts = new Map();  // port -> { tabId, windowId, connected, pending: Map<reqId, resolve> }
+const pagePorts = new Set();    // { port, origin }
+let nextDeviceReqId = 1;
+
+function pickDevicePort() {
+  let fallback = null;
+  for (const [port, info] of devicePorts) {
+    if (info.connected) return [port, info];
+    fallback = [port, info];
+  }
+  return fallback;
+}
+
+function emitToOrigin(origin, event, data) {
+  if (!origin) return;
+  for (const entry of pagePorts) {
+    if (entry.origin === origin) {
+      try { entry.port.postMessage({ event, data }); } catch { /* ignore */ }
+    }
+  }
+}
+
+chrome.runtime.onConnect.addListener((port) => {
+  const s = port.sender;
+  if (s?.id !== chrome.runtime.id) { port.disconnect(); return; }
+  if (port.name === 'ironbond-device') {
+    if (!s.url?.startsWith(chrome.runtime.getURL('device.html'))) { port.disconnect(); return; }
+    const info = { tabId: s.tab?.id ?? null, windowId: s.tab?.windowId ?? null, connected: false, pending: new Map() };
+    devicePorts.set(port, info);
+    port.onMessage.addListener((msg) => {
+      if (msg?.kind === 'status') {
+        info.connected = !!msg.connected;
+      } else if (msg?.kind === 'device-reply') {
+        const resolve = info.pending.get(msg.reqId);
+        if (resolve) {
+          info.pending.delete(msg.reqId);
+          resolve(msg.res);
+        }
+      }
+    });
+    port.onDisconnect.addListener(() => {
+      devicePorts.delete(port);
+      for (const resolve of info.pending.values())
+        resolve(err(4900, 'Ironbond device tab was closed or reloaded.'));
+      info.pending.clear();
+    });
+    return;
+  }
+  if (port.name === 'ironbond-page') {
+    if (!s.tab || s.frameId !== 0 || !isAllowedWebOrigin(s.origin)) { port.disconnect(); return; }
+    const entry = { port, origin: s.origin };
+    pagePorts.add(entry);
+    port.onDisconnect.addListener(() => pagePorts.delete(entry));
+    return;
+  }
+  port.disconnect();
+});
+
+chrome.action.onClicked.addListener(async () => {
+  const existing = pickDevicePort();
+  if (existing && existing[1].tabId !== null) {
+    try {
+      await chrome.tabs.update(existing[1].tabId, { active: true });
+      if (existing[1].windowId !== null)
+        await chrome.windows.update(existing[1].windowId, { focused: true }).catch(() => {});
+      return;
+    } catch { /* tab no longer exists; open a fresh one */ }
+  }
+  await chrome.tabs.create({ url: chrome.runtime.getURL('device.html') });
+});
 
 async function toDevice(method, params) {
-  try {
-    const reply = await chrome.runtime.sendMessage({ kind: 'device', method, params });
-    return reply ?? err(4900, 'Open the Ironbond device tab (click the extension icon) and connect the device.');
-  } catch {
-    return err(4900, 'Open the Ironbond device tab (click the extension icon) and connect the device.');
+  let target = pickDevicePort();
+  if (!target) {
+    // If the MV3 service worker just restarted, wake any already-open device tab so it reconnects its port.
+    try { await chrome.runtime.sendMessage({ kind: 'device-wake' }); } catch { /* none open */ }
+    for (let i = 0; i < 10 && !target; i++) {
+      await new Promise((r) => setTimeout(r, 20));
+      target = pickDevicePort();
+    }
   }
+  if (!target)
+    return err(4900, 'Open the Ironbond device tab (click the extension icon) and connect the device.');
+  const [port, info] = target;
+  const reqId = nextDeviceReqId++;
+  return new Promise((resolve) => {
+    info.pending.set(reqId, resolve);
+    try {
+      port.postMessage({ kind: 'device', reqId, method, params });
+    } catch {
+      info.pending.delete(reqId);
+      resolve(err(4900, 'Open the Ironbond device tab (click the extension icon) and connect the device.'));
+    }
+  });
 }
 
 function isAllowedWebOrigin(origin) {
@@ -147,8 +234,10 @@ async function handle({ method, params }, origin, relayed = null) {
       const id = Number.parseInt(rawCid, 16);
       if (!Object.hasOwn(CHAINS, id)) return err(4902, 'Ironbond does not support this chain yet.');
       if (!relayed && origin) {
+        const changed = (originChains.get(origin) ?? 1) !== id;
         originChains.set(origin, id);
         persistOriginState();
+        if (changed) emitToOrigin(origin, 'chainChanged', '0x' + id.toString(16));
       }
       return { result: null };
     }
@@ -157,8 +246,10 @@ async function handle({ method, params }, origin, relayed = null) {
       const r = await toDevice('address', []);
       if (r.error) return r;
       const bound = relayed ? relayed.address : approvedOrigins.get(origin);
-      if (bound && r.result.toLowerCase() !== bound.toLowerCase())
+      if (bound && r.result.toLowerCase() !== bound.toLowerCase()) {
+        if (!relayed && origin) emitToOrigin(origin, 'accountsChanged', []);
         return { result: [] };  // device switched wallet (e.g. decoy <-> 25th-word): never silently link accounts
+      }
       await checkAccount(chainId, r.result);
       return { result: [r.result] };
     }
@@ -245,6 +336,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         approvedOrigins.delete(msg.origin);
         originChains.delete(msg.origin);
         await persistOriginState();
+        emitToOrigin(msg.origin, 'accountsChanged', []);
       }
       return { result: [...approvedOrigins.keys()] };
     })().then(sendResponse).catch((e) => sendResponse(err(-32603, e?.message || 'Internal origin manager error')));

@@ -469,15 +469,17 @@ void app_tick(void)
         last_activity_ms = now;
     // Check elapsed inactivity FIRST (zero flash reads during active use) and BEFORE modal/host
     // dispatch so an open host request, passphrase prompt, or PIN-change screen cannot keep
-    // secrets in RAM indefinitely.
-    if (!security_is_locked() && (now - last_activity_ms >= IDLE_LOCK_MS) && security_seed_stored()) {
-        host_set_blocked(true);
-        host_active = false;
-        seed_active = false;
-        pass_active = false;
-        restore_active = false;
-        showing_result = false;
+    // secrets in RAM indefinitely. Pause idle lock only while an already-approved host transfer
+    // (Monero sync/tx or PSBT signature collection) is actively exchanging frames.
+    if (!security_is_locked() && !host_session_active(now) && (now - last_activity_ms >= IDLE_LOCK_MS) &&
+        security_seed_stored()) {
         if (security_lock_now()) {
+            host_set_blocked(true);
+            host_active = false;
+            seed_active = false;
+            pass_active = false;
+            restore_active = false;
+            showing_result = false;
             sec_active = true;
             last_activity_ms = now;
             return;

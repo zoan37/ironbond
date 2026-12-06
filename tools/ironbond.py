@@ -72,20 +72,23 @@ def parse_tlv(payload):
         tag, n = struct.unpack_from("<BH", payload, i)
         if i + 3 + n > len(payload):
             raise ValueError("truncated TLV value")
+        if tag in out:
+            raise ValueError(f"duplicate TLV tag 0x{tag:02x}")
         out[tag] = payload[i + 3:i + 3 + n]
         i += 3 + n
     return out
 
 
 class Device:
-    def __init__(self, target):
+    def __init__(self, target, connect_timeout=30):
         if target.startswith("tcp:"):
             host, port = target[4:].rsplit(":", 1)
-            self.sock = socket.create_connection((host, int(port)))
+            self.sock = socket.create_connection((host, int(port)), timeout=connect_timeout)
+            self.sock.setblocking(False)
             self.fd = None
         else:
             self.sock = None
-            self.fd = os.open(target, os.O_RDWR | os.O_NOCTTY)
+            self.fd = os.open(target, os.O_RDWR | os.O_NOCTTY | os.O_NONBLOCK)
             attrs = termios.tcgetattr(self.fd)
             attrs[0] = attrs[1] = attrs[3] = 0          # raw: no input/output/local processing
             attrs[2] = termios.CS8 | termios.CREAD | termios.CLOCAL
@@ -94,16 +97,26 @@ class Device:
         self.seq = 0
         self.buf = b""
 
-    def _send(self, data):
-        if self.sock:
-            self.sock.sendall(data)
-        else:
-            view = memoryview(data)
-            while view:
-                n = os.write(self.fd, view)
-                if n <= 0:
-                    raise ConnectionError("serial write failed")
-                view = view[n:]
+    def _send(self, data, deadline):
+        fd = self.sock if self.sock else self.fd
+        view = memoryview(data)
+        while view:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("timed out writing to device")
+            _, w, _ = select.select([], [fd], [], remaining)
+            if not w:
+                raise TimeoutError("timed out writing to device")
+            try:
+                if self.sock:
+                    n = self.sock.send(view)
+                else:
+                    n = os.write(self.fd, view)
+            except BlockingIOError:
+                continue
+            if n <= 0:
+                raise ConnectionError("device write failed")
+            view = view[n:]
 
     def _recv(self, remaining):
         if remaining <= 0:
@@ -112,15 +125,18 @@ class Device:
         r, _, _ = select.select([fd], [], [], remaining)
         if not r:
             raise TimeoutError("no response from device")
-        if self.sock:
-            data = self.sock.recv(4096)
+        try:
+            if self.sock:
+                data = self.sock.recv(4096)
+                if not data:
+                    raise ConnectionError("device closed the connection")
+                return data
+            data = os.read(self.fd, 4096)
             if not data:
-                raise ConnectionError("device closed the connection")
+                raise ConnectionError("device disconnected")
             return data
-        data = os.read(self.fd, 4096)
-        if not data:
-            raise ConnectionError("device disconnected")
-        return data
+        except BlockingIOError:
+            return b""
 
     def request(self, mtype, payload=b"", timeout=300):
         if len(payload) > MAX_PAYLOAD:
@@ -128,8 +144,8 @@ class Device:
         self.seq = (self.seq + 1) & 0xFF
         head = struct.pack("<2sBBBH", b"CS", VERSION, mtype, self.seq, len(payload))
         frame = head + payload
-        self._send(frame + struct.pack("<I", zlib.crc32(frame)))
         deadline = time.monotonic() + timeout
+        self._send(frame + struct.pack("<I", zlib.crc32(frame)), deadline)
         while time.monotonic() < deadline:
             i = self.buf.find(b"CS")
             if i < 0:

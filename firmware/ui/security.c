@@ -57,6 +57,8 @@ static void message(const char *title, hw_color_t color, const char *l1, const c
 static bool stored_active;           // the RAM wallet came from (or was just saved to) the keystore
 static bool stored_has_passphrase;   // the keystore blob currently remembers a passphrase in flash
 static bool stored_matches_session;  // active RAM passphrase matches what is stored in flash
+static uint32_t stored_fp;           // public BIP32 fingerprint of the wallet stored in flash
+static bool stored_fp_valid;
 
 void security_clear_ram(void)
 {
@@ -65,6 +67,8 @@ void security_clear_ram(void)
     stored_active = false;
     stored_has_passphrase = false;
     stored_matches_session = false;
+    stored_fp = 0;
+    stored_fp_valid = false;
     msg_can_recover = false;
     state = S_IDLE;
 }
@@ -84,18 +88,28 @@ static void clear_all_ram(void)
     stored_active = false;
     stored_has_passphrase = false;
     stored_matches_session = false;
+    stored_fp = 0;
+    stored_fp_valid = false;
 }
 
 void security_seed_replaced(void)
 {
     stored_active = false;
     stored_matches_session = false;
+    stored_fp = 0;
+    stored_fp_valid = false;
 }
 
 void security_passphrase_changed(void)
 {
-    // A newly entered passphrase is in RAM only until explicitly saved via SECURITY.
-    stored_matches_session = (!stored_has_passphrase && !wallet_has_passphrase());
+    // Compare the public BIP32 master fingerprint so re-entering the exact saved passphrase
+    // does not trigger a false mismatch, without keeping plaintext passphrase in security.c.
+    uint32_t cur_fp = 0;
+    if (!stored_has_passphrase)
+        stored_matches_session = !wallet_has_passphrase();
+    else
+        stored_matches_session =
+            stored_fp_valid && wallet_has_passphrase() && wallet_fingerprint(&cur_fp) == 0 && cur_fp == stored_fp;
 }
 
 bool security_seed_stored(void)
@@ -164,6 +178,9 @@ bool security_init(hw_display_t *d)
     state = S_IDLE;
     stored_active = false;
     stored_has_passphrase = false;
+    stored_matches_session = false;
+    stored_fp = 0;
+    stored_fp_valid = false;
     if (keystore_setup_interrupted()) {
         wallet_clear();
         message("INTERRUPTED", C_RED, "PIN setup was interrupted.", "Restore from your 24-word backup",
@@ -238,6 +255,7 @@ bool security_lock_now(void)
 {
     if (!keystore_exists())
         return false;
+    host_cancel_pending("Device locked");
     clear_all_ram();
     start_unlock();
     return true;
@@ -296,12 +314,16 @@ static void save(bool remember_passphrase)
         stored_active = true;
         stored_has_passphrase = remember_passphrase;
         stored_matches_session = (remember_passphrase == wallet_has_passphrase());
+        stored_fp = 0;
+        stored_fp_valid = stored_matches_session && (wallet_fingerprint(&stored_fp) == 0);
     } else if (keystore_setup_interrupted()) {
         // Pending marker is set: the previous PIN blob can no longer unlock, while the seed
         // is still alive in RAM. Clear stored_active so auto-lock will not wipe RAM before retry.
         stored_active = false;
         stored_has_passphrase = false;
         stored_matches_session = false;
+        stored_fp = 0;
+        stored_fp_valid = false;
     }
     if (rc == KS_OK && (sim_se || !hw_bind))  // no real SE/DHUK: PIN only stops someone pressing buttons
         message("PIN SET (DEV)", C_AMBER, "Stored, but hardware protection is SIMULATED:",
@@ -366,6 +388,8 @@ bool security_tick(uint8_t pressed, uint8_t held)
                 stored_active = true;
                 stored_has_passphrase = remembered;
                 stored_matches_session = true;
+                stored_fp = 0;
+                stored_fp_valid = (wallet_fingerprint(&stored_fp) == 0);
                 state = S_IDLE;
                 return false;
             }

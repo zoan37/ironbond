@@ -186,8 +186,14 @@ int hl_validate(const hl_action_t *a, const char **why)
             *why = "Bad amount";
         else if (a->kind == HL_SPOT_SEND) {
             const char *colon = strchr(a->token, ':');
-            if (!colon || colon == a->token || strncmp(colon + 1, "0x", 2) || !is_lower_hex(colon + 3, 32) ||
-                !is_printable(a->token)) {
+            bool name_ok = colon && colon > a->token;
+            for (const char *p = a->token; name_ok && p < colon; p++) {
+                unsigned char c = (unsigned char)*p;
+                if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+                      c == '_' || c == '-'))
+                    name_ok = false;
+            }
+            if (!name_ok || strncmp(colon + 1, "0x", 2) || !is_lower_hex(colon + 3, 32)) {
                 *why = "Bad token (expected NAME:0x<32 lowercase hex>)";
             } else {
                 const hl_spot_token_t *known = hl_find_known_token(a->mainnet, colon + 1);
@@ -345,7 +351,7 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         snprintf(s, sizeof(s), "%s %.*s", a->amount, name_len, a->token);
         intent_add(in, "Amount", s, 0);
         add_dest(in, "To (Hyperliquid account)", a->destination);
-        intent_add(in, "Token ID", colon + 1, 0);
+        intent_add(in, "Token ID", colon + 1, 1);
         intent_add(in, "Request time", t, 0);
         if (!known) {
             in->risk = RISK_WARN;

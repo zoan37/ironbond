@@ -2,7 +2,7 @@
 //   node extension/test/rpc.test.mjs
 import assert from 'node:assert/strict';
 import { RpcError, fillTx, httpRpc } from '../src/rpc.js';
-import { codeWarning, unsignedTx } from '../src/requests.js';
+import { Refused, codeWarning, permitTypedDataToRequest, seaportTypedDataToRequest, unsignedTx } from '../src/requests.js';
 
 const ME = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
 const TO = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
@@ -55,4 +55,58 @@ ok('plain account: no warning');
 assert.ok(codeWarning('0x6080604052', A, 'Base').includes('contract code'));
 assert.ok(codeWarning('0xEF01008A67B5020EE254EF48E3B6A04927F39BAF7E408A', A, 'Ethereum').includes('EIP-7702'));
 ok('other contract code warned too; hex case does not matter');
+
+// Round 11: strict EIP-712 type & domain schema checks for Permit, Permit2, and Seaport.
+const goodPermit = {
+  domain: { name: 'USD Coin', version: '2', chainId: 1, verifyingContract: '0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48' },
+  types: {
+    EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+    Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }],
+  },
+  primaryType: 'Permit',
+  message: { owner: ME, spender: TO, value: '100', nonce: '0', deadline: '1760540400' },
+};
+assert.ok(permitTypedDataToRequest(goodPermit, ME));
+assert.throws(() => permitTypedDataToRequest({
+  ...goodPermit,
+  types: { ...goodPermit.types, Permit: goodPermit.types.Permit.map((f) => f.name === 'value' ? { name: 'value', type: 'uint128' } : f) },
+}, ME), Refused);
+assert.throws(() => permitTypedDataToRequest({
+  ...goodPermit,
+  domain: { ...goodPermit.domain, salt: '0x' + '11'.repeat(32) },
+}, ME), Refused);
+const goodSeaport = {
+  domain: { name: 'Seaport', version: '1.6', chainId: 1, verifyingContract: '0x0000000000000068F116a894984e2DB1123eB395' },
+  types: {
+    EIP712Domain: [{ name: 'name', type: 'string' }, { name: 'version', type: 'string' }, { name: 'chainId', type: 'uint256' }, { name: 'verifyingContract', type: 'address' }],
+    OrderComponents: [
+      { name: 'offerer', type: 'address' }, { name: 'zone', type: 'address' }, { name: 'offer', type: 'OfferItem[]' },
+      { name: 'consideration', type: 'ConsiderationItem[]' }, { name: 'orderType', type: 'uint8' },
+      { name: 'startTime', type: 'uint256' }, { name: 'endTime', type: 'uint256' }, { name: 'zoneHash', type: 'bytes32' },
+      { name: 'salt', type: 'uint256' }, { name: 'conduitKey', type: 'bytes32' }, { name: 'counter', type: 'uint256' },
+    ],
+    OfferItem: [
+      { name: 'itemType', type: 'uint8' }, { name: 'token', type: 'address' }, { name: 'identifierOrCriteria', type: 'uint256' },
+      { name: 'startAmount', type: 'uint256' }, { name: 'endAmount', type: 'uint256' },
+    ],
+    ConsiderationItem: [
+      { name: 'itemType', type: 'uint8' }, { name: 'token', type: 'address' }, { name: 'identifierOrCriteria', type: 'uint256' },
+      { name: 'startAmount', type: 'uint256' }, { name: 'endAmount', type: 'uint256' }, { name: 'recipient', type: 'address' },
+    ],
+  },
+  primaryType: 'OrderComponents',
+  message: {
+    offerer: ME, zone: '0x' + '00'.repeat(20),
+    offer: [{ itemType: 2, token: TO, identifierOrCriteria: '1', startAmount: '1', endAmount: '1' }],
+    consideration: [{ itemType: 0, token: '0x' + '00'.repeat(20), identifierOrCriteria: '0', startAmount: '100', endAmount: '100', recipient: ME }],
+    orderType: 0, startTime: '1700000000', endTime: '1700086400', zoneHash: '0x' + '00'.repeat(32),
+    salt: '1', conduitKey: '0x' + '00'.repeat(32), counter: '0',
+  },
+};
+assert.ok(seaportTypedDataToRequest(goodSeaport, ME));
+assert.throws(() => seaportTypedDataToRequest({
+  ...goodSeaport,
+  types: { ...goodSeaport.types, OrderComponents: goodSeaport.types.OrderComponents.map((f) => f.name === 'startTime' ? { name: 'startTime', type: 'uint64' } : f) },
+}, ME), Refused);
+ok('Permit & Seaport reject altered EIP-712 field types and unexpected domain fields');
 console.log(`PASS (${n})`);

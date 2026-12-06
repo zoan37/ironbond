@@ -11,36 +11,85 @@ const statusEl = document.getElementById('status');
 const logEl = document.getElementById('log');
 let client = null;
 let connGen = 0;
+let activeClose = null;
+let connectChain = Promise.resolve();
+let bgPort = null;
 
 const log = (line) => { logEl.textContent = `${new Date().toLocaleTimeString()}  ${line}\n` + logEl.textContent; };
 
-async function open(port) {
-  const gen = ++connGen;
-  client?.abort('replaced by a new device connection');
-  await port.open({ baudRate: 115200 });
-  const writer = port.writable.getWriter();
-  const localClient = new Client((bytes) => writer.write(bytes));
-  client = localClient;
-  statusEl.textContent = 'Connected';
-  log('device connected');
-  const reader = port.readable.getReader();
-  try {
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      localClient.onData(value);
-    }
-  } finally {
-    localClient.abort('device disconnected');
-    try { reader.releaseLock(); } catch { /* ignore */ }
-    try { writer.releaseLock(); } catch { /* ignore */ }
-    try { await port.close(); } catch { /* ignore */ }
-    if (connGen === gen) {
-      client = null;
-      statusEl.textContent = 'Disconnected';
-      log('device disconnected');
-    }
+function notifyBgStatus(connected) {
+  try { bgPort?.postMessage({ kind: 'status', connected: !!connected }); } catch { /* ignore */ }
+}
+
+async function closeActive() {
+  const fn = activeClose;
+  activeClose = null;
+  if (fn) {
+    try { await fn(); } catch { /* ignore */ }
   }
+}
+
+function open(port) {
+  const gen = ++connGen;
+  const run = async () => {
+    await closeActive();
+    if (connGen !== gen) return;
+    let opened = false;
+    let reader = null;
+    let writer = null;
+    let localClient = null;
+    const cleanup = async (reason) => {
+      if (activeClose === stopFn) activeClose = null;
+      localClient?.abort(reason);
+      try { await reader?.cancel(); } catch { /* ignore */ }
+      try { reader?.releaseLock(); } catch { /* ignore */ }
+      try { writer?.releaseLock(); } catch { /* ignore */ }
+      if (opened) {
+        opened = false;
+        try { await port.close(); } catch { /* ignore */ }
+      }
+      if (connGen === gen) {
+        client = null;
+        statusEl.textContent = 'Disconnected';
+        notifyBgStatus(false);
+      }
+    };
+    const stopFn = () => cleanup('replaced by a new device connection');
+    try {
+      await port.open({ baudRate: 115200 });
+      opened = true;
+      if (connGen !== gen) {
+        await cleanup('superseded during open');
+        return;
+      }
+      writer = port.writable.getWriter();
+      localClient = new Client((bytes) => writer.write(bytes));
+      reader = port.readable.getReader();
+      client = localClient;
+      activeClose = stopFn;
+      statusEl.textContent = 'Connected';
+      notifyBgStatus(true);
+      log('device connected');
+    } catch (e) {
+      await cleanup('device open failed');
+      throw e;
+    }
+    (async () => {
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          localClient.onData(value);
+        }
+      } catch { /* disconnected */ } finally {
+        const wasCurrent = connGen === gen;
+        await cleanup('device disconnected');
+        if (wasCurrent) log('device disconnected');
+      }
+    })();
+  };
+  connectChain = connectChain.catch(() => {}).then(run);
+  return connectChain;
 }
 
 document.getElementById('connect').onclick = async () => {
@@ -56,26 +105,45 @@ document.getElementById('connect').onclick = async () => {
 // verified (anti-exfil), but a simulator holds a public test seed: never fund it.
 function openSim(url) {
   const gen = ++connGen;
-  client?.abort('replaced by a new simulator connection');
-  const ws = new WebSocket(url);
-  ws.binaryType = 'arraybuffer';
-  let localClient = null;
-  ws.onopen = () => {
-    if (connGen !== gen) { ws.close(); return; }
-    localClient = new Client((bytes) => ws.send(bytes));
-    client = localClient;
-    statusEl.textContent = `Connected to simulator (${url})`;
-    log('simulator connected (development only)');
+  const run = async () => {
+    await closeActive();
+    if (connGen !== gen) return;
+    const ws = new WebSocket(url);
+    ws.binaryType = 'arraybuffer';
+    let localClient = null;
+    const stopFn = async () => {
+      if (activeClose === stopFn) activeClose = null;
+      localClient?.abort('replaced by a new simulator connection');
+      ws.close();
+      if (connGen === gen) {
+        client = null;
+        statusEl.textContent = 'Disconnected';
+        notifyBgStatus(false);
+      }
+    };
+    activeClose = stopFn;
+    ws.onopen = () => {
+      if (connGen !== gen) { ws.close(); return; }
+      localClient = new Client((bytes) => ws.send(bytes));
+      client = localClient;
+      statusEl.textContent = `Connected to simulator (${url})`;
+      notifyBgStatus(true);
+      log('simulator connected (development only)');
+    };
+    ws.onmessage = (e) => localClient?.onData(new Uint8Array(e.data));
+    ws.onclose = () => {
+      if (activeClose === stopFn) activeClose = null;
+      localClient?.abort('simulator disconnected');
+      if (connGen === gen) {
+        client = null;
+        statusEl.textContent = 'Disconnected';
+        notifyBgStatus(false);
+        log(`simulator disconnected (is tools/sim_ws_bridge.mjs running?)`);
+      }
+    };
   };
-  ws.onmessage = (e) => localClient?.onData(new Uint8Array(e.data));
-  ws.onclose = () => {
-    localClient?.abort('simulator disconnected');
-    if (connGen === gen) {
-      client = null;
-      statusEl.textContent = 'Disconnected';
-      log(`simulator disconnected (is tools/sim_ws_bridge.mjs running?)`);
-    }
-  };
+  connectChain = connectChain.catch(() => {}).then(run);
+  return connectChain;
 }
 document.getElementById('sim').onclick = () => openSim('ws://127.0.0.1:7778');
 const simParam = new URLSearchParams(location.search).get('sim');
@@ -212,9 +280,9 @@ async function serve(method, params) {
         throw new Refused('Connected device account does not match this WalletConnect session.');
       if (String(params[0]).toLowerCase() !== me.address.toLowerCase()) throw new Refused('Request is for a different account.');
       td = typeof params[1] === 'string' ? JSON.parse(params[1]) : params[1];
-      const activeChain = params[2] !== undefined ? Number(params[2]) : null;
+      const activeChain = params[2] !== undefined ? BigInt(params[2]) : null;
       const isHL = td?.domain?.name === 'HyperliquidSignTransaction' || td?.domain?.name === 'Exchange';
-      if (!isHL && activeChain !== null && td?.domain?.chainId !== undefined && Number(BigInt(td.domain.chainId)) !== activeChain)
+      if (!isHL && activeChain !== null && td?.domain?.chainId !== undefined && BigInt(td.domain.chainId) !== activeChain)
         throw new Refused(`Typed-data chainId (${td.domain.chainId}) does not match active chain (${activeChain}).`);
       req = isHL
         ? hlTypedDataToRequest(td)
@@ -269,14 +337,40 @@ async function serve(method, params) {
   return { error: { code: 4200, message: 'Unsupported' } };
 }
 
+function connectBgPort() {
+  if (bgPort) return;
+  try {
+    const port = chrome.runtime.connect({ name: 'ironbond-device' });
+    bgPort = port;
+    port.postMessage({ kind: 'status', connected: !!client });
+    port.onMessage.addListener((msg) => {
+      if (msg?.kind !== 'device') return;
+      serve(msg.method, msg.params)
+        .then((res) => port.postMessage({ kind: 'device-reply', reqId: msg.reqId, res }))
+        .catch((e) => port.postMessage({
+          kind: 'device-reply',
+          reqId: msg.reqId,
+          res: { error: { code: -32603, message: e?.message || 'Internal device handler error' } },
+        }));
+    });
+    port.onDisconnect.addListener(() => {
+      if (bgPort === port) bgPort = null;
+      setTimeout(connectBgPort, 500);
+    });
+  } catch { /* extension unloading */ }
+}
+
+connectBgPort();
+
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  // Only accept device commands from our own background service worker (never content scripts or tabs).
+  // Only accept wakeups from our own background service worker (never content scripts or tabs).
   if (sender.id !== chrome.runtime.id || sender.tab) return false;
-  if (msg?.kind !== 'device') return false;
-  serve(msg.method, msg.params)
-    .then(sendResponse)
-    .catch((e) => sendResponse({ error: { code: -32603, message: e?.message || 'Internal device handler error' } }));
-  return true;
+  if (msg?.kind === 'device-wake') {
+    connectBgPort();
+    sendResponse({ ok: true });
+    return false;
+  }
+  return false;
 });
 
 refreshSites();
@@ -325,15 +419,26 @@ function showProposal(p) {
   yes.textContent = 'Approve';
   no.textContent = 'Reject';
   const done = (msg) => { box.hidden = true; log(msg); renderSessions(); };
+  let busy = false;
   yes.onclick = async () => {
+    if (busy) return;
+    busy = true;
+    yes.disabled = no.disabled = true;
     const addr = await serve('address', []);
-    if (addr.error) return log(`WalletConnect: connect the device first (${addr.error.message})`);
+    if (addr.error) {
+      busy = false;
+      yes.disabled = no.disabled = false;
+      return log(`WalletConnect: connect the device first (${addr.error.message})`);
+    }
     try {
       await wc.approve(p.id, addr.result, CHAIN_IDS);
       done(`WalletConnect: connected to ${p.peer.name ?? 'app'}`);
     } catch (e) { done(`WalletConnect: could not connect (${e.message})`); }
   };
   no.onclick = async () => {
+    if (busy) return;
+    busy = true;
+    yes.disabled = no.disabled = true;
     try {
       await wc.reject(p.id);
       done('WalletConnect: rejected');
