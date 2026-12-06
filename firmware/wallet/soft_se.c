@@ -43,6 +43,26 @@ bool se_probe(int idx)
     return false;
 }
 
+static bool key_ok(const record_t *r, const uint8_t reset_key[32]);
+static int load(int idx, record_t *r);
+
+bool se_any_bound(void)
+{
+    static const uint8_t zero[32] = {0};
+    record_t r;
+    bool bound = false;
+    for (int i = 0; i < SE_COUNT; i++) {
+        if (!uses_reset_key[i])
+            continue;
+        if (load(i, &r) == 0 && r.version >= 2 && !consteq(r.reset_key, zero, 32)) {
+            bound = true;
+            break;
+        }
+    }
+    hw_zeroize(&r, sizeof(r));
+    return bound;
+}
+
 int se_selftest_ro(char *out, size_t cap)
 {
     if (out && cap)

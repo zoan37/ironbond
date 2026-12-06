@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "buttons.h"
+#include "consteq.h"
 #include "eth.h"
 #include "gfx.h"
 #include "hw/hw.h"
@@ -15,13 +16,15 @@ static const char RING[] = "\x01" "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRS
 #define REPEAT_DELAY_MS 400
 #define REPEAT_EVERY_MS 70
 
-typedef enum { P_ENTRY, P_CONFIRM } stage_t;
+typedef enum { P_ENTRY, P_CONFIRM, P_RETYPE, P_RETYPE_BAD } stage_t;
 
 static hw_display_t *disp;
 static stage_t stage;
 static int pos;
 static char text[WALLET_MAX_PASSPHRASE + 1];
 static int len;
+static char first_text[WALLET_MAX_PASSPHRASE + 1];
+static int first_len;
 static uint32_t held_since, last_repeat;
 static uint8_t repeat_btn;
 static char shown_fp[12], shown_addr[ETH_ADDR_STR];
@@ -30,6 +33,8 @@ static char shown_fp[12], shown_addr[ETH_ADDR_STR];
 static char orig[WALLET_MAX_PASSPHRASE + 1];
 static bool have_orig;
 static bool apply_ok;
+static bool retype_verified;
+static bool peeking;
 
 static const char *group_name(char c)
 {
@@ -54,13 +59,13 @@ static void label(char c, char *out, size_t cap)
         snprintf(out, cap, "%c", c);
 }
 
-static void draw_passphrase(uint16_t y)
+static void draw_passphrase(uint16_t y, const char *s, int n, bool masked)
 {
     char cell[2] = {0, 0};
-    for (int i = 0; i < len; i++) {
-        cell[0] = text[i];
+    for (int i = 0; i < n; i++) {
+        cell[0] = masked ? '*' : s[i];
         gfx_text(disp, (uint16_t)(8 + (i % 28) * 8), (uint16_t)(y + (i / 28) * 16), cell, 1, C_AMBER,
-                 text[i] == ' ' ? C_DARK : C_BLACK);
+                 (!masked && s[i] == ' ') ? C_DARK : C_BLACK);
     }
     hw_zeroize(cell, sizeof(cell));
 }
@@ -68,14 +73,16 @@ static void draw_passphrase(uint16_t y)
 static void draw_entry(void)
 {
     char buf[48], l[6];
+    bool is_retype = (stage == P_RETYPE);
     gfx_clear(disp, C_BLACK);
-    disp->fill_rect(disp, 0, 0, disp->width, 40, C_AMBER);
-    gfx_text_centered(disp, 4, "PASSPHRASE", 2, C_BLACK, C_AMBER);
+    disp->fill_rect(disp, 0, 0, disp->width, 40, is_retype ? C_GREEN : C_AMBER);
+    gfx_text_centered(disp, 4, is_retype ? "VERIFY 2x" : "PASSPHRASE", 2, C_BLACK, is_retype ? C_GREEN : C_AMBER);
 
     if (len)
-        draw_passphrase(50);
+        draw_passphrase(50, text, len, true);
     else
-        gfx_text(disp, 8, 50, "(empty = standard wallet)", 1, C_GREY, C_BLACK);
+        gfx_text(disp, 8, 50, is_retype ? "(re-enter exact passphrase)" : "(empty = standard wallet)", 1, C_GREY,
+                 C_BLACK);
     snprintf(buf, sizeof(buf), "%d/%d", len, WALLET_MAX_PASSPHRASE);
     gfx_text(disp, disp->width - 8 - (int)strlen(buf) * 8, 116, buf, 1, C_GREY, C_BLACK);
 
@@ -104,20 +111,42 @@ static void draw_entry(void)
 
 static void draw_confirm(void)
 {
+    char buf[40];
     gfx_clear(disp, C_BLACK);
     disp->fill_rect(disp, 0, 0, disp->width, 40, C_GREEN);
     gfx_text_centered(disp, 4, "CHECK WALLET", 2, C_BLACK, C_GREEN);
-    gfx_text(disp, 8, 50, len ? "Passphrase:" : "No passphrase", 1, C_GREY, C_BLACK);
-    if (len)
-        draw_passphrase(68);
+    if (len) {
+        snprintf(buf, sizeof(buf), peeking ? "Passphrase (%d chars):" : "Passphrase (%d, hidden):", len);
+        gfx_text(disp, 8, 50, buf, 1, C_GREY, C_BLACK);
+        draw_passphrase(68, text, len, !peeking);
+    } else {
+        gfx_text(disp, 8, 50, "No passphrase (standard)", 1, C_GREY, C_BLACK);
+    }
     gfx_text(disp, 8, 120, "Wallet fingerprint", 1, C_GREY, C_BLACK);
     gfx_text(disp, 8, 138, shown_fp, 2, C_WHITE, C_BLACK);
     gfx_text(disp, 8, 176, "First address", 1, C_GREY, C_BLACK);
     gfx_text_wrapped(disp, 8, 194, shown_addr, 28, 1, C_AMBER, C_BLACK);
-    gfx_text(disp, 8, 236, "Same fingerprint as always?", 1, C_WHITE, C_BLACK);
+    if (retype_verified)
+        gfx_text(disp, 8, 236, "2x MATCHED! Save fingerprint.", 1, C_GREEN, C_BLACK);
+    else if (len)
+        gfx_text(disp, 8, 236, "Hold < peek  > verify 2x", 1, C_WHITE, C_BLACK);
+    else
+        gfx_text(disp, 8, 236, "Same fingerprint as always?", 1, C_WHITE, C_BLACK);
     uint16_t bar = disp->height - 36;
     disp->fill_rect(disp, 0, bar, disp->width, 36, C_DARK);
     gfx_text_centered(disp, bar + 10, "X re-enter   OK use it", 1, C_GREY, C_DARK);
+}
+
+static void draw_retype_bad(void)
+{
+    gfx_clear(disp, C_BLACK);
+    disp->fill_rect(disp, 0, 0, disp->width, 40, C_AMBER);
+    gfx_text_centered(disp, 4, "NO MATCH", 2, C_BLACK, C_AMBER);
+    gfx_text_wrapped(disp, 8, 66, "Your 2nd entry did not match the 1st entry.", 28, 1, C_WHITE, C_BLACK);
+    gfx_text_wrapped(disp, 8, 126, "Check capitalization, symbols, and spaces.", 28, 1, C_GREY, C_BLACK);
+    uint16_t bar = disp->height - 36;
+    disp->fill_rect(disp, 0, bar, disp->width, 36, C_DARK);
+    gfx_text_centered(disp, bar + 10, "X edit 1st   OK try 2nd", 1, C_GREY, C_DARK);
 }
 
 static void apply(void)
@@ -145,7 +174,11 @@ static void apply(void)
 static void finish(void)
 {
     hw_zeroize(text, sizeof(text));
+    hw_zeroize(first_text, sizeof(first_text));
     len = 0;
+    first_len = 0;
+    retype_verified = false;
+    peeking = false;
 }
 
 static void restore_orig(void)
@@ -191,12 +224,52 @@ static void spin(int dir)
 passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
 {
     if (stage == P_CONFIRM) {
+        bool want_peek = (len > 0) && ((held & BTN_MASK(BTN_LEFT)) != 0);
+        if (want_peek != peeking) {
+            peeking = want_peek;
+            draw_confirm();
+        }
         if ((pressed & BTN_MASK(BTN_APPROVE)) && apply_ok) {
             passflow_clear_ram();
             return PASSFLOW_DONE;
         }
+        if ((pressed & BTN_MASK(BTN_RIGHT)) && len > 0 && apply_ok) {
+            memcpy(first_text, text, sizeof(first_text));
+            first_len = len;
+            hw_zeroize(text, sizeof(text));
+            len = 0;
+            pos = 1;
+            peeking = false;
+            repeat_btn = 0;
+            stage = P_RETYPE;
+            draw_entry();
+            return PASSFLOW_ACTIVE;
+        }
         if (pressed & BTN_MASK(BTN_REJECT)) {
             restore_orig();  // not accepted: the previous passphrase is back in use
+            peeking = false;
+            retype_verified = false;
+            stage = P_ENTRY;
+            draw_entry();
+        }
+        return PASSFLOW_ACTIVE;
+    }
+
+    if (stage == P_RETYPE_BAD) {
+        if (pressed & BTN_MASK(BTN_APPROVE)) {
+            hw_zeroize(text, sizeof(text));
+            len = 0;
+            pos = 1;
+            repeat_btn = 0;
+            stage = P_RETYPE;
+            draw_entry();
+        } else if (pressed & BTN_MASK(BTN_REJECT)) {
+            memcpy(text, first_text, sizeof(text));
+            len = first_len;
+            hw_zeroize(first_text, sizeof(first_text));
+            first_len = 0;
+            restore_orig();
+            retype_verified = false;
             stage = P_ENTRY;
             draw_entry();
         }
@@ -222,6 +295,15 @@ passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
         spin(1);
     else if (pressed & BTN_MASK(BTN_REJECT)) {
         if (!len) {
+            if (stage == P_RETYPE) {
+                memcpy(text, first_text, sizeof(text));
+                len = first_len;
+                hw_zeroize(first_text, sizeof(first_text));
+                first_len = 0;
+                stage = P_CONFIRM;
+                draw_confirm();
+                return PASSFLOW_ACTIVE;
+            }
             restore_orig();
             passflow_clear_ram();
             return PASSFLOW_CANCELLED;
@@ -230,7 +312,27 @@ passflow_result_t passflow_tick(uint8_t pressed, uint8_t held)
         draw_entry();
     } else if (pressed & BTN_MASK(BTN_APPROVE)) {
         if (RING[pos] == 1) {
-            apply();
+            if (stage == P_RETYPE) {
+                bool same = (len == first_len) &&
+                            consteq((const uint8_t *)text, (const uint8_t *)first_text, (size_t)first_len);
+                if (same) {
+                    hw_zeroize(first_text, sizeof(first_text));
+                    first_len = 0;
+                    retype_verified = true;
+                    peeking = false;
+                    stage = P_CONFIRM;
+                    draw_confirm();
+                } else {
+                    hw_zeroize(text, sizeof(text));
+                    len = 0;
+                    stage = P_RETYPE_BAD;
+                    draw_retype_bad();
+                }
+            } else {
+                retype_verified = false;
+                peeking = false;
+                apply();
+            }
         } else if (len < WALLET_MAX_PASSPHRASE) {
             text[len++] = RING[pos];
             text[len] = 0;

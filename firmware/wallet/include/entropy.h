@@ -47,7 +47,7 @@ entropy_err_t entropy_final(const uint8_t device[32], const char *dice, uint8_t 
 
 // Rejects input that doesn't look like real dice: any face appearing < 3 times
 // in 99+ rolls, or a run of 8+ identical rolls. (Real rolls fail this with
-// probability around 1e-4; typing "1111..." or "123456..." fails it.)
+// probability around 3e-4; typing "1111..." or "123456..." fails it.)
 entropy_err_t entropy_dice_sanity(const char *dice);
 
 // Both stages in one call.

@@ -128,6 +128,7 @@ int main(void)
 
     // Independent byte-for-byte verification of OPTIGA V1+V3 access-condition metadata
     // against Infineon SRM opcodes: AND = 0xFD, Conf = 0x20, Int = 0x21, Luc = 0x40, Type TA = 0x11.
+    static const uint8_t want_binding[] = {0x20, 0x03, 0xD1, 0x01, 0xFF};
     static const uint8_t want_anchor[] = {0x20, 0x16, 0xD0, 0x07, 0x21, 0xE0, 0xE8, 0xFD, 0x20, 0xE1, 0x40, 0xD1,
                                           0x03, 0x20, 0xE1, 0x40, 0xD3, 0x03, 0x20, 0xE1, 0x40, 0xE8, 0x01, 0x11};
     static const uint8_t want_key[] = {0x20, 0x0E, 0xD0, 0x03, 0x20, 0xE1, 0x40, 0xD3, 0x07, 0x40, 0xE1, 0x20,
@@ -137,6 +138,9 @@ int main(void)
     static const uint8_t want_check[] = {0x20, 0x0A, 0xD0, 0x03, 0x20, 0xE1, 0x40, 0xD1, 0x03, 0x20, 0xE1, 0x40};
     const uint8_t *md = NULL;
     size_t md_len = 0;
+    CHECK(opt_policy_metadata(OPT_OID_BINDING, &md, &md_len) && md_len == sizeof(want_binding) &&
+              memcmp(md, want_binding, md_len) == 0,
+          "OPTIGA E140 binding secret metadata matches SRM opcodes (Read=Never)");
     CHECK(opt_policy_metadata(OPT_OID_ANCHOR, &md, &md_len) && md_len == sizeof(want_anchor) &&
               memcmp(md, want_anchor, md_len) == 0,
           "OPTIGA E0E8 Trust Anchor metadata matches SRM opcodes (Int AND Conf, Type=TA)");

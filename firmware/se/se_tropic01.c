@@ -85,6 +85,7 @@ static void record_check(const tr01_nvm_t *n, uint8_t out[8])
 }
 
 enum { SLOT_IO_ERR = -1, SLOT_CORRUPT = -2, SLOT_EMPTY = 0, SLOT_VALID = 1 };
+enum { JOURNAL_VALID = 1, JOURNAL_EMPTY = 0, JOURNAL_IO_ERR = -1, JOURNAL_CORRUPT = -2 };
 
 static int read_slot(lt_handle_t *h, uint16_t slot, tr01_nvm_t *n)
 {
@@ -106,20 +107,23 @@ static int read_slot(lt_handle_t *h, uint16_t slot, tr01_nvm_t *n)
 // Loads the current journal record (highest seq of the two slots).
 // Fails closed on any transport/IO error on either slot so a transient bus error
 // can never silently select an older record or reset the journal.
-// Returns 1 = valid record loaded (*slot, *seq set), 0 = both slots verified empty, -1 = error.
+// Returns JOURNAL_VALID (1) = valid record loaded (*slot, *seq set),
+//         JOURNAL_EMPTY (0) = both slots verified empty,
+//         JOURNAL_CORRUPT (-2) = no IO error, but neither slot holds a valid record,
+//         JOURNAL_IO_ERR (-1) = transport/IO error.
 static int load_journal(lt_handle_t *h, tr01_nvm_t *n, uint16_t *slot, uint32_t *seq)
 {
     tr01_nvm_t b;
     memset(&b, 0, sizeof(b));
     int sa = read_slot(h, TR01_RMEM_SLOT, n);
     if (sa == SLOT_IO_ERR)
-        return -1;
+        return JOURNAL_IO_ERR;
     int sb = read_slot(h, TR01_RMEM_SLOT + 1, &b);
     if (sb == SLOT_IO_ERR) {
         hw_zeroize(&b, sizeof(b));
-        return -1;
+        return JOURNAL_IO_ERR;
     }
-    int rc = -1;
+    int rc = JOURNAL_CORRUPT;
     if (sa == SLOT_VALID && sb == SLOT_VALID) {
         if ((int32_t)(b.seq - n->seq) > 0) {
             memcpy(n, &b, sizeof(b));
@@ -128,16 +132,16 @@ static int load_journal(lt_handle_t *h, tr01_nvm_t *n, uint16_t *slot, uint32_t 
             *slot = TR01_RMEM_SLOT;
         }
         *seq = n->seq;
-        rc = 1;
+        rc = JOURNAL_VALID;
     } else if (sa == SLOT_VALID && sb == SLOT_EMPTY) {
         *slot = TR01_RMEM_SLOT;
         *seq = n->seq;
-        rc = 1;
+        rc = JOURNAL_VALID;
     } else if (sb == SLOT_VALID && sa == SLOT_EMPTY) {
         memcpy(n, &b, sizeof(b));
         *slot = TR01_RMEM_SLOT + 1;
         *seq = n->seq;
-        rc = 1;
+        rc = JOURNAL_VALID;
     } else if (sa == SLOT_VALID || sb == SLOT_VALID) {
         // One valid record + one torn/corrupt sibling (power cut mid-write): keep valid record.
         if (sb == SLOT_VALID) {
@@ -147,11 +151,11 @@ static int load_journal(lt_handle_t *h, tr01_nvm_t *n, uint16_t *slot, uint32_t 
             *slot = TR01_RMEM_SLOT;
         }
         *seq = n->seq;
-        rc = 1;
+        rc = JOURNAL_VALID;
     } else if (sa == SLOT_EMPTY && sb == SLOT_EMPTY) {
         *slot = TR01_RMEM_SLOT + 1;  // next write goes to TR01_RMEM_SLOT with seq = 1
         *seq = 0;
-        rc = 0;
+        rc = JOURNAL_EMPTY;
     }
     hw_zeroize(&b, sizeof(b));
     return rc;
@@ -280,11 +284,20 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
     hw_zeroize(secret, 32);
     if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session(h, true) != LT_OK)
         return SE_ERROR;
-    // Inspect existing journal first: fail closed on IO error; allow fresh init only if verified empty or valid.
+    // Inspect existing journal first: fail closed on IO error. If a prior first-time
+    // setup was interrupted leaving only corrupt data (no valid sibling), erase both
+    // journal slots and re-initialize cleanly (keystore_setup already verified reset keys).
     int jl = load_journal(h, &prev, &cur_slot, &cur_seq);
     hw_zeroize(&prev, sizeof(prev));
-    if (jl < 0)
+    if (jl == JOURNAL_IO_ERR)
         goto out;
+    if (jl == JOURNAL_CORRUPT) {
+        if (lt_r_mem_data_erase(h, TR01_RMEM_SLOT) != LT_OK ||
+            lt_r_mem_data_erase(h, TR01_RMEM_SLOT + 1) != LT_OK)
+            goto out;
+        cur_slot = TR01_RMEM_SLOT + 1;
+        cur_seq = 0;
+    }
     // Master secret s: the chip's TRNG and the MCU's, hashed together (either one
     // being good is enough).
     if (lt_random_value_get(h, mixed, 32) != LT_OK)
@@ -395,11 +408,12 @@ se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left)
 se_rc_t tr01_wipe(lt_handle_t *h)
 {
     // Erasing the ciphertexts is enough: without them no slot output helps.
+    // Always attempt both slots (no short-circuit) so a single slot error cannot leave a sibling intact.
     if (open_session(h, false) != LT_OK)
         return SE_ERROR;
-    se_rc_t rc = lt_r_mem_data_erase(h, TR01_RMEM_SLOT) == LT_OK && lt_r_mem_data_erase(h, TR01_RMEM_SLOT + 1) == LT_OK
-                     ? SE_OK
-                     : SE_ERROR;
+    lt_ret_t r0 = lt_r_mem_data_erase(h, TR01_RMEM_SLOT);
+    lt_ret_t r1 = lt_r_mem_data_erase(h, TR01_RMEM_SLOT + 1);
+    se_rc_t rc = (r0 == LT_OK && r1 == LT_OK) ? SE_OK : SE_ERROR;
     close_session(h);
     return rc;
 }

@@ -118,6 +118,26 @@ int main(int argc, char **argv)
     CHECK(tr01_wipe(&h) == SE_OK, "wipe");
     reset_handle();
     CHECK(tr01_release(&h, wrong, s1, &left) == SE_ERROR, "after wipe: nothing to release");
+
+    // Corrupt-plus-empty journal recovery (interrupted first setup):
+    // release must fail closed, while re-provisioning recovers cleanly.
+    reset_handle();
+    if (lt_init(&h) == LT_OK) {
+        if (lt_session_start(&h, pin_store, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0) ==
+            LT_OK) {
+            uint8_t junk[16] = {0xDE, 0xAD, 0xBE, 0xEF};
+            (void)lt_r_mem_data_write(&h, TR01_RMEM_SLOT, junk, sizeof(junk));
+            lt_session_abort(&h);
+        }
+        lt_deinit(&h);
+    }
+    reset_handle();
+    CHECK(tr01_release(&h, wrong, s1, &left) == SE_ERROR, "corrupt-plus-empty journal: release fails closed");
+    reset_handle();
+    CHECK(tr01_provision(&h, pin, 5, s1) == SE_OK, "corrupt-plus-empty journal: provision recovers cleanly");
+    reset_handle();
+    CHECK(tr01_release(&h, pin, s2, &left) == SE_OK && !memcmp(s1, s2, 32),
+          "after corrupt-journal recovery: PIN releases secret");
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

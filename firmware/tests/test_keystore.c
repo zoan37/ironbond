@@ -167,17 +167,29 @@ static void test_keystore(void)
     CHECK(keystore_unlock("246810", &out, &left) == KS_OK && keystore_attempts_left() == KS_ATTEMPTS,
           "correct PIN resets the counter");
 
-    // Forget the remembered passphrase (re-encrypt, same secrets).
+    // Forget the remembered passphrase: keystore_update() must rotate salt + SE secrets
+    // so superseded flashstore ciphertexts become cryptographically unrecoverable, and
+    // must refuse mismatched seed entropy (KS_BOUND) or tampered blobs (KS_ERROR).
+    uint8_t old_blob[256], new_blob[256];
+    int old_n = hw_storage_read("seed", old_blob, sizeof(old_blob));
+    ks_secret_t wrong_seed = sample("");
+    wrong_seed.entropy[0] ^= 0xFF;
+    CHECK(keystore_update("246810", &wrong_seed, &left) == KS_BOUND,
+          "update refuses different seed entropy (KS_BOUND)");
     ks_secret_t forget = sample("");
     CHECK(keystore_update("246810", &forget, &left) == KS_OK, "update");
+    int new_n = hw_storage_read("seed", new_blob, sizeof(new_blob));
+    CHECK(old_n > 22 && new_n == old_n && memcmp(old_blob + 6, new_blob + 6, 16) != 0,
+          "update rotates salt & SE secrets (retires old flashstore ciphertext)");
     CHECK(keystore_unlock("246810", &out, &left) == KS_OK && out.passphrase[0] == 0, "passphrase forgotten");
 
-    // Tampering with the stored blob is detected.
+    // Tampering with the stored blob is detected by BOTH unlock and update.
     uint8_t blob[256];
     int n = hw_storage_read("seed", blob, sizeof(blob));
     blob[n - 20] ^= 1;
     hw_storage_write("seed", blob, (size_t)n);
-    CHECK(keystore_unlock("246810", &out, &left) == KS_ERROR, "tampered blob accepted");
+    CHECK(keystore_unlock("246810", &out, &left) == KS_ERROR, "tampered blob rejected by unlock");
+    CHECK(keystore_update("246810", &forget, &left) == KS_ERROR, "tampered blob rejected by update");
     blob[n - 20] ^= 1;
     hw_storage_write("seed", blob, (size_t)n);
     CHECK(keystore_unlock("246810", &out, &left) == KS_OK, "restored blob opens again");
@@ -234,7 +246,9 @@ static void test_chained(void)
     keystore_erase();
     for (int i = 0; i < SE_COUNT; i++)  // fresh chips: no reset key yet
         hw_storage_erase(i == 0 ? "se1" : i == 1 ? "se2" : "se3");
+    CHECK(!se_any_bound(), "fresh chips report se_any_bound() == false");
     CHECK(keystore_setup("2468024680", &in) == KS_OK, "setup (chained)");
+    CHECK(se_any_bound(), "bound chips report se_any_bound() == true");
     uint8_t blob[256];
     hw_storage_read("seed", blob, sizeof(blob));
     CHECK(blob[4] == 3, "blob version 3 (chained proofs, keyed through the MCU's device key)");
@@ -292,6 +306,7 @@ static void test_chained(void)
     CHECK(keystore_unlock("1357913579", &out, &left) == KS_OK && !memcmp(out.entropy, in.entropy, 32), "new PIN opens the seed");
     // Same for an explicit wipe (destroys secrets, keeps the binding).
     keystore_erase();
+    CHECK(se_any_bound(), "after erase: chips remain bound (se_any_bound() == true)");
     CHECK(keystore_setup("1357913579", &other) == KS_BOUND && keystore_setup("1357913579", &in) == KS_OK,
           "after erase: other words refused, same words fine");
 

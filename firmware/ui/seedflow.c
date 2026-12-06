@@ -12,19 +12,31 @@
 #include "wallet.h"
 
 #define DONE_CHOICE 7  // after enough rolls, the value picker gains a "DONE" choice
-#define CHECKS 4
+#define CHECKS 24      // verify every word #1..#24 in shuffled order (100% backup coverage)
 #define OPTIONS 4
 
-typedef enum { S_DICE, S_DICE_BAD, S_DEVICE_WORDS, S_SEED_WORDS, S_CHECK, S_CHECK_WRONG, S_FINISHED, S_ERROR } stage_t;
+typedef enum {
+    S_DICE,
+    S_DICE_CONFIRM,
+    S_DICE_BAD,
+    S_DEVICE_WORDS,
+    S_SEED_WORDS,
+    S_CONFIRM_QUIT,
+    S_CHECK,
+    S_CHECK_WRONG,
+    S_FINISHED,
+    S_ERROR
+} stage_t;
 
 static hw_display_t *disp;
-static stage_t stage;
+static stage_t stage, quit_return_stage;
 static char dice[160];
 static int nrolls, choice;
 static uint8_t device[32];
 static char device_words[BIP39_MAX_MNEMONIC], seed_words[BIP39_MAX_MNEMONIC];
 static int check_pos[CHECKS], check_i, options[OPTIONS], opt_sel;
 static const char *error_msg;
+static char trng_summary[36];
 
 static void wipe(void)
 {
@@ -34,9 +46,16 @@ static void wipe(void)
     hw_zeroize(seed_words, sizeof(seed_words));
     hw_zeroize(check_pos, sizeof(check_pos));
     hw_zeroize(options, sizeof(options));
+    hw_zeroize(trng_summary, sizeof(trng_summary));
     check_i = 0;
     opt_sel = 0;
     nrolls = 0;
+}
+
+void seedflow_clear_ram(void)
+{
+    wipe();
+    stage = S_DICE;
 }
 
 static uint32_t rand_below(uint32_t n)
@@ -76,14 +95,14 @@ static void word_at(const char *words, int idx, char *out, size_t cap)
 }
 
 // 24 words in two columns, numbered top to bottom like a backup card.
-static void draw_words(const char *words, uint16_t y0, hw_color_t fg)
+static void draw_words(const char *words, uint16_t y0, uint16_t step, hw_color_t fg)
 {
     char w[16], cell[24];
     for (int i = 0; i < 24; i++) {
         word_at(words, i, w, sizeof(w));
         snprintf(cell, sizeof(cell), "%2d %s", i + 1, w);
         uint16_t x = (i < 12) ? 8 : disp->width / 2 + 4;
-        gfx_text(disp, x, y0 + (i % 12) * 18, cell, 1, fg, C_BLACK);
+        gfx_text(disp, x, (uint16_t)(y0 + (i % 12) * step), cell, 1, fg, C_BLACK);
     }
     hw_zeroize(w, sizeof(w));
     hw_zeroize(cell, sizeof(cell));
@@ -127,26 +146,45 @@ static void draw(void)
         footer(nrolls ? "< > pick  X undo  OK enter" : "< > pick  X quit  OK enter");
         break;
     }
+    case S_DICE_CONFIRM:
+        header("MIX DICE?", C_AMBER);
+        snprintf(line, sizeof(line), "Finish with %d dice rolls?", nrolls);
+        gfx_text_centered(disp, 70, line, 1, C_WHITE, C_BLACK);
+        snprintf(line, sizeof(line), "%d bits of dice entropy", nrolls * 2585 / 1000);
+        gfx_text_centered(disp, 96, line, 1, C_GREY, C_BLACK);
+        gfx_text_wrapped(disp, 8, 136, "Note this roll count if you will run verify_seed.py offline.", 28, 1, C_AMBER,
+                         C_BLACK);
+        footer("X more rolls   OK mix now");
+        break;
     case S_DICE_BAD:
         header("DICE", C_RED);
         gfx_text(disp, 8, 60, "Those don't look like", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 78, "real dice rolls (a face", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 96, "almost never comes up, or", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 114, "long runs/sequences).", 1, C_WHITE, C_BLACK);
-        gfx_text(disp, 8, 150, "Please roll again.", 1, C_AMBER, C_BLACK);
-        footer("OK start over");
+        gfx_text(disp, 8, 150, "X: go back to undo typos.", 1, C_AMBER, C_BLACK);
+        gfx_text(disp, 8, 170, "OK: wipe and roll again.", 1, C_GREY, C_BLACK);
+        footer("X back   OK start over");
         break;
     case S_DEVICE_WORDS:
         header(hw_rng_is_hardware() ? "DEVICE WORDS" : "SIMULATED RNG", hw_rng_is_hardware() ? C_GREY : C_AMBER);
-        gfx_text(disp, 8, 46, "Optional: for offline check", 1, C_GREY, C_BLACK);
-        draw_words(device_words, 66, C_GREY);
+        gfx_text(disp, 8, 44, "SECRET w/ dice! Destroy after", 1, C_AMBER, C_BLACK);
+        draw_words(device_words, 64, 16, C_GREY);
+        gfx_text(disp, 8, 262, trng_summary, 1, C_GREY, C_BLACK);
         footer("X quit   OK continue");
         break;
     case S_SEED_WORDS:
         header("YOUR SEED", C_GREEN);
         gfx_text(disp, 8, 46, "Write down all 24, in order:", 1, C_WHITE, C_BLACK);
-        draw_words(seed_words, 66, C_AMBER);
+        draw_words(seed_words, 66, 18, C_AMBER);
         footer("X quit   OK written down");
+        break;
+    case S_CONFIRM_QUIT:
+        header("DISCARD SEED?", C_RED);
+        gfx_text_wrapped(disp, 8, 70, "Quitting now erases your 99+ dice rolls and generated seed.", 28, 1, C_WHITE,
+                         C_BLACK);
+        gfx_text_wrapped(disp, 8, 136, "Press X to go back to your words, or OK to discard.", 28, 1, C_AMBER, C_BLACK);
+        footer("X go back   OK discard");
         break;
     case S_CHECK: {
         char w[16];
@@ -179,9 +217,15 @@ static void draw(void)
         gfx_text(disp, 8, 160, "Never type your 24 words", 1, C_WHITE, C_BLACK);
         gfx_text(disp, 8, 178, "into a computer or phone.", 1, C_WHITE, C_BLACK);
         if (hw_rng_is_hardware() && !se_is_simulated(0) && !se_is_simulated(1) && !se_is_simulated(2)) {
-            gfx_text(disp, 8, 90, "Set a PIN next to seal it", 1, C_AMBER, C_BLACK);
-            gfx_text(disp, 8, 108, "into the 3 secure chips,", 1, C_AMBER, C_BLACK);
-            gfx_text(disp, 8, 126, "or it clears on power-off.", 1, C_AMBER, C_BLACK);
+            if (hw_device_bind_is_hardware()) {
+                gfx_text(disp, 8, 90, "Set a PIN next to seal it", 1, C_AMBER, C_BLACK);
+                gfx_text(disp, 8, 108, "into the 3 secure chips,", 1, C_AMBER, C_BLACK);
+                gfx_text(disp, 8, 126, "or it clears on power-off.", 1, C_AMBER, C_BLACK);
+            } else {
+                gfx_text(disp, 8, 90, "RDP0 active: PIN storage", 1, C_RED, C_BLACK);
+                gfx_text(disp, 8, 108, "requires RDP1 first.", 1, C_RED, C_BLACK);
+                gfx_text(disp, 8, 126, "Seed is RAM-only for now.", 1, C_AMBER, C_BLACK);
+            }
         } else {
             gfx_text(disp, 8, 90, "Dev/sim build: kept in", 1, C_AMBER, C_BLACK);
             gfx_text(disp, 8, 108, "RAM only. Throwaway", 1, C_AMBER, C_BLACK);
@@ -200,16 +244,14 @@ static void draw(void)
 
 static void setup_check(void)
 {
-    // Distinct random positions, each with 3 distinct wrong words.
-    for (int i = 0; i < CHECKS; i++) {
-        int p, dup;
-        do {
-            p = (int)rand_below(24);
-            dup = 0;
-            for (int j = 0; j < i; j++)
-                dup |= check_pos[j] == p;
-        } while (dup);
-        check_pos[i] = p;
+    // Verify all 24 words in random shuffled order (Fisher-Yates).
+    for (int i = 0; i < CHECKS; i++)
+        check_pos[i] = i;
+    for (int i = CHECKS - 1; i > 0; i--) {
+        int j = (int)rand_below((uint32_t)(i + 1));
+        int tmp = check_pos[i];
+        check_pos[i] = check_pos[j];
+        check_pos[j] = tmp;
     }
     check_i = 0;
 }
@@ -254,6 +296,7 @@ static void make_seed(void)
     hw_rng_fill(samples[0], ENTROPY_SAMPLE_LEN);
     srcs[nsrcs++] = (entropy_source_t){"mcu", samples[0], ENTROPY_SAMPLE_LEN};
 
+    bool atecc_prelock = false;
     for (int i = 0; i < SE_COUNT && nsrcs < ENTROPY_MAX_SOURCES; i++) {
         if (se_is_simulated(i))
             continue;
@@ -262,6 +305,7 @@ static void make_seed(void)
             // Fresh factory-unlocked ATECC608 cannot generate hardware TRNG until first PIN setup locks config;
             // STM32U585 + TROPIC01 + OPTIGA (3,072 bytes) + 99+ dice still provide full multi-vendor entropy.
             hw_zeroize(samples[nsrcs], ENTROPY_SAMPLE_LEN);
+            atecc_prelock = true;
             continue;
         }
         if (sr != SE_OK) {
@@ -276,6 +320,14 @@ static void make_seed(void)
         srcs[nsrcs] = (entropy_source_t){se_src_names[i], samples[nsrcs], ENTROPY_SAMPLE_LEN};
         nsrcs++;
     }
+    if (nsrcs == 4)
+        snprintf(trng_summary, sizeof(trng_summary), "RNG: MCU+TR01+OPTG+608B");
+    else if (nsrcs == 3 && atecc_prelock)
+        snprintf(trng_summary, sizeof(trng_summary), "RNG: MCU+TR01+OPTG (608B prelock)");
+    else if (nsrcs == 1)
+        snprintf(trng_summary, sizeof(trng_summary), "RNG: MCU only (dev/sim)");
+    else
+        snprintf(trng_summary, sizeof(trng_summary), "RNG: %zu hardware sources", nsrcs);
 
     for (size_t i = 0; i < nsrcs; i++) {
         if (entropy_health_check(srcs[i].data, srcs[i].len) != ENTROPY_OK) {
@@ -347,7 +399,7 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
                 if (entropy_dice_sanity(dice) != ENTROPY_OK)
                     stage = S_DICE_BAD;
                 else
-                    make_seed();
+                    stage = S_DICE_CONFIRM;
             } else if (nrolls + 1 < (int)sizeof(dice)) {
                 dice[nrolls++] = (char)('0' + choice);
                 dice[nrolls] = 0;
@@ -357,8 +409,17 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
             choice = 1;
         break;
     }
+    case S_DICE_CONFIRM:
+        if (x)
+            stage = S_DICE;
+        else if (ok)
+            make_seed();
+        break;
     case S_DICE_BAD:
-        if (ok) {
+        if (x) {
+            // Keep collected rolls so typos can be undone instead of forcing a full re-roll.
+            stage = S_DICE;
+        } else if (ok) {
             wipe();
             choice = 1;
             stage = S_DICE;
@@ -366,21 +427,28 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
         break;
     case S_DEVICE_WORDS:
         if (x) {
-            wipe();
-            return SEEDFLOW_ABORTED;
-        }
-        if (ok)
+            quit_return_stage = S_DEVICE_WORDS;
+            stage = S_CONFIRM_QUIT;
+        } else if (ok) {
             stage = S_SEED_WORDS;
+        }
         break;
     case S_SEED_WORDS:
         if (x) {
-            wipe();
-            return SEEDFLOW_ABORTED;
-        }
-        if (ok) {
+            quit_return_stage = S_SEED_WORDS;
+            stage = S_CONFIRM_QUIT;
+        } else if (ok) {
             setup_check();
             setup_options();
             stage = S_CHECK;
+        }
+        break;
+    case S_CONFIRM_QUIT:
+        if (x) {
+            stage = quit_return_stage;
+        } else if (ok) {
+            wipe();
+            return SEEDFLOW_ABORTED;
         }
         break;
     case S_CHECK:

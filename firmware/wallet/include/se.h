@@ -30,6 +30,9 @@ const char *se_name(int idx);
 bool se_is_simulated(int idx);
 // Read-only hardware presence probe (never writes, locks, or consumes retries).
 bool se_probe(int idx);
+// Read-only check: returns true if any reset-key-bound chip is already bound
+// to a seed (e.g., ATECC608 Data Zone locked), even if MCU flash was wiped.
+bool se_any_bound(void);
 // Read-only deep silicon self-test across all 3 SEs (sessions, UIDs, lock state, TRNGs; zero writes/locks).
 int se_selftest_ro(char *out, size_t cap);
 // Draw `len` raw bytes from chip idx's hardware TRNG (for multi-vendor seed entropy mixing).

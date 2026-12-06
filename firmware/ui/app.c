@@ -96,6 +96,8 @@ static bool seed_active;       // the new-seed flow owns the screen and all butt
 static bool pass_active;       // the passphrase flow owns the screen and all buttons
 static bool sec_active;        // PIN screens (unlock, set PIN) own the screen
 static bool restore_active;    // the restore flow owns the screen and all buttons
+static uint32_t last_activity_ms;
+#define IDLE_LOCK_MS 300000u   // auto-lock after 5 minutes idle when a PIN is set
 
 static void clear_cached_addrs(void)
 {
@@ -278,6 +280,8 @@ static void draw_address(void)
     }
     if (wallet_is_test_seed())
         intent_add(&in, "Seed (PUBLIC test seed)", "abandon x11 about: never send funds", 0);
+    else if (security_seed_stored() && wallet_has_passphrase() && !security_passphrase_stored())
+        intent_add(&in, "Seed", "stored under PIN (passphrase RAM-only)", 0);
     else
         intent_add(&in, "Seed", security_seed_stored() ? "stored under your PIN" : "RAM only: gone at power-off", 0);
     review_draw(disp, &in, "< > pages");
@@ -336,15 +340,23 @@ static void draw_new_seed_intro(void)
         review_draw(disp, &in, "< > pages");
         return;
     }
-    if (keystore_exists()) {
-        intent_add(&in, "Not now", "a seed is stored under a PIN, and the secure chips stay bound to its words", 0);
-        intent_add(&in, "A new seed", "couldn't be stored here. Dev board: erase its flash to start over", 0);
+    if (keystore_setup_interrupted()) {
+        intent_add(&in, "SETUP INTERRUPTED", "Previous PIN setup did not finish", 0);
+        intent_add(&in, "Recovery", "Use RESTORE with your original 24 words, then set PIN", 0);
         review_draw(disp, &in, "< > pages");
         return;
     }
+    if (keystore_exists() || se_any_bound()) {
+        intent_add(&in, "CHIPS BOUND", "Secure chips stay bound to their first seed's words", 0);
+        intent_add(&in, "Recovery", "A new seed cannot be stored here; use RESTORE with the original words", 0);
+        review_draw(disp, &in, "< > pages");
+        return;
+    }
+    if (!se_is_simulated(0) && !hw_device_bind_is_hardware())
+        intent_add(&in, "RDP0 WARNING", "Enable STM32 RDP >= 1 first, or PIN storage will fail", 0);
     intent_add(&in, "Step 1", "Roll a die at least 99 times and enter each roll", 0);
     intent_add(&in, "Step 2", "Device mixes in its own randomness (shown as words)", 0);
-    intent_add(&in, "Step 3", "Write down 24 words, then pass a backup check", 0);
+    intent_add(&in, "Step 3", "Write down 24 words, then verify all 24 words", 0);
     review_draw(disp, &in, "< > pages   OK start");
 }
 
@@ -371,8 +383,12 @@ static void draw_passphrase_intro(void)
     }
     snprintf(fps, sizeof(fps), wallet_fingerprint(&fp) == 0 ? "%08lx" : "?", (unsigned long)fp);
     intent_add(&in, "Wallet fingerprint", fps, 0);
-    intent_add(&in, "What it does", "Adds a secret 25th word: a stolen seed backup alone opens nothing", 0);
-    intent_add(&in, "Typed here", "Session-only by default (optional encrypted save with PIN).", 0);
+    intent_add(&in, "Strength", "Use a strong secret phrase (not 1 dictionary word); needed with 24 words", 0);
+    intent_add(&in, "Storage",
+               security_passphrase_stored()
+                   ? "Remembered under PIN (change/forget on SECURITY page)"
+                   : "Session-only (to save or forget, use X on SECURITY page)",
+               0);
     review_draw(disp, &in, "< > pages   OK enter");
 }
 
@@ -424,6 +440,7 @@ void app_init(void)
     }
     if (hw_test_seed_allowed())
         wallet_use_test_seed();  // simulator/QEMU: no stored seed, use the public test seed
+    last_activity_ms = hw_millis();
     draw_page();
 }
 
@@ -435,29 +452,37 @@ void app_tick(void)
         return;
     }
     uint8_t pressed = buttons_poll();
-    if (security_tick(pressed, buttons_held())) {
+    uint8_t held = buttons_held();
+    if (pressed || held)
+        last_activity_ms = hw_millis();
+    if (security_tick(pressed, held)) {
         sec_active = true;
         host_set_blocked(true);
+        last_activity_ms = hw_millis();
         return;
     }
     if (sec_active) {  // unlocked, PIN set, or cancelled: back to the app
         sec_active = false;
         host_set_blocked(false);
+        last_activity_ms = hw_millis();
         clear_cached_addrs();
         draw_page();
         return;
     }
-    if (host_tick(pressed, buttons_held())) {
+    if (host_tick(pressed, held)) {
         host_active = true;
+        last_activity_ms = hw_millis();
         return;
     }
     if (host_active) {  // a host request just finished: back to the page we were on
         host_active = false;
         showing_result = false;
+        last_activity_ms = hw_millis();
         draw_page();
         return;
     }
     if (seed_active) {
+        last_activity_ms = hw_millis();
         seedflow_result_t r = seedflow_tick(pressed);
         if (r == SEEDFLOW_ACTIVE)
             return;
@@ -474,7 +499,8 @@ void app_tick(void)
         return;
     }
     if (pass_active) {
-        passflow_result_t r = passflow_tick(pressed, buttons_held());
+        last_activity_ms = hw_millis();
+        passflow_result_t r = passflow_tick(pressed, held);
         if (r == PASSFLOW_ACTIVE)
             return;
         pass_active = false;
@@ -489,7 +515,8 @@ void app_tick(void)
         return;
     }
     if (restore_active) {
-        restore_result_t r = restore_tick(pressed, buttons_held());
+        last_activity_ms = hw_millis();
+        restore_result_t r = restore_tick(pressed, held);
         if (r == RESTORE_ACTIVE)
             return;
         restore_active = false;
@@ -504,6 +531,13 @@ void app_tick(void)
         draw_page();
         return;
     }
+    if (security_seed_stored() && hw_millis() - last_activity_ms >= IDLE_LOCK_MS) {
+        if (security_lock_now()) {
+            sec_active = true;
+            host_set_blocked(true);
+            return;
+        }
+    }
     if (page == PAGE_RESTORE && (pressed & BTN_MASK(BTN_APPROVE))) {
         restore_active = true;
         host_set_blocked(true);
@@ -512,6 +546,13 @@ void app_tick(void)
     }
     if (page == PAGE_SECURITY && (pressed & BTN_MASK(BTN_APPROVE))) {
         if (security_page_ok()) {
+            sec_active = true;
+            host_set_blocked(true);
+        }
+        return;
+    }
+    if (page == PAGE_SECURITY && (pressed & BTN_MASK(BTN_REJECT))) {
+        if (security_page_manage()) {
             sec_active = true;
             host_set_blocked(true);
         }
@@ -526,8 +567,8 @@ void app_tick(void)
         return;
     }
     if (page == PAGE_NEW_SEED && (pressed & BTN_MASK(BTN_APPROVE))) {
-        if (keystore_exists() || keystore_storage_error())
-            return;  // the intro explains: the chips belong to the stored seed's words or flash is damaged
+        if (keystore_exists() || keystore_storage_error() || keystore_setup_interrupted() || se_any_bound())
+            return;  // chips are bound to another seed, setup was interrupted, or flash is damaged
         seed_active = true;
         host_set_blocked(true);
         seedflow_start(disp);

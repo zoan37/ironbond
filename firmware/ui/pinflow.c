@@ -23,8 +23,12 @@ static uint32_t held_since, last_repeat;
 static void randomize(void)
 {
     uint8_t r;
-    hw_rng_fill(&r, 1);
-    pos = 1 + r % 10;  // a random digit, never DONE
+    // Rejection-sample [0, 249] so each digit 0..9 has exact probability 25/250 (no modulo bias).
+    do {
+        hw_rng_fill(&r, 1);
+    } while (r >= 250u);
+    pos = 1 + (r % 10);  // a random digit, never DONE
+    hw_zeroize(&r, sizeof(r));
 }
 
 static void draw(void)
@@ -107,8 +111,10 @@ pinflow_result_t pinflow_tick(uint8_t pressed, uint8_t held)
         pos = (pos + 1) % RING_LEN;
     } else if (pressed & BTN_MASK(BTN_REJECT)) {
         if (!len) {
-            if (cancellable)
+            if (cancellable) {
+                pinflow_wipe();
                 return PINFLOW_CANCELLED;
+            }
         } else {
             pin[--len] = 0;
         }

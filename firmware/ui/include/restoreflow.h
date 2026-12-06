@@ -11,3 +11,4 @@ typedef enum { RESTORE_ACTIVE, RESTORE_DONE, RESTORE_CANCELLED } restore_result_
 
 void restore_start(hw_display_t *d);
 restore_result_t restore_tick(uint8_t pressed, uint8_t held);
+void restore_clear_ram(void);

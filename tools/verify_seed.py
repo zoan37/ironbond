@@ -49,7 +49,17 @@ def entropy_to_words(ent, wl):
     return [wl[int(bits[i:i + 11], 2)] for i in range(0, 264, 11)]
 
 
+def normalize_words(raw):
+    return [w.lower() for w in raw.strip().split()]
+
+
+def normalize_dice(raw):
+    # Strip spaces, newlines, tabs, hyphens, and commas people add when grouping rolls.
+    return "".join(c for c in raw if c not in " \t\r\n-,")
+
+
 def final_entropy(device, dice):
+    dice = normalize_dice(dice)
     if len(dice) < 99 or any(c not in "123456" for c in dice):
         raise ValueError("dice must be at least 99 rolls of 1-6")
     return hashlib.sha256(TAG + device + len(dice).to_bytes(4, "big") + dice.encode()).digest()
@@ -72,6 +82,9 @@ def main():
     if args.selftest:
         dev_words = entropy_to_words(SELFTEST_DEVICE, wl)
         assert words_to_entropy(dev_words, wl) == SELFTEST_DEVICE
+        assert words_to_entropy(normalize_words("  " + "  ".join(w.upper() for w in dev_words) + "\n"), wl) == SELFTEST_DEVICE
+        spaced_dice = " - ".join(SELFTEST_DICE[i:i + 5] for i in range(0, len(SELFTEST_DICE), 5))
+        assert final_entropy(SELFTEST_DEVICE, spaced_dice) == final_entropy(SELFTEST_DEVICE, SELFTEST_DICE)
         got = " ".join(entropy_to_words(final_entropy(SELFTEST_DEVICE, SELFTEST_DICE), wl))
         print("selftest", "ok" if got == SELFTEST_WORDS else "FAILED: " + got)
         return 0 if got == SELFTEST_WORDS else 1
@@ -86,10 +99,13 @@ def main():
         dev_in, dice_in = args.device_words, args.dice
     else:
         ap.error("provide both --device-words and --dice, or omit both for hidden interactive prompts")
-    device = words_to_entropy(dev_in.split(), wl)
-    seed = entropy_to_words(final_entropy(device, dice_in.strip()), wl)
+    device = words_to_entropy(normalize_words(dev_in), wl)
+    clean_dice = normalize_dice(dice_in)
+    seed = entropy_to_words(final_entropy(device, clean_dice), wl)
+    print(f"Verified {len(clean_dice)} dice rolls -> 24-word seed:", file=sys.stderr)
     for i in range(0, 24, 6):
         print("  ".join("%2d. %-8s" % (i + j + 1, w) for j, w in enumerate(seed[i:i + 6])))
+    print("REMINDER: destroy any paper holding BOTH your dice rolls and device words.", file=sys.stderr)
     return 0
 
 

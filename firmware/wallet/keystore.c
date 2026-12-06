@@ -323,7 +323,9 @@ int keystore_erase(void)
 }
 
 // Unlocks and returns the key (and salt) so callers can decrypt or re-encrypt.
-static ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32], int *attempts_left)
+// Kept non-inlined so its PIN/SE-secret stack frame is zeroized and released before decryption.
+static __attribute__((noinline)) ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32],
+                                                  int *attempts_left)
 {
     uint8_t P[32], K[32], proof[32], secrets[SE_COUNT][32], pend[1];
     ks_rc_t rc = KS_ERROR;
@@ -452,16 +454,29 @@ ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_lef
 {
     if (!ks_secret_valid(s))
         return KS_ERROR;
-    uint8_t blob[BLOB_LEN], k[32];
-    ks_rc_t rc = open_key(pin, blob, k, attempts_left);
-    if (rc == KS_OK && blob[4] < 2)
-        rc = keystore_setup(pin, s);  // v1: move to the chained scheme while we have the PIN
-    else if (rc == KS_OK && write_blob(blob[4], k, blob + 6, s))
-        rc = KS_ERROR;
-    else if (rc == KS_OK) {
-        last_refill_failed = !refill(s);
-        *attempts_left = keystore_attempts_left();
+    ks_secret_t cur;
+    memset(&cur, 0, sizeof(cur));
+    // Verify the current PIN AND authenticate the existing blob first.
+    ks_rc_t rc = keystore_unlock(pin, &cur, attempts_left);
+    if (rc == KS_OK) {
+        // Ensure the update is for the same recovery words (constant-time, masked to entropy_len).
+        uint32_t diff = (uint32_t)(cur.entropy_len ^ s->entropy_len);
+        for (uint32_t i = 0; i < 32; i++) {
+            uint8_t mask = (uint8_t)(0u - ((i - (uint32_t)cur.entropy_len) >> 31));
+            diff |= (uint32_t)((cur.entropy[i] ^ s->entropy[i]) & mask);
+        }
+        ct_declassify(&diff, sizeof(diff));
+        if (diff != 0) {
+            rc = KS_BOUND;
+        } else {
+            // Re-provision with fresh SE secrets, salt, and wrapping key so any
+            // superseded ciphertext (e.g. a forgotten remembered passphrase) left
+            // in append-only flashstore becomes cryptographically unrecoverable.
+            rc = keystore_setup(pin, s);
+            if (rc == KS_OK)
+                *attempts_left = keystore_attempts_left();
+        }
     }
-    hw_zeroize(k, sizeof(k));
+    hw_zeroize(&cur, sizeof(cur));
     return rc;
 }

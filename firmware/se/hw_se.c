@@ -55,6 +55,11 @@ bool se_probe(int idx)
     }
 }
 
+bool se_any_bound(void)
+{
+    return atc_is_bound();
+}
+
 int se_selftest_ro(char *out, size_t cap)
 {
     char b0[64], b1[64], b2[64];

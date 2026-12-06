@@ -53,3 +53,6 @@ se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
 se_rc_t atc_refill(const uint8_t reset_key[32]);
 se_rc_t atc_attempts_left(uint8_t *left);
 se_rc_t atc_wipe(void);
+// Read-only check: returns true if the ATECC608 Data Zone is already locked
+// (i.e. chip has been initialized and bound to a seed's reset key).
+bool atc_is_bound(void);

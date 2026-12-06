@@ -38,13 +38,24 @@ static void wipe(void)
     hw_zeroize(words, sizeof(words));
     hw_zeroize(prefix, sizeof(prefix));
     hw_zeroize(ring, sizeof(ring));
+    accept_idx = -1;
+    ring_len = 0;
+    pos = 0;
+    cur = 0;
 }
 
 static void wipe_prev(void)
 {
     hw_zeroize(prev_entropy, sizeof(prev_entropy));
     hw_zeroize(prev_pass, sizeof(prev_pass));
+    prev_len = 0;
     had_prev = false;
+}
+
+void restore_clear_ram(void)
+{
+    wipe();
+    wipe_prev();
 }
 
 static void bar(const char *hint)
@@ -119,6 +130,7 @@ static void draw_word(void)
         } else {
             gfx_text(disp, cx + d * 40 + (d < 0 ? -24 : 24) - 8, 156, "OK", 1, C_GREY, C_BLACK);
         }
+        hw_zeroize(l, sizeof(l));
     }
     gfx_text_centered(disp, 206, ring[pos] == ACCEPT ? "OK: use this word" : "only letters that fit a word", 1,
                       C_GREY, C_BLACK);

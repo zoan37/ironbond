@@ -42,10 +42,12 @@ static const uint8_t md_open[] = {0x20, 0x05, TAG_CHANGE, 0x03, CONF_BINDING};
 static const uint8_t md_open_anchor[] = {0x20, 0x08, TAG_CHANGE, 0x03, CONF_BINDING, TAG_TYPE, 0x01, TYPE_TRUST_ANCHOR};
 
 // Final access-condition policy (works identically on OPTIGA Trust M V1 and V3):
+//   E140 Binding secret Read: Never (blocks plaintext I2C read after pairing; LcsO stays creation on dev boards).
 //   E0E8 Trust Anchor   Change: Int(E0E8) AND Conf. Read/Execute: Conf. Type: Trust Anchor.
 //   E0F1 OPRF P-256 key Execute: Luc(E120) AND Conf. Change: Conf (wipe/re-provision only destroys d).
 //   E120 Attempt count  Change: Int(E0E8) AND Conf. Read: Conf.
 //   F1D0 Check tag      Change: Conf. Read: Conf.
+static const uint8_t md_binding[] = {0x20, 0x03, TAG_READ, 0x01, 0xFF};
 static const uint8_t md_anchor[] = {0x20, 0x16, TAG_CHANGE, 0x07, INT_ANCHOR, AC_AND, CONF_BINDING,
                                     TAG_READ, 0x03, CONF_BINDING, TAG_EXECUTE, 0x03, CONF_BINDING,
                                     TAG_TYPE, 0x01, TYPE_TRUST_ANCHOR};
@@ -55,8 +57,9 @@ static const uint8_t md_counter[] = {0x20, 0x0E, TAG_CHANGE, 0x07, INT_ANCHOR, A
                                      TAG_READ, 0x03, CONF_BINDING};
 static const uint8_t md_check[] = {0x20, 0x0A, TAG_CHANGE, 0x03, CONF_BINDING, TAG_READ, 0x03, CONF_BINDING};
 
-_Static_assert(sizeof(md_anchor) == 2 + 0x16 && sizeof(md_key) == 2 + 0x0E && sizeof(md_counter) == 2 + 0x0E &&
-                   sizeof(md_check) == 2 + 0x0A && sizeof(md_open) == 2 + 0x05 && sizeof(md_open_anchor) == 2 + 0x08,
+_Static_assert(sizeof(md_binding) == 2 + 0x03 && sizeof(md_anchor) == 2 + 0x16 && sizeof(md_key) == 2 + 0x0E &&
+                   sizeof(md_counter) == 2 + 0x0E && sizeof(md_check) == 2 + 0x0A && sizeof(md_open) == 2 + 0x05 &&
+                   sizeof(md_open_anchor) == 2 + 0x08,
                "metadata length bytes");
 
 static const char DOM_SEC[] = "ironbond/opt-v1-sec";
@@ -468,9 +471,11 @@ se_rc_t opt_pair(void)
         sha512_Update(&h, pbs, sizeof(pbs));
         sha512_Update(&h, chip, sizeof(chip));
         sha512_Final(&h, pbs);
+        hw_zeroize(&h, sizeof(h));
         if (UTIL_PLAIN(optiga_util_write_data(util, OPT_OID_BINDING, OPTIGA_UTIL_ERASE_AND_WRITE, 0, pbs,
                                               sizeof(pbs))) == OPTIGA_LIB_SUCCESS &&
-            pal_os_datastore_write(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs, sizeof(pbs)) == PAL_STATUS_SUCCESS)
+            pal_os_datastore_write(OPTIGA_PLATFORM_BINDING_SHARED_SECRET_ID, pbs, sizeof(pbs)) == PAL_STATUS_SUCCESS &&
+            write_md(OPT_OID_BINDING, md_binding, sizeof(md_binding)))
             rc = SE_OK;
     }
     hw_zeroize(pbs, sizeof(pbs));
@@ -484,6 +489,10 @@ bool opt_policy_metadata(uint16_t oid, const uint8_t **out, size_t *len)
     if (!out || !len)
         return false;
     switch (oid) {
+    case OPT_OID_BINDING:
+        *out = md_binding;
+        *len = sizeof(md_binding);
+        return true;
     case OPT_OID_ANCHOR:
         *out = md_anchor;
         *len = sizeof(md_anchor);
@@ -615,6 +624,8 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
             !write_md(OPT_OID_COUNTER, md_counter, sizeof(md_counter)))
             goto out;
     }
+    if (obj_is_creation(OPT_OID_BINDING) && !write_md(OPT_OID_BINDING, md_binding, sizeof(md_binding)))
+        goto out;
     if (obj_is_creation(OPT_OID_CHECK) && !write_md(OPT_OID_CHECK, md_check, sizeof(md_check)))
         goto out;
     bool key_creation = obj_is_creation(OPT_OID_KEY);
@@ -808,6 +819,11 @@ se_rc_t opt_random(uint8_t *out, size_t len)
 {
     if (!out || len == 0)
         return SE_ERROR;
+    // Use shielded I2C encryption whenever the platform binding secret is already paired;
+    // before first PIN setup (unpaired factory chip), fall back to plain TRNG read.
+    uint8_t pbs[OPTIGA_SHARED_SECRET_MAX_LENGTH];
+    bool shielded = (se_secret_store_read("optiga_pbs", pbs, sizeof(pbs)) == SE_SECRET_OK);
+    hw_zeroize(pbs, sizeof(pbs));
     if (!open_app())
         return SE_ERROR;
     se_rc_t rc = SE_OK;
@@ -816,13 +832,19 @@ se_rc_t opt_random(uint8_t *out, size_t len)
         size_t rem = len - off;
         if (rem >= 8u) {
             uint16_t chunk = rem > 256u ? 256u : (uint16_t)rem;
-            if (CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, out + off, chunk)) != OPTIGA_LIB_SUCCESS) {
+            optiga_lib_status_t st =
+                shielded ? CRYPT(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, out + off, chunk))
+                         : CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, out + off, chunk));
+            if (st != OPTIGA_LIB_SUCCESS) {
                 rc = SE_ERROR;
                 break;
             }
             off += chunk;
         } else {
-            if (CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, tmp, sizeof(tmp))) != OPTIGA_LIB_SUCCESS) {
+            optiga_lib_status_t st =
+                shielded ? CRYPT(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, tmp, sizeof(tmp)))
+                         : CRYPT_PLAIN(optiga_crypt_random(crypt, OPTIGA_RNG_TYPE_TRNG, tmp, sizeof(tmp)));
+            if (st != OPTIGA_LIB_SUCCESS) {
                 rc = SE_ERROR;
                 break;
             }

@@ -175,7 +175,9 @@ static se_rc_t atc_init_fresh_chip(void)
 
     // Load or durably journal the pairing key BEFORE any irreversible lock command so a
     // power cut after Lock(Config) or Lock(Data) can always resume without losing Slot 5.
-    if (se_secret_store_read(INIT_JOURNAL_NAME, pair, sizeof(pair)) != 0) {
+    // Fail closed if the journal exists but is corrupt/unreadable (never overwrite it).
+    int jr = se_secret_store_read(INIT_JOURNAL_NAME, pair, sizeof(pair));
+    if (jr == SE_SECRET_NOT_FOUND) {
         hw_rng_fill(seed, 32);
         memcpy(seed + 32, sn, 9);
         sha256_Raw(seed, sizeof(seed), pair);
@@ -183,6 +185,8 @@ static se_rc_t atc_init_fresh_chip(void)
             se_secret_store_read(INIT_JOURNAL_NAME, rk, sizeof(rk)) != 0 ||
             memcmp(pair, rk, sizeof(pair)) != 0)
             goto out;
+    } else if (jr != SE_SECRET_OK) {
+        goto out;
     }
 
     if (!cfg_locked) {
@@ -489,6 +493,17 @@ se_rc_t atc_wipe(void)
     rc = atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, zero) == ATECC_OK ? SE_OK : SE_ERROR;
     end(&s);
     return rc;
+}
+
+bool atc_is_bound(void)
+{
+    uint8_t cfg2[32] = {0};
+    if (atecc_wake() != ATECC_OK)
+        return false;
+    atecc_rc_t r = atecc_read32(ATECC_ZONE_CONFIG, 2u << 3, cfg2);
+    atecc_sleep();
+    // Data Zone locked (LockValue == 0x00) means Slot 5 is already bound to a seed.
+    return r == ATECC_OK && cfg2[22] == 0x00u;
 }
 
 int atc_selftest_ro(char *out, size_t cap)
