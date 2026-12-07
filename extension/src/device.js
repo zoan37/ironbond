@@ -13,8 +13,13 @@ const addrValEl = document.getElementById('addr-val');
 const addrCopyBtn = document.getElementById('addr-copy');
 const addrVerifyBtn = document.getElementById('addr-verify');
 const addrRefreshBtn = document.getElementById('addr-refresh');
+const btcValEl = document.getElementById('btc-val');
+const btcCopyBtn = document.getElementById('btc-copy');
+const btcVerifyBtn = document.getElementById('btc-verify');
+const BTC_PATH = "m/84'/0'/0'/0/0";
 let client = null;
 let currentAddress = '';
+let currentBtcAddress = '';
 let connGen = 0;
 let activeClose = null;
 let connectChain = Promise.resolve();
@@ -22,19 +27,23 @@ let bgPort = null;
 
 const log = (line) => { logEl.textContent = `${new Date().toLocaleTimeString()}  ${line}\n` + logEl.textContent; };
 
-function setAddressUi(addr, note) {
+function setAddressUi(addr, note, btcAddr) {
   currentAddress = addr || '';
-  if (addrValEl) addrValEl.textContent = addr || note || 'Connect and unlock your device to view address.';
+  currentBtcAddress = btcAddr || '';
+  if (addrValEl) addrValEl.textContent = addr || note || 'Connect and unlock your device to view addresses.';
   if (addrCopyBtn) addrCopyBtn.disabled = !addr;
   if (addrVerifyBtn) addrVerifyBtn.disabled = !client;
   if (addrRefreshBtn) addrRefreshBtn.disabled = !client;
+  if (btcValEl) btcValEl.textContent = btcAddr || (addr ? '—' : '—');
+  if (btcCopyBtn) btcCopyBtn.disabled = !btcAddr;
+  if (btcVerifyBtn) btcVerifyBtn.disabled = !client;
 }
 
 async function refreshAddress() {
-  if (!client) { setAddressUi('', 'Connect and unlock your device to view address.'); return; }
+  if (!client) { setAddressUi('', 'Connect and unlock your device to view addresses.'); return; }
   if (addrRefreshBtn) addrRefreshBtn.disabled = true;
   return withClient(async () => {
-    if (!client) { setAddressUi('', 'Connect and unlock your device to view address.'); return; }
+    if (!client) { setAddressUi('', 'Connect and unlock your device to view addresses.'); return; }
     try {
       const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
       if (me.status !== 'ok') {
@@ -47,8 +56,14 @@ async function refreshAddress() {
         log('STOP: public key does not match the address');
         return;
       }
-      setAddressUi(me.address);
-      log(`address: ${me.address}`);
+      let btcAddr = '';
+      try {
+        const btc = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, BTC_PATH));
+        if (btc.status === 'ok' && btc.address) btcAddr = btc.address;
+      } catch { /* ignore */ }
+      setAddressUi(me.address, '', btcAddr);
+      log(`ETH: ${me.address}`);
+      if (btcAddr) log(`BTC: ${btcAddr}`);
     } catch (e) {
       setAddressUi('', 'Could not read address — unlock device and click Refresh.');
       log(`address read: ${e?.message || e}`);
@@ -60,7 +75,16 @@ if (addrCopyBtn) addrCopyBtn.onclick = async () => {
   if (!currentAddress) return;
   try {
     await navigator.clipboard.writeText(currentAddress);
-    log('address copied to clipboard');
+    log('ETH address copied to clipboard');
+  } catch (e) {
+    log(`copy failed: ${e?.message || e}`);
+  }
+};
+if (btcCopyBtn) btcCopyBtn.onclick = async () => {
+  if (!currentBtcAddress) return;
+  try {
+    await navigator.clipboard.writeText(currentBtcAddress);
+    log('BTC address copied to clipboard');
   } catch (e) {
     log(`copy failed: ${e?.message || e}`);
   }
@@ -68,21 +92,40 @@ if (addrCopyBtn) addrCopyBtn.onclick = async () => {
 if (addrRefreshBtn) addrRefreshBtn.onclick = () => refreshAddress();
 if (addrVerifyBtn) addrVerifyBtn.onclick = async () => {
   if (!client) return;
-  log('Compare address on device screen and press OK...');
+  log('Compare ETH address on device screen and press OK...');
   return withClient(async () => {
     if (!client) return;
     try {
       const expected = await account();
       const me = await client.request(MSG.SHOW_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
-      if (me.status !== 'ok') { log(`verify: ${me.status}`); return; }
+      if (me.status !== 'ok') { log(`verify ETH: ${me.status}`); return; }
       if (!me.address || me.address.toLowerCase() !== expected.address) {
-        log('STOP: verified address does not match pubkey-derived address');
+        log('STOP: verified ETH address does not match pubkey-derived address');
         return;
       }
-      setAddressUi(me.address);
-      log(`verified on device: ${me.address}`);
+      setAddressUi(me.address, '', currentBtcAddress);
+      log(`verified ETH on device: ${me.address}`);
     } catch (e) {
-      log(`verify failed: ${e?.message || e}`);
+      log(`verify ETH failed: ${e?.message || e}`);
+    }
+  });
+};
+if (btcVerifyBtn) btcVerifyBtn.onclick = async () => {
+  if (!client) return;
+  log('Compare BTC address on device screen and press OK...');
+  return withClient(async () => {
+    if (!client) return;
+    try {
+      const me = await client.request(MSG.SHOW_ADDRESS, tlv(T.PATH, BTC_PATH));
+      if (me.status !== 'ok') { log(`verify BTC: ${me.status}`); return; }
+      if (currentBtcAddress && me.address !== currentBtcAddress) {
+        log('STOP: verified BTC address does not match displayed address');
+        return;
+      }
+      setAddressUi(currentAddress, '', me.address);
+      log(`verified BTC on device: ${me.address}`);
+    } catch (e) {
+      log(`verify BTC failed: ${e?.message || e}`);
     }
   });
 };

@@ -10,7 +10,8 @@
     #log { font: 13px ui-monospace, monospace; white-space: pre-wrap; color: #aaa; }
     #warning { margin: 1rem 0; padding: .75rem 1rem; border: 2px solid #ff4d4d; background: #3a0d0d; color: #ffd6d6; }
     #account, #sites, #wc { margin: 1.5rem 0; padding: 1rem; border: 1px solid #333; }
-    #addr-val { font: 14px ui-monospace, monospace; color: #f0aa00; word-break: break-all; margin: .5rem 0; }
+    .addr-val { font: 14px ui-monospace, monospace; color: #f0aa00; word-break: break-all; margin: .4rem 0; }
+    .addr-label { font-size: 13px; color: #aaa; margin-top: .8rem; }
     #wc input { font: 13px ui-monospace, monospace; width: 100%; box-sizing: border-box; padding: .4rem; background: #1b1b1b; color: #eee; border: 1px solid #444; }
     #site-proposal, #wc-proposal { margin: .75rem 0; padding: .75rem; border: 1px solid #50e6c8; }
     .site-row, .wc-session { margin: .3rem 0; }
@@ -24,11 +25,15 @@
   <div id="status">Not connected</div>
   <div id="warning" hidden></div>
   <section id="account">
-    <h2>Account (ETH / EVM / Hyperliquid)</h2>
-    <div id="addr-val">Connect and unlock your device to view address.</div>
-    <button id="addr-copy" disabled>Copy address</button>
-    <button id="addr-verify" disabled>Verify on device</button>
-    <button id="addr-refresh" disabled>Refresh</button>
+    <h2>Accounts <button id="addr-refresh" disabled style="margin-left:.5rem;font-size:13px;">Refresh</button></h2>
+    <div class="addr-label">Ethereum / HyperEVM / Hyperliquid (m/44'/60'/0'/0/0)</div>
+    <div id="addr-val" class="addr-val">Connect and unlock your device to view addresses.</div>
+    <button id="addr-copy" disabled>Copy ETH</button>
+    <button id="addr-verify" disabled>Verify ETH on device</button>
+    <div class="addr-label">Bitcoin Native SegWit (m/84'/0'/0'/0/0)</div>
+    <div id="btc-val" class="addr-val">—</div>
+    <button id="btc-copy" disabled>Copy BTC</button>
+    <button id="btc-verify" disabled>Verify BTC on device</button>
   </section>
   <section id="sites">
     <h2>Connected websites</h2>
