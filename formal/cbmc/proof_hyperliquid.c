@@ -102,13 +102,25 @@ void eip712_digest(const uint8_t dom[32], const uint8_t sh[32], uint8_t out[32])
     (void)dom; (void)sh; memset(out, 0, 32);
 }
 
+#include <stdarg.h>
+
 int cbmc_snprintf(char *buf, size_t cap, const char *fmt, ...)
 {
-    (void)fmt;
-    if (cap == 0) return 0;
+    int out_len = 1;
+    if (fmt && fmt[0] == '%' && fmt[1] == 's' && fmt[2] == ' ' && fmt[3] == '%' && fmt[4] == 's' && fmt[5] == 0) {
+        va_list ap;
+        va_start(ap, fmt);
+        const char *a = va_arg(ap, const char *);
+        const char *b = va_arg(ap, const char *);
+        va_end(ap);
+        size_t la = a ? strlen(a) : 0;
+        size_t lb = b ? strlen(b) : 0;
+        out_len = (int)(la + 1 + lb);
+    }
+    if (cap == 0) return out_len;
     buf[0] = 'x';
     if (cap > 1) buf[1] = 0;
-    return 1;
+    return out_len;
 }
 
 static void init_base_action(hl_action_t *a)
@@ -207,10 +219,10 @@ static void prove_all_kinds(void)
             assert(in.risk == RISK_WARN);
         } else if (a.kind == HL_WITHDRAW || a.kind == HL_USD_SEND || a.kind == HL_SPOT_SEND ||
                    a.kind == HL_SEND_ASSET) {
-            // Destination MUST be strictly lowercase canonical 0x address
+            // Destination MUST be strictly lowercase canonical 0x address; only mainnet populates trusted-recipient book
             assert(!bad_dest);
             assert(a.amount[0] != 'x');
-            assert(in.has_recipient == 1);
+            assert(in.has_recipient == (a.mainnet ? 1 : 0));
             if (a.kind == HL_SEND_ASSET) {
                 assert(dex_mode != 2u && dex_mode != 3u);
                 assert(a.from_sub_account[2] != 'A');

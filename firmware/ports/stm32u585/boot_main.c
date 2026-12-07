@@ -106,11 +106,17 @@ __attribute__((noreturn)) static void boot_jump(uint32_t app_msp, uint32_t app_e
     SCB->VTOR = APP_CODE_ADDR;
     __DSB();
     __ISB();
-    __set_MSP(app_msp);
-    __DSB();
-    __ISB();
-    __enable_irq();
-    ((void (*)(void))(uintptr_t)app_entry)();
+    // Switch MSP, enable interrupts, and branch to app entry in a single inline-asm
+    // sequence so the compiler cannot access the old stack frame after MSR msp.
+    __asm volatile(
+        "msr msp, %0\n"
+        "dsb\n"
+        "isb\n"
+        "cpsie i\n"
+        "bx %1\n"
+        :
+        : "r"(app_msp), "r"(app_entry)
+        : "memory");
     for (;;) {
     }
 }
@@ -351,30 +357,39 @@ static void boot_try_install_stage(const uint8_t *rb_page, uint32_t persisted_ve
                                    boot_stage_ecc_faults != 0u, rb_has_room, stage_ver, min_ver))
         return;
 
-    boot_set_status("BOOT_UPD:", "copying slot B->A");
     uint32_t total = (uint32_t)FW_HEADER_SIZE + stage_payload_sz;
-    uint32_t pages = (total + FW_PAGE_SIZE - 1u) / FW_PAGE_SIZE;
-    for (uint32_t p = 0u; p < pages; p++) {
-        if (boot_flash_erase_page(APP_HDR_ADDR + p * FW_PAGE_SIZE) != 0)
-            boot_halt("update erase failed");
+    const uint8_t *dst_img = (const uint8_t *)(uintptr_t)APP_HDR_ADDR;
+
+    // If Slot A already holds the exact Slot B image (e.g. commit page failed to erase on a
+    // previous boot), skip redundant Slot A erase/re-copy to avoid wearing out Slot A flash.
+    FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
+    boot_app_ecc_faults = 0u;
+    bool already_copied = (memcmp(dst_img, stage_img, total) == 0) &&
+                          (boot_app_ecc_faults == 0u) && (boot_stage_ecc_faults == 0u);
+    if (!already_copied) {
+        boot_set_status("BOOT_UPD:", "copying slot B->A");
+        uint32_t pages = (total + FW_PAGE_SIZE - 1u) / FW_PAGE_SIZE;
+        for (uint32_t p = 0u; p < pages; p++) {
+            if (boot_flash_erase_page(APP_HDR_ADDR + p * FW_PAGE_SIZE) != 0)
+                boot_halt("update erase failed");
+        }
+        for (uint32_t off = 0u; off < total; off += 16u) {
+            uint8_t qword[16];
+            memset(qword, 0xFF, sizeof(qword));
+            uint32_t chunk = (total - off >= 16u) ? 16u : (total - off);
+            memcpy(qword, stage_img + off, chunk);
+            if (boot_stage_ecc_faults != 0u)
+                boot_halt("stage read ECC during copy");
+            if (boot_slot_a_program16(APP_HDR_ADDR + off, qword) != 0)
+                boot_halt("update program failed");
+        }
+        boot_cache_invalidate();
     }
-    for (uint32_t off = 0u; off < total; off += 16u) {
-        uint8_t qword[16];
-        memset(qword, 0xFF, sizeof(qword));
-        uint32_t chunk = (total - off >= 16u) ? 16u : (total - off);
-        memcpy(qword, stage_img + off, chunk);
-        if (boot_stage_ecc_faults != 0u)
-            boot_halt("stage read ECC during copy");
-        if (boot_slot_a_program16(APP_HDR_ADDR + off, qword) != 0)
-            boot_halt("update program failed");
-    }
-    boot_cache_invalidate();
 
     // Verify Slot A matches Slot B byte-for-byte and passes full cryptographic verification
     // BEFORE advancing rollback or clearing Slot B's commit marker!
     FLASH->ECCR = FLASH_ECCR_ECCIE | FLASH_ECCR_ECCC;
     boot_app_ecc_faults = 0u;
-    const uint8_t *dst_img = (const uint8_t *)(uintptr_t)APP_HDR_ADDR;
     if (memcmp(dst_img, stage_img, total) != 0 || boot_app_ecc_faults != 0u || boot_stage_ecc_faults != 0u)
         boot_halt("update verify mismatch");
 
@@ -386,9 +401,10 @@ static void boot_try_install_stage(const uint8_t *rb_page, uint32_t persisted_ve
     if (rb_advance_ex(rb_page, RB_PAGE_SIZE, installed_ver, boot_rb_program16, boot_take_rb_ecc_fault) != 0)
         boot_halt("update rollback advance failed");
 
-    // Slot A is now verified and active: retire Slot B commit marker and header (retry once; halt if commit marker cannot retire).
-    if (boot_flash_erase_page(STAGE_COMMIT_ADDR) != 0 && boot_flash_erase_page(STAGE_COMMIT_ADDR) != 0)
-        boot_halt("stage commit retire failed");
+    // Slot A is now verified and rollback has advanced: retire Slot B commit marker and header.
+    // Retry once, but do not brick a verified Slot A boot if the staging page won't erase.
+    if (boot_flash_erase_page(STAGE_COMMIT_ADDR) != 0)
+        (void)boot_flash_erase_page(STAGE_COMMIT_ADDR);
     (void)boot_flash_erase_page(STAGE_HDR_ADDR);
     boot_set_status("BOOT_UPD:", "complete");
 }

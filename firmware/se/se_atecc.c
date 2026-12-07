@@ -494,11 +494,19 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     uint8_t boot[32];
     atc_bootstrap_key(s.pair, boot);
     snprintf(atc_diag, sizeof(atc_diag), "bind");
-    bool bound = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key) == ATECC_OK ||
-                 atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, boot, s.sn, reset_key) == ATECC_OK;
+    atecc_rc_t r1 = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, reset_key);
+    se_rc_t bind_rc;
+    if (r1 == ATECC_OK) {
+        bind_rc = SE_OK;
+    } else if (r1 == ATECC_BUS_ERROR) {
+        bind_rc = SE_ERROR;  // transient I2C bus error must never be misclassified as SE_BOUND
+    } else {
+        atecc_rc_t r2 = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, boot, s.sn, reset_key);
+        bind_rc = r2 == ATECC_OK ? SE_OK : r2 == ATECC_BUS_ERROR ? SE_ERROR : SE_BOUND;
+    }
     hw_zeroize(boot, sizeof(boot));
-    if (!bound) {
-        rc = SE_BOUND;  // set up with other recovery words
+    if (bind_rc != SE_OK) {
+        rc = bind_rc;
         goto out;
     }
     // Secret: SHA-256(MCU TRNG || chip TRNG); either one being good is enough.
@@ -595,10 +603,10 @@ se_rc_t atc_attempts_left(uint8_t *left)
 se_rc_t atc_wipe(void)
 {
     // Overwrite the secret with the pairing key (no PIN needed: it can only destroy).
-    // VERIFY that ReqAuth on slot 4 gates reads but not this write.
+    // Use begin_recovery() so a torn Slot 6 or Counter 0 never blocks a lockout wipe.
     static const uint8_t zero[32];
     session_t s;
-    se_rc_t rc = begin(&s);
+    se_rc_t rc = begin_recovery(&s);
     if (rc != SE_OK)
         return rc;
     rc = atecc_write_enc(ATC_SLOT_SECRET, ATC_SLOT_PAIR, s.pair, s.sn, zero) == ATECC_OK ? SE_OK : SE_ERROR;

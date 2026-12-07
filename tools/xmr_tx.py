@@ -568,9 +568,11 @@ def _read_varint(buf, i):
     return None, len(buf)
 
 
-def parse_extra(extra):
-    """tx extra -> (main tx pubkey, additional pubkeys)."""
-    main, extra_keys, i = None, [], 0
+def parse_extra_all(extra):
+    """tx extra -> (list of all main 0x01 tx pubkeys, additional 0x04 pubkeys).
+    Handles merge-mining (0x03), minergate (0xde), and multiple 0x01 tags cleanly so
+    malformed or unusual dust outputs never abort wallet sync."""
+    mains, extra_keys, i = [], [], 0
     n_extra = len(extra)
     while i < n_extra:
         tag = extra[i]
@@ -580,10 +582,14 @@ def parse_extra(extra):
         elif tag == 0x01:  # TX_EXTRA_TAG_PUBKEY (32 bytes)
             if i + 32 > n_extra:
                 break
-            if main is None:
-                main = bytes(extra[i:i + 32])
+            mains.append(bytes(extra[i:i + 32]))
             i += 32
-        elif tag == 0x02:  # TX_EXTRA_NONCE (varint length + bytes)
+        elif tag == 0x02 or tag == 0xde:  # TX_EXTRA_NONCE / TX_EXTRA_MYSTERIOUS_MINERGATE (varint length + bytes)
+            n, i = _read_varint(extra, i)
+            if n is None or i + n > n_extra:
+                break
+            i += n
+        elif tag == 0x03:  # TX_EXTRA_MERGE_MINING_TAG (varint length + payload; Monero cryptonote format)
             n, i = _read_varint(extra, i)
             if n is None or i + n > n_extra:
                 break
@@ -596,12 +602,21 @@ def parse_extra(extra):
             i += 32 * n
         else:
             break
-    return main, extra_keys
+    return mains, extra_keys
+
+
+def parse_extra(extra):
+    """tx extra -> (first main tx pubkey, additional pubkeys)."""
+    mains, extra_keys = parse_extra_all(extra)
+    return (mains[0] if mains else None), extra_keys
 
 
 def onetime_pub(view, R, index, spend_pub):  # Hs(8aR || i) G + B
-    d = nb.crypto_scalarmult_ed25519_noclamp(sc(8), nb.crypto_scalarmult_ed25519_noclamp(view, R))
-    return add(mulG(hs(d + varint(index))), spend_pub)
+    try:
+        d = nb.crypto_scalarmult_ed25519_noclamp(sc(8), nb.crypto_scalarmult_ed25519_noclamp(view, R))
+        return add(mulG(hs(d + varint(index))), spend_pub)
+    except Exception:
+        return None
 
 
 def owned_outputs(daemon, transfers, view, spend_pub_for, tx_cache=None, skip_spent=False):
@@ -621,9 +636,9 @@ def owned_outputs(daemon, transfers, view, spend_pub_for, tx_cache=None, skip_sp
         P = bytes.fromhex(t["pubkey"])
         keys = [o["target"].get("tagged_key", {}).get("key") or o["target"].get("key") for o in tx["vout"]]
         index = keys.index(P.hex())
-        main_R, extra_Rs = parse_extra(tx["extra"])
+        main_Rs, extra_Rs = parse_extra_all(tx["extra"])
         sub = (t["subaddr_index"]["major"], t["subaddr_index"]["minor"])
-        cands = ([extra_Rs[index]] if index < len(extra_Rs) else []) + ([main_R] if main_R is not None else [])
+        cands = ([extra_Rs[index]] if index < len(extra_Rs) else []) + main_Rs
         R = next((c for c in cands if c is not None and len(c) == 32 and onetime_pub(view, c, index, spend_pub_for(sub)) == P), None)
         if R is None:
             continue

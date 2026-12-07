@@ -52,8 +52,16 @@ void hw_rng_fill(void *buf, size_t len) { memset(buf, 0x11, len); }
 
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 {
-    (void)name; (void)buf; (void)cap;
-    return HW_STORAGE_NOT_FOUND;  // clean/fresh book
+    (void)name;
+    // Symbolically model BOTH an empty flash slot AND a legacy plaintext v2 "CSAB" book
+    // so CBMC proves passphrase mode performs ZERO flash erases/writes even with legacy data on flash.
+    if (g_has_passphrase && nondet_bool() && buf && cap >= 6) {
+        buf[0] = 'C'; buf[1] = 'S'; buf[2] = 'A'; buf[3] = 'B';
+        buf[4] = 2;
+        buf[5] = 1;
+        return (int)cap;
+    }
+    return HW_STORAGE_NOT_FOUND;
 }
 int hw_storage_write(const char *name, const uint8_t *data, size_t len)
 {

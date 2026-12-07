@@ -131,7 +131,7 @@ export function decodeResponse(payload) {
   }
   if (t.has(T.PUBKEY)) {
     const pk = t.get(T.PUBKEY);
-    if (pk.length !== 33) throw new Error('malformed pubkey TLV');
+    if (pk.length !== 32 && pk.length !== 33) throw new Error('malformed pubkey TLV');
     out.pubkey = pk;
   }
   if (t.has(T.AE_R0)) {

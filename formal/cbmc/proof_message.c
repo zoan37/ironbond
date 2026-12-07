@@ -91,21 +91,22 @@ int cbmc_fast_memcmp(const void *a, const void *b, size_t n)
 
 int cbmc_fast_strcmp(const char *a, const char *b)
 {
-    for (size_t i = 0; i < 18; i++) {
+    for (size_t i = 0; i < 64; i++) {
         if (a[i] != b[i])
             return 1;
         if (a[i] == 0)
             return 0;
     }
-    return 0;
+    assert(0 && "cbmc_fast_strcmp bound exceeded");
+    return 1;
 }
 
 size_t cbmc_fast_strlen(const char *s)
 {
-    for (size_t i = 0; i < 18; i++)
+    for (size_t i = 0; i < 64; i++)
         if (s[i] == 0)
             return i;
-    return 18;
+    return 64;
 }
 
 static bool is_hex_byte(uint8_t c)

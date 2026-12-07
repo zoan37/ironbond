@@ -70,6 +70,11 @@ typedef struct {
 
 // Parse and check an uploaded request; fill the review intent. The tx keeps
 // pointers into buf, which must stay unchanged until signing is done.
+// Split into public (pre-approval, zero private-key access) and private input
+// verification (post-approval) to prevent unapproved ownership/subaddress probing.
+int xmr_tx_parse_public(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in,
+                        const char **why);
+int xmr_tx_verify_inputs(xmr_tx_t *tx, const uint32_t path[3], const char **why);
 int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in, const char **why);
 // After approval: transaction keys, outputs, extra, pseudo-outputs, prefix hash.
 int xmr_tx_build(xmr_tx_t *tx);

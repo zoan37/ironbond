@@ -207,8 +207,10 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         }
         intent_add(in, "Amount", s, 0);
         add_address(in, "To", tx->to);
-        in->has_recipient = 1;
-        memcpy(in->recipient, tx->to, 20);
+        if (tx->chain_id != 11155111) {  // never let free Sepolia testnet sends pollute Mainnet trusted-recipient book
+            in->has_recipient = 1;
+            memcpy(in->recipient, tx->to, 20);
+        }
         if (add_fee(in, tx, ch) != 0) {
             *why = "Fee too large to display safely";
             return -1;
@@ -302,8 +304,10 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
                 }
             }
         }
-        in->has_recipient = 1;
-        memcpy(in->recipient, to_addr, 20);
+        if (tx->chain_id != 11155111) {
+            in->has_recipient = 1;
+            memcpy(in->recipient, to_addr, 20);
+        }
         return 0;
     }
 
@@ -423,8 +427,10 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
             *why = "Fee too large to display safely";
             return -1;
         }
-        in->has_recipient = 1;
-        memcpy(in->recipient, who, 20);
+        if (tx->chain_id != 11155111) {
+            in->has_recipient = 1;
+            memcpy(in->recipient, who, 20);
+        }
         return 0;
     }
 

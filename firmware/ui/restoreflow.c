@@ -94,6 +94,7 @@ static void update_ring(void)
     }
     ring[ring_len] = 0;
     pos = 0;
+    hw_zeroize(next, sizeof(next));
 }
 
 static void draw_word(void)

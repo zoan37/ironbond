@@ -35,9 +35,9 @@ static volatile bool ep1_in_busy;
 static volatile bool usb_configured;
 static volatile uint32_t usb_session;
 static uint8_t usb_config_val;
-static uint8_t ep1_out_halted;
-static uint8_t ep1_in_halted;
-static uint8_t ep2_in_halted;
+static volatile uint8_t ep1_out_halted;
+static volatile uint8_t ep1_in_halted;
+static volatile uint8_t ep2_in_halted;
 
 // Control transfer state (EP0)
 static uint8_t ep0_setup[8];
@@ -262,6 +262,7 @@ static void configure_endpoints(uint8_t cfg)
         fifo_flush_tx(1);
         fifo_flush_tx(2);
         rx_head = rx_tail = 0;
+        hw_zeroize(rx_buf, sizeof(rx_buf));
         rx_overflow = 1;  // signal discontinuity so protocol parser resets
         USB_DEV->DAINTMSK = (1u << 0) | (1u << 16);
     }
@@ -571,6 +572,7 @@ void OTG_FS_IRQHandler(void)
         ep0_need_zlp = false;
         ep0_out_expect = 0;
         rx_head = rx_tail = 0;
+        hw_zeroize(rx_buf, sizeof(rx_buf));
         if (was_active) {
             usb_session++;
             rx_overflow = 1;  // signal discontinuity to foreground reader on mid-session USB reset
@@ -755,6 +757,13 @@ static bool ep1_send_packet(const uint8_t *data, uint16_t len, uint32_t expected
         ok = fifo_write(1u, data, len);
         if (!ok) {
             ep1_in_busy = false;
+            USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+            if (USB_INEP(1)->DIEPCTL & USB_OTG_DIEPCTL_EPENA) {
+                USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_EPDIS;
+                for (uint32_t t = 0; t < 20000u && !(USB_INEP(1)->DIEPINT & USB_OTG_DIEPINT_EPDISD); t++) {
+                }
+                USB_INEP(1)->DIEPINT = USB_OTG_DIEPINT_EPDISD;
+            }
             fifo_flush_tx(1u);
         }
     }
@@ -833,4 +842,16 @@ int usb_cdc_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
     if (rx_take_overflow())
         return -1;
     return (int)n;
+}
+
+void usb_cdc_flush_rx(void)
+{
+    uint32_t primask = __get_PRIMASK();
+    __disable_irq();
+    rx_tail = rx_head;
+    rx_overflow = 0;
+    hw_zeroize(rx_buf, sizeof(rx_buf));
+    if (usb_configured && !ep1_out_armed)
+        ep1_out_arm();
+    __set_PRIMASK(primask);
 }

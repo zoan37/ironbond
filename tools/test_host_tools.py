@@ -25,7 +25,7 @@ def _load_xmr_pure():
         src = (ROOT / "tools" / "xmr_tx.py").read_text()
         tree = ast.parse(src)
         want = {
-            "varint", "_read_varint", "parse_extra", "b58decode_monero", "extra_len",
+            "varint", "_read_varint", "parse_extra_all", "parse_extra", "b58decode_monero", "extra_len",
             "tx_weight", "_quantize_fee", "make_srcs", "plan_transfer",
         }
         body = [
@@ -106,6 +106,16 @@ class HostToolsTests(unittest.TestCase):
         main, adds = xt.parse_extra(extra)
         self.assertEqual(main, tx_pub)
         self.assertEqual(adds, [add1, add2])
+        # Merge-mining (0x03), minergate (0xde), and multiple 0x01 pubkeys must all parse cleanly
+        tx_pub2 = bytes([0xDD] * 32)
+        extra2 = (
+            b"\x03" + xt.varint(33) + b"\x01" + b"\x22" * 32
+            + b"\xde" + xt.varint(4) + b"abcd"
+            + b"\x01" + tx_pub
+            + b"\x01" + tx_pub2
+        )
+        mains2, _ = xt.parse_extra_all(extra2)
+        self.assertEqual(mains2, [tx_pub, tx_pub2])
 
     def test_xmr_plan_transfer_no_repeat_ring_queries_and_no_frozen(self):
         xt = _load_xmr_pure()

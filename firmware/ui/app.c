@@ -184,10 +184,13 @@ static void draw_status(void)
     snprintf(line, sizeof(line), "Port   %s", hw_port_name());
     gfx_text(disp, 16, y + 30, line, 1, C_WHITE, C_PANEL);
     gfx_text(disp, 16, y + 50, "KAT", 1, C_GREY, C_PANEL);
+    int slh_st = pq_slh_selftest_status();
     const char *kat_lbl = selftest_rc != 0 ? selftest_msg
-                                           : (pq_slh_selftest_passed() ? "PASS (PQ+ECC)" : "PASS (ML+ECC)");
+                          : (slh_st < 0)   ? "FAIL (SLH-DSA)"
+                          : (slh_st > 0)   ? "PASS (PQ+ECC)"
+                                           : "PASS (ML+ECC)";
     gfx_text(disp, 16 + 7 * 8, y + 50, kat_lbl, 1,
-             selftest_rc == 0 ? C_GREEN : C_RED, C_PANEL);
+             (selftest_rc == 0 && slh_st >= 0) ? C_GREEN : C_RED, C_PANEL);
     y += 82;
 
     // Card 2: Triple Secure Elements & TRNG
@@ -238,15 +241,15 @@ static void draw_pq_address(void)
     }
     intent_t in;
     intent_init(&in, "PQ VAULT", 0x00D4FF, "Post-Quantum IDs");
-    if (!pq_mldsa_addr[0]) {
+    if (!pq_mldsa_addr[0] && !pq_slh_addr[0]) {
         intent_add(&in, "ML-DSA-65 (FIPS 204)", "Press OK to derive PQ addresses", 0);
         intent_add(&in, "SLH-DSA-128s (FIPS 205)", "Derived on demand (keeps scroll fast)", 0);
         review_draw(disp, &in, "< > pages   OK derive");
         return;
     }
-    intent_add(&in, "ML-DSA-65 (FIPS 204)", pq_mldsa_addr, 1);
-    intent_add(&in, "SLH-DSA-128s (FIPS 205)", pq_slh_addr, 1);
-    review_draw(disp, &in, "< > pages");
+    intent_add(&in, "ML-DSA-65 (FIPS 204)", pq_mldsa_addr[0] ? pq_mldsa_addr : "derivation failed (OK retry)", 1);
+    intent_add(&in, "SLH-DSA-128s (FIPS 205)", pq_slh_addr[0] ? pq_slh_addr : "derivation failed (OK retry)", 1);
+    review_draw(disp, &in, (!pq_mldsa_addr[0] || !pq_slh_addr[0]) ? "< > pages   OK retry" : "< > pages");
 }
 
 // Derive the test address on first view (PBKDF2 takes a moment on the device).
@@ -568,7 +571,7 @@ void app_tick(void)
         return;
     }
     if (page == PAGE_PQ_ADDRESS && (pressed & BTN_MASK(BTN_APPROVE))) {
-        if (wallet_has_seed() && !pq_mldsa_addr[0]) {
+        if (wallet_has_seed() && (!pq_mldsa_addr[0] || !pq_slh_addr[0])) {
             derive_pq_addresses();
             draw_pq_address();
         }

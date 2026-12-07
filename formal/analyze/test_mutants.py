@@ -69,7 +69,7 @@ MUTANTS = [
         "if (rolls < 50)",
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "104",
-            "--unwindset", "entropy_health_check.0:16,entropy_health_check.1:4,entropy_health_check.2:514",
+            "--unwindset", "entropy_health_check.0:1026,entropy_health_check.1:514,entropy_health_check.2:4",
             f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/hw/include",
             f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"{d}/formal/cbmc/proof_entropy.c", f"{d}/firmware/wallet/entropy.c",
@@ -157,7 +157,7 @@ MUTANTS = [
         "if (0 && !u256_is_zero(&tx->value))",
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
-            "--unwindset", "evm_chain.0:7,find_token.0:22,decode_intent.1:4",
+            "--unwindset", "evm_chain.0:7,find_token.0:23,decode_intent.1:4",
             "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
             f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"{d}/formal/cbmc/proof_evm.c", f"{d}/firmware/wallet/evm.c",
@@ -171,7 +171,7 @@ MUTANTS = [
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "34", "--object-bits", "10",
             "--function", "prove_legacy_system_and_unknown_prog",
-            "--unwindset", "sol_ata.0:2,sol_message_intent.0:5,sol_message_intent.1:2,sol_message_intent.2:4,sol_message_intent.3:4,sol_message_intent.4:2,sol_message_intent.5:2,sol_message_intent.6:2,sol_message_intent.7:2,fmt_units.0:11,fmt_units.1:11,shortvec.0:4,le.0:9",
+            "--unwindset", "sol_ata.0:2,sol_message_intent.0:5,sol_message_intent.1:3,sol_message_intent.2:4,sol_message_intent.3:4,sol_message_intent.4:3,sol_message_intent.5:2,sol_message_intent.6:3,sol_message_intent.7:2,fmt_units.0:11,fmt_units.1:11,shortvec.0:4,le.0:9",
             "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
             f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"-I{d}/firmware/third_party/trezor_crypto/upstream/ed25519-donna",

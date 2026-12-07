@@ -27,6 +27,8 @@ const stateReady = (async () => {
     for (const [o, cid] of Object.entries(s?.originChains ?? {})) {
       if (Object.hasOwn(CHAINS, cid) && approvedOrigins.has(o)) originChains.set(o, cid);
     }
+    const loc = await chrome.storage?.local?.get?.('rpcOverride');
+    rpcOverride = loc?.rpcOverride || null;
   } catch { /* ignore */ }
 })();
 const persistOriginState = () => sessionStore?.set({
@@ -38,7 +40,6 @@ const err = (code, message) => ({ error: { code, message } });
 const rpcs = {};
 // Development: tests point every chain at a local fake RPC (chrome.storage "rpcOverride").
 let rpcOverride = null;
-chrome.storage?.local.get('rpcOverride').then((v) => { rpcOverride = v.rpcOverride || null; });
 chrome.storage?.onChanged.addListener((c) => { if (c.rpcOverride) { rpcOverride = c.rpcOverride.newValue || null; Object.keys(rpcs).forEach((k) => delete rpcs[k]); } });
 const rpc = (id) => (rpcs[id] ??= httpRpc(rpcOverride && /^http:\/\/127\.0\.0\.1:\d+\/?$/.test(rpcOverride) ? rpcOverride : RPC_URLS[id]));
 
@@ -127,17 +128,22 @@ function emitToOrigin(origin, event, data) {
   }
 }
 
+function isDevicePageUrl(url) {
+  if (typeof url !== 'string') return false;
+  try {
+    const u = new URL(url);
+    const expected = new URL(chrome.runtime.getURL('device.html'));
+    return u.protocol === expected.protocol && u.host === expected.host && u.pathname === expected.pathname;
+  } catch {
+    return false;
+  }
+}
+
 chrome.runtime.onConnect.addListener((port) => {
   const s = port.sender;
   if (s?.id !== chrome.runtime.id) { port.disconnect(); return; }
   if (port.name === 'ironbond-device') {
-    let deviceUrlOk = false;
-    try {
-      const u = new URL(s.url);
-      const expected = new URL(chrome.runtime.getURL('device.html'));
-      deviceUrlOk = u.protocol === expected.protocol && u.host === expected.host && u.pathname === expected.pathname;
-    } catch { /* ignore */ }
-    if (!deviceUrlOk) { port.disconnect(); return; }
+    if (!isDevicePageUrl(s.url)) { port.disconnect(); return; }
     const info = { tabId: s.tab?.id ?? null, windowId: s.tab?.windowId ?? null, connected: false, pending: new Map() };
     devicePorts.set(port, info);
     port.onMessage.addListener((msg) => {
@@ -340,7 +346,7 @@ async function handle({ method, params }, origin, relayed = null) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  const fromDeviceTab = sender.id === chrome.runtime.id && sender.url?.startsWith(chrome.runtime.getURL('device.html'));
+  const fromDeviceTab = sender.id === chrome.runtime.id && isDevicePageUrl(sender.url);
   if (msg?.kind === 'site-origins' || msg?.kind === 'site-revoke') {
     if (!fromDeviceTab) return false;
     (async () => {

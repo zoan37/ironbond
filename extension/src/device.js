@@ -5,6 +5,7 @@ import { hashTypedData, personalDigest } from './eip712.js';
 import { keccak256 } from './keccak.js';
 import { Client, MSG, T, concat, tlv } from './proto.js';
 import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, seaportTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
+import { parsePoint } from './secp256k1.js';
 import { WalletConnectWallet } from './walletconnect.js';
 
 const statusEl = document.getElementById('status');
@@ -103,6 +104,8 @@ function bech32EncodeSegwitV0(hrp, prog20) {
 }
 async function btcSegwitOf(pubkey33) {
   if (!pubkey33 || pubkey33.length !== 33) return null;
+  // Verify pubkey33 is a valid compressed secp256k1 curve point before hashing.
+  try { parsePoint(pubkey33); } catch { return null; }
   const sha = new Uint8Array(await crypto.subtle.digest('SHA-256', pubkey33));
   return bech32EncodeSegwitV0('bc', ripemd160(sha));
 }
@@ -128,16 +131,10 @@ async function refreshAddress() {
       try {
         const btc = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, BTC_PATH));
         if (btc.status === 'ok' && btc.address) {
-          if (btc.pubkey && btc.pubkey.length === 33) {
-            const expectedBtc = await btcSegwitOf(btc.pubkey);
-            if (expectedBtc !== btc.address) {
-              setAddressUi('', 'STOP: BTC public key does not match address!');
-              log('STOP: BTC public key does not match the address');
-              return;
-            }
-          } else if (!/^bc1q[02-9ac-hj-np-z]{38}$/.test(btc.address)) {
-            setAddressUi('', 'STOP: malformed BTC address from device!');
-            log('STOP: malformed BTC address returned by device');
+          const expectedBtc = btc.pubkey?.length === 33 ? await btcSegwitOf(btc.pubkey) : null;
+          if (!expectedBtc || expectedBtc !== btc.address) {
+            setAddressUi('', 'STOP: BTC public key missing or does not match address!');
+            log('STOP: BTC public key missing or does not match the address');
             return;
           }
           btcAddr = btc.address;
@@ -191,8 +188,8 @@ if (addrVerifyBtn) addrVerifyBtn.onclick = async () => {
       let btcAddr = '';
       try {
         const btc = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, BTC_PATH));
-        if (btc.status === 'ok' && btc.address &&
-            (!btc.pubkey || (await btcSegwitOf(btc.pubkey)) === btc.address))
+        if (btc.status === 'ok' && btc.address && btc.pubkey?.length === 33 &&
+            (await btcSegwitOf(btc.pubkey)) === btc.address)
           btcAddr = btc.address;
       } catch { /* ignore */ }
       setAddressUi(me.address, '', btcAddr);
@@ -214,12 +211,11 @@ if (btcVerifyBtn) btcVerifyBtn.onclick = async () => {
         setAddressUi('', 'Could not verify BTC address.');
         return;
       }
-      if (btcCheck.pubkey && btcCheck.pubkey.length === 33) {
-        if ((await btcSegwitOf(btcCheck.pubkey)) !== btcCheck.address) {
-          setAddressUi('', 'STOP: BTC public key mismatch!');
-          log('STOP: BTC public key does not match address');
-          return;
-        }
+      const expectedBtc = btcCheck.pubkey?.length === 33 ? await btcSegwitOf(btcCheck.pubkey) : null;
+      if (!expectedBtc || expectedBtc !== btcCheck.address) {
+        setAddressUi('', 'STOP: BTC public key missing or mismatch!');
+        log('STOP: BTC public key missing or does not match address');
+        return;
       }
       const me = await client.request(MSG.SHOW_ADDRESS, tlv(T.PATH, BTC_PATH));
       if (me.status !== 'ok') {
@@ -661,65 +657,80 @@ function renderSessions() {
 }
 
 let pendingWcProposal = false;
+const safeMetaStr = (v, fallback, max = 96) =>
+  (typeof v === 'string' && v.trim()) ? v.trim().slice(0, max) : fallback;
 
 async function showProposal(p) {
   const box = $('wc-proposal');
+  const peerName = safeMetaStr(p?.peer?.name, 'An app');
+  const peerUrl = safeMetaStr(p?.peer?.url, 'no URL', 160);
   if (pendingWcProposal || !box.hidden) {  // synchronous lock prevents async TOCTOU clickjacking overwrite
-    wc.reject(p.id).catch(() => {});
-    log(`WalletConnect: rejected overlapping proposal from ${p.peer.name ?? 'an app'}`);
+    wc?.reject(p.id).catch(() => {});
+    log(`WalletConnect: rejected overlapping proposal from ${peerName}`);
     return;
   }
   pendingWcProposal = true;
-  const initial = await serve('address', []);
-  if (initial.error) {
-    pendingWcProposal = false;
-    wc.reject(p.id).catch(() => {});
-    log(`WalletConnect: rejected proposal from ${p.peer.name ?? 'an app'} (connect & unlock device first)`);
-    return;
-  }
-  const initialAddr = initial.result;
-  const shortAddr = `${initialAddr.slice(0, 8)}...${initialAddr.slice(-6)}`;
-  box.hidden = false;
-  box.textContent = `${p.peer.name ?? 'An app'} (${p.peer.url ?? 'no URL'}) wants to connect to active wallet ${shortAddr}. `;
-  const yes = document.createElement('button'), no = document.createElement('button');
-  yes.id = 'wc-approve';
-  yes.textContent = 'Approve';
-  no.textContent = 'Reject';
-  const done = (msg) => { pendingWcProposal = false; box.hidden = true; log(msg); renderSessions(); };
-  let busy = false;
-  yes.onclick = async () => {
-    if (busy) return;
-    busy = true;
-    yes.disabled = no.disabled = true;
-    // Re-verify active address after approval to prevent hidden-wallet switch TOCTOU.
-    const addr = await serve('address', []);
-    if (addr.error || addr.result.toLowerCase() !== initialAddr.toLowerCase()) {
-      try { await wc.reject(p.id); } catch { /* ignore */ }
-      done('WalletConnect: cancelled because active wallet changed or disconnected');
+  try {
+    const initial = await serve('address', []);
+    if (initial.error || typeof initial.result !== 'string') {
+      pendingWcProposal = false;
+      wc?.reject(p.id).catch(() => {});
+      log(`WalletConnect: rejected proposal from ${peerName} (connect & unlock device first)`);
       return;
     }
-    try {
-      await wc.approve(p.id, addr.result, CHAIN_IDS);
-      done(`WalletConnect: connected to ${p.peer.name ?? 'app'} (${shortAddr})`);
-    } catch (e) { done(`WalletConnect: could not connect (${e.message})`); }
-  };
-  no.onclick = async () => {
-    if (busy) return;
-    busy = true;
-    yes.disabled = no.disabled = true;
-    try {
-      await wc.reject(p.id);
-      done('WalletConnect: rejected');
-    } catch (e) {
-      done(`WalletConnect: rejected locally (${e?.message || 'relay error'})`);
-    }
-  };
-  box.append(yes, ' ', no);
+    const initialAddr = initial.result;
+    const shortAddr = `${initialAddr.slice(0, 8)}...${initialAddr.slice(-6)}`;
+    box.hidden = false;
+    box.textContent = `${peerName} (${peerUrl}) wants to connect to active wallet ${shortAddr}. `;
+    const yes = document.createElement('button'), no = document.createElement('button');
+    yes.id = 'wc-approve';
+    yes.textContent = 'Approve';
+    no.textContent = 'Reject';
+    const done = (msg) => { pendingWcProposal = false; box.hidden = true; log(msg); renderSessions(); };
+    let busy = false;
+    yes.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      yes.disabled = no.disabled = true;
+      // Re-verify active address after approval to prevent hidden-wallet switch TOCTOU.
+      const addr = await serve('address', []);
+      if (addr.error || addr.result.toLowerCase() !== initialAddr.toLowerCase()) {
+        try { await wc.reject(p.id); } catch { /* ignore */ }
+        done('WalletConnect: cancelled because active wallet changed or disconnected');
+        return;
+      }
+      try {
+        await wc.approve(p.id, addr.result, CHAIN_IDS);
+        done(`WalletConnect: connected to ${peerName} (${shortAddr})`);
+      } catch (e) { done(`WalletConnect: could not connect (${e.message})`); }
+    };
+    no.onclick = async () => {
+      if (busy) return;
+      busy = true;
+      yes.disabled = no.disabled = true;
+      try {
+        await wc.reject(p.id);
+        done('WalletConnect: rejected');
+      } catch (e) {
+        done(`WalletConnect: rejected locally (${e?.message || 'relay error'})`);
+      }
+    };
+    box.append(yes, ' ', no);
+  } catch (e) {
+    pendingWcProposal = false;
+    box.hidden = true;
+    box.textContent = '';
+    wc?.reject(p?.id).catch(() => {});
+    log(`WalletConnect: proposal failed (${e?.message || e})`);
+  }
 }
 
 async function startWalletConnect() {
   wc?.stop();
   wc = null;
+  pendingWcProposal = false;
+  const pbox = $('wc-proposal');
+  if (pbox) { pbox.hidden = true; pbox.textContent = ''; }
   const projectId = $('wc-project').value.trim();
   if (!projectId) return;
   // Development: tests point the bridge at a local relay (?wcRelay=ws://127.0.0.1:port).
@@ -733,8 +744,9 @@ async function startWalletConnect() {
     onChange: renderSessions,
     onProposal: showProposal,
     onRequest: async ({ method, params, chainId, peer, address }) => {
-      log(`WalletConnect: ${peer?.name ?? 'app'} asks ${method} on chain ${chainId}`);
-      const out = await chrome.runtime.sendMessage({ kind: 'wc-rpc', method, params, chainId, peer: peer?.name ?? peer?.url, address });
+      const peerLabel = safeMetaStr(peer?.name, '') || safeMetaStr(peer?.url, 'a WalletConnect app', 160);
+      log(`WalletConnect: ${peerLabel} asks ${method} on chain ${chainId}`);
+      const out = await chrome.runtime.sendMessage({ kind: 'wc-rpc', method, params, chainId, peer: peerLabel, address });
       return out ?? { error: { code: -32603, message: 'No answer from the extension' } };
     },
   });

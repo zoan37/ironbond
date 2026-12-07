@@ -10,8 +10,15 @@ const word = (v) => { const o = new Uint8Array(32); let x = BigInt.asUintN(256, 
 // The standard domain fields, in their canonical order, when the dapp leaves EIP712Domain out.
 const DOMAIN_FIELDS = [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address'], ['salt', 'bytes32']];
 
+const isIntType = (t) => {
+  const m = t.match(/^u?int(\d*)$/);
+  if (!m) return false;
+  if (!m[1]) return true;
+  const bits = Number(m[1]);
+  return bits >= 8 && bits <= 256 && bits % 8 === 0;
+};
 const isPrimitiveType = (t) =>
-  t === 'string' || t === 'bytes' || t === 'bool' || t === 'address' || /^bytes([1-9]|[12]\d|3[0-2])$/.test(t) || /^u?int(\d*)$/.test(t);
+  t === 'string' || t === 'bytes' || t === 'bool' || t === 'address' || /^bytes([1-9]|[12]\d|3[0-2])$/.test(t) || isIntType(t);
 
 function deps(types, name, found = new Set()) {
   const base = name.replace(/(\[\d*\])+$/, '');
@@ -34,9 +41,16 @@ function encodeValue(types, type, v) {
   if (type === 'bytes') return keccak256(hexBytes(v));
   if (type === 'bool') return word(v === true || v === 'true' ? 1 : 0);
   if (type === 'address') return word(BigInt(v));
-  const fixed = type.match(/^bytes(\d+)$/);
-  if (fixed) { const o = new Uint8Array(32); o.set(hexBytes(v).slice(0, Number(fixed[1]))); return o; }
-  if (/^u?int\d*$/.test(type)) return word(v);
+  const fixed = type.match(/^bytes([1-9]|[12]\d|3[0-2])$/);
+  if (fixed) {
+    const n = Number(fixed[1]);
+    const b = hexBytes(v);
+    if (b.length > n) throw new Error(`value exceeds ${type}`);
+    const o = new Uint8Array(32);
+    o.set(b);
+    return o;
+  }
+  if (isIntType(type)) return word(v);
   if (Object.hasOwn(types, type)) return hashStruct(types, type, v);
   throw new Error(`unsupported EIP-712 type ${type}`);
 }

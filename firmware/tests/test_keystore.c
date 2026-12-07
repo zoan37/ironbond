@@ -592,8 +592,9 @@ static void test_policy(void)
     hw_storage_write(pass_name, (const uint8_t *)&v2, sizeof(v2));
     CHECK(policy_recipient(friend, &uses, similar) == RECIPIENT_NEW,
           "passphrase wallet ignores legacy plaintext v2 book");
-    CHECK(hw_storage_read(pass_name, dummy, sizeof(dummy)) == HW_STORAGE_NOT_FOUND,
-          "passphrase wallet scrubs legacy plaintext v2 book from flash");
+    CHECK(hw_storage_read(pass_name, buf, sizeof(buf)) == (int)sizeof(v2),
+          "passphrase wallet performs ZERO flash writes/erases (plausible deniability)");
+    hw_storage_erase(pass_name);
     wallet_set_passphrase("");
 }
 

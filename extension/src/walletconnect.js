@@ -352,13 +352,20 @@ export class WalletConnectWallet {
           return;
         }
         if (!isPlainObject(p.params)) return reply(undefined, { code: 5000, message: 'Malformed session proposal' });
-        this.proposals.set(p.id, { params: p.params, pairingTopic: topic });
+        // Scope proposal map key by pairing topic + rpcId so one pairing cannot overwrite another's proposal.
+        const propKey = `${topic}:${String(p.id)}`;
+        if (this.proposals.has(propKey)) return;
+        const peerMeta = isPlainObject(p.params.proposer?.metadata) ? p.params.proposer.metadata : {};
+        const cleanPeer = {
+          name: typeof peerMeta.name === 'string' ? peerMeta.name.slice(0, 96) : undefined,
+          url: typeof peerMeta.url === 'string' ? peerMeta.url.slice(0, 160) : undefined,
+        };
+        this.proposals.set(propKey, { rpcId: p.id, params: p.params, pairingTopic: topic, peer: cleanPeer });
         const e = isPlainObject(p.params.optionalNamespaces?.eip155) ? p.params.optionalNamespaces.eip155 : {};
         const r = isPlainObject(p.params.requiredNamespaces?.eip155) ? p.params.requiredNamespaces.eip155 : {};
         const rChains = Array.isArray(r.chains) ? r.chains.filter((c) => typeof c === 'string') : [];
         const eChains = Array.isArray(e.chains) ? e.chains.filter((c) => typeof c === 'string') : [];
-        const peerMeta = isPlainObject(p.params.proposer?.metadata) ? p.params.proposer.metadata : {};
-        this.onProposal?.({ id: p.id, peer: peerMeta, chains: [...rChains, ...eChains] });
+        Promise.resolve(this.onProposal?.({ id: propKey, peer: cleanPeer, chains: [...rChains, ...eChains] })).catch(() => {});
         return;
       }
       case 'wc_sessionRequest': {
@@ -367,7 +374,8 @@ export class WalletConnectWallet {
         // Bounded per-session deduplication by exact request ID (handles out-of-order
         // delivery within the same millisecond without replaying persisted IDs).
         const seenIds = Array.isArray(s.seenIds) ? s.seenIds : [];
-        if (seenIds.includes(p.id)) return;
+        const normId = String(p.id);
+        if (seenIds.includes(normId)) return;
         this.inFlight.add(seenKey);
         const cacheAndReply = (result, error) => {
           this.replyCache.set(seenKey, { result, error, replyTag });
@@ -376,7 +384,7 @@ export class WalletConnectWallet {
           return reply(result, error);
         };
         try {
-          seenIds.push(p.id);
+          seenIds.push(normId);
           if (seenIds.length > 256) seenIds.splice(0, seenIds.length - 256);
           s.seenIds = seenIds;
           await this.save();
@@ -442,11 +450,12 @@ export class WalletConnectWallet {
     const prop = this.proposals.get(id);
     if (!prop) throw new Error('No such proposal');
     this.proposals.delete(id);
+    const wireId = prop.rpcId;
     let namespaces;
     try {
       namespaces = sessionNamespaces(prop.params, address, chainIds);
     } catch (e) {
-      await this.publish(prop.pairingTopic, { id, jsonrpc: '2.0', error: { code: e.code ?? 5000, message: e.message } }, REJECT_TAG, TTL.short);
+      await this.publish(prop.pairingTopic, { id: wireId, jsonrpc: '2.0', error: { code: e.code ?? 5000, message: e.message } }, REJECT_TAG, TTL.short);
       throw e;
     }
     const peerKey = prop.params?.proposer?.publicKey;
@@ -457,13 +466,13 @@ export class WalletConnectWallet {
     const topic = await topicOf(symKey);
     const expiry = Math.floor(Date.now() / 1000) + SESSION_DAYS * 86400;
     this.keys.set(topic, symKey);
-    this.sessions.set(topic, { symKey, peer: prop.params.proposer.metadata ?? {}, namespaces, expiry, address });
+    this.sessions.set(topic, { symKey, peer: prop.peer ?? {}, namespaces, expiry, address });
     await this.save();
     await this.subscribe(topic);
     await this.publish(topic, { id: payloadId(), jsonrpc: '2.0', method: 'wc_sessionSettle',
       params: { relay: { protocol: 'irn' }, namespaces, controller: { publicKey: me.publicKey, metadata: this.metadata }, expiry } },
     TAGS.wc_sessionSettle[0], TTL.short);
-    await this.publish(prop.pairingTopic, { id, jsonrpc: '2.0', result: { relay: { protocol: 'irn' }, responderPublicKey: me.publicKey } },
+    await this.publish(prop.pairingTopic, { id: wireId, jsonrpc: '2.0', result: { relay: { protocol: 'irn' }, responderPublicKey: me.publicKey } },
       TAGS.wc_sessionPropose[1], TTL.short);
     return { topic, namespaces };
   }
@@ -472,7 +481,7 @@ export class WalletConnectWallet {
     const prop = this.proposals.get(id);
     if (!prop) return;
     this.proposals.delete(id);
-    await this.publish(prop.pairingTopic, { id, jsonrpc: '2.0', error: { code: 5000, message } }, REJECT_TAG, TTL.short);
+    await this.publish(prop.pairingTopic, { id: prop.rpcId, jsonrpc: '2.0', error: { code: 5000, message } }, REJECT_TAG, TTL.short);
   }
 
   async disconnect(topic) {

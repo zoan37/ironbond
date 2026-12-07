@@ -620,12 +620,24 @@ static bool btc_address(const char **why, uint8_t pub_out[33], size_t *pub_len)
 // Address checks for every chain: the public test seed is called out on all of them.
 static uint32_t show_addr_since;
 static bool show_addr_released;
+static int show_addr_page;
+static int show_addr_pages;
 #define SHOW_ADDR_GUARD_MS 500u
+
+static void draw_show_addr_page(void)
+{
+    const char *hint = show_addr_pages > 1 ? "< > pages  X no  OK match" : "X no match   OK match";
+    show_addr_pages = review_draw_page(disp, &intent, hint, show_addr_page);
+    if (show_addr_pages > 1 && show_addr_page == 0)
+        review_draw_page(disp, &intent, "< > pages  X no  OK match", show_addr_page);
+}
 
 static void show_address_screen(void)
 {
     show_addr_since = hw_millis();
     show_addr_released = false;
+    show_addr_page = 0;
+    show_addr_pages = 1;
     if (wallet_is_test_seed())
         intent_add(&intent, "Seed (PUBLIC test seed)", "anyone can spend from it: never send funds", 0);
     if (intent.overflow) {
@@ -635,7 +647,7 @@ static void show_address_screen(void)
         state = H_IDLE;
         return;
     }
-    review_draw(disp, &intent, "X no match   OK match");
+    draw_show_addr_page();
     state = H_SHOW_ADDRESS;
 }
 
@@ -644,7 +656,10 @@ static void handle_address(bool show)
     static const uint8_t allowed[] = {T_PATH};
     const char *why = "Malformed request";
     begin_response();
-    bool xmr = get_path() && !strncmp(path, "m/44'/128'", 10);
+    uint32_t dp[BIP32_MAX_DEPTH];
+    size_t dn = 0;
+    bool has_path = get_path() && bip32_parse_path(path, dp, BIP32_MAX_DEPTH, &dn) == 0;
+    bool xmr = has_path && dn >= 2 && dp[0] == (44u | BIP32_HARDENED) && dp[1] == (128u | BIP32_HARDENED);
     if (xmr) {
         static const uint8_t allowed_xmr[] = {T_PATH, T_XMR_SUB};
         uint8_t sub[8] = {0};
@@ -675,7 +690,7 @@ static void handle_address(bool show)
         show_address_screen();
         return;
     }
-    bool sol = get_path() && !strncmp(path, "m/44'/501'", 10);
+    bool sol = has_path && dn >= 2 && dp[0] == (44u | BIP32_HARDENED) && dp[1] == (501u | BIP32_HARDENED);
     if (sol) {
         uint8_t pub[32];
         if (!proto_tlv_check(&req, allowed, 1) || !sol_path_from_req() || wallet_sol_pubkey(sol_path, 4, pub) ||
@@ -695,8 +710,8 @@ static void handle_address(bool show)
         show_address_screen();
         return;
     }
-    bool doge = get_path() && !strncmp(path, "m/44'/3'/", 9);
-    bool btc = get_path() && (!strncmp(path, "m/84", 4) || !strncmp(path, "m/86", 4) || doge);
+    bool doge = has_path && dn >= 2 && dp[0] == (44u | BIP32_HARDENED) && dp[1] == (3u | BIP32_HARDENED);
+    bool btc = has_path && (doge || (dn >= 1 && (dp[0] == (84u | BIP32_HARDENED) || dp[0] == (86u | BIP32_HARDENED))));
     uint8_t btc_pub[33];
     size_t btc_pub_len = 0;
     if (btc && proto_tlv_check(&req, allowed, 1) && btc_address(&why, btc_pub, &btc_pub_len)) {
@@ -967,7 +982,9 @@ static void handle_xmr_tx_sign(void)
         refuse("Upload corrupted (hash mismatch)");
         return;
     }
-    if (xmr_tx_parse(upload, upload_len, xmr_path, &xtx, &intent, &why)) {
+    // Parse public structure & fee guard ONLY before approval (zero private-key access
+    // until user approves in finish_signing -> closes coinbase/subaddress ownership oracle!).
+    if (xmr_tx_parse_public(upload, upload_len, xmr_path, &xtx, &intent, &why)) {
         xmr_tx_clear(&xtx);
         refuse(why ? why : "Malformed Monero transaction");
         return;
@@ -1289,7 +1306,12 @@ static void handle_fw_upload(void)
         fw_staging = true;
         session_start_ms = session_rx_ms = hw_millis();
     }
-    if (!fw_staging || hw_fw_stage_write((uint32_t)off, data, len) != 0) {
+    if (!fw_staging) {
+        // Reject immediately without touching staging flash (prevents unauthenticated flash-wear DoS).
+        respond(ST_BAD_REQUEST, "No firmware upload in progress");
+        return;
+    }
+    if (hw_fw_stage_write((uint32_t)off, data, len) != 0) {
         hw_fw_stage_abort();
         fw_staging = false;
         respond(ST_BAD_REQUEST, "Firmware upload out of order or too large");
@@ -1310,7 +1332,11 @@ static void handle_fw_commit(void)
         refuse("Firmware updates require the signed bootloader");
         return;
     }
-    if (!was_staging || !proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
+    if (!was_staging) {
+        refuse("No firmware upload in progress");
+        return;
+    }
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !proto_tlv_u64(&req, T_LEN, &len) ||
         !tlv_fixed(T_HASH, want, 32) || len > UINT32_MAX) {
         hw_fw_stage_abort();
         fw_staging = false;
@@ -1554,14 +1580,15 @@ static void finish_signing(flow_result_t res)
         snprintf(detail, sizeof(detail), "Sending key images...");
     } else if (res == FLOW_APPROVED && is_xmr_tx) {
         REQUIRE_APPROVED(res);
-        if (xmr_tx_build(&xtx) == 0) {
+        const char *why = NULL;
+        if (xmr_tx_verify_inputs(&xtx, xmr_path, &why) == 0 && xmr_tx_build(&xtx) == 0) {
             xmr_tx_ready = true;
             session_start_ms = session_rx_ms = hw_millis();
             respond(ST_OK, NULL);
             snprintf(detail, sizeof(detail), "Building the transaction with your computer...");
         } else {
             xmr_tx_clear(&xtx);
-            respond(ST_REFUSED, "Could not build the transaction");
+            respond(ST_REFUSED, why ? why : "Could not build the transaction");
             res = FLOW_REJECTED;
         }
     } else if (res == FLOW_APPROVED && is_xmr_watch) {
@@ -1667,6 +1694,7 @@ static void finish_signing(flow_result_t res)
                 uint8_t aux[32];
                 hw_rng_fill(aux, sizeof(aux));  // BIP340 aux randomness (side-channel hardening)
                 ok = secp_taproot_sign(priv, digests[i], aux, sigs[i]) == 0;
+                hw_zeroize(aux, sizeof(aux));
             } else if (ok) {
                 ok = secp_sign_low_r(digests[i], priv, sigs[i], sigs[i] + 32) == 0;
             }
@@ -1755,8 +1783,33 @@ bool host_tick(uint8_t pressed, uint8_t held)
     case H_SHOW_ADDRESS:
         if (!(held & BTN_MASK(BTN_APPROVE)))
             show_addr_released = true;
+        if (show_addr_pages > 1) {
+            if ((pressed & BTN_MASK(BTN_LEFT)) && show_addr_page > 0) {
+                show_addr_page--;
+                show_addr_since = hw_millis();
+                show_addr_released = false;
+                draw_show_addr_page();
+                return true;
+            } else if ((pressed & BTN_MASK(BTN_RIGHT)) && show_addr_page + 1 < show_addr_pages) {
+                show_addr_page++;
+                show_addr_since = hw_millis();
+                show_addr_released = false;
+                draw_show_addr_page();
+                return true;
+            }
+        }
+        if ((pressed & BTN_MASK(BTN_APPROVE)) && !(pressed & BTN_MASK(BTN_REJECT)) &&
+            show_addr_released && show_addr_page + 1 < show_addr_pages &&
+            hw_millis() - show_addr_since >= SHOW_ADDR_GUARD_MS) {
+            show_addr_page++;
+            show_addr_since = hw_millis();
+            show_addr_released = false;
+            draw_show_addr_page();
+            return true;
+        }
         if ((pressed & BTN_MASK(BTN_REJECT)) ||
             ((pressed & BTN_MASK(BTN_APPROVE)) && show_addr_released &&
+             show_addr_page + 1 >= show_addr_pages &&
              hw_millis() - show_addr_since >= SHOW_ADDR_GUARD_MS)) {
             bool match = (pressed & BTN_MASK(BTN_APPROVE)) && !(pressed & BTN_MASK(BTN_REJECT));
             begin_response();

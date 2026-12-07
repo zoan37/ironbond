@@ -244,13 +244,15 @@ static int our_tap_derivation(const kv_t *kv, uint32_t fp, uint8_t xonly[32], ui
         return -1;
     rd_t v = {kv->val, kv->val + kv->vlen, false};
     uint64_t leaves = rd_varint(&v);
+    if (v.err || leaves != 0)
+        return -1;  // only key-path Taproot entries (no script-path leaves)
     const uint8_t *fpb = rd_bytes(&v, 4);
     if (v.err)
         return -1;
     uint32_t got = (uint32_t)fpb[0] << 24 | (uint32_t)fpb[1] << 16 | (uint32_t)fpb[2] << 8 | fpb[3];
     if (got != fp)
         return 0;
-    if (leaves != 0 || (size_t)(v.end - v.p) != 4 * WALLET_BTC_DEPTH)
+    if ((size_t)(v.end - v.p) != 4 * WALLET_BTC_DEPTH)
         return -1;
     memcpy(xonly, kv->key + 1, 32);
     for (int i = 0; i < WALLET_BTC_DEPTH; i++)

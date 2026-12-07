@@ -170,7 +170,13 @@ def main():
         b, u = w.balance()
         print(f"balance {xmr(b)} (unlocked {xmr(u)}); run sync first for an exact figure")
     elif a.cmd == "send":
-        amount = int(Decimal(a.amount) * 10**12)
+        dec = Decimal(a.amount)
+        if not dec.is_finite() or dec <= 0:
+            raise ValueError(f"invalid XMR amount: {a.amount!r}")
+        piconero = dec * Decimal(10**12)
+        if piconero != int(piconero):
+            raise ValueError(f"XMR amount has more than 12 decimal places: {a.amount!r}")
+        amount = int(piconero)
         print("Review and approve on the device...")
         txid, fee = w.send(a.address, amount)
         print(f"sent {xmr(amount)} (fee {xmr(fee)}): {txid}")

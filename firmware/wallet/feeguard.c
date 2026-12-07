@@ -13,8 +13,6 @@ static void raise_to(intent_t *in, risk_t r, const char *msg, const char *fee_te
 {
     if (in->risk > r)
         return;  // a stronger warning (e.g. an unlimited approval) stays
-    if (in->risk == r && in->warning[0])
-        return;
     char fee_msg[sizeof(in->warning)] = {0};
     snprintf(fee_msg, sizeof(fee_msg), msg, fee_text);
     in->risk = r;

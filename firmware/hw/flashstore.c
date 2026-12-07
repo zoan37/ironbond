@@ -56,8 +56,10 @@ static int bank_status(int b, uint32_t *g)
     bool p_ok = bank_hdr_ok(h, BANK_MAGIC, &pg);
     bool m_ok = bank_hdr_ok(h + 16, BANK_MAGIC2, &mg);
     if (p_ok && m_ok) {
-        if (pg != mg)
+        if (pg != mg) {
+            *g = ((int32_t)(pg - mg) > 0) ? pg : mg;
             return BANK_DAMAGED_M;
+        }
         *g = pg;
         return BANK_VALID;
     }
@@ -112,10 +114,21 @@ static int64_t walk(int b, rec_fn fn, void *ctx, bool *torn_tail)
                 return -1;
             return off;  // clean end of log
         }
+        if (h_ecc) {
+            // Torn header quad-word: do NOT re-read h[2..15] (would fire a second ECC NMI
+            // and poison the rest_erased ECC check below!).
+            bool rest_erased = is_erased(p + off + 16, dev->bank_size - (off + 16));
+            if (rest_erased && !take_ecc_fault()) {
+                if (torn_tail)
+                    *torn_tail = true;
+                return off;
+            }
+            return -1;
+        }
         rec_t r = {.off = off, .name_len = h[2], .flags = h[3], .data_len = rd32(h + 4)};
         uint32_t h_crc = rd32(h + 8);
         uint32_t h_crc_inv = rd32(h + 12);
-        bool hdr_ok = !h_ecc && (uint16_t)(h[0] | h[1] << 8) == REC_MAGIC && r.name_len > 0 &&
+        bool hdr_ok = !take_ecc_fault() && (uint16_t)(h[0] | h[1] << 8) == REC_MAGIC && r.name_len > 0 &&
                       r.name_len <= FS_NAME_MAX && r.data_len <= FS_DATA_MAX && h_crc_inv == ~h_crc;
         uint32_t body_pad = hdr_ok ? pad16((uint32_t)r.name_len + r.data_len) : 0u;
         uint32_t span = 16u + body_pad + 16u;

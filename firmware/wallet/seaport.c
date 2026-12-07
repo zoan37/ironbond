@@ -305,6 +305,39 @@ static const char *order_type_str(uint8_t ot)
     }
 }
 
+// Returns true if the lower endpoint of a seller payout is zero or drops below 10%
+// of the higher endpoint (catches both 0-payout and 1-wei Dutch-auction drainers).
+static int be256_cmp(const uint8_t a[32], const uint8_t b[32])
+{
+    for (int i = 0; i < 32; i++) {
+        if (a[i] != b[i])
+            return a[i] < b[i] ? -1 : 1;
+    }
+    return 0;
+}
+
+static bool payout_drops_precipitously(const uint8_t a_be[32], const uint8_t b_be[32])
+{
+    if (is_zero(a_be, 32) || is_zero(b_be, 32))
+        return true;
+    int cmp = be256_cmp(a_be, b_be);
+    if (cmp == 0)
+        return false;
+    const uint8_t *lo_be = cmp < 0 ? a_be : b_be;
+    const uint8_t *hi_be = cmp < 0 ? b_be : a_be;
+    // Compute 10 * lo_be in big-endian; if it overflows 256 bits, 10*lo > hi so NOT < 10%.
+    uint8_t ten_lo[32];
+    uint32_t carry = 0;
+    for (int i = 31; i >= 0; i--) {
+        uint32_t v = (uint32_t)lo_be[i] * 10u + carry;
+        ten_lo[i] = (uint8_t)(v & 0xFFu);
+        carry = v >> 8;
+    }
+    if (carry != 0)
+        return false;
+    return be256_cmp(ten_lo, hi_be) < 0;
+}
+
 int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t *in, const char **why)
 {
     *why = NULL;
@@ -373,7 +406,7 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
             has_variable = true;
         if (memcmp(o->consideration[i].recipient, o->offerer, 20) == 0) {
             seller_receives = true;
-            if (is_zero(o->consideration[i].start_amount, 32) || is_zero(o->consideration[i].end_amount, 32))
+            if (payout_drops_precipitously(o->consideration[i].start_amount, o->consideration[i].end_amount))
                 seller_zero_endpoint = true;
         }
     }
@@ -434,7 +467,7 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
     } else if (seller_zero_endpoint) {
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),
-                 "DANGER: Your Seaport auction payout reaches ZERO! A buyer can take your asset(s) for free.");
+                 "DANGER: Your Seaport auction payout drops below 10%% (or to ZERO)! A buyer can take your asset(s) for almost nothing.");
     } else if (has_suspicious_erc721_offer) {
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),

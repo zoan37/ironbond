@@ -12,6 +12,7 @@
 #include "hkdf.h"
 #include "hmac.h"
 #include "hw/zeroize.h"
+extern void policy_clear_ram(void) __attribute__((weak));
 #include "pq.h"
 #include "ripemd160.h"
 #include "secp.h"
@@ -104,6 +105,8 @@ void wallet_clear(void)
     hw_zeroize(active_mnemonic, sizeof(active_mnemonic));
     hw_zeroize(active_passphrase, sizeof(active_passphrase));
     seed_set = seed_is_test = has_passphrase = false;
+    if (policy_clear_ram)
+        policy_clear_ram();
 }
 
 bool wallet_has_seed(void)

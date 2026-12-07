@@ -343,17 +343,17 @@ static void save(bool remember_passphrase)
         message("PIN SET", C_GREEN,
                 remember_passphrase ? "Seed + passphrase stored encrypted." : "Seed stored (passphrase NOT saved).",
                 "Needs this PIN and all three secure chips.", "The device starts locked from now on.", S_IDLE);
-    else if (rc == KS_BOUND)
+    else if (keystore_setup_interrupted()) {
+        const char *err = keystore_last_error();
+        message("PIN INTERRUPTED", C_RED, "Old PIN no longer works; seed is in RAM.",
+                (err && err[0]) ? err : "Keep your 24-word backup ready.", "Press OK to retry setting a PIN now.", S_NEW);
+    } else if (rc == KS_BOUND)
         message("OTHER WORDS", C_RED, "The secure chips belong to another seed.", "Restore the words they were set up with",
                 "to use them again. Nothing was changed.", S_IDLE);
     else if (!sim_se && !hw_bind)
         message("RDP0 ACTIVE", C_RED, "STM32 read protection (RDP1) is off.",
                 "Enable RDP >= 1 before setting a PIN.", "Keep your 24-word backup ready.", S_IDLE);
-    else if (keystore_setup_interrupted()) {
-        const char *err = keystore_last_error();
-        message("PIN INTERRUPTED", C_RED, "Old PIN no longer works; seed is in RAM.",
-                (err && err[0]) ? err : "Keep your 24-word backup ready.", "Press OK to retry setting a PIN now.", S_NEW);
-    } else {
+    else {
         const char *err = keystore_last_error();
         message("ERROR", C_RED, "Could not store the seed.",
                 (err && err[0]) ? err : "If your PIN stops working, restore from", "your recovery words.", S_IDLE);

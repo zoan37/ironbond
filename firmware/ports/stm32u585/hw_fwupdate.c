@@ -31,6 +31,7 @@ extern void ironbond_emergency_scrub(void) __attribute__((weak));
 
 static bool stage_active;
 static bool stage_verified;
+static bool stage_dirty;           // true only once hw_fw_stage_begin() has touched staging flash
 static uint32_t stage_attempts;
 static uint32_t stage_pos;         // total bytes accepted (including tail[])
 static uint32_t stage_erased_end;  // exclusive logical address erased so far in Slot B
@@ -142,6 +143,7 @@ int hw_fw_stage_begin(void)
     memset(stage_tail, 0xFF, sizeof(stage_tail));
 
     // Always clear any stale commit marker FIRST so an interrupted upload can never trigger install.
+    stage_dirty = true;
     if (stage_erase_page(STAGE_COMMIT_ADDR) != 0)
         return -1;
     stage_active = true;
@@ -312,21 +314,26 @@ int hw_fw_stage_commit(const hw_fw_info_t *info)
         return -1;
     stage_active = false;
     stage_verified = false;
+    stage_dirty = false;
     return 0;
 }
 
 void hw_fw_stage_abort(void)
 {
+    bool need_erase = stage_dirty;
     stage_active = false;
     stage_verified = false;
-    stage_active = false;
-    stage_verified = false;
+    stage_dirty = false;
     stage_pos = 0u;
     stage_erased_end = STAGE_HDR_ADDR;
     stage_tail_len = 0u;
     memset(stage_tail, 0xFF, sizeof(stage_tail));
-    (void)stage_erase_page(STAGE_COMMIT_ADDR);
-    (void)stage_erase_page(STAGE_HDR_ADDR);
+    // Only touch flash when hw_fw_stage_begin() actually opened a staging session;
+    // prevents unauthenticated repeat aborts from wearing out staging flash pages.
+    if (need_erase) {
+        (void)stage_erase_page(STAGE_COMMIT_ADDR);
+        (void)stage_erase_page(STAGE_HDR_ADDR);
+    }
 }
 
 extern void __attribute__((noreturn)) hw_fatal_scrub_and_reset(void);

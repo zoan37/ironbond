@@ -371,8 +371,11 @@ static __attribute__((noinline)) ks_rc_t open_key(const char *pin, uint8_t blob[
         return KS_INTERRUPTED;
     if (prc == HW_STORAGE_ERROR)
         return KS_ERROR;
-    if (hw_storage_read(BLOB_KEY, blob, BLOB_LEN) != BLOB_LEN || memcmp(blob, "IBKS", 4) || blob[4] < 1 || blob[4] > KS_VERSION)
+    int brc = hw_storage_read(BLOB_KEY, blob, BLOB_LEN);
+    if (brc == HW_STORAGE_NOT_FOUND)
         return KS_NO_SEED;
+    if (brc != BLOB_LEN || memcmp(blob, "IBKS", 4) || blob[4] < 1 || blob[4] > KS_VERSION)
+        return KS_ERROR;
     if (!keystore_pin_valid(pin)) {
         *attempts_left = keystore_attempts_left();
         return KS_WRONG_PIN;  // malformed input never reaches a chip or costs an attempt

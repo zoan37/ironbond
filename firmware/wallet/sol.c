@@ -363,8 +363,9 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         intent_add(in, label, amt, 0);  // rent paid by this wallet (refundable if closed)
     }
     // Fee: 5000 lamports per signature, plus priority: units x price (micro-lamports).
+    // Include 3,000 CU per ComputeBudget builtin instruction (Solana runtime default).
     if (!have_limit)
-        cu_limit = 200000ULL * (uint64_t)non_budget;  // Solana's default per instruction
+        cu_limit = 200000ULL * (uint64_t)non_budget + 3000ULL * (uint64_t)(ninstr - non_budget);
     if (cu_limit > 1400000)
         cu_limit = 1400000;
     // units x price can overflow 64 bits for an absurd price; wrapping would make the

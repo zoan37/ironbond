@@ -279,6 +279,11 @@ static void prove_seaport_intent_invariants(void)
         assert(in.risk >= RISK_WARN);  // Seaport is NEVER RISK_NONE
         if (!seller_paid)
             assert(in.risk == RISK_DANGER);  // free giveaway ALWAYS red DANGER + 3s hold!
+        if (seller_paid && o.n_consid == 1) {
+            const seaport_item_t *co = &o.consideration[0];
+            if (buf_zero(co->start_amount, 32) || buf_zero(co->end_amount, 32))
+                assert(in.risk == RISK_DANGER);  // zero-endpoint Dutch auction ALWAYS red DANGER!
+        }
         if (o.end_time > 4102444800ull ||
             (o.start_time <= UINT64_MAX - (90ull * 24 * 3600) && o.end_time > o.start_time + (90ull * 24 * 3600)))
             assert(in.risk == RISK_DANGER);  // long-lived (>90d) ALWAYS red DANGER!

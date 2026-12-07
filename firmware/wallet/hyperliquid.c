@@ -554,7 +554,8 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         break;
     }
     }
-    if ((a->kind == HL_WITHDRAW || a->kind == HL_USD_SEND || a->kind == HL_SPOT_SEND || a->kind == HL_SEND_ASSET) &&
+    if (a->mainnet &&
+        (a->kind == HL_WITHDRAW || a->kind == HL_USD_SEND || a->kind == HL_SPOT_SEND || a->kind == HL_SEND_ASSET) &&
         eth_parse_address(a->destination, who) == 0) {
         in->has_recipient = 1;
         memcpy(in->recipient, who, 20);

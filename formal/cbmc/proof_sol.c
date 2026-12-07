@@ -396,11 +396,12 @@ static void prove_priority_fee_guard(void)
     const char *why = NULL;
     int rc = sol_message_intent(msg, pos, signer, NULL, 0, &in, &why);
 
-    if (cu_price > (UINT64_MAX - 999999ULL) / 200000ULL) {
+    // Default CU budget = 200,000 (System Transfer) + 3,000 (ComputeBudget builtin) = 203,000 CU.
+    if (cu_price > (UINT64_MAX - 999999ULL) / 203000ULL) {
         assert(rc == -1);
         assert(why != NULL);
     } else {
-        uint64_t prio = (200000ULL * cu_price + 999999ULL) / 1000000ULL;
+        uint64_t prio = (203000ULL * cu_price + 999999ULL) / 1000000ULL;
         uint64_t fee = 5000ULL + prio;
         if (fee > FEE_SOL.refuse) {
             assert(rc == -1);

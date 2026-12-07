@@ -13,5 +13,6 @@ uint32_t usb_cdc_session_id(void);
 int usb_cdc_write(const uint8_t *buf, size_t len);
 int usb_cdc_write_session(const uint8_t *buf, size_t len, uint32_t expected_session);
 int usb_cdc_read(uint8_t *buf, size_t max, uint32_t timeout_ms);
+void usb_cdc_flush_rx(void);
 
 #endif

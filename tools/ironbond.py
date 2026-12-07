@@ -398,6 +398,9 @@ def _hl_digest(kind, mainnet, sig_chain, to, amount, token, agent, agent_name, t
     elif kind == "approvebuilderfee":
         tstr = "HyperliquidTransaction:ApproveBuilderFee(string hyperliquidChain,string maxFeeRate,address builder,uint64 nonce)"
         vals = [keccak256(chain_s), keccak256(amount.encode()), _abi_addr(to), _abi_u256(time_ms)]
+    elif kind == "acceptterms":
+        tstr = "HyperliquidTransaction:AcceptTerms(string hyperliquidChain,uint64 time)"
+        vals = [keccak256(chain_s), _abi_u256(time_ms)]
     else:
         raise ValueError(f"unknown Hyperliquid kind: {kind}")
     sh = keccak256(keccak256(tstr.encode()) + b"".join(vals))

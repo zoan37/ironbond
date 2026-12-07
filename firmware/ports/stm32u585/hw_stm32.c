@@ -324,6 +324,7 @@ static bool uart_take_overflow(void)
     if (hit) {
         uart_rx_tail = uart_rx_head;
         uart_rx_overflow = 0;
+        hw_zeroize(uart_rx_buf, sizeof(uart_rx_buf));
     }
     __set_PRIMASK(primask);
     return hit;
@@ -338,6 +339,8 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
         active_transport = cur_t;
         active_usb_session = cur_sess;
         uart_flush_rx();
+        if (!use_usb)
+            usb_cdc_flush_rx();
         return -1;  // out-of-band discontinuity: caller resets protocol parser before reading new session
     }
     active_transport = cur_t;
@@ -357,12 +360,18 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
         }
         if (uart_take_overflow())
             return -1;  // overflow during drain: discard this batch and resync
+        uint32_t primask = __get_PRIMASK();
+        __disable_irq();
         uint16_t tail = uart_rx_tail;
+        bool got = false;
         if (tail != uart_rx_head) {
             buf[n++] = uart_rx_buf[tail];
-            uart_rx_buf[tail] = 0;
+            ((volatile uint8_t *)uart_rx_buf)[tail] = 0;
             uart_rx_tail = (uint16_t)((tail + 1u) & (UART_RX_CAP - 1u));
-        } else if (n || ms - start >= timeout_ms) {
+            got = true;
+        }
+        __set_PRIMASK(primask);
+        if (!got && (n || ms - start >= timeout_ms)) {
             break;
         }
     }
@@ -476,16 +485,24 @@ static int i2c_xfer(uint8_t addr, bool read, uint8_t *buf, size_t len)
 {
     uint32_t start = ms;
     size_t done = 0, chunk = len > 255 ? 255 : len;
-    I2C1->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+    I2C1->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF | I2C_ICR_BERRCF | I2C_ICR_ARLOCF;
+    I2C1->ISR = I2C_ISR_TXE;  // flush any stale TXDR byte before starting a new transaction
     I2C1->CR2 = (uint32_t)addr << 1 << I2C_CR2_SADD_Pos | (read ? I2C_CR2_RD_WRN : 0) |
                 (uint32_t)chunk << I2C_CR2_NBYTES_Pos | (len > 255 ? I2C_CR2_RELOAD : I2C_CR2_AUTOEND) | I2C_CR2_START;
     for (;;) {
         uint32_t isr = I2C1->ISR;
+        if (isr & (I2C_ISR_BERR | I2C_ISR_ARLO)) {
+            I2C1->ICR = I2C_ICR_BERRCF | I2C_ICR_ARLOCF | I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+            I2C1->ISR = I2C_ISR_TXE;
+            i2c_reset();
+            return -1;
+        }
         if (isr & I2C_ISR_NACKF) {  // address or data not acknowledged (ATECC: busy)
             uint32_t nack_start = ms;
             while (!(I2C1->ISR & I2C_ISR_STOPF) && ms - nack_start < 20u)
                 ;
             I2C1->ICR = I2C_ICR_NACKCF | I2C_ICR_STOPCF;
+            I2C1->ISR = I2C_ISR_TXE;  // flush TXDR so a NACKed write byte never leaks to the next slave
             return -1;
         }
         if (!read && (isr & I2C_ISR_TXIS) && done < len) {

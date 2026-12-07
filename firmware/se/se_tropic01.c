@@ -48,12 +48,13 @@ static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
     ret = lt_get_info_cert_store(h, &store);
     if (ret == LT_OK)
         ret = lt_get_st_pub(&store, stpub);
+    bool need_pin = false;
     if (ret == LT_OK) {
         int n = hw_storage_read(STPUB_NAME, pinned, sizeof(pinned));
         if (n == (int)sizeof(pinned))
             ret = consteq(pinned, stpub, sizeof(stpub)) ? LT_OK : LT_FAIL;  // not the chip we set up with
         else if (n == HW_STORAGE_NOT_FOUND && may_pin)
-            ret = hw_storage_write(STPUB_NAME, stpub, sizeof(stpub)) == 0 ? LT_OK : LT_FAIL;  // first setup only
+            need_pin = true;  // defer pinning until AFTER lt_session_start() authenticates the chip!
         else
             ret = LT_FAIL;  // storage error, corrupted pin record, or not set up
     }
@@ -61,6 +62,8 @@ static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
     // Production: our own pairing key, provisioned once (docs/key-storage.md).
     if (ret == LT_OK)
         ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);
+    if (ret == LT_OK && need_pin)
+        ret = hw_storage_write(STPUB_NAME, stpub, sizeof(stpub)) == 0 ? LT_OK : LT_FAIL;
     if (ret != LT_OK)
         lt_deinit(h);
     return ret;
@@ -367,7 +370,8 @@ se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32]
     uint32_t cur_seq = 0;
     se_rc_t rc = SE_ERROR;
     hw_zeroize(secret, 32);
-    *attempts_left = 0;
+    if (attempts_left)
+        *attempts_left = 0;
     if (open_session(h, false) != LT_OK)
         return SE_ERROR;
     if (load_journal(h, &n, &cur_slot, &cur_seq) != 1)
@@ -380,7 +384,8 @@ se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32]
     n.i--;
     if (store_next(h, &n, &cur_slot, &cur_seq) != LT_OK)
         goto out;
-    *attempts_left = n.i;
+    if (attempts_left)
+        *attempts_left = n.i;
     hmac(zeros, 32, proof, 32, v);
     if (lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)n.i, v, w) != LT_OK)  // a wrong v destroys this slot
         goto out;
@@ -401,7 +406,8 @@ se_rc_t tr01_release(lt_handle_t *h, const uint8_t proof[32], uint8_t secret[32]
     n.i = n.max;
     if (store_next(h, &n, &cur_slot, &cur_seq) != LT_OK)
         goto out;
-    *attempts_left = n.max;
+    if (attempts_left)
+        *attempts_left = n.max;
     hmac(s, 32, (const uint8_t *)"2", 1, secret);
     rc = SE_OK;
 out:

@@ -15,11 +15,20 @@ static const uint32_t PQ_COIN_TYPE = 9991;  // Ironbond PQ coin type (all-harden
 static volatile uint32_t slh_kat_state = 0; // 0 = untested, PQ_CHECK_OK = passed, PQ_CHECK_BAD = failed
 static volatile uint32_t slh_kat_inv = 0;   // ~PQ_CHECK_OK only when passed
 
-bool pq_slh_selftest_passed(void)
+int pq_slh_selftest_status(void)
 {
     uint32_t st = slh_kat_state;
     uint32_t inv = slh_kat_inv;
-    return st == PQ_CHECK_OK && inv == ~PQ_CHECK_OK;
+    if (st == PQ_CHECK_OK && inv == ~PQ_CHECK_OK)
+        return 1;
+    if (st == 0u && inv == 0u)
+        return 0;
+    return -1;
+}
+
+bool pq_slh_selftest_passed(void)
+{
+    return pq_slh_selftest_status() == 1;
 }
 
 int pq_slh_selftest(void)
@@ -529,6 +538,25 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
             *why = "Refusing to blind-sign non-printable or control characters";
             return -1;
         }
+        // Refuse bare hex hashes (>= 40 hex chars, optional 0x prefix): looks like an opaque hash.
+        {
+            size_t h0 = (req->msg_len >= 2 && req->msg[0] == '0' && (req->msg[1] == 'x' || req->msg[1] == 'X')) ? 2 : 0;
+            size_t hlen = req->msg_len - h0;
+            if (hlen >= 40) {
+                bool all_hex = true;
+                for (size_t i = h0; i < req->msg_len; i++) {
+                    uint8_t c = req->msg[i];
+                    if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'))) {
+                        all_hex = false;
+                        break;
+                    }
+                }
+                if (all_hex) {
+                    *why = "Refusing to blind-sign raw hex hash as a PQ message";
+                    return -1;
+                }
+            }
+        }
         if (req->msg_len > payload_cap) {
             *why = "PQ message exceeds buffer";
             return -1;
@@ -542,6 +570,8 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
         text[req->msg_len] = 0;
 
         intent_init(intent, badge, 0x00D4FF, "Sign PQ message");
+        intent->risk = RISK_WARN;
+        snprintf(intent->warning, sizeof(intent->warning), "Free-form PQ message: confirm every character before signing.");
         intent_add(intent, "From", req->signer_addr, 1);
         intent_add(intent, "Path", req->path, 0);
         intent_add(intent, "Message", text, 2);  // 2 = byte-exact wrap (never swallows spaces)

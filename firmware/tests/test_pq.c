@@ -208,10 +208,15 @@ static void test_wallet_pq_derivation_and_intents(void)
     const char *ok_msg = "Sign in to Ironbond";
     ctrl_req.msg = (const uint8_t *)ok_msg;
     ctrl_req.msg_len = strlen(ok_msg);
-    CHECK(pq_build_intent(&ctrl_req, &in, payload, sizeof(payload), &plen, &ctx, &why) == 0,
-          "printable PQ message accepted");
+    CHECK(pq_build_intent(&ctrl_req, &in, payload, sizeof(payload), &plen, &ctx, &why) == 0 && in.risk == RISK_WARN,
+          "printable PQ message accepted with RISK_WARN");
     CHECK(strcmp(in.fields[2].label, "Message") == 0 && in.fields[2].is_address == 2,
           "PQ message rendered with byte-exact wrap (is_address == 2)");
+    const char *hex_msg = "0xdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef";
+    ctrl_req.msg = (const uint8_t *)hex_msg;
+    ctrl_req.msg_len = strlen(hex_msg);
+    CHECK(pq_build_intent(&ctrl_req, &in, payload, sizeof(payload), &plen, &ctx, &why) != 0,
+          "bare hex hash refused in PQ_INTENT_MESSAGE");
 
     // Leading, trailing, and consecutive spaces refused (no whitespace ambiguity)
     static const char *ws_bad[] = {" leading", "trailing ", "double  space"};

@@ -112,11 +112,17 @@ def check_header(image):
     """The same structural checks as the C verifier (fwimage.c): None if fine, else why not."""
     if len(image) < FW_HEADER_SIZE:
         return "image too short"
-    magic, fmt, mask, _version, size, phash, _build, _sigs, _pq_sigs = HEADER.unpack(image[:FW_HEADER_SIZE])
+    magic, fmt, mask, version, size, phash, _build, sigs, pq_sigs = HEADER.unpack(image[:FW_HEADER_SIZE])
     if magic != FW_MAGIC or fmt != FW_FORMAT or any(image[RESERVED]) or any(image[PAD]) or mask & ~0b111:
         return "not an ironbond firmware image (magic, format, reserved bytes or signature mask)"
+    if version == 0 or (version >> 24) != 0:
+        return f"invalid firmware version 0x{version:08x} (must be 0.0.1..255.255.255)"
     if size != len(image) - FW_HEADER_SIZE or hashlib.sha256(image[FW_HEADER_SIZE:]).digest() != phash:
         return "bad header or payload"
+    for i in range(FW_KEYS):
+        if not ((mask >> i) & 1):
+            if any(sigs[i * 64:(i + 1) * 64]) or any(pq_sigs[i * FW_PQ_SIG_SIZE:(i + 1) * FW_PQ_SIG_SIZE]):
+                return f"unused signature slot {i} contains non-zero bytes"
     return None
 
 
@@ -215,6 +221,7 @@ def main():
     s.add_argument("--index", type=int, required=True)
     s.add_argument("--test-keys", action="store_true")
     s.add_argument("--expect-payload-sha256", help="refuse to sign unless payload SHA-256 matches this hex digest")
+    s.add_argument("--expect-version", help="refuse to sign unless header version matches MAJOR.MINOR.PATCH")
     v = sub.add_parser("verify")
     v.add_argument("image")
     v.add_argument("--pubkeys", help="binary 3-key bundle (3 * 1984 bytes)")
@@ -254,15 +261,19 @@ def main():
     elif args.cmd == "sign":
         if not args.test_keys and not args.key:
             ap.error("provide --key <file> or --test-keys")
-        if not args.test_keys and not args.expect_payload_sha256:
-            ap.error("production signing requires --expect-payload-sha256 <hex> (verify reproducible build hash first)")
+        if not args.test_keys and (not args.expect_payload_sha256 or not args.expect_version):
+            ap.error("production signing requires --expect-payload-sha256 <hex> and --expect-version <MAJOR.MINOR.PATCH>")
         kp = test_key(args.index) if args.test_keys else load_key_file(args.key)
         with open(args.image, "rb") as f:
             raw_img = f.read()
         why = check_header(raw_img)
         if why:
             raise ValueError(why)
-        phash_hex = HEADER.unpack(raw_img[:FW_HEADER_SIZE])[5].hex()
+        hdr_fields = HEADER.unpack(raw_img[:FW_HEADER_SIZE])
+        hdr_ver, phash_hex = hdr_fields[3], hdr_fields[5].hex()
+        if args.expect_version and hdr_ver != parse_version(args.expect_version):
+            got_v = f"{hdr_ver >> 16}.{hdr_ver >> 8 & 255}.{hdr_ver & 255}"
+            raise ValueError(f"version mismatch: image has {got_v}, expected {args.expect_version}")
         if args.expect_payload_sha256 and phash_hex != args.expect_payload_sha256.strip().lower():
             raise ValueError(f"payload SHA-256 mismatch: image has {phash_hex}, expected {args.expect_payload_sha256}")
         signed = sign(raw_img, kp, args.index)

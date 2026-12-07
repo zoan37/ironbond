@@ -202,32 +202,6 @@ static int xmr_tx_parse_inner(const uint8_t *buf, size_t len, const uint32_t pat
         return -1;
     }
 
-    // Pass 2: private-key ownership, commitment, and key-image verification.
-    // Return ONE uniform error string for all failures here to prevent probing.
-    for (size_t i = 0; i < tx->n_in; i++) {
-        xmr_src_t *s = &tx->in[i];
-        uint8_t x[32], ak[32], C[32], sig[64];
-        bool ok = xmr_onetime(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], x, ak) == 0;
-        if (ok) {
-            if (s->coinbase)
-                memcpy(s->mask, ONE, 32);
-            else
-                xmr_commitment_mask(ak, s->mask);
-            xmr_commit(s->mask, s->amount, C);
-            ok = memcmp(C, s->C[s->real], 32) == 0;
-        }
-        hw_zeroize(x, sizeof(x));
-        hw_zeroize(ak, sizeof(ak));
-        if (ok)
-            ok = xmr_key_image(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], s->key_image, sig) == 0;
-        if (ok && i && memcmp(s->key_image, tx->in[i - 1].key_image, 32) >= 0)
-            ok = false;
-        if (!ok) {
-            *why = "An input could not be verified for this account";
-            return -1;
-        }
-    }
-
     char amt[40], acct[96];
     intent_init(in, "MONERO", 0xFF6600, "Send");
     for (size_t j = 0; j < tx->n_out; j++) {
@@ -251,12 +225,52 @@ static int xmr_tx_parse_inner(const uint8_t *buf, size_t len, const uint32_t pat
     return 0;
 }
 
-int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in, const char **why)
+int xmr_tx_parse_public(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in,
+                        const char **why)
 {
     int rc = xmr_tx_parse_inner(buf, len, path, tx, in, why);
     if (rc != 0)
         xmr_tx_clear(tx);
     return rc;
+}
+
+int xmr_tx_verify_inputs(xmr_tx_t *tx, const uint32_t path[3], const char **why)
+{
+    // Pass 2: private-key ownership, commitment, and key-image verification.
+    // Run ONLY after user approval in host.c (closes both error-string and review-presence oracles).
+    for (size_t i = 0; i < tx->n_in; i++) {
+        xmr_src_t *s = &tx->in[i];
+        uint8_t x[32], ak[32], C[32], sig[64];
+        bool ok = xmr_onetime(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], x, ak) == 0;
+        if (ok) {
+            if (s->coinbase)
+                memcpy(s->mask, ONE, 32);
+            else
+                xmr_commitment_mask(ak, s->mask);
+            xmr_commit(s->mask, s->amount, C);
+            ok = memcmp(C, s->C[s->real], 32) == 0;
+        }
+        hw_zeroize(x, sizeof(x));
+        hw_zeroize(ak, sizeof(ak));
+        if (ok)
+            ok = xmr_key_image(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], s->key_image, sig) == 0;
+        if (ok && i && memcmp(s->key_image, tx->in[i - 1].key_image, 32) >= 0)
+            ok = false;
+        if (!ok) {
+            xmr_tx_clear(tx);
+            if (why)
+                *why = "An input could not be verified for this account";
+            return -1;
+        }
+    }
+    return 0;
+}
+
+int xmr_tx_parse(const uint8_t *buf, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in, const char **why)
+{
+    if (xmr_tx_parse_public(buf, len, path, tx, in, why) != 0)
+        return -1;
+    return xmr_tx_verify_inputs(tx, path, why);
 }
 
 // ---- building it (after approval) ------------------------------------------------------------
@@ -455,6 +469,8 @@ out:
 
 void xmr_tx_set_bp(xmr_tx_t *tx, const uint8_t bp_hash[32])
 {
+    if (!tx->built || tx->have_bp)
+        return;
     // RingCT base: type 6 (CLSAG + BP+) | fee | 8-byte encrypted amounts | commitments
     uint8_t base_hash[32], hashes[96], t = 6;
     SHA3_CTX c;

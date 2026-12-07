@@ -216,6 +216,11 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
 uint32_t signflow_approval(void) { return g_signflow_latch; }
 void signflow_clear_approval(void) { g_signflow_latch = 0u; }
 void review_draw(hw_display_t *d, const intent_t *in, const char *hint) { (void)d; (void)in; (void)hint; }
+int review_draw_page(hw_display_t *d, const intent_t *in, const char *hint, int page)
+{
+    (void)d; (void)in; (void)hint; (void)page;
+    return 1;
+}
 void review_draw_result(hw_display_t *d, int ok, const char *detail) { (void)d; (void)ok; (void)detail; }
 
 // ---- Wallet / Policy / Crypto oracle stubs (all verified separately by CBMC) ----
@@ -341,6 +346,14 @@ int xmr_address(const uint32_t *p, size_t n, uint32_t maj, uint32_t min, char *o
     (void)p; (void)n; (void)maj; (void)min; if (cap > 1) { out[0] = '4'; out[1] = 0; } return 0;
 }
 int xmr_view_key(const uint32_t *p, size_t n, uint8_t view[32]) { (void)p; (void)n; memset(view, 1, 32); return 0; }
+int xmr_tx_parse_public(const uint8_t *raw, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in, const char **why)
+{
+    (void)raw; (void)len; (void)path; (void)tx; (void)in; *why = "stub"; return -1;
+}
+int xmr_tx_verify_inputs(xmr_tx_t *tx, const uint32_t path[3], const char **why)
+{
+    (void)tx; (void)path; if (why) *why = "stub"; return -1;
+}
 int xmr_tx_parse(const uint8_t *raw, size_t len, const uint32_t path[3], xmr_tx_t *tx, intent_t *in, const char **why)
 {
     (void)raw; (void)len; (void)path; (void)tx; (void)in; *why = "stub"; return -1;

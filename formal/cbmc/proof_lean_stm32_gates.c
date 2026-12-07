@@ -16,14 +16,20 @@
 //      no in-flight signing reply can leak across a USB reconnect/reset.
 #include <assert.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #include "boot_gates.h"
 #include "lean_spec_gen.h"
 
-// Minimal hw_millis stub for usb_cdc.c
+// Minimal hw_millis / hw_zeroize stubs for usb_cdc.c
 static uint32_t mock_now_ms = 0u;
 uint32_t hw_millis(void) { return mock_now_ms; }
+void hw_zeroize(void *p, size_t n)
+{
+    if (n > 0)
+        ((volatile uint8_t *)p)[0] = 0;
+}
 
 // Include the real STM32U585 USB CDC-ACM driver directly against mock_stm32/stm32u585xx.h.
 // Bound hardware-auto-cleared register spin-waits (GRSTCTL.TXFFLSH/RXFFLSH) for SAT tractability.

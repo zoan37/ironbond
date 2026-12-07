@@ -124,23 +124,8 @@ static int load_status(int kind, book_t *b)
         ram_sync_fp(fp);
         init_empty_book(b, kind);  // ram_sync_fp() may call policy_clear_ram(), which wipes work_book
         bool set = (kind == BOOK_RECIPIENTS) ? ram_recip_set : ram_agent_set;
-        if (!set) {
-            // Logically delete any legacy plaintext v2 book left by earlier firmware
-            // (superseded flashstore bytes are reclaimed on next sector compaction).
-            if (book_name(kind, name) == 0) {
-                memset(sealed, 0, sizeof(sealed));
-                int legacy = hw_storage_read(name, sealed, sizeof(sealed));
-                if (legacy == (int)sizeof(book_t) && !memcmp(sealed, "CSAB", 4) && sealed[4] == 2 &&
-                    sealed[5] == (uint8_t)kind) {
-                    if (hw_storage_erase(name) != 0) {
-                        hw_zeroize(sealed, sizeof(sealed));
-                        return LOAD_ERR;
-                    }
-                }
-                hw_zeroize(sealed, sizeof(sealed));
-            }
-            return LOAD_EMPTY;
-        }
+        if (!set)
+            return LOAD_EMPTY;  // strict plausible deniability: ZERO flash reads/writes/erases in passphrase mode
         *b = (kind == BOOK_RECIPIENTS) ? ram_recip : ram_agent;
         return LOAD_OK;
     }

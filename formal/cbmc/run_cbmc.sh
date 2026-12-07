@@ -171,7 +171,7 @@ run_proof "[13/28] Proving sol.c (never blind-sign: unknown program/v0 ALT/SPL m
 
 run_proof "[14/28] Proving message.c (EIP-191/SIWE: charset, raw-hex blind-sign, wrong-account + Lean equivalence)..." \
     --slice-formula --unwind 22 --object-bits 10 \
-    --unwindset msg_intent.0:240,msg_intent.1:10,msg_intent.2:10,msg_intent.3:60,msg_intent.4:10,siwe_intent.0:43,siwe_intent.1:4,siwe_intent.2:3,siwe_intent.3:10,add_long.0:2,is_hex.0:44,next_line.0:60,host_of.0:26,host_of.1:26,host_of.2:26,cbmc_fast_memcmp.0:50,prove_bare_hex_refused.0:44,prove_siwe_policy.0:42 \
+    --unwindset msg_intent.0:240,msg_intent.1:10,msg_intent.2:10,msg_intent.3:60,msg_intent.4:10,siwe_intent.0:43,siwe_intent.1:4,siwe_intent.2:3,siwe_intent.3:10,add_long.0:2,is_hex.0:44,next_line.0:60,host_of.0:26,host_of.1:26,cbmc_fast_memcmp.0:50,cbmc_fast_strcmp.0:65,cbmc_fast_strlen.0:65,prove_bare_hex_refused.0:44,prove_siwe_policy.0:42 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp -Dstrcmp=cbmc_fast_strcmp -Dstrlen=cbmc_fast_strlen \
     -I"$ROOT/firmware/wallet/include" \
     -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \

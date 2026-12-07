@@ -88,6 +88,13 @@ static bool host_of(const char *s, size_t n, char *out, size_t cap)
         for (const char *q = s + 1; q + 2 < end; q++) {
             char c = *q;
             if (c == ':' && q[1] == '/' && q[2] == '/') {
+                size_t slen = (size_t)(q - s);
+                bool is_http = (slen == 4 && (s[0] | 32) == 'h' && (s[1] | 32) == 't' && (s[2] | 32) == 't' &&
+                                (s[3] | 32) == 'p');
+                bool is_https = (slen == 5 && (s[0] | 32) == 'h' && (s[1] | 32) == 't' && (s[2] | 32) == 't' &&
+                                 (s[3] | 32) == 'p' && (s[4] | 32) == 's');
+                if (!is_http && !is_https)
+                    return false;  // non-http(s) scheme (e.g. javascript://) always triggers RISK_WARN
                 p = q + 3;
                 break;
             }
@@ -97,12 +104,10 @@ static bool host_of(const char *s, size_t n, char *out, size_t cap)
                 break;
         }
     }
-    const char *h = p;
-    for (const char *q = p; q < end && *q != '/' && *q != '?' && *q != '#'; q++)
-        if (*q == '@')
-            h = q + 1;  // drop user:pass@
     size_t o = 0;
-    for (const char *q = h; q < end && *q != '/' && *q != '?' && *q != '#'; q++) {
+    for (const char *q = p; q < end && *q != '/' && *q != '?' && *q != '#'; q++) {
+        if (*q == '\\' || *q == '@')
+            return false;  // reject backslash URL-parser differentials & userinfo (@) spoofing
         if (o + 1 >= cap)
             return false;  // never silently truncate host (prevents prefix-collision bypass)
         out[o++] = (*q >= 'A' && *q <= 'Z') ? (char)(*q + 32) : *q;
@@ -116,7 +121,7 @@ static bool valid_siwe_domain(const char *s, size_t n)
     if (!n)
         return false;
     // ERC-4361 permits an optional leading RFC 3986 scheme ("https://app.example.com"),
-    // followed strictly by authority (host[:port]) with no path, query, fragment, userinfo, or spaces.
+    // followed strictly by authority (host[:port]) with no path, query, fragment, userinfo, backslash, or spaces.
     size_t i = 0;
     if ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) {
         for (size_t q = 1; q + 2 < n; q++) {
@@ -135,7 +140,7 @@ static bool valid_siwe_domain(const char *s, size_t n)
         return false;
     for (; i < n; i++) {
         char c = s[i];
-        if (c == '/' || c == '?' || c == '#' || c == '@' || c == ' ')
+        if (c == '/' || c == '\\' || c == '?' || c == '#' || c == '@' || c == ' ')
             return false;
     }
     return true;

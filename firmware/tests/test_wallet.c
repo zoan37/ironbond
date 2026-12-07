@@ -260,8 +260,11 @@ static void test_entropy(void)
     static uint8_t a[ENTROPY_SAMPLE_LEN], b[ENTROPY_SAMPLE_LEN], bad[ENTROPY_SAMPLE_LEN];
     char dice[128];
     uint8_t out1[32], out2[32];
-    memset(dice, '3', 99);
-    dice[99] = 0;
+    static const char good_dice1[] =
+        "624315614233516543261253462145631526413546215342615436215634125361423561243652145632145632165432516";
+    static const char good_dice2[] =
+        "153462165423651423165432164523165243162543164253165342162453163542165423164352162534163452164532152";
+    memcpy(dice, good_dice1, 100);
     fake_random(a, sizeof(a), 1);
     fake_random(b, sizeof(b), 2);
     entropy_source_t src[2] = {{"mcu", a, sizeof(a)}, {"tropic01", b, sizeof(b)}};
@@ -284,7 +287,7 @@ static void test_entropy(void)
     CHECK(entropy_mix(src, 2, dice, out2) == ENTROPY_ERR_DICE_BAD, "roll of 7 accepted");
     dice[98] = '4';
     CHECK(entropy_mix(src, 2, dice, out2) == ENTROPY_OK && memcmp(out1, out2, 32), "one die changed, same seed");
-    dice[98] = '3';
+    dice[98] = good_dice1[98];
 
     a[500] ^= 1;
     CHECK(entropy_mix(src, 2, dice, out2) == ENTROPY_OK && memcmp(out1, out2, 32), "one RNG bit changed, same seed");
@@ -296,9 +299,12 @@ static void test_entropy(void)
     entropy_source_t one_dead[2] = {src[0], {"atecc608", bad, sizeof(bad)}};
     CHECK(entropy_mix(one_dead, 2, dice, out2) == ENTROPY_ERR_REPEAT, "dead second source accepted");
 
-    // Same chip output, different dice -> different seed: dice alone carry the entropy.
+    // Patterned/constant dice MUST be rejected by entropy_mix / entropy_final directly.
     memset(dice, '6', 99);
-    CHECK(entropy_mix(src, 2, dice, out2) == ENTROPY_OK && memcmp(out1, out2, 32), "dice ignored");
+    dice[99] = 0;
+    CHECK(entropy_mix(src, 2, dice, out2) == ENTROPY_ERR_DICE_PATTERN, "all-sixes dice accepted by entropy_mix");
+    // Same chip output, different realistic dice -> different seed: dice alone carry the entropy.
+    CHECK(entropy_mix(src, 2, good_dice2, out2) == ENTROPY_OK && memcmp(out1, out2, 32), "dice ignored");
 }
 
 static void test_key(uint8_t priv[32])
@@ -1520,7 +1526,15 @@ static void test_hl_staking_seaport_nft(void)
               seaport_intent(&dutch2, dutch2.offerer, &in_d2, &why) == 0 &&
               memcmp(&in_d1, &in_d2, sizeof(intent_t)) != 0,
           "Seaport Dutch auction includes start time in review");
-    // 4. Huge uint256 ERC-1155 amount that overflows display must fail closed, never show "(overflow)"!
+    // 4. Dutch auction dropping from 10 ETH to 1 wei (or 0) must escalate to RISK_DANGER!
+    seaport_order_t one_wei = o;
+    memset(one_wei.consideration[0].start_amount, 0, 32);
+    one_wei.consideration[0].start_amount[24] = 0x8a;  // ~10 ETH
+    memset(one_wei.consideration[0].end_amount, 0, 32);
+    one_wei.consideration[0].end_amount[31] = 1;       // 1 wei!
+    CHECK(seaport_intent(&one_wei, one_wei.offerer, &in, &why) == 0 && in.risk == RISK_DANGER,
+          "Seaport 10 ETH -> 1 wei Dutch auction escalates to RISK_DANGER");
+    // 5. Huge uint256 ERC-1155 amount that overflows display must fail closed, never show "(overflow)"!
     seaport_order_t huge = o;
     huge.offer[0].item_type = SEAPORT_ERC1155;
     memset(huge.offer[0].start_amount, 0xff, 32);
