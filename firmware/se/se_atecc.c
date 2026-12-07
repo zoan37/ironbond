@@ -62,23 +62,60 @@ static void end(session_t *s)
     hw_zeroize(s, sizeof(*s));
 }
 
+// Burn any hardware attempt surplus (match - count > max) caused by a power cut mid-refill.
+// Uses unauthenticated Counter(Increment) with periodic sleep/wake to satisfy the 0.7 s min
+// ATECC608B hardware watchdog, ensuring the chip immediately self-heals fail-closed on wake.
+static se_rc_t burn_surplus(session_t *s)
+{
+    uint8_t steps = 0;
+    while (s->max > 0 && s->match > s->max && s->count < s->match - s->max) {
+        if (steps && (steps & 7u) == 0) {
+            atecc_sleep();
+            if (atecc_wake() != ATECC_OK)
+                return SE_ERROR;
+        }
+        if (atecc_counter(1, 0, &s->count) != ATECC_OK)
+            return SE_ERROR;
+        steps++;
+    }
+    return SE_OK;
+}
+
 // Wake the chip, identify it, and read where the counter stands.
-static se_rc_t begin(session_t *s)
+// When allow_torn_match is true (used ONLY by reset/provision recovery paths), a torn
+// Slot 6 CountMatch write does not permanently brick recovery: match/max default to 0
+// so refill() can rewrite Slot 6 once reset_key is verified.
+static se_rc_t begin_ex(session_t *s, bool allow_torn_match)
 {
     uint8_t m[32];
     memset(s, 0, sizeof(*s));
     if (se_secret_store_read(PAIR_NAME, s->pair, sizeof(s->pair)) != 0)
         return SE_ERROR;
     if (atecc_wake() != ATECC_OK || atecc_read_sn(s->sn) != ATECC_OK || atecc_counter(0, 0, &s->count) != ATECC_OK ||
-        atecc_read32(ATECC_ZONE_DATA, atecc_slot_addr(ATC_SLOT_MATCH, 0), m) != ATECC_OK || memcmp(m, m + 4, 4) != 0 ||
-        m[8] == 0) {
+        atecc_read32(ATECC_ZONE_DATA, atecc_slot_addr(ATC_SLOT_MATCH, 0), m) != ATECC_OK) {
         end(s);
         return SE_ERROR;
     }
+    if (memcmp(m, m + 4, 4) != 0 || m[8] == 0) {
+        if (!allow_torn_match) {
+            end(s);
+            return SE_ERROR;
+        }
+        s->match = s->count;
+        s->max = 0;
+        return SE_OK;
+    }
     s->match = (uint32_t)m[0] | (uint32_t)m[1] << 8 | (uint32_t)m[2] << 16 | (uint32_t)m[3] << 24;
     s->max = m[8];
+    if (!allow_torn_match && burn_surplus(s) != SE_OK) {
+        end(s);
+        return SE_ERROR;
+    }
     return SE_OK;
 }
+
+static se_rc_t begin(session_t *s) { return begin_ex(s, false); }
+static se_rc_t begin_recovery(session_t *s) { return begin_ex(s, true); }
 
 static uint8_t left_of(const session_t *s)
 {
@@ -95,7 +132,11 @@ static se_rc_t authorize(session_t *s, const uint8_t proof[32])
     if (left_of(s) == 0)
         return SE_LOCKED;
     atecc_rc_t rc = atecc_checkmac(ATC_SLOT_PROOF, proof, s->sn);
-    (void)atecc_counter(0, 0, &s->count);
+    if (atecc_counter(0, 0, &s->count) != ATECC_OK) {
+        // Conservatively account for the CheckMac increment so callers never skip refill().
+        if (s->count < UINT32_MAX)
+            s->count++;
+    }
     if (rc == ATECC_OK)
         return SE_OK;
     if (rc == ATECC_BUS_ERROR)
@@ -232,12 +273,22 @@ static se_rc_t atc_init_fresh_chip(void)
         memset(cfg + 90, 0, 6);
         memcpy(cfg + 96, key_cfg, 32);
 
+        uint8_t cfg_steps = 0;
         for (uint16_t w = 4u; w < 32u; w++) {
             if (w == 21u)  // bytes 84..87 are read-only lock bytes
                 continue;
+            if (cfg_steps && (cfg_steps & 7u) == 0) {
+                atecc_sleep();
+                if (atecc_wake() != ATECC_OK)
+                    goto out;
+            }
             if (atecc_command(ATECC_OP_WRITE, ATECC_ZONE_CONFIG, w, cfg + w * 4u, 4, NULL, NULL) != ATECC_OK)
                 goto out;
+            cfg_steps++;
         }
+        atecc_sleep();
+        if (atecc_wake() != ATECC_OK)
+            goto out;
         for (uint8_t blk = 0; blk < 4u; blk++) {
             if (atecc_read32(ATECC_ZONE_CONFIG, (uint16_t)(blk << 3), rb + blk * 32u) != ATECC_OK)
                 goto out;
@@ -248,6 +299,9 @@ static se_rc_t atc_init_fresh_chip(void)
         // Lock Config Zone with full 128-byte CRC-16 check (0x17 = Lock, p1 = 0x00 = Config + CRC).
         uint16_t crc = atecc_crc(rb, 128);
         if (atecc_command(0x17u, 0x00u, crc, NULL, 0, NULL, NULL) != ATECC_OK)
+            goto out;
+        atecc_sleep();
+        if (atecc_wake() != ATECC_OK)
             goto out;
     } else {
         // Resuming a Config-locked/Data-unlocked chip: verify immutable Config policy matches Ironbond.
@@ -395,7 +449,7 @@ se_rc_t atc_check_reset(const uint8_t reset_key[32])
     // Skip Slot 5 verification ONLY when atc_ensure_paired explicitly confirmed Data Zone is unlocked (0x55).
     if (fresh_unlocked)
         return SE_OK;
-    se_rc_t rc = begin(&s);
+    se_rc_t rc = begin_recovery(&s);
     if (rc != SE_OK)
         return rc;
     atc_bootstrap_key(s.pair, boot);
@@ -428,7 +482,7 @@ se_rc_t atc_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     if (prc != SE_OK)
         return prc;
     snprintf(atc_diag, sizeof(atc_diag), "begin");
-    se_rc_t rc = begin(&s);
+    se_rc_t rc = begin_recovery(&s);
     if (rc != SE_OK)
         return rc;
     // Bind (or confirm) the reset key: slot 5 is written with its current value,
@@ -571,6 +625,8 @@ se_bind_state_t atc_bind_state(void)
     // or interrupted first setup before Slot 5 was bound).
     uint8_t pair[32], boot[32], sn[9];
     int sr = se_secret_store_read(PAIR_NAME, pair, sizeof(pair));
+    if (sr == SE_SECRET_NOT_FOUND)
+        sr = se_secret_store_read(INIT_JOURNAL_NAME, pair, sizeof(pair));
     if (sr == SE_SECRET_NOT_FOUND) {
         hw_zeroize(pair, sizeof(pair));
         return SE_BIND_BOUND;

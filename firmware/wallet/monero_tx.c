@@ -159,9 +159,12 @@ static int xmr_tx_parse_inner(const uint8_t *buf, size_t len, const uint32_t pat
         return -1;
     }
 
+    // Pass 1: parse all inputs and verify all PUBLIC structural / sum / trailing-byte
+    // invariants BEFORE any private-key check (xmr_onetime / xmr_key_image), so an
+    // unapproved host cannot use flags=1 (coinbase) + distinct error messages as a
+    // pre-approval ownership or subaddress scanning oracle.
     for (size_t i = 0; i < tx->n_in; i++) {
         xmr_src_t *s = &tx->in[i];
-        uint8_t x[32], ak[32], C[32], sig[64];
         NEED(q, 32 + 4 + 4 + 4 + 8 + 1 + 1 + 1, *why);
         memcpy(s->tx_pub, q, 32);
         s->out_index = le32(q + 32);
@@ -188,30 +191,6 @@ static int xmr_tx_parse_inner(const uint8_t *buf, size_t len, const uint32_t pat
         s->P = (const uint8_t(*)[32])q;
         NEED(q, 32 * XMR_RING, *why);
         s->C = (const uint8_t(*)[32])q;
-        // Ours? (x*G must be the ring member we claim to spend) and how much?
-        // Use one uniform error message for both checks so an unapproved host cannot
-        // distinguish ownership mismatch from amount mismatch as a pre-approval oracle.
-        if (xmr_onetime(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], x, ak)) {
-            *why = "An input could not be verified for this account";
-            return -1;
-        }
-        if (s->coinbase)
-            memcpy(s->mask, ONE, 32);
-        else
-            xmr_commitment_mask(ak, s->mask);
-        xmr_commit(s->mask, s->amount, C);
-        hw_zeroize(x, sizeof(x));
-        hw_zeroize(ak, sizeof(ak));
-        if (memcmp(C, s->C[s->real], 32)) {
-            *why = "An input could not be verified for this account";
-            return -1;
-        }
-        if (xmr_key_image(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], s->key_image, sig))
-            return -1;
-        if (i && memcmp(s->key_image, tx->in[i - 1].key_image, 32) >= 0) {
-            *why = "Inputs must be sorted by key image";
-            return -1;
-        }
         if (__builtin_add_overflow(sum_in, s->amount, &sum_in))
             return -1;
     }
@@ -221,6 +200,32 @@ static int xmr_tx_parse_inner(const uint8_t *buf, size_t len, const uint32_t pat
     if (__builtin_add_overflow(sum_out, tx->fee, &need) || need != sum_in) {
         *why = "Inputs don't add up to outputs plus fee";
         return -1;
+    }
+
+    // Pass 2: private-key ownership, commitment, and key-image verification.
+    // Return ONE uniform error string for all failures here to prevent probing.
+    for (size_t i = 0; i < tx->n_in; i++) {
+        xmr_src_t *s = &tx->in[i];
+        uint8_t x[32], ak[32], C[32], sig[64];
+        bool ok = xmr_onetime(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], x, ak) == 0;
+        if (ok) {
+            if (s->coinbase)
+                memcpy(s->mask, ONE, 32);
+            else
+                xmr_commitment_mask(ak, s->mask);
+            xmr_commit(s->mask, s->amount, C);
+            ok = memcmp(C, s->C[s->real], 32) == 0;
+        }
+        hw_zeroize(x, sizeof(x));
+        hw_zeroize(ak, sizeof(ak));
+        if (ok)
+            ok = xmr_key_image(path, 3, s->tx_pub, s->out_index, s->major, s->minor, s->P[s->real], s->key_image, sig) == 0;
+        if (ok && i && memcmp(s->key_image, tx->in[i - 1].key_image, 32) >= 0)
+            ok = false;
+        if (!ok) {
+            *why = "An input could not be verified for this account";
+            return -1;
+        }
     }
 
     char amt[40], acct[96];

@@ -214,6 +214,7 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
     return g_signflow_res;
 }
 uint32_t signflow_approval(void) { return g_signflow_latch; }
+void signflow_clear_approval(void) { g_signflow_latch = 0u; }
 void review_draw(hw_display_t *d, const intent_t *in, const char *hint) { (void)d; (void)in; (void)hint; }
 void review_draw_result(hw_display_t *d, int ok, const char *detail) { (void)d; (void)ok; (void)detail; }
 

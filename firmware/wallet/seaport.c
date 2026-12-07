@@ -365,13 +365,17 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         }
     }
     bool seller_receives = false;
+    bool seller_zero_endpoint = false;
     for (uint8_t i = 0; i < o->n_consid; i++) {
         if (validate_item(o->chain_id, &o->consideration[i], why) != 0)
             return -1;
         if (memcmp(o->consideration[i].start_amount, o->consideration[i].end_amount, 32) != 0)
             has_variable = true;
-        if (memcmp(o->consideration[i].recipient, o->offerer, 20) == 0)
+        if (memcmp(o->consideration[i].recipient, o->offerer, 20) == 0) {
             seller_receives = true;
+            if (is_zero(o->consideration[i].start_amount, 32) || is_zero(o->consideration[i].end_amount, 32))
+                seller_zero_endpoint = true;
+        }
     }
 
     intent_init(in, ch->name, ch->rgb, "Seaport 1.6 order");
@@ -427,6 +431,10 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),
                  "YOU RECEIVE NOTHING in this Seaport order! Anyone can take your offered asset(s) for free.");
+    } else if (seller_zero_endpoint) {
+        in->risk = RISK_DANGER;
+        snprintf(in->warning, sizeof(in->warning),
+                 "DANGER: Your Seaport auction payout reaches ZERO! A buyer can take your asset(s) for free.");
     } else if (has_suspicious_erc721_offer) {
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),

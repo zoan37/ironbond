@@ -23,9 +23,10 @@ void signflow_start(hw_display_t *d, const intent_t *in, const char *why);
 flow_result_t signflow_tick(uint8_t pressed, uint8_t held);
 
 // FLOW_APPROVED only if the user really approved the current request (a latch set
-// at the one place approval happens, cleared by signflow_start). Signing code
-// checks this as well as the returned value: one glitch can't fake both.
+// at the one place approval happens, cleared by signflow_start / signflow_clear_approval).
+// Signing code checks this as well as the returned value: one glitch can't fake both.
 uint32_t signflow_approval(void);
+void signflow_clear_approval(void);
 
 // Redraw the current stage (e.g. after returning to this page).
 void signflow_redraw(void);

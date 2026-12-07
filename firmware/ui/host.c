@@ -80,6 +80,8 @@ static int v_offset;              // 0: EIP-1559 y_parity, 27: EIP-712 v
 static char path[48], address[100];  // ETH (42), bech32 (42-62), Monero (95)
 static bool blocked;
 static bool ae;                   // this request uses anti-exfil
+static volatile uint32_t ae_armed;
+#define AE_ARMED 0x6D92B43Cu
 static uint8_t ae_commits[MAX_SIGS][32];
 static uint32_t ae_since;
 static uint32_t session_rx_ms;
@@ -119,6 +121,7 @@ static void host_reset_session(bool cancel_ui)
         ae_cancel();
         state = H_IDLE;
     }
+    signflow_clear_approval();
 }
 
 // The device is taking the screen (menus, PIN, passphrase): whatever the host had
@@ -577,11 +580,13 @@ static void handle_sign_seaport(void)
 }
 
 // A Bitcoin receive/change address (m/84'/...), shown or returned like an ETH one.
-static bool btc_address(const char **why)
+static bool btc_address(const char **why, uint8_t pub_out[33], size_t *pub_len)
 {
     uint32_t p[BIP32_MAX_DEPTH];
     size_t n;
     uint8_t pub[33], h160[20], internal[32], output[32];
+    if (pub_len)
+        *pub_len = 0;
     bool ok = bip32_parse_path(path, p, BIP32_MAX_DEPTH, &n) == 0 && wallet_btc_path_ok(p, n);
     const char *hrp = ok && (p[1] & ~BIP32_HARDENED) ? "tb" : "bc";
     if (ok && p[0] == (44 | BIP32_HARDENED)) {  // Dogecoin: base58check P2PKH, "D..."
@@ -589,11 +594,24 @@ static bool btc_address(const char **why)
         ok = wallet_btc_pubkey(p, n, pub, h160) == 0;
         memcpy(payload + 1, h160, 20);
         ok = ok && base58check_encode(payload, sizeof(payload), address, sizeof(address)) == 0;
-    } else if (ok && p[0] == (86 | BIP32_HARDENED))  // Taproot: bech32m of the tweaked output key
+        if (ok && pub_out && pub_len) {
+            memcpy(pub_out, pub, 33);
+            *pub_len = 33;
+        }
+    } else if (ok && p[0] == (86 | BIP32_HARDENED)) {  // Taproot: bech32m of the tweaked output key
         ok = wallet_btc_taproot_keys(p, n, internal, output) == 0 &&
              segwit_addr_encode(address, sizeof(address), hrp, 1, output, 32) == 0;
-    else if (ok)  // native SegWit: bech32 of HASH160(pubkey)
+        if (ok && pub_out && pub_len) {
+            memcpy(pub_out, output, 32);
+            *pub_len = 32;
+        }
+    } else if (ok) {  // native SegWit: bech32 of HASH160(pubkey)
         ok = wallet_btc_pubkey(p, n, pub, h160) == 0 && segwit_addr_encode(address, sizeof(address), hrp, 0, h160, 20) == 0;
+        if (ok && pub_out && pub_len) {
+            memcpy(pub_out, pub, 33);
+            *pub_len = 33;
+        }
+    }
     if (!ok)
         *why = "Only m/84'|86'/0'|1'/a'/0|1/i (Bitcoin) or m/44'/3'/a'/0|1/i (Dogecoin) paths";
     return ok;
@@ -679,9 +697,13 @@ static void handle_address(bool show)
     }
     bool doge = get_path() && !strncmp(path, "m/44'/3'/", 9);
     bool btc = get_path() && (!strncmp(path, "m/84", 4) || !strncmp(path, "m/86", 4) || doge);
-    if (btc && proto_tlv_check(&req, allowed, 1) && btc_address(&why)) {
+    uint8_t btc_pub[33];
+    size_t btc_pub_len = 0;
+    if (btc && proto_tlv_check(&req, allowed, 1) && btc_address(&why, btc_pub, &btc_pub_len)) {
         if (!show) {
             proto_tlv_add_str(&resp, T_ADDRESS, address);
+            if (btc_pub_len)
+                proto_tlv_add(&resp, T_PUBKEY, btc_pub, (uint16_t)btc_pub_len);
             respond(ST_OK, NULL);
             return;
         }
@@ -1432,6 +1454,8 @@ static void ae_cancel(void)
     hw_zeroize(ae_commits, sizeof(ae_commits));
     hw_zeroize(digests, sizeof(digests));
     ae = false;
+    ae_armed = 0;
+    signflow_clear_approval();
 }
 
 // Anti-exfil step 2: the host reveals its data (one per signature); each must
@@ -1457,7 +1481,9 @@ static void handle_ae_reveal(void)
         state = H_RESULT;
         return;
     }
-    REQUIRE_APPROVED(FLOW_APPROVED);  // only the approval latch can fail here
+    if (fh(ae_armed) != AE_ARMED || fh(~ae_armed) != ~AE_ARMED)
+        fault_detected();
+    REQUIRE_APPROVED(signflow_approval());  // independent latch + ae_armed guard against single-glitch bypass
     bool ok = true;
     for (int i = 0; ok && i < nsig; i++) {
         secp_ae_host_commit(data + 32 * i, commit);
@@ -1488,6 +1514,7 @@ static void handle_ae_reveal(void)
         respond(ST_REFUSED, why ? why : "Signing failed");
     }
     ae_cancel();
+    reset_sign_modes();
     review_draw_result(disp, released, released ? "Signature sent to your computer." : "Signature was not released.");
     state = H_RESULT;
 }
@@ -1623,6 +1650,7 @@ static void finish_signing(flow_result_t res)
             respond(ST_OK, NULL);
             review_draw_result(disp, true, "Finishing with your computer...");
             ae_since = hw_millis();
+            ae_armed = AE_ARMED;
             state = H_AE_WAIT;
             return;
         }
@@ -1677,6 +1705,7 @@ static void finish_signing(flow_result_t res)
         respond(ST_REJECTED, "Rejected on device");
     }
     reset_sign_modes();
+    signflow_clear_approval();
     review_draw_result(disp, res == FLOW_APPROVED, detail);
     state = H_RESULT;
 }

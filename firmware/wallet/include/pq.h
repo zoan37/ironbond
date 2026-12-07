@@ -54,6 +54,7 @@ bool pq_path_parse(const char *path, pq_alg_t *alg, uint32_t *account, uint32_t 
 
 // Raw primitives (used by tests, bootloader, and wallet wrappers).
 int pq_slh_selftest(void);  // Lazy, cached, fail-closed FIPS 205 (SLH-DSA-SHA2-128s) KAT
+bool pq_slh_selftest_passed(void);
 int pq_mldsa65_keygen(const uint8_t seed[32], uint8_t pk[PQ_MLDSA65_PK_BYTES], uint8_t sk[PQ_MLDSA65_SK_BYTES]);
 // Pure FIPS 204 signing with M' = 0x00 || len(ctx) || ctx || msg.
 // If rnd == NULL, hedges with 32 bytes from hw_rng_fill().

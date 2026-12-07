@@ -296,3 +296,15 @@ bin (~$25–$45 total at JLCPCB + JLC3DP, ~5–14 days shipping; keeps live v1 b
   2. **Calipers on spare AITRIP 2.0" ST7789V LCD:** confirm PCB width × height, 8-pin header offset from bottom edge, 4× M2 corner hole spacing, and active-area vertical center (so the front bezel window frames the screen symmetrically).
   3. **Switch height:** sized for your Hilitchi `6×6×5.0 mm` switches under printed caps (or `10.0 mm` bare stems with no caps); WeAct uses 2× 15-pin headers (`Pins 1..15`) so `Y = 39..52 mm` stays clear for the one-handed 4-in-a-row buttons.
   4. If any measurement differs by > 0.2 mm, edit the constants at the top of `hardware/v2/generate_v2.py` and `case/v2/ironbond_v2.scad`, then re-run `python3 hardware/v2/generate_v2.py` and `tools/export_case_v2.sh`.
+
+### Planned Production Silicon Lockdown (for Ironbond v2 / Future SWD Provisioning)
+Items requiring one-time option-byte or secure-element provisioning (best applied when bringing up the fresh v2 board over SWD, without risking the live v1 breadboard):
+
+1. **STM32U585 Bootloader & Debug Lockdown:**
+   - Enable `TZEN=1` + `BOOT_LOCK=1` + `HDP1` (Hide Protection) or `WRP1A` write-protection on the bootloader flash sectors (`0x08000000..0x0801FFFF`) so even a compromised app cannot tamper with bootloader code or jump around secure boot.
+   - Move from `RDP Level 1` to **`RDP Level 2`** (or `OEM2KEY`-gated lock) once final v2 firmware is verified, and gate `USART1` protocol transport behind a compile-time dev flag so production builds accept commands over USB-CDC only.
+2. **TROPIC01 Production Pairing & Certificate Chain Verification:**
+   - During v2 provisioning, generate a device-unique `sh0priv`/`sh0pub` pairing key in slot `0` and revoke the factory sample pairing key (`TR01_ENG_SAMPLE` / slot `0` default) so an attacker with SPI access cannot open a session with public factory keys.
+   - Verify the TROPIC01 X.509 chip certificate chain against Tropic Square's root CA (supply-chain authenticity against cloned/interposed SEs).
+3. **OPTIGA Trust M Lifecycle Lock (`LcsO = 0x07`):**
+   - Lock OPTIGA Trust M application metadata (`LcsO = 0x07`) after initial provisioning on v2 so metadata/access conditions on the KDF secret and monotonic counter objects become immutable.

@@ -184,9 +184,9 @@ export function joinSignature({ r, s, v }) {
 // ---- permits (EIP-2612, Permit2 PermitSingle) ----
 const PERMIT2 = '0x000000000022d473030f116ddee9f6b43ac78ba3';
 const hexBytes = (h, n) => {
-  if (typeof h !== 'string') throw new Refused('Malformed address in permit.');
-  const s = h.toLowerCase().replace(/^0x/, '');
-  if (!/^[0-9a-f]*$/.test(s) || s.length !== n * 2) throw new Refused('Malformed address in permit.');
+  if (typeof h !== 'string' || !/^0x[0-9a-fA-F]+$/.test(h)) throw new Refused('Malformed address in permit.');
+  const s = h.slice(2).toLowerCase();
+  if (s.length !== n * 2) throw new Refused('Malformed address in permit.');
   return Uint8Array.from(s.match(/../g).map((b) => parseInt(b, 16)));
 };
 const u256 = (v) => {
@@ -204,12 +204,13 @@ export function permitTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   if (td.primaryType === 'Permit' &&
       domainSchemaMatches(td, [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address']]) &&
       sameSchema(td.types?.Permit, [['owner', 'address'], ['spender', 'address'], ['value', 'uint256'], ['nonce', 'uint256'], ['deadline', 'uint256']])) {
-    if (d.version === undefined) throw new Refused('Malformed EIP-2612 permit domain (missing version).');
+    if (typeof d.name !== 'string' || typeof d.version !== 'string')
+      throw new Refused('Malformed EIP-2612 permit domain (missing name or version).');
     if (String(m.owner).toLowerCase() !== account.toLowerCase()) throw new Refused('This permit is for a different account.');
     let p = concat(tlv(T.PATH, path), tlv(T.P_KIND, u8(0)), tlv(T.P_CHAIN, u64Checked(d.chainId, 'chainId')),
-      tlv(T.P_TOKEN, hexBytes(d.verifyingContract, 20)), tlv(T.P_NAME, String(d.name ?? '')),
+      tlv(T.P_TOKEN, hexBytes(d.verifyingContract, 20)), tlv(T.P_NAME, d.name),
       tlv(T.P_SPENDER, hexBytes(m.spender, 20)), tlv(T.P_VALUE, u256(m.value)), tlv(T.P_NONCE, u256(m.nonce)),
-      tlv(T.P_DEADLINE, u64Checked(m.deadline, 'deadline')), tlv(T.P_VERSION, String(d.version)));
+      tlv(T.P_DEADLINE, u64Checked(m.deadline, 'deadline')), tlv(T.P_VERSION, d.version));
     return { type: MSG.SIGN_PERMIT, payload: p };
   }
   if (td.primaryType === 'PermitSingle' && d.name === 'Permit2' && String(d.verifyingContract).toLowerCase() === PERMIT2 &&

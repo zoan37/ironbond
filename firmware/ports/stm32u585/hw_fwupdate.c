@@ -30,6 +30,7 @@ extern void ironbond_emergency_scrub(void) __attribute__((weak));
 #define FW_STAGE_MAX_ATTEMPTS 3u  // cap flash-erase update attempts per boot against silent wear DoS
 
 static bool stage_active;
+static bool stage_verified;
 static uint32_t stage_attempts;
 static uint32_t stage_pos;         // total bytes accepted (including tail[])
 static uint32_t stage_erased_end;  // exclusive logical address erased so far in Slot B
@@ -82,28 +83,15 @@ static void stage_flash_end(void)
     stage_cache_invalidate();
 }
 
-static bool stage_page_is_blank(uint32_t logical_addr)
-{
-    (void)hw_stm32_take_stage_ecc_fault();
-    const volatile uint32_t *p = (const volatile uint32_t *)(uintptr_t)logical_addr;
-    for (uint32_t i = 0u; i < FW_PAGE_SIZE / 4u; i++) {
-        if (p[i] != 0xFFFFFFFFu)
-            return false;
-        if (hw_stm32_take_stage_ecc_fault())
-            return false;
-    }
-    return !hw_stm32_take_stage_ecc_fault();
-}
-
 static int stage_erase_page(uint32_t logical_addr)
 {
     // Strict address fence: ONLY Bank 2 Staging Slot B + commit page (0x08100000..0x081DFFFF).
     // Never Slot A, never bootloader, never rollback page, never Bank 2 flashstore (0x081F0000..).
+    // Always execute FLASH_NSCR_PER explicitly: on STM32U585 ECC flash, a quad-word programmed
+    // with 0xFF..FF reads back 0xFFFFFFFF without an ECC fault yet triggers FLASH_NSSR_PROGERR
+    // on any subsequent write until erased.
     if ((logical_addr & (FW_PAGE_SIZE - 1u)) != 0u || logical_addr < STAGE_HDR_ADDR || logical_addr >= STAGE_END_ADDR)
         return -1;
-    // Skip redundant flash erases on already-blank pages (eliminates unnecessary wear).
-    if (stage_page_is_blank(logical_addr))
-        return 0;
     if (stage_flash_begin() != 0)
         return -1;
     bool swap = (FLASH->OPTR & FLASH_OPTR_SWAP_BANK) != 0u;
@@ -147,6 +135,7 @@ int hw_fw_stage_begin(void)
         return -2;
     stage_attempts++;
     stage_active = false;
+    stage_verified = false;
     stage_pos = 0u;
     stage_erased_end = STAGE_HDR_ADDR;
     stage_tail_len = 0u;
@@ -163,6 +152,7 @@ int hw_fw_stage_write(uint32_t offset, const uint8_t *data, size_t len)
 {
     if (!stage_active || !data || len == 0u)
         return -1;
+    stage_verified = false;
     if (offset != stage_pos || len > STAGE_SLOT_BYTES || offset > STAGE_SLOT_BYTES - (uint32_t)len)
         return -1;
 
@@ -287,17 +277,19 @@ int hw_fw_stage_verify(uint32_t total_len, const uint8_t expected_img_sha256[32]
     info->sig_mask = hdr->sig_mask;
     memcpy(info->payload_hash, hdr->payload_hash, 32u);
     memcpy(info->build_id, hdr->build_id, 20u);
+    stage_verified = true;
     return 0;
 }
 
 int hw_fw_stage_commit(const hw_fw_info_t *info)
 {
-    if (!stage_active || !info)
+    if (!stage_active || !stage_verified || !info)
         return -1;
+    (void)hw_stm32_take_stage_ecc_fault();
     const fw_header_t *hdr = (const fw_header_t *)(uintptr_t)STAGE_HDR_ADDR;
     if (fw_stage_le32((const uint8_t *)&hdr->version) != info->version ||
         fw_stage_le32((const uint8_t *)&hdr->payload_size) != info->payload_size ||
-        memcmp(hdr->payload_hash, info->payload_hash, 32u) != 0)
+        memcmp(hdr->payload_hash, info->payload_hash, 32u) != 0 || hw_stm32_take_stage_ecc_fault())
         return -1;
 
     fw_stage_commit_t c;
@@ -315,15 +307,20 @@ int hw_fw_stage_commit(const hw_fw_info_t *info)
         if (stage_program16(STAGE_COMMIT_ADDR + off, raw + off) != 0)
             return -1;
     }
-    if (memcmp((const void *)(uintptr_t)STAGE_COMMIT_ADDR, raw, sizeof(c)) != 0)
+    (void)hw_stm32_take_stage_ecc_fault();
+    if (memcmp((const void *)(uintptr_t)STAGE_COMMIT_ADDR, raw, sizeof(c)) != 0 || hw_stm32_take_stage_ecc_fault())
         return -1;
     stage_active = false;
+    stage_verified = false;
     return 0;
 }
 
 void hw_fw_stage_abort(void)
 {
     stage_active = false;
+    stage_verified = false;
+    stage_active = false;
+    stage_verified = false;
     stage_pos = 0u;
     stage_erased_end = STAGE_HDR_ADDR;
     stage_tail_len = 0u;

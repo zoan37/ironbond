@@ -293,6 +293,7 @@ static void uart_flush_rx(void)
     __disable_irq();
     uart_rx_tail = uart_rx_head;
     uart_rx_overflow = 0;
+    hw_zeroize(uart_rx_buf, sizeof(uart_rx_buf));
     __set_PRIMASK(primask);
 }
 
@@ -359,6 +360,7 @@ int hw_transport_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
         uint16_t tail = uart_rx_tail;
         if (tail != uart_rx_head) {
             buf[n++] = uart_rx_buf[tail];
+            uart_rx_buf[tail] = 0;
             uart_rx_tail = (uint16_t)((tail + 1u) & (UART_RX_CAP - 1u));
         } else if (n || ms - start >= timeout_ms) {
             break;

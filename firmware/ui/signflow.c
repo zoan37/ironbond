@@ -34,6 +34,11 @@ uint32_t signflow_approval(void)
     return approval;
 }
 
+void signflow_clear_approval(void)
+{
+    approval = 0;
+}
+
 static flow_result_t approve(void)
 {
     approval = FLOW_APPROVED;

@@ -125,14 +125,14 @@ static void init_base_action(hl_action_t *a)
     a->flag = nondet_bool();
 }
 
-// Harness 1: All 9 kinds + unknown kinds — validates zero-wei, lowercase-address,
-// printable-agent, builder-fee-rate, mandatory RISK_WARN, has_agent, and has_recipient.
+// Harness 1: All 11 kinds + unknown kinds (11, 12) — validates zero-wei, lowercase-address,
+// printable-agent, builder-fee-rate, SendAsset DEX/subaccount, mandatory RISK_WARN, has_agent, and has_recipient.
 static void prove_all_kinds(void)
 {
     hl_action_t a;
     init_base_action(&a);
     a.kind = (hl_kind_t)nondet_uint();
-    __CPROVER_assume((unsigned)a.kind <= 10u);
+    __CPROVER_assume((unsigned)a.kind <= 12u);
 
     // Exercise uppercase/bad address character at fixed offset
     uint8_t dest_ch = nondet_uchar();
@@ -150,6 +150,24 @@ static void prove_all_kinds(void)
     a.agent_name[1] = 0;
     bool unprint_name = (name_ch != 0) && (name_ch < 0x20 || name_ch > 0x7e);
 
+    // Symbolic SendAsset DEX & optional subaccount
+    uint8_t dex_mode = nondet_uchar();
+    __CPROVER_assume(dex_mode <= 4u);
+    if (dex_mode == 1u)
+        memcpy(a.source_dex, "spot", 5);
+    else if (dex_mode == 2u)
+        memcpy(a.source_dex, "Perps", 6);  // alias MUST be refused
+    else if (dex_mode == 3u)
+        memcpy(a.source_dex, "a -> b", 7); // injection MUST be refused
+    else if (dex_mode == 4u)
+        memcpy(a.source_dex, "hip3_dex", 9);
+
+    if (nondet_bool()) {
+        memcpy(a.from_sub_account, "0x2222222222222222222222222222222222222222", 43);
+        if (nondet_bool())
+            a.from_sub_account[2] = 'A';  // uppercase subaccount MUST be refused
+    }
+
     // Amount / fee rate
     if (a.kind == HL_APPROVE_BUILDER_FEE) {
         if (nondet_bool())
@@ -161,7 +179,7 @@ static void prove_all_kinds(void)
         a.amount[0] = 'x';
     }
 
-    // Valid token string for spotSend (detailed spot anti-spoofing proved in Harness 2)
+    // Valid token string for spotSend / sendAsset (detailed anti-spoofing proved in Harness 2)
     memcpy(a.token, "USDC:0x6d1e7cde53ba9467b783cb7c530ce054", 40);
 
     intent_t in;
@@ -187,11 +205,18 @@ static void prove_all_kinds(void)
             assert(!bad_dest || upper_dest);
             assert(a.amount[4] == '%');
             assert(in.risk == RISK_WARN);
-        } else if (a.kind == HL_WITHDRAW || a.kind == HL_USD_SEND || a.kind == HL_SPOT_SEND) {
+        } else if (a.kind == HL_WITHDRAW || a.kind == HL_USD_SEND || a.kind == HL_SPOT_SEND ||
+                   a.kind == HL_SEND_ASSET) {
             // Destination MUST be strictly lowercase canonical 0x address
             assert(!bad_dest);
             assert(a.amount[0] != 'x');
             assert(in.has_recipient == 1);
+            if (a.kind == HL_SEND_ASSET) {
+                assert(dex_mode != 2u && dex_mode != 3u);
+                assert(a.from_sub_account[2] != 'A');
+                if (dex_mode == 4u)
+                    assert(in.risk == RISK_WARN);
+            }
         } else if (a.kind == HL_USD_CLASS_TRANSFER) {
             assert(a.amount[0] != 'x');
         }
@@ -201,19 +226,23 @@ static void prove_all_kinds(void)
     }
 }
 
-// Harness 2: HL_SPOT_SEND anti-spoofing — proves a hostile host can NEVER pair a known
-// Mainnet token ID (USDC/HYPE/PURR) with a spoofed display name, and unverified tokens
-// ALWAYS set in.risk == RISK_WARN.
+// Harness 2: HL_SPOT_SEND & HL_SEND_ASSET anti-spoofing — proves a hostile host can NEVER
+// pair a known Mainnet token ID (USDC/HYPE/PURR/UBTC/UETH/USOL/USDH) with a spoofed display
+// name, and unverified tokens ALWAYS set in.risk == RISK_WARN.
 static void prove_spot_anti_spoofing(void)
 {
     hl_action_t a;
     init_base_action(&a);
-    a.kind = HL_SPOT_SEND;
+    a.kind = nondet_bool() ? HL_SPOT_SEND : HL_SEND_ASSET;
     a.time_or_nonce = 1700000000000ULL;
 
-    // Case A: Canonical Mainnet USDC token ID with symbolic 4-char display name
+    // Case A: Canonical Mainnet USDC or UBTC token ID with symbolic 4-char display name
     a.mainnet = true;
-    memcpy(a.token, "XXXX:0x6d1e7cde53ba9467b783cb7c530ce054", 40);
+    bool test_ubtc = nondet_bool();
+    if (test_ubtc)
+        memcpy(a.token, "XXXX:0x8f254b963e8468305d409b33aa137c67", 40);
+    else
+        memcpy(a.token, "XXXX:0x6d1e7cde53ba9467b783cb7c530ce054", 40);
     for (int i = 0; i < 4; i++) {
         uint8_t c = nondet_uchar();
         __CPROVER_assume(c >= 0x20 && c <= 0x7e && c != ':');
@@ -223,12 +252,14 @@ static void prove_spot_anti_spoofing(void)
     intent_t in;
     const char *why = NULL;
     int rc = hl_intent(&a, &in, &why);
-    bool is_usdc = (a.token[0] == 'U' && a.token[1] == 'S' && a.token[2] == 'D' && a.token[3] == 'C');
-    if (is_usdc) {
+    bool exact_name = test_ubtc
+        ? (a.token[0] == 'U' && a.token[1] == 'B' && a.token[2] == 'T' && a.token[3] == 'C')
+        : (a.token[0] == 'U' && a.token[1] == 'S' && a.token[2] == 'D' && a.token[3] == 'C');
+    if (exact_name) {
         assert(rc == 0);
         assert(in.risk == RISK_NONE);
     } else {
-        // Spoofed name for canonical USDC ID MUST ALWAYS be refused!
+        // Spoofed name for canonical USDC/UBTC ID MUST ALWAYS be refused!
         assert(rc == -1);
         assert(why != NULL);
     }

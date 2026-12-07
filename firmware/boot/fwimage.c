@@ -156,5 +156,5 @@ uint32_t fw_verify(const uint8_t *image, size_t len, const fw_key_t keys[FW_KEYS
     if (fh(v1) != fh(v2) || fh(v1) < min_version)
         return 0;
     *version = v1;
-    return r1 ^ r2 ^ k_valid;  // FW_VALID only if r1 == r2 == FW_VALID
+    return ((r1 ^ k_valid) | (~r2 ^ k_valid_inv)) ? 0u : (r1 & r2);  // FW_VALID iff r1 == r2 == FW_VALID
 }

@@ -20,8 +20,8 @@ void hkdf_sha256(const uint8_t *salt, size_t salt_len, const uint8_t *ikm, size_
     hmac_sha256(salt, (uint32_t)salt_len, ikm, (uint32_t)ikm_len, prk);
 
     size_t done = 0, tlen = 0;
+    HMAC_SHA256_CTX c;
     for (uint8_t i = 1; done < out_len; i++) {
-        HMAC_SHA256_CTX c;
         hmac_sha256_Init(&c, prk, sizeof(prk));
         hmac_sha256_Update(&c, t, (uint32_t)tlen);
         hmac_sha256_Update(&c, info, (uint32_t)info_len);
@@ -32,6 +32,7 @@ void hkdf_sha256(const uint8_t *salt, size_t salt_len, const uint8_t *ikm, size_
         memcpy(out + done, t, n);
         done += n;
     }
+    hw_zeroize(&c, sizeof(c));
     hw_zeroize(prk, sizeof(prk));
     hw_zeroize(t, sizeof(t));
 }

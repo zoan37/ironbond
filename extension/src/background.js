@@ -131,7 +131,13 @@ chrome.runtime.onConnect.addListener((port) => {
   const s = port.sender;
   if (s?.id !== chrome.runtime.id) { port.disconnect(); return; }
   if (port.name === 'ironbond-device') {
-    if (!s.url?.startsWith(chrome.runtime.getURL('device.html'))) { port.disconnect(); return; }
+    let deviceUrlOk = false;
+    try {
+      const u = new URL(s.url);
+      const expected = new URL(chrome.runtime.getURL('device.html'));
+      deviceUrlOk = u.protocol === expected.protocol && u.host === expected.host && u.pathname === expected.pathname;
+    } catch { /* ignore */ }
+    if (!deviceUrlOk) { port.disconnect(); return; }
     const info = { tabId: s.tab?.id ?? null, windowId: s.tab?.windowId ?? null, connected: false, pending: new Map() };
     devicePorts.set(port, info);
     port.onMessage.addListener((msg) => {

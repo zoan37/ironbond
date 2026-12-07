@@ -1411,6 +1411,21 @@ static void test_hl_staking_seaport_nft(void)
           "HL SendAsset EIP-712 digest matches JS reference");
     snprintf(a.token, sizeof(a.token), "UBTC:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
     CHECK(hl_intent(&a, &in, &why) != 0, "HL SendAsset refuses spoofed UBTC token ID");
+    snprintf(a.token, sizeof(a.token), "UBTC:0x8f254b963e8468305d409b33aa137c67");
+    snprintf(a.source_dex, sizeof(a.source_dex), "Perps");
+    CHECK(hl_intent(&a, &in, &why) != 0, "HL SendAsset refuses Perps DEX alias");
+    snprintf(a.source_dex, sizeof(a.source_dex), "a -> b");
+    CHECK(hl_intent(&a, &in, &why) != 0, "HL SendAsset refuses route-injection DEX");
+    snprintf(a.source_dex, sizeof(a.source_dex), "spot");
+    snprintf(a.token, sizeof(a.token), "USDC");
+    CHECK(hl_intent(&a, &in, &why) == 0 && in.risk == RISK_NONE, "HL SendAsset bare USDC trusted");
+    snprintf(a.token, sizeof(a.token), "FAKE");
+    CHECK(hl_intent(&a, &in, &why) == 0 && in.risk == RISK_WARN, "HL SendAsset bare non-USDC warns");
+    memset(a.amount, '1', 31);
+    a.amount[31] = '\0';
+    memset(a.token, 'A', 79);
+    a.token[79] = '\0';
+    CHECK(hl_intent(&a, &in, &why) != 0, "HL SendAsset refuses silently-truncated amount+token");
 
     // 2. OpenSea Seaport 1.6 order: sell any ERC-721 NFT for ETH + OpenSea fee.
     seaport_order_t o;

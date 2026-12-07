@@ -10,6 +10,7 @@
 #include "restoreflow.h"
 #include "security.h"
 #include "seedflow.h"
+#include "signflow.h"
 #include "wallet.h"
 
 __attribute__((weak)) void ironbond_se_clear_ram(void) {}
@@ -20,6 +21,7 @@ void ironbond_emergency_scrub(void)
     security_clear_ram();
     app_clear_ram();
     host_clear_ram();
+    signflow_clear_approval();
     passflow_clear_ram();
     pinflow_wipe();
     restore_clear_ram();

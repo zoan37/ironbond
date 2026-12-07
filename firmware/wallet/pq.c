@@ -12,13 +12,23 @@
 #include "wallet.h"
 
 static const uint32_t PQ_COIN_TYPE = 9991;  // Ironbond PQ coin type (all-hardened)
-static uint32_t slh_kat_state = 0;          // 0 = untested, PQ_CHECK_OK = passed, PQ_CHECK_BAD = failed
+static volatile uint32_t slh_kat_state = 0; // 0 = untested, PQ_CHECK_OK = passed, PQ_CHECK_BAD = failed
+static volatile uint32_t slh_kat_inv = 0;   // ~PQ_CHECK_OK only when passed
+
+bool pq_slh_selftest_passed(void)
+{
+    uint32_t st = slh_kat_state;
+    uint32_t inv = slh_kat_inv;
+    return st == PQ_CHECK_OK && inv == ~PQ_CHECK_OK;
+}
 
 int pq_slh_selftest(void)
 {
-    if (slh_kat_state == PQ_CHECK_OK)
+    uint32_t st = slh_kat_state;
+    uint32_t inv = slh_kat_inv;
+    if (st == PQ_CHECK_OK && inv == ~PQ_CHECK_OK)
         return 0;
-    if (slh_kat_state == PQ_CHECK_BAD)
+    if (st == PQ_CHECK_BAD)
         return -1;
     // NIST FIPS 205 (SLH-DSA-SHA2-128s) ACVP KeyGen KAT. Run lazily on first SLH-DSA
     // operation (rather than every power-on) so boot stays < 1 s while still failing closed
@@ -35,8 +45,10 @@ int pq_slh_selftest(void)
     uint8_t spk[SLH128S_PK_BYTES], ssk[SLH128S_SK_BYTES];
     slh128s_keygen_internal(spk, ssk, slh_skseed, slh_skprf, slh_pkseed);
     bool ok = memcmp(spk, expect_slh_pk, sizeof(spk)) == 0;
+    hw_zeroize(spk, sizeof(spk));
     hw_zeroize(ssk, sizeof(ssk));
     slh_kat_state = ok ? PQ_CHECK_OK : PQ_CHECK_BAD;
+    slh_kat_inv = ok ? ~PQ_CHECK_OK : ~PQ_CHECK_BAD;
     return ok ? 0 : -1;
 }
 

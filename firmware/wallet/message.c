@@ -233,7 +233,7 @@ static int siwe_intent(const char *m, size_t len, const char *signer, intent_t *
     }
     if (k < 5)  // URI .. Issued At are required
         goto bad;
-    if (!have_exp && in->nfields < INTENT_MAX_FIELDS)
+    if (!have_exp)
         intent_add(in, "Expires", "never", 0);
     if (strcmp(dhost, uhost)) {
         in->risk = RISK_WARN;

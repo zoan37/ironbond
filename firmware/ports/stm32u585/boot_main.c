@@ -386,8 +386,9 @@ static void boot_try_install_stage(const uint8_t *rb_page, uint32_t persisted_ve
     if (rb_advance_ex(rb_page, RB_PAGE_SIZE, installed_ver, boot_rb_program16, boot_take_rb_ecc_fault) != 0)
         boot_halt("update rollback advance failed");
 
-    // Slot A is now verified and active: retire Slot B commit marker and header.
-    (void)boot_flash_erase_page(STAGE_COMMIT_ADDR);
+    // Slot A is now verified and active: retire Slot B commit marker and header (retry once; halt if commit marker cannot retire).
+    if (boot_flash_erase_page(STAGE_COMMIT_ADDR) != 0 && boot_flash_erase_page(STAGE_COMMIT_ADDR) != 0)
+        boot_halt("stage commit retire failed");
     (void)boot_flash_erase_page(STAGE_HDR_ADDR);
     boot_set_status("BOOT_UPD:", "complete");
 }
@@ -421,9 +422,13 @@ int main(void)
     // Check Bank 2 Staging Slot B for a user-approved, 2-of-3 signed A/B firmware update.
     boot_try_install_stage(rb_page, persisted_ver, next_slot, min_ver);
 
-    // Re-read rollback floor in case an update just raised it.
+    // Re-read rollback floor twice in case an update just raised it.
+    persisted_ver = UINT32_MAX;
+    persisted_ver2 = UINT32_MAX;
     rb_rc1 = rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver, &next_slot);
-    if (rb_rc1 != 0 || persisted_ver == UINT32_MAX)
+    rb_rc2 = rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver2, &next_slot2);
+    if (rb_rc1 != 0 || rb_rc2 != 0 || persisted_ver != persisted_ver2 || next_slot != next_slot2 ||
+        persisted_ver == UINT32_MAX)
         boot_halt("rollback state corrupt");
     if (persisted_ver > min_ver)
         min_ver = persisted_ver;
@@ -460,9 +465,16 @@ int main(void)
     if (boot_app_ecc_faults != 0u)
         boot_halt("app vector ECC error");
 
-    // Persist monotonic version floor before handing control to the verified image.
-    if (rb_advance_ex(rb_page, RB_PAGE_SIZE, ver, boot_rb_program16, boot_take_rb_ecc_fault) != 0)
+    // Persist monotonic version floor and dual-rescan before handing control to the verified image.
+    volatile int adv_rc = rb_advance_ex(rb_page, RB_PAGE_SIZE, ver, boot_rb_program16, boot_take_rb_ecc_fault);
+    if (adv_rc != 0)
         boot_halt("rollback advance failed");
+    persisted_ver = UINT32_MAX;
+    persisted_ver2 = UINT32_MAX;
+    rb_rc1 = rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver, &next_slot);
+    rb_rc2 = rb_scan_ex(rb_page, RB_PAGE_SIZE, boot_take_rb_ecc_fault, &persisted_ver2, &next_slot2);
+    if (rb_rc1 != 0 || rb_rc2 != 0 || persisted_ver != persisted_ver2 || persisted_ver < ver)
+        boot_halt("rollback verify failed");
 
     boot_set_status("BOOT_OK:", "jumping");
     boot_jump(app_msp, app_entry);

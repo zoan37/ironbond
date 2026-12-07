@@ -338,6 +338,7 @@ export class WalletConnectWallet {
       if (this.inFlight.has(seenKey)) return;
     } else {
       if (this.seen.has(seenKey)) return;
+      if (this.seen.size >= 1024) this.seen.delete(this.seen.values().next().value);
       this.seen.add(seenKey);
     }
     switch (p.method) {
@@ -429,6 +430,8 @@ export class WalletConnectWallet {
 
   async pair(uri) {
     const { topic, symKey, expiry } = parsePairingUri(uri);
+    if ((await topicOf(symKey)) !== topic) throw new Error('WalletConnect link topic does not match symKey.');
+    if (this.sessions.has(topic)) throw new Error('WalletConnect link collides with an active session.');
     this.pairings.set(topic, { symKey, expiry: expiry || Date.now() / 1000 + TTL.short });
     this.keys.set(topic, symKey);
     await this.save();

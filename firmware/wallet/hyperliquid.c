@@ -116,6 +116,27 @@ static const hl_spot_token_t *hl_find_known_token_by_name(bool mainnet, const ch
     return NULL;
 }
 
+// Validate Hyperliquid SendAsset DEX identifier: empty (Perps), "spot" (Spot),
+// or a strict HIP-3 DEX identifier ([a-z0-9_-], no spaces / "->" / reserved-label aliasing).
+static bool is_valid_hl_dex(const char *s)
+{
+    if (!s[0] || !strcmp(s, "spot"))
+        return true;
+    // Reject case-insensitive aliases of built-in display labels ("Perps", "Spot").
+    if ((s[0] == 'p' || s[0] == 'P') && (s[1] == 'e' || s[1] == 'E') && (s[2] == 'r' || s[2] == 'R') &&
+        (s[3] == 'p' || s[3] == 'P') && (s[4] == 's' || s[4] == 'S') && s[5] == '\0')
+        return false;
+    if ((s[0] == 's' || s[0] == 'S') && (s[1] == 'p' || s[1] == 'P') && (s[2] == 'o' || s[2] == 'O') &&
+        (s[3] == 't' || s[3] == 'T') && s[4] == '\0')
+        return false;
+    for (const char *p = s; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'))
+            return false;
+    }
+    return true;
+}
+
 static bool is_printable(const char *s)
 {
     for (; *s; s++)
@@ -189,8 +210,8 @@ int hl_validate(const hl_action_t *a, const char **why)
             *why = "Destination must be a lowercase 0x address";
         else if (!is_decimal(a->amount))
             *why = "Bad amount";
-        else if (!is_printable(a->source_dex) || !is_printable(a->destination_dex))
-            *why = "DEX name has unprintable characters";
+        else if (!is_valid_hl_dex(a->source_dex) || !is_valid_hl_dex(a->destination_dex))
+            *why = "Bad DEX name (expected empty, spot, or lowercase identifier)";
         else if (a->from_sub_account[0] && !is_lower_address(a->from_sub_account))
             *why = "Subaccount must be a lowercase 0x address";
         else {
@@ -483,15 +504,34 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         const char *colon = strchr(a->token, ':');
         int name_len = colon ? (int)(colon - a->token) : (int)strlen(a->token);
         const hl_spot_token_t *known = colon ? hl_find_known_token(a->mainnet, colon + 1) : NULL;
-        const char *src_lbl = !a->source_dex[0] ? "Perps" : !strcmp(a->source_dex, "spot") ? "Spot" : a->source_dex;
-        const char *dst_lbl = !a->destination_dex[0] ? "Perps" : !strcmp(a->destination_dex, "spot") ? "Spot" : a->destination_dex;
+        bool bare_unverified = !colon && strcmp(a->token, "USDC") != 0;
+        bool custom_dex = (a->source_dex[0] && strcmp(a->source_dex, "spot") != 0) ||
+                          (a->destination_dex[0] && strcmp(a->destination_dex, "spot") != 0);
+        char src_lbl[48], dst_lbl[48];
+        if (!a->source_dex[0])
+            snprintf(src_lbl, sizeof(src_lbl), "Perps");
+        else if (!strcmp(a->source_dex, "spot"))
+            snprintf(src_lbl, sizeof(src_lbl), "Spot");
+        else
+            snprintf(src_lbl, sizeof(src_lbl), "DEX:%s", a->source_dex);
+        if (!a->destination_dex[0])
+            snprintf(dst_lbl, sizeof(dst_lbl), "Perps");
+        else if (!strcmp(a->destination_dex, "spot"))
+            snprintf(dst_lbl, sizeof(dst_lbl), "Spot");
+        else
+            snprintf(dst_lbl, sizeof(dst_lbl), "DEX:%s", a->destination_dex);
         snprintf(s, sizeof(s), "Send %.*s", name_len > 20 ? 20 : name_len, a->token);
         intent_init(in, net, rgb, s);
-        snprintf(s, sizeof(s), "%s %.*s", a->amount, name_len, a->token);
+        int amtn = snprintf(s, sizeof(s), "%s %.*s", a->amount, name_len, a->token);
+        if (amtn < 0 || (size_t)amtn >= sizeof(s)) {
+            in->overflow = 1;
+            *why = "SendAsset amount and token too long to display safely";
+            return -1;
+        }
         intent_add(in, "Amount", s, 0);
         add_dest(in, "To", a->destination);
-        snprintf(s, sizeof(s), "%s -> %s", src_lbl, dst_lbl);
-        intent_add(in, "Route", s, 0);
+        intent_add(in, "From DEX", src_lbl, 0);
+        intent_add(in, "To DEX", dst_lbl, 0);
         if (a->from_sub_account[0])
             add_dest(in, "From subaccount", a->from_sub_account);
         if (colon)
@@ -502,6 +542,14 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
             snprintf(in->warning, sizeof(in->warning),
                      "Unverified Hyperliquid spot token: verify the Token ID matches the asset you expect "
                      "(the token name came from the host).");
+        } else if (bare_unverified) {
+            in->risk = RISK_WARN;
+            snprintf(in->warning, sizeof(in->warning),
+                     "Unverified Hyperliquid bare token symbol (no token ID): verify the asset name carefully.");
+        } else if (custom_dex) {
+            in->risk = RISK_WARN;
+            snprintf(in->warning, sizeof(in->warning),
+                     "Custom HIP-3 DEX transfer: verify From DEX and To DEX match the venue you intend.");
         }
         break;
     }

@@ -439,6 +439,28 @@ int main(void)
     atecc_sleep();
     chip.force_status_zero = false;
 
+    // Regression: power cut mid-refill (after Slot 6 CountMatch is raised, before Counter 0
+    // finishes advancing) must immediately burn the surplus closed on the very next wake!
+    {
+        uint32_t old_match = match_of();
+        uint32_t big_match = old_match + 64;
+        atecc_calc_match(big_match, chip.slot[ATC_SLOT_MATCH]);
+        chip.slot[ATC_SLOT_MATCH][8] = 10;
+        CHECK(match_of() - chip.counter > 10, "surplus test setup: hardware attempts > 10");
+        CHECK(atc_attempts_left(&left) == SE_OK && left == 10 && match_of() - chip.counter == 10,
+              "power-cut refill surplus: next wake burns Counter 0 back to <= 10 hardware attempts");
+    }
+
+    // Regression: torn Slot 6 EEPROM write fails normal unlock closed, yet 24-word recovery
+    // (atc_check_reset + atc_provision) still succeeds and rewrites Slot 6 cleanly.
+    {
+        chip.slot[ATC_SLOT_MATCH][0] ^= 0xFFu;  // break redundant CountMatch copy
+        CHECK(atc_release(B, s, &left) == SE_ERROR, "torn Slot 6: normal release fails closed");
+        CHECK(atc_check_reset(R) == SE_OK, "torn Slot 6: atc_check_reset still verifies reset key");
+        CHECK(atc_provision(B, 10, R, s2) == SE_OK && atc_release(B, s, &left) == SE_OK && !memcmp(s, s2, 32),
+              "torn Slot 6: re-provisioning with R repairs Slot 6 cleanly");
+    }
+
     // No chip at all: must fail closed (SE_BIND_UNKNOWN, never SE_BIND_FRESH).
     memset(&chip, 0, sizeof(chip));
     chip.cut_after = -1;

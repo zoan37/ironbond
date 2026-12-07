@@ -793,6 +793,7 @@ static bool rx_take_overflow(void)
     if (hit) {
         rx_tail = rx_head;
         rx_overflow = 0;
+        hw_zeroize(rx_buf, sizeof(rx_buf));
         ep1_out_arm();
     }
     __set_PRIMASK(primask);
@@ -811,6 +812,7 @@ int usb_cdc_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
         if (rx_overflow) {
             rx_tail = rx_head;
             rx_overflow = 0;
+            hw_zeroize(rx_buf, sizeof(rx_buf));
             ep1_out_arm();
             __set_PRIMASK(primask);
             return -1;
@@ -818,6 +820,7 @@ int usb_cdc_read(uint8_t *buf, size_t max, uint32_t timeout_ms)
         bool got = false;
         if (rx_tail != rx_head) {
             buf[n++] = rx_buf[rx_tail];
+            rx_buf[rx_tail] = 0;
             rx_tail = (uint16_t)((rx_tail + 1u) & (USB_RX_CAP - 1u));
             if (!ep1_out_armed && rx_free_space() >= EP1_MPS)
                 ep1_out_arm();

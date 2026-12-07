@@ -10,9 +10,12 @@ const word = (v) => { const o = new Uint8Array(32); let x = BigInt.asUintN(256, 
 // The standard domain fields, in their canonical order, when the dapp leaves EIP712Domain out.
 const DOMAIN_FIELDS = [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address'], ['salt', 'bytes32']];
 
+const isPrimitiveType = (t) =>
+  t === 'string' || t === 'bytes' || t === 'bool' || t === 'address' || /^bytes([1-9]|[12]\d|3[0-2])$/.test(t) || /^u?int(\d*)$/.test(t);
+
 function deps(types, name, found = new Set()) {
   const base = name.replace(/(\[\d*\])+$/, '');
-  if (found.has(base) || !types[base]) return found;
+  if (found.has(base) || isPrimitiveType(base) || !Object.hasOwn(types, base)) return found;
   found.add(base);
   for (const f of types[base]) deps(types, f.type, found);
   return found;
@@ -22,7 +25,6 @@ function encodeType(types, name) {
   return [name, ...rest.sort()].map((t) => `${t}(${types[t].map((f) => `${f.type} ${f.name}`).join(',')})`).join('');
 }
 function encodeValue(types, type, v) {
-  if (types[type]) return hashStruct(types, type, v);
   const arr = type.match(/^(.*)\[(\d*)\]$/);
   if (arr) {
     if (!Array.isArray(v) || (arr[2] && v.length !== Number(arr[2]))) throw new Error(`bad array for ${type}`);
@@ -35,6 +37,7 @@ function encodeValue(types, type, v) {
   const fixed = type.match(/^bytes(\d+)$/);
   if (fixed) { const o = new Uint8Array(32); o.set(hexBytes(v).slice(0, Number(fixed[1]))); return o; }
   if (/^u?int\d*$/.test(type)) return word(v);
+  if (Object.hasOwn(types, type)) return hashStruct(types, type, v);
   throw new Error(`unsupported EIP-712 type ${type}`);
 }
 export function hashStruct(types, name, value) {

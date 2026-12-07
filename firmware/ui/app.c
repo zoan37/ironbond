@@ -184,7 +184,9 @@ static void draw_status(void)
     snprintf(line, sizeof(line), "Port   %s", hw_port_name());
     gfx_text(disp, 16, y + 30, line, 1, C_WHITE, C_PANEL);
     gfx_text(disp, 16, y + 50, "KAT", 1, C_GREY, C_PANEL);
-    gfx_text(disp, 16 + 7 * 8, y + 50, selftest_rc == 0 ? "PASS (PQ+ECC)" : selftest_msg, 1,
+    const char *kat_lbl = selftest_rc != 0 ? selftest_msg
+                                           : (pq_slh_selftest_passed() ? "PASS (PQ+ECC)" : "PASS (ML+ECC)");
+    gfx_text(disp, 16 + 7 * 8, y + 50, kat_lbl, 1,
              selftest_rc == 0 ? C_GREEN : C_RED, C_PANEL);
     y += 82;
 
@@ -219,10 +221,10 @@ static void derive_pq_addresses(void)
     const char *why = NULL;
     if (pq_derive_keypair("m/44'/9991'/1'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
                           pq_mldsa_addr, sizeof(pq_mldsa_addr), NULL, &why) != 0)
-        snprintf(pq_mldsa_addr, sizeof(pq_mldsa_addr), "error");
+        pq_mldsa_addr[0] = '\0';
     if (pq_derive_keypair("m/44'/9991'/2'/0'/0'", NULL, NULL, 0, NULL, NULL, 0, NULL,
                           pq_slh_addr, sizeof(pq_slh_addr), NULL, &why) != 0)
-        snprintf(pq_slh_addr, sizeof(pq_slh_addr), "error");
+        pq_slh_addr[0] = '\0';
 }
 
 static void draw_pq_address(void)
@@ -337,6 +339,7 @@ static void finish_demo(flow_result_t res)
             hw_zeroize(priv, sizeof(priv));
         }
     }
+    signflow_clear_approval();
     review_draw_result(disp, res == FLOW_APPROVED, detail);
     showing_result = true;
 }
