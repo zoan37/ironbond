@@ -1,0 +1,838 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ironbond v2 — Interactive 3D Hardware Visualizer</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<style>
+:root {
+  --bg: #090c11;
+  --panel: #11161f;
+  --panel2: #161d29;
+  --ink: #e8eef5;
+  --muted: #8a97a8;
+  --line: #232d3d;
+  --accent: #38bdf8;
+  --accent2: #22c55e;
+  --stage: radial-gradient(110% 90% at 50% 35%, #1c2638 0%, #0d121b 65%, #070a0f 100%);
+  --display: "Space Grotesk", system-ui, sans-serif;
+  --body: "IBM Plex Sans", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--bg); color: var(--ink); font-family: var(--body); min-height: 100vh; }
+.app { display: grid; grid-template-columns: minmax(0, 1fr) 330px; min-height: 100vh; }
+@media (max-width: 920px) { .app { grid-template-columns: 1fr; } }
+
+.viewport { position: relative; background: var(--stage); overflow: hidden; min-height: 620px; }
+.viewport canvas { display: block; width: 100%; height: 100%; touch-action: none; outline: none; }
+
+.hud-top { position: absolute; left: 20px; top: 18px; pointer-events: none; display: grid; gap: 4px; }
+.eyebrow { font-family: var(--mono); font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--accent); }
+.title { font-family: var(--display); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; margin: 0; }
+.sub { font-family: var(--mono); font-size: 11.5px; color: var(--muted); }
+
+.hud-dims { position: absolute; right: 20px; top: 18px; text-align: right; pointer-events: none; font-family: var(--mono); font-size: 11.5px; color: var(--muted); line-height: 1.5; }
+.hud-dims strong { color: var(--ink); font-weight: 600; }
+
+.cam-bar { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; background: rgba(17, 22, 31, 0.82); backdrop-filter: blur(10px); border: 1px solid var(--line); border-radius: 999px; padding: 5px 8px; }
+.cam-btn { background: transparent; border: none; color: var(--muted); font-family: var(--mono); font-size: 11.5px; padding: 6px 12px; border-radius: 999px; cursor: pointer; transition: all .15s; }
+.cam-btn:hover { color: var(--ink); background: rgba(255,255,255,0.06); }
+.cam-btn.active { color: #07131d; background: var(--accent); font-weight: 600; }
+
+.hint { position: absolute; left: 20px; bottom: 22px; font-family: var(--mono); font-size: 11px; color: var(--muted); pointer-events: none; }
+@media (max-width: 1100px) { .hint { display: none; } }
+
+.rail { background: var(--panel); border-left: 1px solid var(--line); padding: 20px 18px; display: flex; flex-direction: column; gap: 18px; overflow-y: auto; max-height: 100vh; }
+@media (max-width: 920px) { .rail { border-left: none; border-top: 1px solid var(--line); max-height: none; } }
+
+.section { display: grid; gap: 8px; }
+.sec-label { font-family: var(--mono); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+.sec-label span.val { color: var(--accent); font-variant-numeric: tabular-nums; }
+
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 7px; }
+.pill { background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 9px 10px; color: var(--ink); text-align: left; cursor: pointer; font: inherit; transition: border-color .15s, background .15s; }
+.pill:hover { border-color: #3c4d66; }
+.pill[aria-pressed="true"] { border-color: var(--accent); background: rgba(56, 189, 248, 0.11); }
+.pill strong { display: block; font-size: 12.5px; font-weight: 600; }
+.pill small { display: block; font-size: 11px; color: var(--muted); margin-top: 2px; }
+
+.swatches { display: flex; gap: 8px; flex-wrap: wrap; }
+.swatch { width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--line); cursor: pointer; padding: 0; }
+.swatch[aria-pressed="true"] { border-color: var(--accent); box-shadow: 0 0 0 2px var(--panel), 0 0 0 4px var(--accent); }
+
+input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+.toggle { display: flex; align-items: center; justify-content: space-between; font-size: 13px; padding: 7px 10px; background: var(--panel2); border: 1px solid var(--line); border-radius: 9px; cursor: pointer; }
+.toggle input { accent-color: var(--accent); width: 15px; height: 15px; cursor: pointer; }
+
+.screen-nav { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.sbtn { background: var(--panel2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 0; color: var(--ink); font-family: var(--mono); font-size: 12px; font-weight: 600; cursor: pointer; transition: all .12s; }
+.sbtn:hover { border-color: var(--accent); color: var(--accent); }
+.sbtn:active { transform: translateY(1px); }
+
+.legend { display: grid; gap: 5px; font-size: 12px; color: var(--muted); background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.legend-row { display: flex; align-items: center; gap: 8px; }
+.dot { width: 10px; height: 10px; border-radius: 3px; flex-shrink: 0; }
+.legend-row strong { color: var(--ink); font-weight: 500; }
+.legend-row code { margin-left: auto; font-family: var(--mono); font-size: 10.5px; color: var(--muted); }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="viewport" id="stage">
+    <div class="hud-top">
+      <div class="eyebrow">Ironbond v2 · Custom Carrier PCB + SLA Shell</div>
+      <h1 class="title">Hardware Preview</h1>
+      <div class="sub">STM32U585 · TROPIC01 · OPTIGA Trust M · ATECC608B · 2.0" ST7789V</div>
+    </div>
+    <div class="hud-dims">
+      <strong>59.2 × 121.2 × 19.8 mm</strong><br>
+      Carrier PCB: 54 × 116 × 1.6 mm<br>
+      DRC: 0 errors · 22/22 nets
+    </div>
+    <div class="hint">drag: orbit · scroll: zoom · right-drag: pan</div>
+    <div class="cam-bar" id="cam-bar">
+      <button class="cam-btn active" data-cam="hero">Front Hero</button>
+      <button class="cam-btn" data-cam="back">Back SEs</button>
+      <button class="cam-btn" data-cam="usbc">USB-C</button>
+      <button class="cam-btn" data-cam="side">Profile</button>
+      <button class="cam-btn" data-cam="exploded">Exploded</button>
+    </div>
+  </div>
+
+  <aside class="rail">
+    <div class="section">
+      <div class="sec-label"><span>Explode Assembly</span><span class="val" id="exp-val">0%</span></div>
+      <input type="range" id="explode" min="0" max="100" value="0">
+    </div>
+
+    <div class="section">
+      <div class="sec-label"><span>Shell Finish</span></div>
+      <div class="grid2" id="finishes">
+        <button class="pill" data-finish="clear" aria-pressed="true">
+          <strong>8001 Clear Resin</strong>
+          <small>Polished SLA · see SEs</small>
+        </button>
+        <button class="pill" data-finish="frosted" aria-pressed="false">
+          <strong>8001 Frosted</strong>
+          <small>Raw SLA translucent</small>
+        </button>
+        <button class="pill" data-finish="smoked" aria-pressed="false">
+          <strong>Smoked Clear</strong>
+          <small>Dark tinted glass</small>
+        </button>
+        <button class="pill" data-finish="matte" aria-pressed="false">
+          <strong>PA12 Nylon</strong>
+          <small>Opaque MJF rugged</small>
+        </button>
+      </div>
+    </div>
+
+    <div class="section" id="color-sec" style="display:none">
+      <div class="sec-label"><span>Opaque Color</span></div>
+      <div class="swatches" id="swatches">
+        <button class="swatch" data-col="#1e232b" style="background:#1e232b" aria-pressed="true" title="Matte Graphite"></button>
+        <button class="swatch" data-col="#2c3e50" style="background:#2c3e50" aria-pressed="false" title="Slate Blue"></button>
+        <button class="swatch" data-col="#d9532f" style="background:#d9532f" aria-pressed="false" title="Safety Orange"></button>
+        <button class="swatch" data-col="#dce2e6" style="background:#dce2e6" aria-pressed="false" title="Bone White"></button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-label"><span>Live Screen Simulator</span><span class="val" id="scr-label">VAULT</span></div>
+      <div class="screen-nav">
+        <button class="sbtn" id="btn-left" title="Previous screen">&lt;</button>
+        <button class="sbtn" id="btn-right" title="Next screen">&gt;</button>
+        <button class="sbtn" id="btn-reject" title="Reject / Back">X</button>
+        <button class="sbtn" id="btn-ok" title="Approve / Action">OK</button>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="sec-label"><span>Visibility</span></div>
+      <label class="toggle"><span>Show Enclosure Shell</span><input type="checkbox" id="show-shell" checked></label>
+      <label class="toggle"><span>Show Copper Traces</span><input type="checkbox" id="show-traces" checked></label>
+      <label class="toggle"><span>Auto-Rotate</span><input type="checkbox" id="auto-rot" checked></label>
+    </div>
+
+    <div class="section">
+      <div class="sec-label"><span>Hardware Stackup</span></div>
+      <div class="legend">
+        <div class="legend-row"><span class="dot" style="background:#1b2330;border:1px solid #48566d"></span><strong>Carrier PCB</strong><code>54×116 mm</code></div>
+        <div class="legend-row"><span class="dot" style="background:#2563eb"></span><strong>2.0" ST7789V</strong><code>SPI1 · Front</code></div>
+        <div class="legend-row"><span class="dot" style="background:#1e1e24;border:1px solid #9ca3af"></span><strong>STM32U585</strong><code>WeAct · Back</code></div>
+        <div class="legend-row"><span class="dot" style="background:#16a34a"></span><strong>TROPIC01 Snap</strong><code>SPI2 · SE #1</code></div>
+        <div class="legend-row"><span class="dot" style="background:#a855f7"></span><strong>OPTIGA Trust M</strong><code>I2C 0x30 · SE #2</code></div>
+        <div class="legend-row"><span class="dot" style="background:#f59e0b"></span><strong>ATECC608B</strong><code>I2C 0x60 · SE #3</code></div>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(function () {
+  const stage = document.getElementById('stage');
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.12;
+  stage.appendChild(renderer.domElement);
+
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(34, 1, 1, 2000);
+  camera.position.set(105, 85, 165);
+
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  controls.dampingFactor = 0.06;
+  controls.minDistance = 75;
+  controls.maxDistance = 450;
+  controls.autoRotate = true;
+  controls.autoRotateSpeed = 0.75;
+  controls.addEventListener('start', () => {
+    controls.autoRotate = false;
+    document.getElementById('auto-rot').checked = false;
+  });
+
+  // Studio 3-point lighting + subtle cool rim
+  scene.add(new THREE.HemisphereLight(0xdbeafe, 0x1e293b, 0.9));
+  const key = new THREE.DirectionalLight(0xffffff, 1.15);
+  key.position.set(120, 180, 140);
+  scene.add(key);
+  const fill = new THREE.DirectionalLight(0x93c5fd, 0.55);
+  fill.position.set(-140, 40, -100);
+  scene.add(fill);
+  const under = new THREE.DirectionalLight(0x38bdf8, 0.35);
+  under.position.set(0, -150, 60);
+  scene.add(under);
+
+  // Subtle floating studio grid beneath the device
+  const grid = new THREE.GridHelper(260, 26, 0x1e293b, 0x131a26);
+  grid.position.y = -74;
+  scene.add(grid);
+
+  // =========================================================================
+  // EXACT MECHANICAL CONSTANTS (mm, centered at X=0, Y=0, Z=0 = PCB midplane)
+  // =========================================================================
+  const PCB_W = 54.0, PCB_H = 116.0, PCB_T = 1.6;
+  const CX = PCB_W / 2, CY = PCB_H / 2;
+  const px = x => x - CX;
+  const py = y => y - CY;
+
+  const OUTER_W = 59.2, OUTER_H = 121.2, OUTER_R = 5.4;
+  const WALL = 2.2, FLOOR_T = 1.8, ROOF_T = 1.8;
+  const BACK_CAV = 7.8, FRONT_CAV = 6.8;
+  const Z_PCB_BOT = -PCB_T / 2;          // -0.8
+  const Z_PCB_TOP =  PCB_T / 2;          // +0.8
+  const Z_BACK_EXT = Z_PCB_BOT - BACK_CAV - FLOOR_T;  // -10.4
+  const Z_FRONT_EXT = Z_PCB_TOP + FRONT_CAV + ROOF_T; // +9.4
+
+  // Device root: portrait upright (Y = vertical height, Z = front/back)
+  const root = new THREE.Group();
+  root.rotation.x = -0.18;
+  scene.add(root);
+
+  // Explodable layer groups
+  const gBackShell  = new THREE.Group();
+  const gBackMods   = new THREE.Group();
+  const gPcb        = new THREE.Group();
+  const gTraces     = new THREE.Group();
+  const gFrontMods  = new THREE.Group();
+  const gCaps       = new THREE.Group();
+  const gFrontShell = new THREE.Group();
+  root.add(gBackShell, gBackMods, gPcb, gFrontMods, gCaps, gFrontShell);
+  gPcb.add(gTraces);
+
+  // =========================================================================
+  // GEOMETRY HELPERS
+  // =========================================================================
+  function roundedRectShape(w, h, r) {
+    const s = new THREE.Shape();
+    const x0 = -w / 2, y0 = -h / 2;
+    s.moveTo(x0 + r, y0);
+    s.lineTo(x0 + w - r, y0);
+    s.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+    s.lineTo(x0 + w, y0 + h - r);
+    s.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
+    s.lineTo(x0 + r, y0 + h);
+    s.quadraticCurveTo(x0, y0 + h, x0, y0 + h - r);
+    s.lineTo(x0, y0 + r);
+    s.quadraticCurveTo(x0, y0, x0 + r, y0);
+    return s;
+  }
+
+  function roundedRectPath(cx, cy, w, h, r) {
+    const p = new THREE.Path();
+    const x0 = cx - w / 2, y0 = cy - h / 2;
+    p.moveTo(x0 + r, y0);
+    p.lineTo(x0 + w - r, y0);
+    p.quadraticCurveTo(x0 + w, y0, x0 + w, y0 + r);
+    p.lineTo(x0 + w, y0 + h - r);
+    p.quadraticCurveTo(x0 + w, y0 + h, x0 + w - r, y0 + h);
+    p.lineTo(x0 + r, y0 + h);
+    p.quadraticCurveTo(x0, y0 + h, x0, y0 + h - r);
+    p.lineTo(x0, y0 + r);
+    p.quadraticCurveTo(x0, y0, x0 + r, y0);
+    return p;
+  }
+
+  function circlePath(x, y, r) {
+    const p = new THREE.Path();
+    p.absarc(x, y, r, 0, Math.PI * 2, true);
+    return p;
+  }
+
+  // Materials
+  const shellMat = new THREE.MeshPhysicalMaterial({
+    color: 0xdff1ff,
+    transparent: true,
+    opacity: 0.34,
+    roughness: 0.08,
+    metalness: 0.02,
+    reflectivity: 0.9,
+    clearcoat: 1.0,
+    clearcoatRoughness: 0.08,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+  });
+  const shellEdgeMat = new THREE.LineBasicMaterial({ color: 0x93c5fd, transparent: true, opacity: 0.35 });
+  const matPcb = new THREE.MeshStandardMaterial({ color: 0x121720, roughness: 0.45, metalness: 0.15 });
+  const matGold = new THREE.MeshStandardMaterial({ color: 0xe6b84c, roughness: 0.25, metalness: 0.85 });
+  const matSteel = new THREE.MeshStandardMaterial({ color: 0xcbd5e1, roughness: 0.28, metalness: 0.88 });
+  const matIc = new THREE.MeshStandardMaterial({ color: 0x1b1e24, roughness: 0.5, metalness: 0.12 });
+  const matCap = new THREE.MeshStandardMaterial({ color: 0x1e242e, roughness: 0.38, metalness: 0.1 });
+  const matGreenPcb = new THREE.MeshStandardMaterial({ color: 0x136f38, roughness: 0.42, metalness: 0.15 });
+  const matBluePcb = new THREE.MeshStandardMaterial({ color: 0x0f3b7a, roughness: 0.42, metalness: 0.15 });
+  const matAdaPcb = new THREE.MeshStandardMaterial({ color: 0x14161c, roughness: 0.45, metalness: 0.12 });
+
+  // =========================================================================
+  // 1. LIVE INTERACTIVE 2.0" ST7789V SCREEN TEXTURE (REAL IRONBOND v0.2.8 UI!)
+  // =========================================================================
+  const scrCanvas = document.createElement('canvas');
+  scrCanvas.width = 240;
+  scrCanvas.height = 320;
+  const sctx = scrCanvas.getContext('2d');
+  const scrTex = new THREE.CanvasTexture(scrCanvas);
+  scrTex.encoding = THREE.sRGBEncoding;
+
+  const PAGES = ['VAULT', 'HYPERLIQUID', 'BITCOIN', 'PQ VAULT'];
+  let pageIdx = 0;
+  let approvedFlash = 0;
+
+  function drawScreen() {
+    const c = sctx;
+    c.fillStyle = '#07111e';
+    c.fillRect(0, 0, 240, 320);
+
+    // Header bar
+    c.fillStyle = '#0e2440';
+    c.fillRect(0, 0, 240, 34);
+    c.fillStyle = '#38bdf8';
+    c.font = 'bold 14px monospace';
+    c.fillText('IRONBOND', 12, 22);
+    c.fillStyle = '#1e3a5f';
+    c.fillRect(190, 7, 40, 20);
+    c.fillStyle = '#7dd3fc';
+    c.font = 'bold 11px monospace';
+    c.fillText('v0.2.8', 193, 21);
+
+    const mode = PAGES[pageIdx];
+    document.getElementById('scr-label').textContent = mode;
+
+    if (mode === 'VAULT') {
+      c.strokeStyle = '#1e3a5f'; c.lineWidth = 1.5;
+      c.strokeRect(10, 46, 220, 62);
+      c.fillStyle = '#7dd3fc'; c.font = 'bold 12px monospace';
+      c.fillText('VAULT · UNLOCKED', 18, 65);
+      c.fillStyle = '#cbd5e1'; c.font = '11px monospace';
+      c.fillText('Port  stm32u585 (usb-cdc)', 18, 84);
+      c.fillStyle = '#4ade80';
+      c.fillText('KAT   PASS (PQ+ECC · RDP1)', 18, 100);
+
+      c.strokeRect(10, 120, 220, 84);
+      c.fillStyle = '#7dd3fc'; c.font = 'bold 12px monospace';
+      c.fillText('TRIPLE SECURE ELEMENTS', 18, 139);
+      const chips = [['TR01', '#16a34a'], ['OPTG', '#9333ea'], ['608B', '#d97706'], ['RNG', '#0284c7']];
+      chips.forEach(([lbl, col], i) => {
+        c.fillStyle = col;
+        c.fillRect(18 + i * 52, 150, 46, 20);
+        c.fillStyle = '#ffffff'; c.font = 'bold 11px monospace';
+        c.fillText(lbl, 25 + i * 52, 164);
+      });
+      c.fillStyle = '#94a3b8'; c.font = '10.5px monospace';
+      c.fillText('PQ: ML-DSA-65 + SLH-DSA-128s', 18, 190);
+    } else if (mode === 'HYPERLIQUID') {
+      c.fillStyle = '#422006'; c.fillRect(10, 44, 220, 24);
+      c.fillStyle = '#facc15'; c.font = 'bold 12px monospace';
+      c.fillText('CLEAR-SIGN · SEND ASSET', 24, 60);
+      c.strokeStyle = '#1e3a5f'; c.strokeRect(10, 76, 220, 152);
+      c.fillStyle = '#94a3b8'; c.font = '11px monospace';
+      c.fillText('Action:  HL SendAsset', 18, 98);
+      c.fillStyle = '#ffffff'; c.font = 'bold 14px monospace';
+      c.fillText('Amount:  0.1500 UBTC', 18, 124);
+      c.fillStyle = '#7dd3fc'; c.font = '11px monospace';
+      c.fillText('Dest:    Unit Protocol', 18, 148);
+      c.fillStyle = '#cbd5e1';
+      c.fillText('0x9f2a...48e1 (verified)', 18, 168);
+      c.fillStyle = '#4ade80';
+      c.fillText('Anti-exfil nonce: OK', 18, 194);
+      c.fillStyle = '#facc15';
+      c.fillText('Hold OK 3s to sign', 18, 216);
+    } else if (mode === 'BITCOIN') {
+      c.strokeStyle = '#1e3a5f'; c.strokeRect(10, 48, 220, 170);
+      c.fillStyle = '#fb923c'; c.font = 'bold 13px monospace';
+      c.fillText('BITCOIN · BIP84 SEGWIT', 18, 70);
+      c.fillStyle = '#94a3b8'; c.font = '11px monospace';
+      c.fillText("Path: m/84'/0'/0'/0/0", 18, 92);
+      c.fillStyle = '#ffffff'; c.font = 'bold 12px monospace';
+      c.fillText('bc1q iron bond v200', 18, 122);
+      c.fillText('xxxx xxxx xxxx xxxx', 18, 140);
+      c.fillText('xxxx xxxx xxxx demo', 18, 158);
+      c.fillStyle = '#4ade80'; c.font = '11px monospace';
+      c.fillText('Verified on device LCD', 18, 194);
+    } else {
+      c.strokeStyle = '#1e3a5f'; c.strokeRect(10, 48, 220, 170);
+      c.fillStyle = '#c084fc'; c.font = 'bold 13px monospace';
+      c.fillText('POST-QUANTUM VAULT', 18, 70);
+      c.fillStyle = '#cbd5e1'; c.font = '11px monospace';
+      c.fillText('FIPS 204: ML-DSA-65', 18, 100);
+      c.fillText('FIPS 205: SLH-DSA-128s', 18, 120);
+      c.fillStyle = '#7dd3fc';
+      c.fillText('FW Boot: 2-of-3 PQ', 18, 150);
+      c.fillStyle = '#4ade80';
+      c.fillText('Slots A/B: Verified', 18, 174);
+      c.fillText('Zero blind signing', 18, 198);
+    }
+
+    if (approvedFlash > 0) {
+      c.fillStyle = 'rgba(34, 197, 94, 0.28)';
+      c.fillRect(0, 34, 240, 240);
+      c.fillStyle = '#4ade80'; c.font = 'bold 16px monospace';
+      c.fillText('CONFIRMED', 74, 258);
+    }
+
+    // Bottom 4 soft-key pills
+    const keys = ['<', '>', 'X', 'OK'];
+    keys.forEach((k, i) => {
+      c.fillStyle = (i === 3) ? '#0ea5e9' : '#132743';
+      c.fillRect(10 + i * 56, 282, 50, 28);
+      c.fillStyle = (i === 3) ? '#04121f' : '#e2e8f0';
+      c.font = 'bold 13px monospace';
+      c.fillText(k, 28 + i * 56 - (k.length > 1 ? 5 : 0), 301);
+    });
+    scrTex.needsUpdate = true;
+  }
+  drawScreen();
+
+  // =========================================================================
+  // 2. CARRIER PCB (54 x 116 x 1.6 mm) + REAL ROUTED TRACES + PADS
+  // =========================================================================
+  const pcbShape = roundedRectShape(PCB_W, PCB_H, 3.0);
+  const mountHoles = [[3.5, 3.5], [50.5, 3.5], [3.5, 112.5], [50.5, 112.5]];
+  mountHoles.forEach(([hx, hy]) => pcbShape.holes.push(circlePath(px(hx), py(hy), 1.35)));
+  const pcbGeo = new THREE.ExtrudeGeometry(pcbShape, { depth: PCB_T, bevelEnabled: false });
+  pcbGeo.translate(0, 0, -PCB_T / 2);
+  gPcb.add(new THREE.Mesh(pcbGeo, matPcb));
+
+  // Add gold pads & routed traces directly matching generate_v2.py!
+  function addPad(x, y, d = 1.65) {
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(d / 2, d / 2, PCB_T + 0.14, 16), matGold);
+    m.rotation.x = Math.PI / 2;
+    m.position.set(px(x), py(y), 0);
+    gPcb.add(m);
+  }
+  function addTrace(pts, layer, color, width = 0.28) {
+    const z = layer === 'F' ? Z_PCB_TOP + 0.06 : Z_PCB_BOT - 0.06;
+    const mat = new THREE.MeshBasicMaterial({ color });
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x1, y1] = pts[i], [x2, y2] = pts[i + 1];
+      const len = Math.hypot(x2 - x1, y2 - y1);
+      if (len < 0.01) continue;
+      const seg = new THREE.Mesh(new THREE.BoxGeometry(len + width * 0.6, width, 0.06), mat);
+      seg.position.set(px((x1 + x2) / 2), py((y1 + y2) / 2), z);
+      seg.rotation.z = Math.atan2(y2 - y1, x2 - x1);
+      gTraces.add(seg);
+    }
+  }
+
+  // WeAct 2x20 header pads
+  for (let i = 0; i < 20; i++) {
+    addPad(19.38, 1.40 + i * 2.54);
+    addPad(34.62, 1.40 + i * 2.54);
+  }
+  // LCD 1x8 header pads
+  for (let i = 0; i < 8; i++) addPad(27.0 + (i - 3.5) * 2.54, 54.80);
+  // TROPIC01 1x8 1.5mm pads
+  for (let i = 0; i < 8; i++) addPad(27.0 + (3.5 - i) * 1.50, 63.00, 1.15);
+  // OPTIGA 5-pin & ATECC 4-pin pads
+  [7.62, 10.16, 12.70, 15.24, 17.78].forEach(xl => addPad(0.80 + (25.4 - xl), 86.54));
+  [8.89, 11.43, 13.97, 16.51].forEach(xl => addPad(27.80 + (25.4 - xl), 86.54));
+
+  // Key representative copper traces (F.Cu coral-red, B.Cu emerald, +3V3 amber)
+  const RED = 0xef4444, GRN = 0x22c55e, PWR = 0xf59e0b;
+  // LCD SPI1 bus up the center
+  [23.19, 25.73, 28.27].forEach((lx, k) => addTrace([[lx, 24.26 - k * 5.08], [lx, 54.80]], 'F', RED));
+  addTrace([[29.8, 16.64], [29.8, 52.8], [30.81, 52.8], [30.81, 54.80]], 'F', RED);
+  addTrace([[31.0, 26.80], [31.0, 52.0], [33.35, 52.0], [33.35, 54.80]], 'F', RED);
+  addTrace([[32.2, 9.02], [32.2, 51.2], [35.89, 51.2], [35.89, 54.80]], 'F', RED);
+  // TROPIC01 SPI2 bus on right
+  [[37.25, 9.02, 57.1, 24.75], [37.95, 6.48, 58.1, 26.25], [38.65, 3.94, 59.1, 27.75], [39.35, 1.40, 60.1, 29.25]].forEach(([rx, y0, by, x1]) => {
+    addTrace([[34.62, y0], [rx, y0]], 'B', GRN);
+    addTrace([[rx, y0], [rx, by]], 'F', RED);
+    addTrace([[rx, by], [x1, by], [x1, 63.0]], 'B', GRN);
+  });
+  // I2C1 bus up to OPTIGA + ATECC
+  addTrace([[34.62, 36.96], [40.05, 36.96]], 'B', GRN);
+  addTrace([[40.05, 36.96], [40.05, 80.6], [10.96, 80.6]], 'F', RED);
+  addTrace([[36.69, 80.6], [36.69, 86.54]], 'B', GRN);
+  addTrace([[10.96, 80.6], [10.96, 86.54]], 'B', GRN);
+  addTrace([[40.75, 38.2], [40.75, 81.8], [13.50, 81.8]], 'F', RED);
+  addTrace([[39.23, 81.8], [39.23, 86.54]], 'B', GRN);
+  addTrace([[13.50, 81.8], [13.50, 86.54]], 'B', GRN);
+  // +3V3 amber power trunk
+  addTrace([[19.38, 6.48], [16.0, 6.48], [16.0, 78.5], [44.31, 78.5], [44.31, 86.54]], 'B', PWR, 0.50);
+  addTrace([[18.58, 78.5], [18.58, 86.54]], 'B', PWR, 0.50);
+  addTrace([[16.0, 51.6], [20.65, 51.6], [20.65, 54.8]], 'B', PWR, 0.50);
+  addTrace([[20.65, 54.8], [20.65, 61.3], [23.25, 61.3], [23.25, 63.0]], 'F', PWR, 0.50);
+
+  // =========================================================================
+  // 3. FRONT MODULES: 2.0" ST7789V LCD + 4x TACTILE SWITCHES
+  // =========================================================================
+  const lcdY0 = 54.80 - 2.54; // 52.26
+  const lcdPcb = new THREE.Mesh(new THREE.BoxGeometry(36.3, 61.7, 1.6), matBluePcb);
+  lcdPcb.position.set(0, py(lcdY0 + 61.7 / 2), Z_PCB_TOP + 2.5 + 0.8);
+  gFrontMods.add(lcdPcb);
+
+  // 4x brass M2 standoffs under LCD
+  [[-15.5, -28.2], [15.5, -28.2], [-15.5, 28.2], [15.5, 28.2]].forEach(([dx, dy]) => {
+    const sp = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 2.5, 12), matGold);
+    sp.rotation.x = Math.PI / 2;
+    sp.position.set(dx, py(lcdY0 + 61.7 / 2 + dy), Z_PCB_TOP + 1.25);
+    gFrontMods.add(sp);
+  });
+
+  // Black LCD bezel glass + active illuminated IPS display
+  const lcdGlass = new THREE.Mesh(new THREE.BoxGeometry(35.3, 51.8, 2.45), new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.12, metalness: 0.2 }));
+  lcdGlass.position.set(0, py(lcdY0 + 6.0 + 51.8 / 2), Z_PCB_TOP + 2.5 + 1.6 + 1.225);
+  gFrontMods.add(lcdGlass);
+
+  const lcdScreen = new THREE.Mesh(
+    new THREE.PlaneGeometry(30.6, 40.8),
+    new THREE.MeshBasicMaterial({ map: scrTex })
+  );
+  lcdScreen.position.set(0, py(lcdY0 + 30.5), Z_PCB_TOP + 2.5 + 1.6 + 2.48);
+  gFrontMods.add(lcdScreen);
+
+  // 4x 6x6mm tactile switches + floating captive button caps
+  const btnXY = [[10.0, 32.0], [44.0, 32.0], [10.0, 16.0], [44.0, 16.0]];
+  const capMeshes = [];
+  btnXY.forEach(([bx, by]) => {
+    const swBody = new THREE.Mesh(new THREE.BoxGeometry(6.0, 6.0, 3.4), new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.5 }));
+    swBody.position.set(px(bx), py(by), Z_PCB_TOP + 1.7);
+    gFrontMods.add(swBody);
+
+    const swStem = new THREE.Mesh(new THREE.CylinderGeometry(1.75, 1.75, 1.6, 18), matIc);
+    swStem.rotation.x = Math.PI / 2;
+    swStem.position.set(px(bx), py(by), Z_PCB_TOP + 3.4 + 0.8);
+    gFrontMods.add(swStem);
+
+    // Captive button cap (flange + shaft)
+    const capGrp = new THREE.Group();
+    const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 1.0, 24), matCap);
+    fl.rotation.x = Math.PI / 2; fl.position.z = 0.5;
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 3.1, 4.5, 24), matCap);
+    sh.rotation.x = Math.PI / 2; sh.position.z = 2.25;
+    capGrp.add(fl, sh);
+    capGrp.position.set(px(bx), py(by), Z_PCB_TOP + 5.0);
+    capGrp.userData.baseZ = Z_PCB_TOP + 5.0;
+    capMeshes.push(capGrp);
+    gCaps.add(capGrp);
+  });
+
+  // =========================================================================
+  // 4. BACK MODULES: WeAct STM32U585 + TROPIC01 Click Snap + OPTIGA + ATECC
+  // =========================================================================
+  // --- WeAct STM32U585CIU6 CoreBoard ---
+  const weactZ = Z_PCB_BOT - 2.54 - 0.75;
+  const weactBoard = new THREE.Mesh(new THREE.BoxGeometry(20.78, 52.81, 1.5), matAdaPcb);
+  weactBoard.position.set(0, py(52.81 / 2), weactZ);
+  gBackMods.add(weactBoard);
+
+  // Header pin bars connecting WeAct to Carrier PCB
+  [-7.62, 7.62].forEach(dx => {
+    const hdr = new THREE.Mesh(new THREE.BoxGeometry(2.5, 50.8, 2.54), matIc);
+    hdr.position.set(dx, py(1.4 + 19 * 2.54 / 2), Z_PCB_BOT - 1.27);
+    gBackMods.add(hdr);
+  });
+
+  // STM32U585CIU6 UFQFPN-48 (rotated 45°, iconic WeAct layout!)
+  const mcuChip = new THREE.Mesh(new THREE.BoxGeometry(7.0, 7.0, 0.8), matIc);
+  mcuChip.position.set(0, py(26.5), weactZ - 0.75 - 0.4);
+  mcuChip.rotation.z = Math.PI / 4;
+  gBackMods.add(mcuChip);
+
+  // USB-C metal receptacle (dead-center at bottom Y=0!)
+  const usbc = new THREE.Mesh(new THREE.BoxGeometry(8.94, 7.9, 3.25), matSteel);
+  usbc.position.set(0, py(4.1), weactZ - 0.75 - 1.625);
+  gBackMods.add(usbc);
+  const usbcHole = new THREE.Mesh(new THREE.BoxGeometry(7.4, 1.2, 2.0), matIc);
+  usbcHole.position.set(0, py(0.2), weactZ - 0.75 - 1.625);
+  gBackMods.add(usbcHole);
+
+  // Subtle glowing red WeAct PWR LED
+  const pwrLed = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.8, 0.5), new THREE.MeshBasicMaterial({ color: 0xef4444 }));
+  pwrLed.position.set(-4.5, py(39.0), weactZ - 0.75 - 0.25);
+  gBackMods.add(pwrLed);
+
+  // --- Mikroe TROPIC01 Click Snap (SE #1, green PCB, centered above WeAct) ---
+  const trZ = Z_PCB_BOT - 1.4 - 0.8;
+  const trPcb = new THREE.Mesh(new THREE.BoxGeometry(17.02, 13.72, 1.6), matGreenPcb);
+  trPcb.position.set(0, py(61.0 + 13.72 / 2), trZ);
+  gBackMods.add(trPcb);
+  const trChip = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.2, 0.8), matIc);
+  trChip.position.set(0, py(69.2), trZ - 0.8 - 0.4);
+  gBackMods.add(trChip);
+
+  // --- Adafruit OPTIGA Trust M (4351, SE #2, left half in Front view) ---
+  function addAdafruitSE(x0, accentCol) {
+    const z = Z_PCB_BOT - 2.54 - 0.8;
+    const brd = new THREE.Mesh(new THREE.BoxGeometry(25.4, 17.78, 1.6), matAdaPcb);
+    brd.position.set(px(x0 + 12.7), py(84.0 + 8.89), z);
+    gBackMods.add(brd);
+    // Chip + colored status dot so you can instantly identify each SE!
+    const ic = new THREE.Mesh(new THREE.BoxGeometry(4.5, 4.5, 0.9), matIc);
+    ic.position.set(px(x0 + 12.7), py(84.0 + 10.5), z - 0.8 - 0.45);
+    gBackMods.add(ic);
+    const badge = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.4, 0.2), new THREE.MeshBasicMaterial({ color: accentCol }));
+    badge.position.set(px(x0 + 12.7), py(84.0 + 15.0), z - 0.8 - 0.1);
+    gBackMods.add(badge);
+    // Dual STEMMA QT ports on sides
+    [-10.2, 10.2].forEach(dx => {
+      const q = new THREE.Mesh(new THREE.BoxGeometry(4.2, 6.0, 2.9), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 }));
+      q.position.set(px(x0 + 12.7 + dx), py(84.0 + 8.89), z - 0.8 - 1.45);
+      gBackMods.add(q);
+    });
+    // Green Adafruit power LED
+    const led = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.5), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
+    led.position.set(px(x0 + 19.0), py(84.0 + 13.5), z - 0.8 - 0.25);
+    gBackMods.add(led);
+  }
+  addAdafruitSE(0.80, 0xa855f7);   // OPTIGA Trust M (purple badge)
+  addAdafruitSE(27.80, 0xf59e0b);  // ATECC608B (amber badge)
+
+  // =========================================================================
+  // 5. ENCLOSURE SHELLS (FRONT BEZEL + BACK SHELL + 4x M2.5 SCREWS)
+  // =========================================================================
+  function addShellMesh(parent, geo, zOff = 0) {
+    const m = new THREE.Mesh(geo, shellMat);
+    m.position.z = zOff;
+    parent.add(m);
+    const edges = new THREE.LineSegments(new THREE.EdgesGeometry(geo, 32), shellEdgeMat);
+    edges.position.z = zOff;
+    parent.add(edges);
+    return m;
+  }
+
+  // --- Back Shell: floor + perimeter walls (with USB-C notch) + 4 rear M2.5 screws ---
+  const backFloorShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
+  mountHoles.forEach(([hx, hy]) => backFloorShape.holes.push(circlePath(px(hx), py(hy), 1.4)));
+  const backFloorGeo = new THREE.ExtrudeGeometry(backFloorShape, { depth: FLOOR_T, bevelEnabled: true, bevelThickness: 0.8, bevelSize: 0.8, bevelSegments: 2 });
+  addShellMesh(gBackShell, backFloorGeo, Z_BACK_EXT);
+
+  const backWallShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
+  backWallShape.holes.push(roundedRectPath(0, 0, OUTER_W - 2 * WALL, OUTER_H - 2 * WALL, 3.4));
+  const backWallGeo = new THREE.ExtrudeGeometry(backWallShape, { depth: BACK_CAV + PCB_T, bevelEnabled: false });
+  addShellMesh(gBackShell, backWallGeo, Z_BACK_EXT + FLOOR_T);
+
+  // 4x M2.5 stainless screws visible on the back
+  mountHoles.forEach(([hx, hy]) => {
+    const scr = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 1.2, 20), matSteel);
+    scr.rotation.x = Math.PI / 2;
+    scr.position.set(px(hx), py(hy), Z_BACK_EXT + 0.2);
+    gBackShell.add(scr);
+  });
+
+  // --- Front Shell: side walls + front bezel with display cutout & 4 button holes ---
+  const frontWallShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
+  frontWallShape.holes.push(roundedRectPath(0, 0, OUTER_W - 2 * WALL, OUTER_H - 2 * WALL, 3.4));
+  const frontWallGeo = new THREE.ExtrudeGeometry(frontWallShape, { depth: FRONT_CAV, bevelEnabled: false });
+  addShellMesh(gFrontShell, frontWallGeo, Z_PCB_TOP);
+
+  const frontFaceShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
+  // 2.0" display window cutout
+  frontFaceShape.holes.push(roundedRectPath(0, py(lcdY0 + 30.5), 32.2, 42.4, 1.2));
+  // 4 button cap cutouts
+  btnXY.forEach(([bx, by]) => frontFaceShape.holes.push(circlePath(px(bx), py(by), 3.35)));
+  const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, { depth: ROOF_T, bevelEnabled: true, bevelThickness: 0.8, bevelSize: 0.8, bevelSegments: 2 });
+  addShellMesh(gFrontShell, frontFaceGeo, Z_PCB_TOP + FRONT_CAV);
+
+  // Front bezel engraved label overlay (canvas texture with crisp <, >, X, OK & IRONBOND v2)
+  const lblCanvas = document.createElement('canvas');
+  lblCanvas.width = 540; lblCanvas.height = 1160;
+  const lctx = lblCanvas.getContext('2d');
+  lctx.clearRect(0, 0, 540, 1160);
+  lctx.fillStyle = 'rgba(226, 238, 252, 0.72)';
+  lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
+  lctx.font = 'bold 34px "Space Grotesk", sans-serif';
+  lctx.fillText('IRONBOND', 270, 1160 - 240);
+  lctx.font = '600 22px monospace';
+  lctx.fillText('v2', 270, 1160 - 194);
+  lctx.font = 'bold 28px monospace';
+  lctx.fillText('<',  100, 1160 - 384);
+  lctx.fillText('>',  440, 1160 - 384);
+  lctx.fillText('X',  100, 1160 - 96);
+  lctx.fillText('OK', 440, 1160 - 96);
+  const lblTex = new THREE.CanvasTexture(lblCanvas);
+  const lblPlane = new THREE.Mesh(
+    new THREE.PlaneGeometry(PCB_W, PCB_H),
+    new THREE.MeshBasicMaterial({ map: lblTex, transparent: true, depthWrite: false })
+  );
+  lblPlane.position.z = Z_FRONT_EXT + 0.86;
+  gFrontShell.add(lblPlane);
+
+  // =========================================================================
+  // 6. INTERACTIVE CONTROLS (EXPLODE, FINISHES, CAMERA PRESETS, BUTTONS)
+  // =========================================================================
+  let explodeTarget = 0, explodeCur = 0;
+  let camTargetPos = null, camTargetLook = null;
+
+  const expSlider = document.getElementById('explode');
+  const expVal = document.getElementById('exp-val');
+  expSlider.addEventListener('input', () => {
+    explodeTarget = Number(expSlider.value) / 100;
+    expVal.textContent = expSlider.value + '%';
+  });
+
+  function applyFinish(kind) {
+    document.getElementById('color-sec').style.display = (kind === 'matte') ? '' : 'none';
+    if (kind === 'clear') {
+      shellMat.color.setHex(0xdff1ff); shellMat.transparent = true; shellMat.opacity = 0.32;
+      shellMat.roughness = 0.06; shellMat.clearcoat = 1.0; shellMat.depthWrite = false;
+      shellEdgeMat.opacity = 0.36;
+    } else if (kind === 'frosted') {
+      shellMat.color.setHex(0xe5edf5); shellMat.transparent = true; shellMat.opacity = 0.56;
+      shellMat.roughness = 0.45; shellMat.clearcoat = 0.15; shellMat.depthWrite = false;
+      shellEdgeMat.opacity = 0.28;
+    } else if (kind === 'smoked') {
+      shellMat.color.setHex(0x1f2937); shellMat.transparent = true; shellMat.opacity = 0.55;
+      shellMat.roughness = 0.10; shellMat.clearcoat = 0.9; shellMat.depthWrite = false;
+      shellEdgeMat.opacity = 0.32;
+    } else {
+      const col = document.querySelector('#swatches .swatch[aria-pressed="true"]').dataset.col;
+      shellMat.color.set(col); shellMat.transparent = false; shellMat.opacity = 1.0;
+      shellMat.roughness = 0.65; shellMat.clearcoat = 0.0; shellMat.depthWrite = true;
+      shellEdgeMat.opacity = 0.14;
+    }
+    shellMat.needsUpdate = true;
+  }
+
+  document.querySelectorAll('#finishes .pill').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#finishes .pill').forEach(b => b.setAttribute('aria-pressed', 'false'));
+      btn.setAttribute('aria-pressed', 'true');
+      applyFinish(btn.dataset.finish);
+    });
+  });
+
+  document.querySelectorAll('#swatches .swatch').forEach(sw => {
+    sw.addEventListener('click', () => {
+      document.querySelectorAll('#swatches .swatch').forEach(s => s.setAttribute('aria-pressed', 'false'));
+      sw.setAttribute('aria-pressed', 'true');
+      applyFinish('matte');
+    });
+  });
+
+  document.getElementById('show-shell').addEventListener('change', e => {
+    gFrontShell.visible = e.target.checked;
+    gBackShell.visible = e.target.checked;
+  });
+  document.getElementById('show-traces').addEventListener('change', e => {
+    gTraces.visible = e.target.checked;
+  });
+  document.getElementById('auto-rot').addEventListener('change', e => {
+    controls.autoRotate = e.target.checked;
+  });
+
+  // Camera presets
+  const CAMS = {
+    hero:     { pos: [105, 85, 165],   look: [0, 0, 0], exp: 0 },
+    back:     { pos: [-95, 55, -170],  look: [0, 6, 0], exp: 0 },
+    usbc:     { pos: [35, -155, 55],   look: [0, -45, -4], exp: 0 },
+    side:     { pos: [200, 12, 18],    look: [0, 0, 0], exp: 0 },
+    exploded: { pos: [145, 78, 175],   look: [0, 0, 0], exp: 80 },
+  };
+  document.querySelectorAll('.cam-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('.cam-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const cfg = CAMS[btn.dataset.cam];
+      camTargetPos = new THREE.Vector3(...cfg.pos);
+      camTargetLook = new THREE.Vector3(...cfg.look);
+      if (btn.dataset.cam === 'exploded' || Number(expSlider.value) > 0) {
+        expSlider.value = String(cfg.exp);
+        explodeTarget = cfg.exp / 100;
+        expVal.textContent = cfg.exp + '%';
+      }
+    });
+  });
+
+  // Button press animation + screen page control
+  function pressCap(idx) {
+    const cap = capMeshes[idx];
+    cap.position.z = cap.userData.baseZ - 0.9;
+    setTimeout(() => { cap.position.z = cap.userData.baseZ; }, 130);
+  }
+  document.getElementById('btn-left').addEventListener('click', () => {
+    pressCap(0); pageIdx = (pageIdx + PAGES.length - 1) % PAGES.length; approvedFlash = 0; drawScreen();
+  });
+  document.getElementById('btn-right').addEventListener('click', () => {
+    pressCap(1); pageIdx = (pageIdx + 1) % PAGES.length; approvedFlash = 0; drawScreen();
+  });
+  document.getElementById('btn-reject').addEventListener('click', () => {
+    pressCap(2); pageIdx = 0; approvedFlash = 0; drawScreen();
+  });
+  document.getElementById('btn-ok').addEventListener('click', () => {
+    pressCap(3); approvedFlash = 1; drawScreen();
+    setTimeout(() => { approvedFlash = 0; drawScreen(); }, 700);
+  });
+
+  // Resize handler
+  function resize() {
+    const w = stage.clientWidth, h = stage.clientHeight || 620;
+    camera.aspect = w / h;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, h, false);
+  }
+  window.addEventListener('resize', resize);
+  resize();
+
+  // Render loop
+  function tick() {
+    requestAnimationFrame(tick);
+    explodeCur += (explodeTarget - explodeCur) * 0.12;
+    gBackShell.position.z  = -38 * explodeCur;
+    gBackMods.position.z   = -16 * explodeCur;
+    gPcb.position.z        =   0;
+    gFrontMods.position.z  =  16 * explodeCur;
+    gCaps.position.z       =  30 * explodeCur;
+    gFrontShell.position.z =  44 * explodeCur;
+
+    if (camTargetPos) {
+      camera.position.lerp(camTargetPos, 0.08);
+      controls.target.lerp(camTargetLook, 0.08);
+      if (camera.position.distanceTo(camTargetPos) < 0.8) camTargetPos = null;
+    }
+    controls.update();
+    renderer.render(scene, camera);
+  }
+  tick();
+})();
+</script>
+</body>
+</html>
