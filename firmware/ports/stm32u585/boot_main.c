@@ -103,6 +103,26 @@ __attribute__((noreturn)) static void boot_jump(uint32_t app_msp, uint32_t app_e
     }
     ARM_MPU_Disable();
     __set_MSPLIM(0u);
+    // Return ICACHE, SYSCLK (PLL1 -> MSIS), EPOD booster, and flash latency cleanly to reset
+    // state before app Reset_Handler runs CMSIS SystemInit() (RM0456 §10.5.4).
+    ICACHE->CR &= ~ICACHE_CR_EN;
+    while (ICACHE->SR & ICACHE_SR_BUSYF) {
+    }
+    ICACHE->CR |= ICACHE_CR_CACHEINV;
+    while (ICACHE->SR & ICACHE_SR_BUSYF) {
+    }
+    RCC->CFGR1 &= ~RCC_CFGR1_SW_Msk;
+    while ((RCC->CFGR1 & RCC_CFGR1_SWS_Msk) != 0u) {
+    }
+    RCC->CR &= ~RCC_CR_PLL1ON;
+    while (RCC->CR & RCC_CR_PLL1RDY) {
+    }
+    PWR->VOSR &= ~PWR_VOSR_BOOSTEN;
+    while (PWR->VOSR & PWR_VOSR_BOOSTRDY) {
+    }
+    FLASH->ACR = (FLASH->ACR & ~FLASH_ACR_LATENCY_Msk) | FLASH_ACR_LATENCY_0WS;
+    while ((FLASH->ACR & FLASH_ACR_LATENCY_Msk) != FLASH_ACR_LATENCY_0WS) {
+    }
     SCB->VTOR = APP_CODE_ADDR;
     __DSB();
     __ISB();

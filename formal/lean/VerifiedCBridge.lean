@@ -1019,7 +1019,7 @@ def ast_vaultFactoryReset_blob : CExpr :=
     (CExpr.ite vaultResetWipeFail (.var "blobExists") ast_vaultUnlock_blob)
 
 def ast_vaultFactoryReset_bound : CExpr :=
-  CExpr.ite (CExpr.and vaultResetAuthOk (.var "flashEraseOk")) (.bool false) (.var "seBound")
+  .var "seBound"
 
 /-- Soundness Theorem B22a: `ast_vaultFactoryReset_rc` equals `encodeKsRc (vaultFactoryReset ...).2.2`. -/
 theorem ast_vaultFactoryReset_rc_sound (v : VaultState) (seBound pinOk flashOk : Bool) :
@@ -1058,8 +1058,8 @@ theorem ast_vaultFactoryReset_bound_sound (v : VaultState) (seBound pinOk flashO
   rcases v with ⟨kp, be, att, sw⟩
   cases kp <;> cases be <;> cases sw <;> cases seBound <;> cases pinOk <;> cases flashOk <;>
     by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
-    simp [h0, h1, ast_vaultFactoryReset_bound, vaultResetAuthOk, vaultErrCond,
-          vaultFactoryReset, vaultUnlock, env_vaultReset, eval, CVal.asNat, CVal.asBool]
+    simp [h0, h1, ast_vaultFactoryReset_bound,
+          vaultFactoryReset, vaultUnlock, env_vaultReset, eval, CVal.asBool]
 
 -- ============================================================================
 -- 13. 25th-Word Plausible Deniability Policy AST (`policy.c`)
@@ -1577,7 +1577,7 @@ def emitHeader : String :=
     "}",
     "",
     "static inline bool lean_spec_vault_factory_reset_bound(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {",
-    s!"    return {emitExpr ast_vaultFactoryReset_bound};",
+    s!"    (void)ksPend; (void)blobExists; (void)se1Attempts; (void)seWiped; (void)pinCorrect; (void)flashEraseOk; return {emitExpr ast_vaultFactoryReset_bound};",
     "}",
     "",
     "static inline uint64_t lean_spec_policy_flash_delta(bool hasPassphrase) {",

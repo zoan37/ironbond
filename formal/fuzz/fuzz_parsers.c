@@ -157,7 +157,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     case 8: {
         eip712_generic_t g;
-        if (eip712_gen_parse(buf, len, &g, &why) == 0) {
+        if (eip712_gen_parse(buf, len, test_eth_addr, &g, &why) == 0) {
             if (eip712_gen_intent(&g, &in, &why) == 0) {
                 uint8_t d[32];
                 eip712_gen_digest(&g, d);

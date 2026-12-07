@@ -131,33 +131,49 @@ const goodGeneric = {
   domain: { name: 'Snapshot', version: '1', chainId: 1, verifyingContract: TO },
   message: { voter: ME, proposal: 'Approve #42', choice: 3, delta: -128, active: true },
 };
-assert.ok(genericTypedDataToRequest(goodGeneric));
-// Hard refusal of opaque bytes, bytes32, arrays, nested structs, domain salt, bare hex hashes, and denylisted types
+assert.ok(genericTypedDataToRequest(goodGeneric, ME));
+// Hard refusal of opaque bytes, bytes32, arrays, nested structs, domain salt, third-party addresses,
+// leading-zero uint08, >64-bit uint256, decorated hex hashes, and denylisted types
 assert.throws(() => genericTypedDataToRequest({
   ...goodGeneric,
   types: { ...goodGeneric.types, SnapshotVote: [{ name: 'data', type: 'bytes' }] },
   message: { data: '0x1234' },
-}), Refused);
+}, ME), Refused);
 assert.throws(() => genericTypedDataToRequest({
   ...goodGeneric,
   types: { ...goodGeneric.types, SnapshotVote: [{ name: 'digest', type: 'bytes32' }] },
   message: { digest: '0x' + '11'.repeat(32) },
-}), Refused);
+}, ME), Refused);
 assert.throws(() => genericTypedDataToRequest({
   ...goodGeneric,
   domain: { ...goodGeneric.domain, salt: '0x' + '22'.repeat(32) },
-}), Refused);
+}, ME), Refused);
 assert.throws(() => genericTypedDataToRequest({
   ...goodGeneric,
-  message: { ...goodGeneric.message, proposal: '0x' + 'ab'.repeat(32) },
-}), Refused);
-for (const badType of ['Permit', 'PermitSingle', 'OrderComponents', 'SafeTx', 'Agent', 'HyperliquidOrder', 'ForwardRequest']) {
+  message: { ...goodGeneric.message, voter: TO },
+}, ME), Refused);
+assert.throws(() => genericTypedDataToRequest({
+  ...goodGeneric,
+  types: { ...goodGeneric.types, SnapshotVote: [{ name: 'n', type: 'uint08' }] },
+  message: { n: 1 },
+}, ME), Refused);
+assert.throws(() => genericTypedDataToRequest({
+  ...goodGeneric,
+  types: { ...goodGeneric.types, SnapshotVote: [{ name: 'big', type: 'uint256' }] },
+  message: { big: (1n << 64n).toString() },
+}, ME), Refused);
+assert.throws(() => genericTypedDataToRequest({
+  ...goodGeneric,
+  message: { ...goodGeneric.message, proposal: 'hash: 0x' + 'ab'.repeat(16) },
+}, ME), Refused);
+for (const badType of ['Permit', 'PermitSingle', 'OrderComponents', 'SafeTx', 'Agent', 'HyperliquidOrder',
+                       'ForwardRequest', 'DelegationWithSig', 'Authorization', 'OtcOrder', 'OrderRFQ', 'uint256']) {
   assert.throws(() => genericTypedDataToRequest({
     ...goodGeneric,
     primaryType: badType,
     types: { EIP712Domain: goodGeneric.types.EIP712Domain, [badType]: [{ name: 'ok', type: 'bool' }] },
     message: { ok: true },
-  }), Refused);
+  }, ME), Refused);
 }
-ok('Generic EIP-712 accepts flat scalar schemas and refuses bytes/bytes32/salt/hex-hash/denylist');
+ok('Generic EIP-712 accepts flat scalar schemas and refuses bytes/salt/3p-addr/uint08/>64b/hex/denylist');
 console.log(`PASS (${n})`);

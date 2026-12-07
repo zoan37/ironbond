@@ -614,24 +614,22 @@ se_rc_t atc_wipe(void)
     return rc;
 }
 
-se_rc_t atc_unbind(const uint8_t reset_key[32])
+se_rc_t atc_rebind(const uint8_t old_reset_key[32], const uint8_t new_reset_key[32])
 {
-    // Authenticated factory reset: restore Slot 5 (ATC_SLOT_RESET) to the per-device
-    // bootstrap key using the current seed's reset_key, preserving atecc_pair.
-    uint8_t boot[32];
+    // Atomically rotate Slot 5 (ATC_SLOT_RESET) directly from old_reset_key to
+    // new_reset_key in one encrypted write. Never rests at atc_bootstrap_key(pair),
+    // so an SWD mass erase can always recover via either the old or new 24 words.
     session_t s;
     se_rc_t rc = begin_recovery(&s);
     if (rc != SE_OK)
         return rc;
-    atc_bootstrap_key(s.pair, boot);
-    atecc_rc_t wr = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, boot);
+    atecc_rc_t wr = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, old_reset_key, s.sn, new_reset_key);
     if (wr == ATECC_OK)
         rc = SE_OK;
     else if (wr == ATECC_BUS_ERROR)
         rc = SE_ERROR;
     else
         rc = SE_BOUND;
-    hw_zeroize(boot, sizeof(boot));
     end(&s);
     return rc;
 }

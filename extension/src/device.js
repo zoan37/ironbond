@@ -541,7 +541,7 @@ async function serveClient(method, params) {
           ? seaportTypedDataToRequest(td, me.address)
           : isPermit
             ? permitTypedDataToRequest(td, me.address)
-            : genericTypedDataToRequest(td);
+            : genericTypedDataToRequest(td, me.address);
       digest = hashTypedData(td);
     } catch (e) {
       const detail = td ? ` [domain=${td.domain?.name ?? '?'} primaryType=${td.primaryType ?? '?'} fields=${(td.types?.[td.primaryType] || []).map((f) => `${f.name}:${f.type}`).join(',')}]` : '';

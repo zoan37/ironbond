@@ -461,15 +461,16 @@ int main(void)
               "torn Slot 6: re-provisioning with R repairs Slot 6 cleanly");
     }
 
-    // Authenticated factory reset: atc_unbind restores Slot 5 to atc_bootstrap_key(pair) while
-    // preserving atecc_pair so a completely different seed's reset key R2 can now bind!
+    // Atomic seed rebind: atc_rebind rotates Slot 5 directly from R to R2 without ever
+    // resting in an unbound flash-only state (SWD mass-erase safe!).
     {
-        CHECK(atc_unbind(R2) == SE_BOUND, "atc_unbind with wrong reset key R2 refused");
-        CHECK(atc_bind_state() == SE_BIND_BOUND, "chip stays bound after wrong-key atc_unbind");
-        CHECK(atc_wipe() == SE_OK && atc_unbind(R) == SE_OK, "atc_wipe + atc_unbind with current key R succeeds");
-        CHECK(atc_bind_state() == SE_BIND_FRESH, "after atc_unbind: chip reports SE_BIND_FRESH");
+        CHECK(atc_rebind(R2, R) == SE_BOUND, "atc_rebind with wrong old reset key R2 refused");
+        CHECK(atc_bind_state() == SE_BIND_BOUND, "chip stays bound after wrong-key atc_rebind");
+        CHECK(atc_wipe() == SE_OK && atc_rebind(R, R2) == SE_OK, "atc_wipe + atomic atc_rebind(R -> R2) succeeds");
+        CHECK(atc_bind_state() == SE_BIND_BOUND, "after atc_rebind: chip stays bound directly to R2 (zero unbound window)");
+        CHECK(atc_check_reset(R) == SE_BOUND && atc_check_reset(R2) == SE_OK, "old R refused, new R2 accepted");
         CHECK(atc_provision(A, 10, R2, s1) == SE_OK && atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32),
-              "after atc_unbind: brand-new seed key R2 provisions and releases cleanly");
+              "after atc_rebind: brand-new seed key R2 provisions and releases cleanly");
     }
 
     // No chip at all: must fail closed (SE_BIND_UNKNOWN, never SE_BIND_FRESH).

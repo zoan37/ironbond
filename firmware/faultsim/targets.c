@@ -123,7 +123,7 @@ se_rc_t se_release(int i, const uint8_t p[32], uint8_t s[32], uint8_t *left)
 se_rc_t se_attempts_left(int i, uint8_t *left) { (void)i; *left = KS_ATTEMPTS; return SE_OK; }
 se_rc_t se_refill(int i, const uint8_t r[32]) { (void)i; (void)r; return SE_OK; }
 se_rc_t se_wipe(int i) { (void)i; return SE_OK; }
-se_rc_t se_unbind(int i, const uint8_t rk[32]) { (void)i; (void)rk; return SE_OK; }
+se_rc_t se_rebind(int i, const uint8_t o[32], const uint8_t n[32]) { (void)i; (void)o; (void)n; return SE_OK; }
 int hw_device_bind(const uint8_t in[32], uint8_t out[32]) { memcpy(out, in, 32); return 0; }
 // Fast 1-round stand-in for PBKDF2 so Unicorn stays within instruction budget while
 // exercising the real Cortex-M33 AEAD decrypt + dual-consteq path in keystore_unlock().

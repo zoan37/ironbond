@@ -106,7 +106,7 @@ static inline bool lean_spec_vault_factory_reset_blob(bool ksPend, bool blobExis
 }
 
 static inline bool lean_spec_vault_factory_reset_bound(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {
-    return (((((((!(ksPend))) && ((((!((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))))) && (pinCorrect))))) && (flashEraseOk))) ? (false) : (seBound));
+    (void)ksPend; (void)blobExists; (void)se1Attempts; (void)seWiped; (void)pinCorrect; (void)flashEraseOk; return seBound;
 }
 
 static inline uint64_t lean_spec_policy_flash_delta(bool hasPassphrase) {

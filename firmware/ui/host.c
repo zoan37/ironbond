@@ -596,7 +596,9 @@ static void handle_sign_eip712(void)
         refuse(why);
         return;
     }
-    if (eip712_gen_parse(raw, len, &gen_td, &why) != 0) {
+    uint8_t me[20];
+    eth_parse_address(address, me);
+    if (eip712_gen_parse(raw, len, me, &gen_td, &why) != 0) {
         hw_zeroize(&gen_td, sizeof(gen_td));
         refuse(why);
         return;

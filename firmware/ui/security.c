@@ -314,12 +314,12 @@ static void draw_manage(void)
     disp->fill_rect(disp, 0, 0, disp->width, 40, C_AMBER);
     gfx_text_centered(disp, 4, "SECURITY", 2, C_BLACK, C_AMBER);
     gfx_text_wrapped(disp, 8, 56, "OK   Change PIN / passphrase", 28, 1, C_WHITE, C_BLACK);
-    gfx_text_wrapped(disp, 8, 108, ">    Factory reset (erase all)", 28, 1, C_RED, C_BLACK);
-    gfx_text_wrapped(disp, 8, 144, "Erases stored seed, policy books, and unbinds chips so a new seed can be set.",
+    gfx_text_wrapped(disp, 8, 108, ">    Erase device (wipe keys)", 28, 1, C_RED, C_BLACK);
+    gfx_text_wrapped(disp, 8, 144, "Erases stored seed, policy books, and SE secrets. Restore anytime with your 24 words.",
                      28, 1, C_GREY, C_BLACK);
     uint16_t bar = disp->height - 36;
     disp->fill_rect(disp, 0, bar, disp->width, 36, C_DARK);
-    gfx_text_centered(disp, bar + 10, "X back   > reset   OK PIN", 1, C_GREY, C_DARK);
+    gfx_text_centered(disp, bar + 10, "X back   > erase   OK PIN", 1, C_GREY, C_DARK);
 }
 
 static void draw_confirm_reset(int permille)
@@ -327,12 +327,12 @@ static void draw_confirm_reset(int permille)
     if (permille < 0) {
         gfx_clear(disp, C_BLACK);
         disp->fill_rect(disp, 0, 0, disp->width, 40, C_RED);
-        gfx_text_centered(disp, 4, "FACTORY RESET", 2, C_BLACK, C_RED);
-        gfx_text_wrapped(disp, 8, 52, "DANGER: Erases stored seed, policy books, and unbinds secure chips.", 28, 1,
+        gfx_text_centered(disp, 4, "ERASE DEVICE", 2, C_BLACK, C_RED);
+        gfx_text_wrapped(disp, 8, 52, "DANGER: Erases stored seed, SE secrets, and policy/agent-replay history.", 28, 1,
                          C_WHITE, C_BLACK);
-        gfx_text_wrapped(disp, 8, 128, "Only proceed if your 24-word backup is verified safe!", 28, 1, C_AMBER,
-                         C_BLACK);
-        gfx_text_wrapped(disp, 8, 192, "Hold OK for 3 seconds, then enter your current PIN to confirm.", 28, 1, C_GREY,
+        gfx_text_wrapped(disp, 8, 128, "Verify your 24-word backup first! (Chips stay safely bound to your 24 words.)",
+                         28, 1, C_AMBER, C_BLACK);
+        gfx_text_wrapped(disp, 8, 198, "Hold OK for 3 seconds, then enter your current PIN to erase.", 28, 1, C_GREY,
                          C_BLACK);
         permille = 0;
     }
@@ -541,7 +541,7 @@ bool security_tick(uint8_t pressed, uint8_t held)
             uint32_t elapsed = now - reset_hold_start;
             if (elapsed >= RESET_HOLD_MS) {
                 reset_hold_start = 0;
-                pinflow_start(disp, "FACTORY RESET", "Enter current PIN to erase", 1);
+                pinflow_start(disp, "ERASE DEVICE", "Enter current PIN to erase", 1);
                 state = S_AUTH_RESET;
                 return true;
             }
@@ -563,28 +563,37 @@ bool security_tick(uint8_t pressed, uint8_t held)
         if (r != PINFLOW_DONE)
             return true;
         gfx_clear(disp, C_BLACK);
-        gfx_text_centered(disp, disp->height / 2 - 8, "Factory resetting...", 1, C_GREY, C_BLACK);
+        gfx_text_centered(disp, disp->height / 2 - 8, "Erasing keys...", 1, C_GREY, C_BLACK);
         int left = 0;
         ks_rc_t rc = keystore_factory_reset(pinflow_pin(), &left);
         pinflow_wipe();
-        if (rc == KS_OK || rc == KS_WIPE_FAILED) {
-            policy_erase_wallet();
+        if (rc == KS_OK || rc == KS_PARTIAL_RESET) {
+            // Always derive base wallet fingerprint (empty passphrase) so base policy books
+            // are scrubbed even when erase is run from a passphrase session.
+            bool pol_ok = false;
+            if (wallet_set_passphrase("") == 0) {
+                uint32_t base_fp = 0;
+                if (wallet_fingerprint(&base_fp) == 0 && policy_erase_fingerprint(base_fp) == 0)
+                    pol_ok = true;
+            }
+            if (!pol_ok)
+                rc = KS_PARTIAL_RESET;
             clear_all_ram();
             if (hw_test_seed_allowed())
                 wallet_use_test_seed();
             if (rc == KS_OK)
-                message("FACTORY RESET", C_GREEN, "All keys erased and secure chips unbound.",
-                        "Ready to generate or restore a new seed.", NULL, S_IDLE);
+                message("DEVICE ERASED", C_GREEN, "Stored seed, SE secrets, and policy books erased.",
+                        "Restore anytime with your 24-word backup.", NULL, S_IDLE);
             else
-                message("PARTIAL RESET", C_AMBER, "Stored seed erased, but a chip unbind failed.",
-                        "Check chip connections or restore original words.", NULL, S_IDLE);
+                message("PARTIAL ERASE", C_AMBER, "Stored seed erased, but a chip or policy wipe failed.",
+                        "Restore from your 24-word backup.", NULL, S_IDLE);
             return true;
         }
         if (rc == KS_WRONG_PIN) {
             char l[40];
             fmt_attempts(l, sizeof(l), left, false);
-            message("WRONG PIN", left <= 3 ? C_RED : C_AMBER, l, "Factory reset cancelled.", NULL, S_IDLE);
-        } else if (rc == KS_WIPED || rc == KS_NO_SEED || left == 0 || !keystore_exists()) {
+            message("WRONG PIN", left <= 3 ? C_RED : C_AMBER, l, "Device erase cancelled.", NULL, S_IDLE);
+        } else if (rc == KS_WIPED || rc == KS_WIPE_FAILED || rc == KS_NO_SEED || left == 0 || !keystore_exists()) {
             clear_all_ram();
             if (hw_test_seed_allowed())
                 wallet_use_test_seed();

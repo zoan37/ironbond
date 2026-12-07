@@ -4,14 +4,14 @@
 //   1. prove_bad_kind_and_salt_refused: any non-scalar field kind (0 or 6..255:
 //      bytes/bytesN/array/struct) or domain salt bit (>= 0x10) is ALWAYS refused.
 //   2. prove_denylist_refused: high-risk primary types (Permit, PermitSingle,
-//      OrderComponents, SafeTx, Agent, HyperliquidOrder, ForwardRequest,
-//      UserOperation) and high-risk domains (HyperliquidSignTransaction, Seaport,
-//      Permit2, Exchange, Safe) are ALWAYS refused.
-//   3. prove_int_bounds_and_hex_refused: uncanonical uintN upper bits (symbolic
-//      position & value), invalid intN sign-extension, and bare 0x+64 hex hashes
-//      in string fields are ALWAYS refused.
+//      OrderComponents, SafeTx, Agent, HyperliquidOrder, DelegationWithSig,
+//      Authorization, OtcOrder) and high-risk domains (HyperliquidSignTransaction,
+//      Seaport, Permit2, Exchange, Safe, Aave, Comet) are ALWAYS refused.
+//   3. prove_int_bounds_and_hex_refused: uncanonical uintN upper bits, >64-bit
+//      uint256 values, invalid intN sign-extension, third-party address != signer,
+//      and decorated >=32 hex runs in string fields are ALWAYS refused.
 //   4. prove_symbolic_wire_safety: memory safety, exact bounds, scalar-only fields,
-//      and mandatory RISK_WARN over arbitrary symbolic raw wire bytes.
+//      and mandatory RISK_DANGER (3s hold) over arbitrary symbolic raw wire bytes.
 #include <assert.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -102,6 +102,11 @@ static size_t build_one_field(uint8_t *buf, uint8_t dmask, const char *dname, ui
     return p;
 }
 
+static const uint8_t SIGNER[20] = {
+    0xde, 0xad, 0xbe, 0xef, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+    0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f,
+};
+
 void prove_bad_kind_and_salt_refused(void)
 {
     uint8_t buf[64];
@@ -114,7 +119,7 @@ void prove_bad_kind_and_salt_refused(void)
     uint8_t bad_kind = nondet_uchar();
     __CPROVER_assume(bad_kind == 0u || bad_kind > 5u);
     size_t n = build_one_field(buf, EIP712_DOM_NAME, "MyDapp", 6, "Login", 5, bad_kind, 0, "msg", 3, ok_str, 5);
-    assert(eip712_gen_parse(buf, n, &g, &why) == -1);
+    assert(eip712_gen_parse(buf, n, SIGNER, &g, &why) == -1);
     assert(why != NULL);
 
     // B. Any domain salt / unknown domain bit (>= 0x10) MUST ALWAYS be refused.
@@ -122,7 +127,7 @@ void prove_bad_kind_and_salt_refused(void)
     __CPROVER_assume((bad_dmask & 0xF0u) != 0);
     buf[0] = EIP712_GEN_VERSION;
     buf[1] = bad_dmask;
-    assert(eip712_gen_parse(buf, 16, &g, &why) == -1);
+    assert(eip712_gen_parse(buf, 16, SIGNER, &g, &why) == -1);
     assert(why != NULL);
 }
 
@@ -134,26 +139,28 @@ void prove_denylist_refused(void)
     const char *why = NULL;
     static const uint8_t ok_str[] = "hi";
 
-    // High-risk primary types MUST ALWAYS be refused (all concrete offsets for fast CBMC).
+    // High-risk primary types (exact + substring stems) MUST ALWAYS be refused.
     static const struct { const char *s; uint8_t l; } deny_types[] = {
         {"Permit", 6}, {"PermitSingle", 12}, {"OrderComponents", 15}, {"SafeTx", 6},
-        {"Agent", 5}, {"HyperliquidOrder", 16}, {"ForwardRequest", 14}, {"UserOperation", 13},
+        {"Agent", 5}, {"HyperliquidOrder", 16}, {"DelegationWithSig", 17},
+        {"Authorization", 13}, {"OtcOrder", 8},
     };
-    for (size_t i = 0; i < 8u; i++) {
+    for (size_t i = 0; i < 9u; i++) {
         size_t n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, deny_types[i].s, deny_types[i].l,
                                    EIP712_GEN_STRING, 0, "x", 1, ok_str, 2);
-        assert(eip712_gen_parse(buf, n, &g, &why) == -1);
+        assert(eip712_gen_parse(buf, n, SIGNER, &g, &why) == -1);
         assert(why != NULL);
     }
 
     // High-risk domains MUST ALWAYS be refused.
     static const struct { const char *s; uint8_t l; } deny_doms[] = {
-        {"HyperliquidSignTransaction", 26}, {"Seaport", 7}, {"Permit2", 7}, {"Exchange", 8}, {"Safe", 4},
+        {"HyperliquidSignTransaction", 26}, {"Seaport", 7}, {"Permit2", 7},
+        {"Exchange", 8}, {"Safe", 4}, {"Aave", 4}, {"Comet", 5},
     };
-    for (size_t i = 0; i < 5u; i++) {
+    for (size_t i = 0; i < 7u; i++) {
         size_t n = build_one_field(buf, EIP712_DOM_NAME, deny_doms[i].s, deny_doms[i].l,
                                    "Login", 5, EIP712_GEN_STRING, 0, "x", 1, ok_str, 2);
-        assert(eip712_gen_parse(buf, n, &g, &why) == -1);
+        assert(eip712_gen_parse(buf, n, SIGNER, &g, &why) == -1);
         assert(why != NULL);
     }
 }
@@ -165,15 +172,15 @@ void prove_int_bounds_and_hex_refused(void)
     eip712_generic_t g;
     const char *why = NULL;
 
-    // A. Uncanonical uint8 (any upper 31 bytes non-zero) MUST ALWAYS be refused.
+    // A. Uncanonical uint8 OR >64-bit uint256 (any upper byte in 0..23 non-zero) MUST ALWAYS be refused.
     uint8_t uword[32];
     memset(uword, 0, sizeof(uword));
     uint8_t bad_pos = nondet_uchar();
     uint8_t bad_val = nondet_uchar();
-    __CPROVER_assume(bad_pos < 31u && bad_val != 0u);
+    __CPROVER_assume(bad_pos < 24u && bad_val != 0u);
     uword[bad_pos] = bad_val;
-    size_t n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Vote", 4, EIP712_GEN_UINT, 1, "c", 1, uword, 32);
-    assert(eip712_gen_parse(buf, n, &g, &why) == -1);
+    size_t n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Vote", 4, EIP712_GEN_UINT, 32, "c", 1, uword, 32);
+    assert(eip712_gen_parse(buf, n, SIGNER, &g, &why) == -1);
     assert(why != NULL);
 
     // B. Invalid int8 sign-extension (0x80 low byte with 0x00 upper bytes) MUST ALWAYS be refused.
@@ -181,20 +188,31 @@ void prove_int_bounds_and_hex_refused(void)
     memset(iword, 0, sizeof(iword));
     iword[31] = 0x80u;
     n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Vote", 4, EIP712_GEN_INT, 1, "d", 1, iword, 32);
-    assert(eip712_gen_parse(buf, n, &g, &why) == -1);
+    assert(eip712_gen_parse(buf, n, SIGNER, &g, &why) == -1);
     assert(why != NULL);
 
-    // C. Bare 0x + 64 hex hash in a string field MUST ALWAYS be refused (blind-signing guard).
-    static const uint8_t hex64[] = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567";
-    n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Login", 5, EIP712_GEN_STRING, 0, "p", 1, hex64, 66);
-    assert(eip712_gen_parse(buf, n, &g, &why) == -1);
+    // C. Any third-party address != SIGNER (differing at symbolic byte) MUST ALWAYS be refused.
+    uint8_t other_addr[20];
+    memcpy(other_addr, SIGNER, 20);
+    uint8_t diff_pos = nondet_uchar();
+    uint8_t diff_xor = nondet_uchar();
+    __CPROVER_assume(diff_pos < 20u && diff_xor != 0u);
+    other_addr[diff_pos] ^= diff_xor;
+    n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Vote", 4, EIP712_GEN_ADDRESS, 0, "a", 1, other_addr, 20);
+    assert(eip712_gen_parse(buf, n, SIGNER, &g, &why) == -1);
+    assert(why != NULL);
+
+    // D. Decorated >=32 hex run in a string field MUST ALWAYS be refused (blind-signing guard).
+    static const uint8_t hex_dec[] = "hash: 0xdeadbeef0123456789abcdef01234567";
+    n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Login", 5, EIP712_GEN_STRING, 0, "p", 1, hex_dec, 40);
+    assert(eip712_gen_parse(buf, n, SIGNER, &g, &why) == -1);
     assert(why != NULL);
 }
 
 void prove_symbolic_wire_safety(void)
 {
     // Arbitrary symbolic 16-byte wire buffer (fits valid 1-field header + bool/short string):
-    // proves memory safety, exact consumption, scalar-only kinds, and mandatory RISK_WARN.
+    // proves memory safety, exact consumption, scalar-only kinds, and mandatory RISK_DANGER.
     uint8_t raw[16];
     for (int i = 0; i < 16; i++)
         raw[i] = nondet_uchar();
@@ -204,7 +222,7 @@ void prove_symbolic_wire_safety(void)
     eip712_generic_t g;
     intent_t in;
     const char *why = NULL;
-    int rc = eip712_gen_parse(raw, len, &g, &why);
+    int rc = eip712_gen_parse(raw, len, SIGNER, &g, &why);
     if (rc == 0) {
         assert(len >= 4u);
         assert(raw[0] == EIP712_GEN_VERSION);
@@ -217,7 +235,7 @@ void prove_symbolic_wire_safety(void)
         }
         int irc = eip712_gen_intent(&g, &in, &why);
         if (irc == 0) {
-            assert(in.risk == RISK_WARN);
+            assert(in.risk == RISK_DANGER);
             assert(in.warning[0] != 0);
             assert(in.overflow == 0);
         }

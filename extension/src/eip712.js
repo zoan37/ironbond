@@ -11,7 +11,7 @@ const word = (v) => { const o = new Uint8Array(32); let x = BigInt.asUintN(256, 
 const DOMAIN_FIELDS = [['name', 'string'], ['version', 'string'], ['chainId', 'uint256'], ['verifyingContract', 'address'], ['salt', 'bytes32']];
 
 const isIntType = (t) => {
-  const m = t.match(/^u?int(\d*)$/);
+  const m = t.match(/^u?int(?:([1-9]\d*))?$/);
   if (!m) return false;
   if (!m[1]) return true;
   const bits = Number(m[1]);

@@ -232,51 +232,58 @@ single-sig with modest balances. Use multisig only once balances justify the upk
 
 ---
 
-### Planned Feature (Post-Launch): Authenticated Factory Reset / Clean-Slate Wipe
-Deferred until after initial real-money deployment so the audited firmware stays frozen; safe to add
-later via a signed firmware update because the active seed's `reset_key` remains derivable whenever
-the wallet is unlocked.
+### Shipped Feature (Dec 2026): Authenticated Device Erase / Clean-Slate Wipe
+Implemented across `firmware/wallet/keystore.c`, `firmware/ui/security.c`, `firmware/wallet/policy.c`,
+and `firmware/se/{se_atecc,se_optiga,hw_se}.c` with Lean 4 + CBMC proofs.
 
 - **Access control:** Available on the `SECURITY` page **only while unlocked** (never reachable from
-  the lock screen so a physical thief cannot wipe and re-bind a stolen device). Requires re-entering
-  the current PIN + a 3-second `DANGER` hold-to-confirm.
-- **Exact wipe sequence (fail-closed, preserves SE pairing):**
-  1. Erase `"keystore"`, `"ks_pend"`, and all AEAD-encrypted policy books (`rec_*` / `agt_*`) from
-     Bank 2 flashstore **first** (preserving SE pairing records `optiga_pbs`, `atc_pair`, etc., so
-     no secure element is ever orphaned).
-  2. Wipe all 3 secure element secrets (`se_wipe(0..2)`).
-  3. Unbind `ATECC608B` Slot 5 (`ATC_SLOT_RESET`) by writing `atc_bootstrap_key(s.pair)` back into
-     Slot 5 using the current seed's `reset_key` (`atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, sn, boot)`),
-     restoring the board to a clean slate that can bind to a **brand-new different seed phrase**
-     without replacing the chip.
-  4. Scrub all SRAM2 / RAM secret buffers (`clear_all_ram()`).
-- **Planned formal verification:** Extend `formal/lean/IronbondProtocol.lean`, `VerifiedCBridge.lean`,
-  and `formal/cbmc/proof_lean_keystore_bisim.c` to symbolically prove: (a) impossible while locked or
-  without PIN auth, (b) flash-first erase cannot strand wiped chips with a surviving blob, (c) all
-  seed/keystore/policy/RAM state is cleared and `ATECC608B` Slot 5 returns to bootstrap state, and
-  (d) SE pairing keys remain untouched.
+  the lock screen so a physical thief cannot wipe a stolen device). Requires re-entering the current
+  PIN (gated by an independent volatile dual-latch auth token in `keystore_unlock()`) + a 3-second
+  `DANGER` hold-to-confirm (`ERASE DEVICE`).
+- **Exact wipe sequence (fail-closed, SWD-mass-erase safe):**
+  1. Erase `"seed"` and `"ks_pend"` from Bank 2 flashstore **first** (preserving SE pairing records
+     `optiga_pbs`, `atc_pair`, etc., so no secure element is ever orphaned).
+  2. Wipe all 3 secure element secrets (`se_wipe(0..2)`), while intentionally **preserving** the
+     seed-derived SE reset-key binding (never leaving `ATECC608B` Slot 5 at the plaintext-derivable
+     bootstrap key so a subsequent SWD mass erase cannot orphan the chip; future seed rotation uses
+     atomic `se_rebind(idx, old_reset_key, new_reset_key)`).
+  3. Erase the base wallet's AEAD-encrypted policy books (`policy_erase_fingerprint(base_fp)`),
+     clearing both base and any active 25th-word session policy state, and scrub all SRAM2 / RAM
+     secret buffers (`clear_all_ram()`).
+  4. Report `KS_PARTIAL_RESET` cleanly if flash seed erasure succeeded but an SE wipe or policy
+     erase returned an error (never confusing partial wipe with wrong-PIN lockout).
+- **Formal verification:** `formal/lean/IronbondProtocol.lean` (Theorems 12.3–12.6),
+  `VerifiedCBridge.lean` (`B22a–B22d`), and `formal/cbmc/proof_lean_keystore_bisim.c` prove
+  exact return-code & state bisimulation, locked-state refusal, flash-first non-stranding, and
+  SWD-safe binding preservation.
 
-### Planned Feature (Post-Launch): Safe Generic EIP-712 Clear-Signer & Signed Metadata Blobs
-Deferred until needed for new dApps/tokens beyond the current compiled-in decoders; preserves the
-strict zero-blind-signing invariant.
+### Shipped Feature (Dec 2026) & Remaining Backlog: Safe Generic EIP-712 Clear-Signer & Signed Metadata Blobs
+Preserves the strict zero-blind-signing invariant while unblocking off-chain logins, votes, and
+flat attestations.
 
-1. **Safe Generic EIP-712 Clear-Signer (Scalar-Only Fallback):**
-   - **Scope:** Only invoked for EIP-712 typed-data schemas that do **not** match a dedicated
-     clear-signing decoder (Hyperliquid, Permit, Permit2, Seaport, Safe, etc.).
-   - **Strict type allowlist:** Accept **only** human-readable scalar fields (`string`, `address`,
-     `uint8..uint256`, `int8..int256`, `bool`) up to bounded field count and nesting depth.
-   - **Hard refusal of opaque bytes:** Strictly **refuse** any schema containing `bytes`,
-     `bytes1..bytes32`, or dynamic/nested raw-hash blobs — this mathematically blocks disguised
-     blind-signing attacks (e.g., Safe `SafeTx.data`, Hyperliquid L1 `Agent.connectionId`, or
-     arbitrary call-hash wrappers).
-   - **Explicit high-risk denylist:** Never allow the generic fallback to handle `Permit`,
-     `PermitSingle`, `PermitBatch`, `OrderComponents`, `Seaport`, `Exchange`, `SafeTx`, or
-     `Hyperliquid*` primary types — those must always go through their dedicated, formally verified
-     decoders.
-   - **UX & verification:** Render the full domain (`name`, `version`, `chainId`,
-     `verifyingContract`) and every field name + formatted value on-device under `RISK_WARN` with a
-     3-second hold-to-confirm, and prove bounds/rejection properties with CBMC.
-2. **Signed ERC-7730 / Token-List Metadata Blobs:**
+1. **Safe Generic EIP-712 Clear-Signer (Scalar-Only Fallback — SHIPPED):**
+   - **Scope:** Implemented in `firmware/wallet/eip712_generic.c` (`MSG_SIGN_EIP712`) and
+     `extension/src/requests.js` (`genericTypedDataToRequest`), invoked only for EIP-712 typed-data
+     schemas that do **not** match a dedicated clear-signing decoder (Hyperliquid, Permit, Permit2,
+     Seaport, etc.).
+   - **Strict scalar-only allowlist & anti-drainer bounds:** Accepts **only** flat scalar fields
+     (`string`, `address`, canonical `uint8..uint256`, `int8..int256`, `bool`, 1..10 fields),
+     requires every `address` field to equal the active signer address (blocking third-party drain
+     schemas such as Aave `DelegationWithSig`, Compound III `Authorization`, 0x `OtcOrder`, and
+     1inch `OrderRFQ`), caps integer values to 64-bit signed/unsigned range (`[0, 2^64-1]` /
+     `[-2^63, 2^63-1]`), and refuses any contiguous run of `>= 32` hex characters anywhere in a
+     string.
+   - **Hard refusal of opaque bytes & high-risk schemas:** Strictly **refuses** `bytes`,
+     `bytes1..bytes32`, arrays, nested structs, domain `salt`, primitive type names, and a
+     case-insensitive substring denylist of high-risk primary types and domains (`permit`, `order`,
+     `delegat`, `authorization`, `approve`, `withsig`, `operator`, `withdraw`, `transfer`, `swap`,
+     `execute`, `safe`, `seaport`, `hyperliquid`, `metatx`, `forward`, `userop`, `dydx`, `aave`,
+     `comet`, `zeroex`, `1inch`, `cow`, `blur`, etc.).
+   - **UX & formal verification:** Renders unambiguous `"Domain name"` / `"Domain version"` /
+     `"Domain chain"` / `"Domain contract"` headers, typed scalar values (`[uintN]`, `[intN]`,
+     `[bool]`), and quoted `lay_exact` strings under **`RISK_DANGER` (3-second hold-to-confirm)**,
+     verified by CBMC proof `[29/29]` (`formal/cbmc/proof_eip712_generic.c`).
+2. **Signed ERC-7730 / Token-List Metadata Blobs (Planned):**
    - Allow adding new verified ERC-20 tokens (symbol, decimals, chain ID, contract address) and
      ERC-7730 contract call descriptors **without reflashing firmware** and without trusting the
      host.

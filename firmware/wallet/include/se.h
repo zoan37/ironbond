@@ -36,8 +36,9 @@ typedef enum {
 
 // Read-only hardware presence probe (never writes, locks, or consumes retries).
 bool se_probe(int idx);
-// Read-only tri-state check: returns SE_BIND_FRESH only when verified unbound,
-// SE_BIND_BOUND when any reset-key-bound chip is bound, or SE_BIND_UNKNOWN on error.
+// Tri-state bind check: returns SE_BIND_FRESH only when all reset-key-bound chips are
+// verified unbound, SE_BIND_BOUND when any is bound, or SE_BIND_UNKNOWN on error.
+// (Note: on a Data-locked ATECC608B, checking bootstrap status performs a self-write probe.)
 se_bind_state_t se_bind_state(void);
 // Read-only deep silicon self-test across all 3 SEs (sessions, UIDs, lock state, TRNGs; zero writes/locks).
 int se_selftest_ro(char *out, size_t cap);
@@ -59,7 +60,7 @@ se_rc_t se_attempts_left(int idx, uint8_t *left);
 // Destroys the secret (no key needed: it can only destroy). The chip stays bound
 // to its reset key. Returns SE_OK if destroyed, SE_ERROR if wipe could not complete.
 se_rc_t se_wipe(int idx);
-// Unbinds a reset-key-bound chip back to its fresh/bootstrap state using the
-// current seed's reset_key (authenticated factory reset only). Preserves hardware
-// pairing keys so the board can bind to a brand-new seed without replacing chips.
-se_rc_t se_unbind(int idx, const uint8_t reset_key[32]);
+// Atomically rebinds a reset-key-bound chip directly from old_reset_key to
+// new_reset_key (never leaves the chip resting in an unbound flash-only state).
+// Preserves hardware pairing keys.
+se_rc_t se_rebind(int idx, const uint8_t old_reset_key[32], const uint8_t new_reset_key[32]);

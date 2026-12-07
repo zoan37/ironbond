@@ -22,8 +22,9 @@ typedef enum {
     KS_WIPE_FAILED,  // out of attempts: lockout triggered, but one or more SE/flash erases failed
     KS_NO_SEED,      // nothing stored
     KS_ERROR,
-    KS_BOUND,        // setup: the secure elements were set up with other recovery words
-    KS_INTERRUPTED,  // setup was cut mid-way: chips may not match blob; restore words + set PIN
+    KS_BOUND,          // setup: the secure elements were set up with other recovery words
+    KS_INTERRUPTED,    // setup was cut mid-way: chips may not match blob; restore words + set PIN
+    KS_PARTIAL_RESET,  // authenticated reset erased the sealed blob, but one or more SE wipes failed
 } ks_rc_t;
 
 bool keystore_exists(void);
@@ -42,8 +43,8 @@ int keystore_attempts_left(void);
 ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_left);
 // Destroys the sealed blob and all SE secrets. Returns 0 if every SE wiped cleanly, -1 if any SE wipe failed.
 int keystore_erase(void);
-// Authenticated factory reset: verifies current PIN, erases sealed blob flash-first,
-// wipes all 3 SE secrets, and unbinds reset-key-bound chips back to fresh/bootstrap
-// state while preserving hardware SE pairing keys.
+// Authenticated device wipe: verifies current PIN (dual Hamming-distant latch),
+// erases sealed blob flash-first, and wipes all 3 SE secrets while keeping hardware
+// SE reset-key binding and pairing keys intact (SWD mass-erase safe).
 ks_rc_t keystore_factory_reset(const char *pin, int *attempts_left);
 bool keystore_pin_valid(const char *pin);

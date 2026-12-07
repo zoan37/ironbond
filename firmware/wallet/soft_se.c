@@ -240,7 +240,7 @@ se_rc_t se_wipe(int idx)
     return rc == 0 ? SE_OK : SE_ERROR;
 }
 
-se_rc_t se_unbind(int idx, const uint8_t reset_key[32])
+se_rc_t se_rebind(int idx, const uint8_t old_reset_key[32], const uint8_t new_reset_key[32])
 {
     record_t r;
     if (idx < 0 || idx >= SE_COUNT)
@@ -252,15 +252,12 @@ se_rc_t se_unbind(int idx, const uint8_t reset_key[32])
         return SE_OK;
     if (load(idx, &r))
         return SE_ERROR;
-    if (!key_ok(&r, reset_key)) {
+    if (!key_ok(&r, old_reset_key)) {
         hw_zeroize(&r, sizeof(r));
         return SE_BOUND;
     }
-    hw_zeroize(r.secret, sizeof(r.secret));
-    hw_zeroize(r.proof, sizeof(r.proof));
-    hw_zeroize(r.reset_key, sizeof(r.reset_key));
-    r.has_secret = 0;
-    r.attempts_left = 0;
+    memcpy(r.reset_key, new_reset_key, 32);
+    r.version = 2;
     int rc = store(idx, &r);
     hw_zeroize(&r, sizeof(r));
     return rc == 0 ? SE_OK : SE_ERROR;

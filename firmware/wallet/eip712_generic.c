@@ -34,6 +34,20 @@ static bool ascii_istarts_with(const char *s, const char *prefix)
     return true;
 }
 
+static bool ascii_icontains(const char *hay, const char *needle)
+{
+    if (!*needle)
+        return true;
+    for (size_t i = 0; hay[i]; i++) {
+        size_t j = 0;
+        while (needle[j] && hay[i + j] && lower_ascii(hay[i + j]) == lower_ascii(needle[j]))
+            j++;
+        if (!needle[j])
+            return true;
+    }
+    return false;
+}
+
 static bool is_printable_ascii(const uint8_t *p, size_t len)
 {
     for (size_t i = 0; i < len; i++) {
@@ -62,80 +76,95 @@ static bool is_hex_char(uint8_t c)
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
 }
 
-// Refuse bare hex hashes (>= 40 hex chars, optional 0x prefix) inside string fields
-// so a hostile dApp cannot smuggle an opaque transaction or call hash as a "string".
+// Refuse any contiguous run of >= 32 hex characters anywhere inside a string field
+// (blocks leading-space/decorated hex hashes like " 0x..." or "hash: 0x...").
 static bool looks_like_hex_hash(const uint8_t *p, size_t len)
 {
-    size_t i = 0;
-    if (len >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X'))
-        i = 2;
-    size_t hex_len = len - i;
-    if (hex_len < 40)
-        return false;
-    for (; i < len; i++) {
-        if (!is_hex_char(p[i]))
-            return false;
+    size_t run = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (is_hex_char(p[i])) {
+            run++;
+            if (run >= 32u)
+                return true;
+        } else {
+            run = 0;
+        }
     }
-    return true;
+    return false;
 }
 
-// Dedicated decoders (Hyperliquid, Permit, Permit2, Seaport, Safe, AA/meta-tx) MUST
-// NEVER fall back to the generic clear-signer.
+static bool is_primitive_name(const char *t)
+{
+    return ascii_ieq(t, "string") || ascii_ieq(t, "address") || ascii_ieq(t, "bool") ||
+           ascii_istarts_with(t, "bytes") || ascii_istarts_with(t, "uint") || ascii_istarts_with(t, "int");
+}
+
+// Dedicated decoders (Hyperliquid, Permit, Permit2, Seaport, Safe, Aave, Compound,
+// 0x, 1inch, AA/meta-tx, key-derivation schemas) MUST NEVER fall back to generic EIP-712.
 static bool is_denylisted_type(const char *t)
 {
+    if (is_primitive_name(t))
+        return true;
     static const char *const exact[] = {
         "EIP712Domain",
-        "Permit",
-        "PermitSingle",
-        "PermitBatch",
-        "PermitDetails",
-        "PermitTransferFrom",
-        "PermitBatchTransferFrom",
-        "PermitWitnessTransferFrom",
-        "TokenPermissions",
-        "OrderComponents",
-        "Order",
-        "BulkOrder",
-        "Seaport",
         "Exchange",
         "Agent",
-        "SafeTx",
-        "SafeMessage",
-        "SafeOp",
-        "ForwardRequest",
-        "MetaTransaction",
-        "UserOperation",
-        "PackedUserOperation",
-        "Delegation",
-        "BatchDelegation",
     };
     for (size_t i = 0; i < sizeof(exact) / sizeof(exact[0]); i++) {
         if (ascii_ieq(t, exact[i]))
             return true;
     }
-    if (ascii_istarts_with(t, "Hyperliquid") || ascii_istarts_with(t, "Seaport") ||
-        ascii_istarts_with(t, "Permit"))
-        return true;
+    static const char *const stems[] = {
+        "permit",
+        "order",
+        "delegat",
+        "authorization",
+        "approve",
+        "approval",
+        "withsig",
+        "operator",
+        "withdraw",
+        "transfer",
+        "swap",
+        "execute",
+        "safe",
+        "seaport",
+        "hyperliquid",
+        "metatx",
+        "metatransaction",
+        "forward",
+        "userop",
+        "dydx",
+        "derive",
+        "onboarding",
+    };
+    for (size_t i = 0; i < sizeof(stems) / sizeof(stems[0]); i++) {
+        if (ascii_icontains(t, stems[i]))
+            return true;
+    }
     return false;
 }
 
 static bool is_denylisted_domain(const char *name)
 {
-    static const char *const exact[] = {
-        "HyperliquidSignTransaction",
-        "Hyperliquid",
-        "Exchange",
-        "Seaport",
-        "Permit2",
-        "Safe",
-        "Gnosis Safe",
+    static const char *const stems[] = {
+        "hyperliquid",
+        "seaport",
+        "permit2",
+        "safe",
+        "exchange",
+        "zeroex",
+        "comet",
+        "aave",
+        "1inch",
+        "cow",
+        "blur",
+        "dydx",
     };
-    for (size_t i = 0; i < sizeof(exact) / sizeof(exact[0]); i++) {
-        if (ascii_ieq(name, exact[i]))
+    for (size_t i = 0; i < sizeof(stems) / sizeof(stems[0]); i++) {
+        if (ascii_icontains(name, stems[i]))
             return true;
     }
-    if (ascii_istarts_with(name, "Hyperliquid"))
-        return true;
     return false;
 }
 
@@ -152,13 +181,14 @@ static uint64_t rd64_le(const uint8_t *p)
     return v;
 }
 
-int eip712_gen_parse(const uint8_t *raw, size_t len, eip712_generic_t *out, const char **why)
+int eip712_gen_parse(const uint8_t *raw, size_t len, const uint8_t signer_addr[20], eip712_generic_t *out,
+                     const char **why)
 {
     const char *dummy = NULL;
     if (!why)
         why = &dummy;
     *why = NULL;
-    if (!raw || !out || len < 4) {
+    if (!raw || !signer_addr || !out || len < 4) {
         *why = "Truncated generic EIP-712 payload";
         return -1;
     }
@@ -340,6 +370,11 @@ int eip712_gen_parse(const uint8_t *raw, size_t len, eip712_generic_t *out, cons
                 *why = "Invalid EIP-712 address field";
                 return -1;
             }
+            // Refuse any third-party address (blocks delegatee/manager/spender/taker drain schemas).
+            if (memcmp(raw + pos, signer_addr, 20) != 0) {
+                *why = "Third-party address refused in generic EIP-712 (dedicated decoder required)";
+                return -1;
+            }
             f->kind = EIP712_GEN_ADDRESS;
             f->bits_div8 = 0;
             memcpy(f->word, raw + pos, 20);
@@ -355,14 +390,17 @@ int eip712_gen_parse(const uint8_t *raw, size_t len, eip712_generic_t *out, cons
             f->word[0] = raw[pos];
             break;
 
-        case EIP712_GEN_UINT:
+        case EIP712_GEN_UINT: {
             if (bits_div8 < 1u || bits_div8 > 32u || vlen != 32) {
                 *why = "Invalid EIP-712 uint field";
                 return -1;
             }
-            for (size_t k = 0; k < 32u - (size_t)bits_div8; k++) {
+            // Enforce BOTH declared bit width AND 64-bit safe value bound (blocks opaque 256-bit
+            // call hashes and 2^256-1 unlimited approvals while allowing uint256 nonces/timestamps).
+            size_t eff_bytes = bits_div8 < 8u ? (size_t)bits_div8 : 8u;
+            for (size_t k = 0; k < 32u - eff_bytes; k++) {
                 if (raw[pos + k] != 0) {
-                    *why = "EIP-712 uint value exceeds declared bit width";
+                    *why = "EIP-712 uint exceeds safe 64-bit / declared bound (opaque hash refused)";
                     return -1;
                 }
             }
@@ -370,16 +408,18 @@ int eip712_gen_parse(const uint8_t *raw, size_t len, eip712_generic_t *out, cons
             f->bits_div8 = bits_div8;
             memcpy(f->word, raw + pos, 32);
             break;
+        }
 
         case EIP712_GEN_INT: {
             if (bits_div8 < 1u || bits_div8 > 32u || vlen != 32) {
                 *why = "Invalid EIP-712 int field";
                 return -1;
             }
-            uint8_t sign_byte = (raw[pos + (32u - (size_t)bits_div8)] & 0x80u) ? 0xFFu : 0x00u;
-            for (size_t k = 0; k < 32u - (size_t)bits_div8; k++) {
+            size_t eff_bytes = bits_div8 < 8u ? (size_t)bits_div8 : 8u;
+            uint8_t sign_byte = (raw[pos + (32u - eff_bytes)] & 0x80u) ? 0xFFu : 0x00u;
+            for (size_t k = 0; k < 32u - eff_bytes; k++) {
                 if (raw[pos + k] != sign_byte) {
-                    *why = "EIP-712 int value exceeds declared bit width";
+                    *why = "EIP-712 int exceeds safe 64-bit / declared bound (opaque hash refused)";
                     return -1;
                 }
             }
@@ -403,57 +443,12 @@ int eip712_gen_parse(const uint8_t *raw, size_t len, eip712_generic_t *out, cons
     return 0;
 }
 
-// Exact full-precision decimal formatter for any 256-bit big-endian unsigned integer
-// (up to 78 digits; never truncates or overflows).
-static void u256_be_to_dec(const uint8_t be[32], char *out, size_t cap)
+static uint64_t rd64_be(const uint8_t p[8])
 {
-    uint32_t limbs[8];
-    for (int i = 0; i < 8; i++) {
-        int o = i * 4;
-        limbs[i] = ((uint32_t)be[o] << 24) | ((uint32_t)be[o + 1] << 16) | ((uint32_t)be[o + 2] << 8) |
-                   (uint32_t)be[o + 3];
-    }
-    char rev[80];
-    size_t n = 0;
-    for (int step = 0; step < 79; step++) {
-        uint64_t rem = 0;
-        uint32_t any = 0;
-        for (int i = 0; i < 8; i++) {
-            uint64_t cur = (rem << 32) | limbs[i];
-            limbs[i] = (uint32_t)(cur / 10u);
-            rem = cur % 10u;
-            any |= limbs[i];
-        }
-        rev[n++] = (char)('0' + rem);
-        if (!any)
-            break;
-    }
-    size_t pos = 0;
-    for (size_t i = n; i > 0 && pos + 1 < cap; i--)
-        out[pos++] = rev[i - 1];
-    out[pos] = 0;
-}
-
-static void i256_be_to_dec(const uint8_t be[32], char *out, size_t cap)
-{
-    if ((be[0] & 0x80u) == 0) {
-        u256_be_to_dec(be, out, cap);
-        return;
-    }
-    uint8_t mag[32];
-    uint16_t carry = 1;
-    for (int i = 31; i >= 0; i--) {
-        uint16_t v = (uint16_t)((uint8_t)~be[i]) + carry;
-        mag[i] = (uint8_t)(v & 0xFFu);
-        carry = v >> 8;
-    }
-    if (cap < 3) {
-        if (cap > 0)
-            out[0] = 0;
-        return;
-    }
-    out[0] = '-';
-    u256_be_to_dec(mag, out + 1, cap - 1);
+    uint64_t v = 0;
+    for (int i = 0; i < 8; i++)
+        v = (v << 8) | (uint64_t)p[i];
+    return v;
 }
 
 static const char *chain_label(uint64_t id)
@@ -482,10 +477,14 @@ int eip712_gen_intent(const eip712_generic_t *g, intent_t *in, const char **why)
         return -1;
     }
 
-    intent_init(in, "TYPED DATA", 0xF0AA00, g->primary_type);
-    intent_add(in, "Domain", g->domain_name, 0);
+    intent_init(in, "TYPED DATA", 0xE43444, g->primary_type);
+    // Domain labels include spaces, which are forbidden in Solidity identifiers
+    // (is_valid_ident), making domain-label spoofing by message fields impossible.
+    // Domain name/version and string values use is_address=2 (lay_exact) so spaces
+    // are rendered byte-for-byte and never collapsed.
+    intent_add(in, "Domain name", g->domain_name, 2);
     if (g->domain_mask & EIP712_DOM_VERSION)
-        intent_add(in, "Version", g->domain_version, 0);
+        intent_add(in, "Domain version", g->domain_version, 2);
     if (g->domain_mask & EIP712_DOM_CHAIN_ID) {
         char ch[48];
         const char *cname = chain_label(g->chain_id);
@@ -493,45 +492,56 @@ int eip712_gen_intent(const eip712_generic_t *g, intent_t *in, const char **why)
             snprintf(ch, sizeof(ch), "%llu (%s)", (unsigned long long)g->chain_id, cname);
         else
             snprintf(ch, sizeof(ch), "%llu", (unsigned long long)g->chain_id);
-        intent_add(in, "Chain", ch, 0);
+        intent_add(in, "Domain chain", ch, 0);
     }
     if (g->domain_mask & EIP712_DOM_CONTRACT) {
         char addr[ETH_ADDR_STR];
         eth_checksum_address(g->verifying_contract, addr);
-        intent_add(in, "Contract", addr, 1);
+        intent_add(in, "Domain contract", addr, 1);
     }
 
     for (uint8_t i = 0; i < g->nfields; i++) {
         const eip712_gen_field_t *f = &g->fields[i];
-        char val[104];
+        char val[112];
         switch (f->kind) {
         case EIP712_GEN_STRING:
-            intent_add(in, f->name, f->str[0] ? f->str : "(empty)", 0);
+            // Quote string values explicitly with lay_exact so "" vs "(empty)" and
+            // "1" vs integer 1 are always unambiguously distinct on screen.
+            snprintf(val, sizeof(val), "[string] \"%s\"", f->str);
+            intent_add(in, f->name, val, 2);
             break;
-        case EIP712_GEN_ADDRESS:
-            eth_checksum_address(f->word, val);
-            intent_add(in, f->name, val, 1);
+        case EIP712_GEN_ADDRESS: {
+            char addr[ETH_ADDR_STR];
+            eth_checksum_address(f->word, addr);
+            intent_add(in, f->name, addr, 1);
             break;
+        }
         case EIP712_GEN_BOOL:
-            intent_add(in, f->name, f->word[0] ? "true" : "false", 0);
-            break;
-        case EIP712_GEN_UINT:
-            u256_be_to_dec(f->word, val, sizeof(val));
+            snprintf(val, sizeof(val), "[bool] %s", f->word[0] ? "true" : "false");
             intent_add(in, f->name, val, 0);
             break;
-        case EIP712_GEN_INT:
-            i256_be_to_dec(f->word, val, sizeof(val));
+        case EIP712_GEN_UINT: {
+            uint64_t u = rd64_be(f->word + 24);
+            snprintf(val, sizeof(val), "[uint%u] %llu", (unsigned)f->bits_div8 * 8u, (unsigned long long)u);
             intent_add(in, f->name, val, 0);
             break;
+        }
+        case EIP712_GEN_INT: {
+            int64_t sv = (int64_t)rd64_be(f->word + 24);
+            snprintf(val, sizeof(val), "[int%u] %lld", (unsigned)f->bits_div8 * 8u, (long long)sv);
+            intent_add(in, f->name, val, 0);
+            break;
+        }
         default:
             *why = "Unsupported generic EIP-712 field kind";
             return -1;
         }
     }
 
-    in->risk = RISK_WARN;
+    // Enforce full 3-second DANGER hold-to-confirm on all unrecognized generic schemas.
+    in->risk = RISK_DANGER;
     snprintf(in->warning, sizeof(in->warning),
-             "Generic typed data (unrecognized schema). Verify domain and every field before signing.");
+             "Generic typed data (unrecognized schema). Verify domain and every field before holding OK for 3s.");
     if (in->overflow) {
         *why = "Generic EIP-712 fields too large to display safely";
         return -1;

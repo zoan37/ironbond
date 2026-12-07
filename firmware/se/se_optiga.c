@@ -869,17 +869,15 @@ se_rc_t opt_wipe(void)
     return ok ? SE_OK : SE_ERROR;
 }
 
-se_rc_t opt_unbind(const uint8_t reset_key[32])
+se_rc_t opt_rebind(const uint8_t old_reset_key[32], const uint8_t new_reset_key[32])
 {
-    // Verify reset_key against Trust Anchor 0xE0E8. While 0xE0E8 is in creation state
-    // (LcsO == 0x01), opt_provision() can install a fresh Trust Anchor for a new seed
-    // while preserving optiga_pbs. If 0xE0E8 was irreversibly locked to operational
-    // (LcsO == 0x07), return SE_BOUND honestly.
+    // Verify old_reset_key against Trust Anchor 0xE0E8 (failing closed on comms errors!),
+    // then install the new_reset_key Trust Anchor while 0xE0E8 is in creation state.
     se_rc_t rc = SE_ERROR;
     uint8_t sk[32], pub65[65], cert[320];
     if (opt_ensure_paired() != SE_OK)
         return SE_ERROR;
-    p256_derive_key(reset_key, sk);
+    p256_derive_key(old_reset_key, sk);
     bool pk_ok = p256_public_key(sk, pub65);
     hw_zeroize(sk, sizeof(sk));
     if (!pk_ok || !open_app())
@@ -887,21 +885,43 @@ se_rc_t opt_unbind(const uint8_t reset_key[32])
 
     uint16_t cert_len = sizeof(cert);
     optiga_lib_status_t v = UTIL(optiga_util_read_data(util, OPT_OID_ANCHOR, 0, cert, &cert_len));
+    if (v != OPTIGA_LIB_SUCCESS && !(v & OPTIGA_DEVICE_ERROR))
+        goto out;  // comms/bus error: fail closed
     if (v == OPTIGA_LIB_SUCCESS && cert_len > 0 && !cert_matches_pub(cert, cert_len, pub65)) {
         rc = SE_BOUND;
         goto out;
     }
-    if (obj_is_creation(OPT_OID_ANCHOR)) {
-        // Clear 0xE0E8 content (1 zero byte) or leave replaceable in creation state.
-        static const uint8_t empty[1] = {0};
-        (void)write_obj(OPT_OID_ANCHOR, empty, 0);
-        rc = SE_OK;
-    } else {
+    if (!obj_is_creation(OPT_OID_ANCHOR)) {
         rc = SE_BOUND;
+        goto out;
     }
+    p256_derive_key(new_reset_key, sk);
+    pk_ok = p256_public_key(sk, pub65);
+    size_t new_len = pk_ok ? build_anchor_cert(sk, pub65, cert) : 0;
+    hw_zeroize(sk, sizeof(sk));
+    if (!new_len)
+        goto out;
+    // Relax metadata (creation state allows direct metadata update), write new anchor, restore md_anchor.
+    if (write_md(OPT_OID_ANCHOR, md_open_anchor, sizeof(md_open_anchor)) &&
+        write_obj(OPT_OID_ANCHOR, cert, new_len) &&
+        write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
+        rc = SE_OK;
 out:
     close_app();
     return rc;
+}
+
+se_bind_state_t opt_bind_state(void)
+{
+    uint8_t md[64];
+    uint16_t md_len = sizeof(md);
+    if (!open_app())
+        return SE_BIND_UNKNOWN;
+    se_bind_state_t st = SE_BIND_UNKNOWN;
+    if (UTIL(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len)) == OPTIGA_LIB_SUCCESS)
+        st = metadata_is_creation(md, md_len) ? SE_BIND_FRESH : SE_BIND_BOUND;
+    close_app();
+    return st;
 }
 
 int opt_selftest_ro(char *out, size_t cap)

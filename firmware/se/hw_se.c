@@ -80,7 +80,13 @@ bool se_probe(int idx)
 
 se_bind_state_t se_bind_state(void)
 {
-    return atc_bind_state();
+    se_bind_state_t a = atc_bind_state();
+    se_bind_state_t o = opt_bind_state();
+    if (a == SE_BIND_UNKNOWN || o == SE_BIND_UNKNOWN)
+        return SE_BIND_UNKNOWN;
+    if (a == SE_BIND_BOUND || o == SE_BIND_BOUND)
+        return SE_BIND_BOUND;
+    return SE_BIND_FRESH;
 }
 
 int se_selftest_ro(char *out, size_t cap)
@@ -189,13 +195,13 @@ se_rc_t se_wipe(int idx)
     return SE_ERROR;
 }
 
-se_rc_t se_unbind(int idx, const uint8_t reset_key[32])
+se_rc_t se_rebind(int idx, const uint8_t old_reset_key[32], const uint8_t new_reset_key[32])
 {
     if (idx == 0)
         return SE_OK;  // TROPIC01 has no reset-key binding
     if (idx == 1)
-        return opt_unbind(reset_key);
+        return opt_rebind(old_reset_key, new_reset_key);
     if (idx == 2)
-        return atc_unbind(reset_key);
+        return atc_rebind(old_reset_key, new_reset_key);
     return SE_ERROR;
 }

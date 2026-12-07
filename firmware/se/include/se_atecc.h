@@ -53,9 +53,9 @@ se_rc_t atc_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attemp
 se_rc_t atc_refill(const uint8_t reset_key[32]);
 se_rc_t atc_attempts_left(uint8_t *left);
 se_rc_t atc_wipe(void);
-// Unbind Slot 5 back to atc_bootstrap_key(pair) using the current seed's reset_key
-// (preserves atecc_pair so the chip returns to SE_BIND_FRESH for a new seed).
-se_rc_t atc_unbind(const uint8_t reset_key[32]);
+// Atomically rebind Slot 5 directly from old_reset_key to new_reset_key
+// (never rests in an unbound flash-only state, so SWD mass erase never bricks the chip).
+se_rc_t atc_rebind(const uint8_t old_reset_key[32], const uint8_t new_reset_key[32]);
 // Read-only tri-state check: returns SE_BIND_FRESH only when Data Zone is verified
 // unlocked (0x55), SE_BIND_BOUND when locked (0x00), or SE_BIND_UNKNOWN on bus/state error.
 se_bind_state_t atc_bind_state(void);

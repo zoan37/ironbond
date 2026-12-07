@@ -190,7 +190,7 @@ try {
       domain: { name: 'Snapshot', version: '1', chainId: 1, verifyingContract: '0x112233445566778899aabbccddeeff0102030405' },
       message: { voter: ACCOUNT, proposal: 'Approve #42', choice: 3, delta: -128, active: true },
     };
-    const genOut = await signWithAntiExfil(client, genericTypedDataToRequest(genTd), { digest: hashTypedData(genTd), pubkey, vOffset: 27 });
+    const genOut = await signWithAntiExfil(client, genericTypedDataToRequest(genTd, ACCOUNT), { digest: hashTypedData(genTd), pubkey, vOffset: 27 });
     check(genOut.status === 'ok', 'anti-exfil generic scalar EIP-712: signed and verified against hashTypedData()');
   }
 

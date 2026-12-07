@@ -60,10 +60,16 @@ typedef struct {
 } eip712_generic_t;
 
 // Parse and strictly validate canonical binary generic EIP-712 payload.
+// `signer_addr` is this wallet's 20-byte Ethereum address: any `address` field
+// that does not match `signer_addr` is hard-refused (blocks delegatee/manager/
+// spender/taker drain schemas). Integer values are capped to signed/unsigned 64-bit
+// range (blocks opaque 256-bit call hashes & unlimited approvals).
 // Returns 0 on success, -1 on refusal (*why set to a human-readable reason).
-int eip712_gen_parse(const uint8_t *raw, size_t len, eip712_generic_t *out, const char **why);
+int eip712_gen_parse(const uint8_t *raw, size_t len, const uint8_t signer_addr[20], eip712_generic_t *out,
+                     const char **why);
 
-// Populate on-device review intent (always RISK_WARN with domain + every field).
+// Populate on-device review intent (always RISK_DANGER 3s hold, unspoofable
+// "Domain ..." labels, canonical field type prefixes, and exact lay_exact strings).
 int eip712_gen_intent(const eip712_generic_t *g, intent_t *in, const char **why);
 
 // Compute exact EIP-712 digest keccak256(0x19 0x01 || domainSeparator || structHash).

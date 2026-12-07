@@ -127,7 +127,7 @@ static bool g_se_paired;
 static bool g_flash_erase_ok;
 static int g_se_release_calls;
 static int g_se_wipe_calls;
-static int g_se_unbind_calls;
+static int g_se_rebind_calls;
 
 static bool str_eq(const char *a, const char *b)
 {
@@ -245,12 +245,12 @@ se_rc_t se_wipe(int i)
     return SE_OK;
 }
 
-se_rc_t se_unbind(int i, const uint8_t reset_key[32])
+se_rc_t se_rebind(int i, const uint8_t old_rk[32], const uint8_t new_rk[32])
 {
     (void)i;
-    (void)reset_key;
-    g_se_unbind_calls++;
-    g_se_bound = false;
+    (void)old_rk;
+    (void)new_rk;
+    g_se_rebind_calls++;
     return SE_OK;
 }
 
@@ -351,7 +351,7 @@ static void prove_vault_factory_reset_bisim(void)
     g_flash_erase_ok = flash_ok;
     g_se_release_calls = 0;
     g_se_wipe_calls = 0;
-    g_se_unbind_calls = 0;
+    g_se_rebind_calls = 0;
 
     int left = -1;
     ks_rc_t rc = keystore_factory_reset(pin_ok ? "123456" : "000000", &left);
@@ -365,16 +365,13 @@ static void prove_vault_factory_reset_bisim(void)
     assert(g_se_wiped == lean_wiped);
     assert(g_blob_exists == lean_blob);
     assert(g_se_bound == lean_bound);
-    // Hardware pairing records MUST NEVER be erased during factory reset!
+    // Hardware pairing records and SWD-safe binding MUST NEVER be erased/unbound!
     assert(g_se_paired);
-    // Without valid PIN, under interrupted setup, or when flash erase fails: ZERO unbind calls!
-    if (!pin_ok || ks_pend0 || !flash_ok)
-        assert(g_se_unbind_calls == 0);
-    // On clean success: all 3 chips wiped + unbound + blob & pending marker gone!
+    assert(g_se_rebind_calls == 0);
+    // On clean success: all 3 chips wiped + blob & pending marker gone!
     if (rc == KS_OK) {
         assert(g_se_wipe_calls == SE_COUNT);
-        assert(g_se_unbind_calls == SE_COUNT);
-        assert(!g_blob_exists && !g_ks_pend && g_se_wiped && !g_se_bound);
+        assert(!g_blob_exists && !g_ks_pend && g_se_wiped);
     }
 }
 

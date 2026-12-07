@@ -621,16 +621,19 @@ static void test_factory_reset(void)
     CHECK(keystore_exists() && se_bind_state() == SE_BIND_BOUND,
           "wrong-PIN factory reset leaves blob and SE binding intact");
 
-    // Correct PIN erases blob, wipes SEs, and unbinds chips so Seed 2 can bind cleanly!
+    // Correct PIN erases blob and wipes SE secrets while keeping SWD-safe binding to Seed 1.
     CHECK(keystore_factory_reset("123456", &left) == KS_OK, "factory reset with correct PIN succeeds");
     CHECK(!keystore_exists(), "factory reset erases sealed blob");
-    CHECK(se_bind_state() == SE_BIND_FRESH, "factory reset unbinds SEs back to SE_BIND_FRESH");
-    CHECK(keystore_setup("654321", &s2) == KS_OK, "brand-new Seed 2 binds cleanly after factory reset");
-    CHECK(keystore_unlock("654321", &out, &left) == KS_OK && !memcmp(out.entropy, s2.entropy, 16),
-          "Seed 2 unlocks cleanly with new PIN");
+    CHECK(se_bind_state() == SE_BIND_BOUND, "factory reset keeps SWD-safe SE binding intact");
+    CHECK(keystore_setup("654321", &s2) == KS_BOUND, "different seed still refused until atomic rebind");
+    CHECK(keystore_setup("654321", &s1) == KS_OK, "original 24 words re-provision cleanly after erase");
+    CHECK(keystore_unlock("654321", &out, &left) == KS_OK && !memcmp(out.entropy, s1.entropy, 16),
+          "Seed 1 unlocks cleanly with new PIN");
 
-    // policy_erase_wallet clears base wallet policy books from flash, leaves passphrase wallet zero-flash.
-    wallet_set_entropy(s2.entropy, s2.entropy_len, "");
+    // policy_erase_fingerprint clears base wallet policy books even when a passphrase session is active!
+    wallet_set_entropy(s1.entropy, s1.entropy_len, "");
+    uint32_t base_fp = 0;
+    CHECK(wallet_fingerprint(&base_fp) == 0, "base wallet fingerprint");
     uint8_t friend[20] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE};
     intent_t in;
     memset(&in, 0, sizeof(in));
@@ -640,8 +643,10 @@ static void test_factory_reset(void)
     int uses = 0;
     uint8_t sim[20];
     CHECK(policy_recipient(friend, &uses, sim) == RECIPIENT_KNOWN, "recipient known before erase");
-    policy_erase_wallet();
-    CHECK(policy_recipient(friend, &uses, sim) == RECIPIENT_NEW, "policy_erase_wallet cleared base wallet book");
+    wallet_set_passphrase("hidden-25th");
+    CHECK(policy_erase_fingerprint(base_fp) == 0, "policy_erase_fingerprint succeeds from passphrase session");
+    wallet_set_passphrase("");
+    CHECK(policy_recipient(friend, &uses, sim) == RECIPIENT_NEW, "base wallet book was scrubbed even from passphrase session");
 }
 
 int main(void)

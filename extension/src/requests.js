@@ -335,27 +335,35 @@ export function signedTx(tx, { r, s, v }) {
 }
 
 // ---- Safe generic scalar-only EIP-712 clear-signing fallback ----
-const GEN_DENY_TYPES = new Set([
-  'eip712domain', 'permit', 'permitsingle', 'permitbatch', 'permitdetails',
-  'permittransferfrom', 'permitbatchtransferfrom', 'permitwitnesstransferfrom',
-  'tokenpermissions', 'ordercomponents', 'order', 'bulkorder', 'seaport',
-  'exchange', 'agent', 'safetx', 'safemessage', 'safeop', 'forwardrequest',
-  'metatransaction', 'useroperation', 'packeduseroperation', 'delegation',
-  'batchdelegation',
-]);
-const GEN_DENY_DOMAINS = new Set([
-  'hyperliquidsigntransaction', 'hyperliquid', 'exchange', 'seaport',
-  'permit2', 'safe', 'gnosis safe',
-]);
+const GEN_DENY_EXACT_TYPES = new Set(['eip712domain', 'exchange', 'agent']);
+const GEN_DENY_TYPE_STEMS = [
+  'permit', 'order', 'delegat', 'authorization', 'approve', 'approval',
+  'withsig', 'operator', 'withdraw', 'transfer', 'swap', 'execute',
+  'safe', 'seaport', 'hyperliquid', 'metatx', 'metatransaction',
+  'forward', 'userop', 'dydx', 'derive', 'onboarding',
+];
+const GEN_DENY_DOMAIN_STEMS = [
+  'hyperliquid', 'seaport', 'permit2', 'safe', 'exchange',
+  'zeroex', 'comet', 'aave', '1inch', 'cow', 'blur', 'dydx',
+];
 const GEN_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]{0,26}$/;
 const GEN_PRINTABLE_RE = /^[\x20-\x7e]*$/;
-const GEN_HEX_HASH_RE = /^(?:0x)?[0-9a-fA-F]{40,}$/;
+const GEN_HEX_HASH_RE = /[0-9a-fA-F]{32,}/;
+const GEN_UINT_MAX = (1n << 64n) - 1n;
+const GEN_INT_MIN = -(1n << 63n);
+const GEN_INT_MAX = (1n << 63n) - 1n;
 const GEN_DOM_SPEC = [
   ['name', 'string', 0x01],
   ['version', 'string', 0x02],
   ['chainId', 'uint256', 0x04],
   ['verifyingContract', 'address', 0x08],
 ];
+
+const isGenPrimitiveName = (t) => {
+  const l = t.toLowerCase();
+  return l === 'string' || l === 'address' || l === 'bool' ||
+    l.startsWith('bytes') || l.startsWith('uint') || l.startsWith('int');
+};
 
 const parseSignedBigInt = (v, label = 'integer') => {
   if (typeof v === 'bigint') return v;
@@ -373,12 +381,16 @@ const parseSignedBigInt = (v, label = 'integer') => {
 const u16le = (v) => Uint8Array.of(v & 0xff, (v >> 8) & 0xff);
 
 // eth_signTypedData_v4 -> MSG.SIGN_EIP712 payload for flat scalar-only schemas.
-// Hard-refuses opaque bytes/bytesN, arrays, nested structs, domain salt, bare hex
-// hashes, and any high-risk / dedicated-decoder primary type or domain.
-export function genericTypedDataToRequest(typed, path = DEFAULT_PATH) {
+// Hard-refuses opaque bytes/bytesN, arrays, nested structs, domain salt, third-party
+// addresses, >64-bit integer values, hex runs >= 32 chars, and any high-risk /
+// dedicated-decoder primary type or domain.
+export function genericTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
   if (!td || typeof td !== 'object' || Array.isArray(td))
     throw new Refused('Malformed typed data request.');
+  if (typeof account !== 'string' || !/^0x[0-9a-fA-F]{40}$/.test(account))
+    throw new Refused('Missing signer account for EIP-712 request.');
+  const signerLower = account.toLowerCase();
   const d = td.domain, m = td.message, types = td.types;
   if (!d || typeof d !== 'object' || Array.isArray(d))
     throw new Refused('Missing EIP-712 domain.');
@@ -402,14 +414,14 @@ export function genericTypedDataToRequest(typed, path = DEFAULT_PATH) {
   if (typeof d.name !== 'string' || !d.name.length || d.name.length > 64 || !GEN_PRINTABLE_RE.test(d.name))
     throw new Refused('Invalid EIP-712 domain name.');
   const domLower = d.name.toLowerCase();
-  if (GEN_DENY_DOMAINS.has(domLower) || domLower.startsWith('hyperliquid'))
+  if (GEN_DENY_DOMAIN_STEMS.some((s) => domLower.includes(s)))
     throw new Refused(`Domain "${d.name}" must use its dedicated Ironbond clear-signer.`);
 
   const pt = td.primaryType;
   if (typeof pt !== 'string' || !GEN_IDENT_RE.test(pt))
     throw new Refused('Invalid EIP-712 primaryType.');
   const ptLower = pt.toLowerCase();
-  if (GEN_DENY_TYPES.has(ptLower) || ptLower.startsWith('hyperliquid') || ptLower.startsWith('seaport') || ptLower.startsWith('permit'))
+  if (isGenPrimitiveName(pt) || GEN_DENY_EXACT_TYPES.has(ptLower) || GEN_DENY_TYPE_STEMS.some((s) => ptLower.includes(s)))
     throw new Refused(`Type "${pt}" requires a dedicated clear-signer and is refused by generic fallback.`);
 
   const decl = Object.hasOwn(types, pt) ? types[pt] : null;
@@ -464,22 +476,26 @@ export function genericTypedDataToRequest(typed, path = DEFAULT_PATH) {
       parts.push(u8(1), u8(0), u8(fnBytes.length), fnBytes, u16le(vb.length), vb);
     } else if (f.type === 'address') {
       const ab = hexToBytes(v, 20);
+      if (String(v).toLowerCase() !== signerLower)
+        throw new Refused(`Third-party address in generic EIP-712 field "${f.name}" requires a dedicated clear-signer.`);
       parts.push(u8(2), u8(0), u8(fnBytes.length), fnBytes, u16le(20), ab);
     } else if (f.type === 'bool') {
       if (typeof v !== 'boolean') throw new Refused(`Invalid bool in field "${f.name}".`);
       parts.push(u8(3), u8(0), u8(fnBytes.length), fnBytes, u16le(1), u8(v ? 1 : 0));
-    } else if (/^uint(\d+)$/.test(f.type)) {
+    } else if (/^uint([1-9]\d*)$/.test(f.type)) {
       const bits = Number(f.type.slice(4));
       if (bits < 8 || bits > 256 || bits % 8 !== 0)
         throw new Refused(`Unsupported EIP-712 type "${f.type}".`);
       const x = parseNonNegBigInt(v, f.name);
       if (x >= 1n << BigInt(bits))
         throw new Refused(`Value in "${f.name}" exceeds ${f.type}.`);
+      if (x > GEN_UINT_MAX)
+        throw new Refused(`Value in "${f.name}" exceeds 64-bit safe generic limit.`);
       const wb = new Uint8Array(32);
       let tmp = x;
       for (let i = 31; i >= 0; i--, tmp >>= 8n) wb[i] = Number(tmp & 0xffn);
       parts.push(u8(4), u8(bits / 8), u8(fnBytes.length), fnBytes, u16le(32), wb);
-    } else if (/^int(\d+)$/.test(f.type)) {
+    } else if (/^int([1-9]\d*)$/.test(f.type)) {
       const bits = Number(f.type.slice(3));
       if (bits < 8 || bits > 256 || bits % 8 !== 0)
         throw new Refused(`Unsupported EIP-712 type "${f.type}".`);
@@ -488,6 +504,8 @@ export function genericTypedDataToRequest(typed, path = DEFAULT_PATH) {
       const max = (1n << BigInt(bits - 1)) - 1n;
       if (x < min || x > max)
         throw new Refused(`Value in "${f.name}" out of ${f.type} range.`);
+      if (x < GEN_INT_MIN || x > GEN_INT_MAX)
+        throw new Refused(`Value in "${f.name}" exceeds 64-bit safe generic limit.`);
       const wb = new Uint8Array(32);
       let tmp = BigInt.asUintN(256, x);
       for (let i = 31; i >= 0; i--, tmp >>= 8n) wb[i] = Number(tmp & 0xffn);

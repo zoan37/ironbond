@@ -255,8 +255,8 @@ def main():
         except ValueError:
             build = bytes(20)
         payload = open(args.payload, "rb").read()
-        if len(payload) > 0x1CC000:
-            raise ValueError(f"payload ({len(payload)} B) exceeds STM32U585 app slot (1884160 B)")
+        if len(payload) > 0xDA000:
+            raise ValueError(f"payload ({len(payload)} B) exceeds STM32U585 A/B app slot (892928 B)")
         open(args.out, "wb").write(create(payload, parse_version(args.version), build))
     elif args.cmd == "sign":
         if not args.test_keys and not args.key:

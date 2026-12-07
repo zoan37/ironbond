@@ -90,16 +90,18 @@ static int book_name(int kind, char out[16])
     return 0;
 }
 
-void policy_erase_wallet(void)
+int policy_erase_fingerprint(uint32_t fp)
 {
-    if (!wallet_has_passphrase()) {
-        char name[16];
-        if (book_name(BOOK_RECIPIENTS, name) == 0)
-            (void)hw_storage_erase(name);
-        if (book_name(BOOK_AGENTS, name) == 0)
-            (void)hw_storage_erase(name);
-    }
+    char name[16];
+    int rc = 0;
+    snprintf(name, sizeof(name), "kn%08lx", (unsigned long)fp);
+    if (hw_storage_erase(name) != 0)
+        rc = -1;
+    snprintf(name, sizeof(name), "ag%08lx", (unsigned long)fp);
+    if (hw_storage_erase(name) != 0)
+        rc = -1;
     policy_clear_ram();
+    return rc;
 }
 
 static void init_empty_book(book_t *b, int kind)

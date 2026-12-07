@@ -19,9 +19,13 @@
 #define PIN_STRETCH_ITERATIONS 10000
 #define BLOB_KEY "seed"
 #define PENDING_KEY "ks_pend"
+#define KS_AUTH_OK  0x5A6B3C9Du
+#define KS_AUTH_INV (~KS_AUTH_OK)
 
 static bool last_refill_failed;
 static char last_setup_err[48];
+static volatile uint32_t ks_unlock_auth;
+static volatile uint32_t ks_unlock_auth_inv;
 
 extern const char *__attribute__((weak)) se_last_diag(int idx);
 
@@ -427,6 +431,8 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     volatile int tag_ok2 = 0;
     volatile int not_pend1 = 0;
     volatile int not_pend2 = 0;
+    ks_unlock_auth = 0;
+    ks_unlock_auth_inv = 0;
     memset(k, 0, sizeof(k));
     not_pend1 = hw_storage_read(PENDING_KEY, pend, sizeof(pend)) == HW_STORAGE_NOT_FOUND ? 1 : 0;
     ks_rc_t open_rc = open_key(pin, blob, k, attempts_left, post_left);
@@ -486,6 +492,10 @@ out:
         hw_zeroize(out, sizeof(*out));
         final_rc = KS_ERROR;
     }
+    if (final_rc == KS_OK && tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1) {
+        ks_unlock_auth = KS_AUTH_OK;
+        ks_unlock_auth_inv = KS_AUTH_INV;
+    }
     return final_rc;
 }
 
@@ -523,39 +533,38 @@ ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_lef
 ks_rc_t keystore_factory_reset(const char *pin, int *attempts_left)
 {
     ks_secret_t cur;
-    uint8_t R[32];
     memset(&cur, 0, sizeof(cur));
-    memset(R, 0, sizeof(R));
+    ks_unlock_auth = 0;
+    ks_unlock_auth_inv = 0;
 
-    // Step 1: Authenticate current PIN and recover current seed entropy (needed for reset_key).
+    // Step 1: Authenticate current PIN and verify both the return code AND the
+    // independent Hamming-distant dual auth latch from keystore_unlock() so a single
+    // return-register fault (e.g. KS_WRONG_PIN 1 -> KS_OK 0) cannot reach flash erasure.
     ks_rc_t rc = keystore_unlock(pin, &cur, attempts_left);
-    if (rc != KS_OK) {
-        hw_zeroize(&cur, sizeof(cur));
-        return rc;
-    }
+    uint32_t a1 = ks_unlock_auth;
+    uint32_t a2 = ks_unlock_auth_inv;
+    ks_unlock_auth = 0;
+    ks_unlock_auth_inv = 0;
+    hw_zeroize(&cur, sizeof(cur));
 
-    // Step 2 (Flash-first fail-closed): Erase the sealed blob BEFORE mutating any SE so a
-    // flash erase failure can never leave wiped/unbound chips with a surviving blob.
-    if (hw_storage_erase(BLOB_KEY) != 0) {
-        hw_zeroize(&cur, sizeof(cur));
+    if (rc != KS_OK || a1 != KS_AUTH_OK || a2 != KS_AUTH_INV)
+        return rc != KS_OK ? rc : KS_ERROR;
+    if (a1 != KS_AUTH_OK || (a1 ^ a2) != 0xFFFFFFFFu)
         return KS_ERROR;
-    }
 
+    // Step 2 (Flash-first fail-closed): Erase the sealed blob BEFORE wiping any SE so a
+    // flash erase failure can never leave wiped chips with a surviving blob.
+    if (hw_storage_erase(BLOB_KEY) != 0)
+        return KS_ERROR;
+
+    // Step 3: Erase pending marker and wipe all 3 SE secrets. Keep SE reset-key binding
+    // and pairing keys intact so a subsequent SWD mass erase can NEVER lock the ATECC608B
+    // (recovery always works via the 24 words).
     bool all_ok = (hw_storage_erase(PENDING_KEY) == 0);
-    // Step 3: Wipe all 3 SE secrets, then unbind reset-key-bound chips back to fresh state
-    // (preserving SE pairing keys in flashstore).
     for (int i = 0; i < SE_COUNT; i++) {
         if (se_wipe(i) != SE_OK)
             all_ok = false;
     }
-    for (int i = 0; i < SE_COUNT; i++) {
-        reset_key(i, &cur, R);
-        if (se_unbind(i, R) != SE_OK)
-            all_ok = false;
-    }
-
     last_refill_failed = false;
-    hw_zeroize(R, sizeof(R));
-    hw_zeroize(&cur, sizeof(cur));
-    return all_ok ? KS_OK : KS_WIPE_FAILED;
+    return all_ok ? KS_OK : KS_PARTIAL_RESET;
 }

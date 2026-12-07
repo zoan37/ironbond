@@ -1905,17 +1905,23 @@ static void test_eip712_generic(void)
     eip712_generic_t g;
     intent_t in;
     const char *why = NULL;
-    CHECK(eip712_gen_parse(raw, p, &g, &why) == 0, "generic EIP-712 parses valid scalar schema (%s)", why ? why : "ok");
+    CHECK(eip712_gen_parse(raw, p, voter, &g, &why) == 0, "generic EIP-712 parses valid scalar schema (%s)", why ? why : "ok");
     CHECK(eip712_gen_intent(&g, &in, &why) == 0 && !in.overflow, "generic EIP-712 builds intent cleanly");
-    CHECK(in.risk == RISK_WARN && in.warning[0] != 0, "generic EIP-712 enforces RISK_WARN");
-    bool saw_delta = false, saw_choice = false;
+    CHECK(in.risk == RISK_DANGER && in.warning[0] != 0, "generic EIP-712 enforces RISK_DANGER (3s hold)");
+    bool saw_delta = false, saw_choice = false, saw_prop = false, saw_dom = false;
     for (int i = 0; i < in.nfields; i++) {
-        if (!strcmp(in.fields[i].label, "delta") && !strcmp(in.fields[i].value, "-128"))
+        if (!strcmp(in.fields[i].label, "delta") && !strcmp(in.fields[i].value, "[int8] -128"))
             saw_delta = true;
-        if (!strcmp(in.fields[i].label, "choice") && !strcmp(in.fields[i].value, "3"))
+        if (!strcmp(in.fields[i].label, "choice") && !strcmp(in.fields[i].value, "[uint8] 3"))
             saw_choice = true;
+        if (!strcmp(in.fields[i].label, "proposal") && !strcmp(in.fields[i].value, "[string] \"Approve #42\"") &&
+            in.fields[i].is_address == 2)
+            saw_prop = true;
+        if (!strcmp(in.fields[i].label, "Domain name") && !strcmp(in.fields[i].value, "Snapshot"))
+            saw_dom = true;
     }
-    CHECK(saw_delta && saw_choice, "generic EIP-712 formats signed int8(-128) and uint8(3) accurately");
+    CHECK(saw_delta && saw_choice && saw_prop && saw_dom,
+          "generic EIP-712 renders typed values, quoted strings (lay_exact), and unambiguous Domain labels");
 
     // Cross-check digest against direct eip712_hash_struct for a flat uint8/string/address/bool struct
     uint8_t d1[32], d2[32], dom[32], sh[32];
@@ -1940,17 +1946,22 @@ static void test_eip712_generic(void)
     eip712_digest(dom, sh, d2);
     CHECK(memcmp(d1, d2, 32) == 0, "generic EIP-712 digest matches canonical EIP-712 keccak256 bit-for-bit");
 
+    // Negative: third-party address != signer_addr refused (blocks Aave/Compound/0x/1inch drainers)
+    CHECK(eip712_gen_parse(raw, p, contract, &g, &why) == -1, "generic EIP-712 refuses third-party address != signer");
+
     // Negative: trailing byte refused
     raw[p] = 0;
-    CHECK(eip712_gen_parse(raw, p + 1, &g, &why) == -1, "generic EIP-712 refuses trailing bytes");
+    CHECK(eip712_gen_parse(raw, p + 1, voter, &g, &why) == -1, "generic EIP-712 refuses trailing bytes");
 
     // Negative: domain salt bit (0x10) refused
     raw[1] |= 0x10;
-    CHECK(eip712_gen_parse(raw, p, &g, &why) == -1, "generic EIP-712 refuses domain salt/unknown mask bit");
+    CHECK(eip712_gen_parse(raw, p, voter, &g, &why) == -1, "generic EIP-712 refuses domain salt/unknown mask bit");
     raw[1] &= (uint8_t)~0x10;
 
-    // Negative: denylisted primary types (Permit, SafeTx, OrderComponents, Hyperliquid*) refused
-    static const char *const deny[] = {"Permit", "PermitSingle", "OrderComponents", "SafeTx", "Agent", "HyperliquidFoo"};
+    // Negative: denylisted primary types (exact + substring stems + primitive names) refused
+    static const char *const deny[] = {"Permit", "PermitSingle", "OrderComponents", "SafeTx", "Agent",
+                                       "HyperliquidFoo", "DelegationWithSig", "Authorization", "OtcOrder",
+                                       "OrderRFQ", "OrderERC20", "uint256"};
     for (size_t i = 0; i < sizeof(deny) / sizeof(deny[0]); i++) {
         uint8_t b[96];
         size_t q = 0;
@@ -1960,10 +1971,10 @@ static void test_eip712_generic(void)
         b[q++] = tl; memcpy(b + q, deny[i], tl); q += tl;
         b[q++] = 1; b[q++] = EIP712_GEN_BOOL; b[q++] = 0; b[q++] = 2; memcpy(b + q, "ok", 2); q += 2;
         q = gen_put_u16(b, q, 1); b[q++] = 1;
-        CHECK(eip712_gen_parse(b, q, &g, &why) == -1, "generic EIP-712 refuses denylisted type %s", deny[i]);
+        CHECK(eip712_gen_parse(b, q, voter, &g, &why) == -1, "generic EIP-712 refuses denylisted type %s", deny[i]);
     }
 
-    // Negative: opaque bytes kind (6) and bare 0x+64 hex string refused
+    // Negative: opaque bytes kind (6), decorated hex hash string, and >64-bit uint256 refused
     {
         uint8_t b[128];
         size_t q = 0;
@@ -1972,16 +1983,29 @@ static void test_eip712_generic(void)
         b[q++] = 5; memcpy(b + q, "Login", 5); q += 5;
         b[q++] = 1; b[q++] = 6; b[q++] = 0; b[q++] = 4; memcpy(b + q, "blob", 4); q += 4;
         q = gen_put_u16(b, q, 2); b[q++] = 0xAA; b[q++] = 0xBB;
-        CHECK(eip712_gen_parse(b, q, &g, &why) == -1, "generic EIP-712 refuses opaque bytes field kind");
+        CHECK(eip712_gen_parse(b, q, voter, &g, &why) == -1, "generic EIP-712 refuses opaque bytes field kind");
 
         q = 0;
         b[q++] = 1; b[q++] = EIP712_DOM_NAME;
         b[q++] = 4; memcpy(b + q, "Dapp", 4); q += 4;
         b[q++] = 5; memcpy(b + q, "Login", 5); q += 5;
         b[q++] = 1; b[q++] = EIP712_GEN_STRING; b[q++] = 0; b[q++] = 4; memcpy(b + q, "hash", 4); q += 4;
-        static const char hx[] = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567";
+        static const char hx[] = "hash: 0xdeadbeef0123456789abcdef01234567";
         q = gen_put_u16(b, q, (uint16_t)(sizeof(hx) - 1)); memcpy(b + q, hx, sizeof(hx) - 1); q += sizeof(hx) - 1;
-        CHECK(eip712_gen_parse(b, q, &g, &why) == -1, "generic EIP-712 refuses bare hex hash string");
+        CHECK(eip712_gen_parse(b, q, voter, &g, &why) == -1, "generic EIP-712 refuses decorated >=32 hex run in string");
+
+        // uint256 nonce <= 2^64-1 accepted; > 2^64-1 refused
+        q = 0;
+        b[q++] = 1; b[q++] = EIP712_DOM_NAME;
+        b[q++] = 4; memcpy(b + q, "Dapp", 4); q += 4;
+        b[q++] = 5; memcpy(b + q, "Login", 5); q += 5;
+        b[q++] = 1; b[q++] = EIP712_GEN_UINT; b[q++] = 32; b[q++] = 5; memcpy(b + q, "nonce", 5); q += 5;
+        q = gen_put_u16(b, q, 32);
+        memset(b + q, 0, 32);
+        b[q + 31] = 42;
+        CHECK(eip712_gen_parse(b, q + 32, voter, &g, &why) == 0, "generic EIP-712 accepts uint256 nonce <= 2^64-1");
+        b[q + 23] = 1;  // 2^64
+        CHECK(eip712_gen_parse(b, q + 32, voter, &g, &why) == -1, "generic EIP-712 refuses uint256 > 2^64-1");
     }
 }
 
