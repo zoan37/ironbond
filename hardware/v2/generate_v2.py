@@ -889,14 +889,15 @@ def export_kicad_pcb(b: Board, out_dir: Path):
         nid = net_id[v.net]
         lines.append(f'  (via (at {v.x:.3f} {ky(v.y):.3f}) (size {v.dia:.2f}) (drill {v.drill:.2f}) (layers "F.Cu" "B.Cu") (net {nid}) (uuid "{kicad_uuid(f"via-{idx}")}"))')
 
-    # Solid GND Copper Zones on BOTH layers (F.Cu and B.Cu)
+    # Solid GND Copper Zones on BOTH layers (F.Cu and B.Cu), inset 0.4mm inside rounded Edge.Cuts
     gnd_id = net_id["GND"]
+    zone_pts = [(x + 0.4, y + 0.4) for (x, y) in rounded_rect_pts(BOARD_W - 0.8, BOARD_H - 0.8, CORNER_R - 0.4, 8)]
     for zl in ("F.Cu", "B.Cu"):
         lines.append(f'  (zone (net {gnd_id}) (net_name "GND") (layer "{zl}") (uuid "{kicad_uuid(f"zone-{zl}")}")')
         lines.append('    (hatch edge 0.5) (connect_pads (clearance 0.25)) (min_thickness 0.2)')
         lines.append('    (fill (thermal_gap 0.3) (thermal_bridge_width 0.35))')
         lines.append('    (polygon (pts')
-        for x, y in [(0.4, 0.4), (BOARD_W - 0.4, 0.4), (BOARD_W - 0.4, BOARD_H - 0.4), (0.4, BOARD_H - 0.4)]:
+        for x, y in zone_pts:
             lines.append(f'      (xy {x:.2f} {ky(y):.2f})')
         lines.append('    ))')
         lines.append('  )')

@@ -74,7 +74,7 @@ usbc_h = 3.25;
 
 // ---------------- Enclosure shell geometry ----------------
 wall = 2.2;                       // Side wall thickness
-floor_t = 2.0;                    // Back face thickness (thin for optical clarity, >=1.7mm under USB-C!)
+floor_t = 2.2;                    // Back face thickness (clear in 8001 resin, >=1.2mm lip above bevel under USB-C!)
 roof_t = 1.8;                     // Front bezel thickness
 pcb_gap = 0.4;                    // Radial clearance around PCB
 
@@ -83,26 +83,26 @@ inner_h = pcb_h + 2 * pcb_gap;    // 116.8 mm
 outer_w = inner_w + 2 * wall;     // 59.2 mm
 outer_h = inner_h + 2 * wall;     // 121.2 mm
 outer_r = 5.4;                    // Smooth pocketable corner radius
-bevel = 1.2;                      // Front & back perimeter chamfer
+bevel = 0.7;                      // Crisp perimeter chamfer (leaves >=1.23mm solid vertical wall below USB-C!)
 
 // Vertical Z stackup (Z=0 = exterior of back shell, Z=total_z = exterior of front bezel)
-back_cav = 8.8;                   // Clears WeAct (2.54 + 1.50 + 3.25 = 7.29mm) + leaves >=1.7mm solid floor under USB-C!
+back_cav = 8.8;                   // Clears WeAct (2.54 + 1.50 + 3.25 = 7.29mm) + OPTIGA/ATECC
 front_cav = 6.8;                  // Clears LCD (2.50 spacer + 4.05 module = 6.55mm)
-z_pcb_bot = floor_t + back_cav;   // 10.8 mm
-z_pcb_top = z_pcb_bot + pcb_t;    // 12.4 mm
+z_pcb_bot = floor_t + back_cav;   // 11.0 mm
+z_pcb_top = z_pcb_bot + pcb_t;    // 12.6 mm
 z_split = z_pcb_top;              // Shell seam right at top surface of Carrier PCB (clamps PCB cleanly!)
-total_z = z_pcb_top + front_cav + roof_t;  // 21.0 mm
+total_z = z_pcb_top + front_cav + roof_t;  // 21.2 mm
 
 // USB-C cutout center Z (hanging below z_pcb_bot)
-usbc_cz = z_pcb_bot - weact_hdr_h - weact_pcb_t - usbc_h / 2;  // 5.135 mm
+usbc_cz = z_pcb_bot - weact_hdr_h - weact_pcb_t - usbc_h / 2;  // 5.335 mm
 usbc_cut_w = 13.8;                // Fits chunky braided USB-C cable overmolds
-usbc_cut_h = 6.8;                 // Bottom edge at Z=1.735mm -> 1.735mm solid SLA resin below port (>1.0mm DFM min!)
+usbc_cut_h = 6.8;                 // Bottom edge at Z=1.935mm -> 1.235mm solid wall ABOVE 0.7mm bottom bevel (>1.0mm DFM min!)
 
-// Screw & boss geometry (M2.5 x 14mm pan/socket-head screws from back; tip ends at Z=16.2mm inside 17.9mm pilot)
+// Screw & boss geometry (M2.5 x 14mm PAN-HEAD screws from back; tip ends at Z=16.2mm inside 18.1mm pilot -> 3.6mm engagement)
 boss_od = 6.4;
 screw_clear_d = 2.8;              // Clearance hole in back shell
-screw_head_d = 5.2;               // Counterbore for M2.5 socket/pan head
-screw_head_depth = 2.2;           // Flush counterbore (8.6mm boss height remains above seat to z_pcb_bot)
+screw_head_d = 5.5;               // Counterbore for 5.0mm DIN 7985 M2.5 pan head (+0.25mm radial SLA clearance)
+screw_head_depth = 2.2;           // Flush counterbore for M2.5 pan head (<=2.0mm tall; do not use 2.5mm socket cap)
 screw_tap_d = 2.15;               // Direct-tap pilot for M2.5 in SLA resin / PA12 (or 3.5 for heat-set insert)
 
 // Interlocking lip between front and back shells
@@ -205,7 +205,7 @@ module back_shell() {
             stadium_x(usbc_cut_w, usbc_cut_h, wall + 6);
     }
 
-    // 4x Corner PCB support standoffs (rest Carrier PCB cleanly at z_pcb_bot = 9.6mm)
+    // 4x Corner PCB support standoffs (rest Carrier PCB cleanly at z_pcb_bot = 11.0mm)
     difference() {
         union() {
             for (h = mount_holes) {

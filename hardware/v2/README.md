@@ -1,6 +1,6 @@
 # Ironbond v2 — Compact Custom Carrier PCB & 3D-Printed Enclosure
 
-A pocketable, zero-jumper hardware build (`59.2 × 121.2 × 21.0 mm` outer case, `54.0 × 116.0 × 1.6 mm` 2-layer carrier PCB) that uses the **exact spare modules** already proven on Ironbond v1.
+A pocketable, zero-jumper hardware build (`59.2 × 121.2 × 21.2 mm` outer case, `54.0 × 116.0 × 1.6 mm` 2-layer carrier PCB) that uses the **exact spare modules** already proven on Ironbond v1.
 
 - **100% firmware-binary compatible** with Ironbond v1 (`firmware/ports/stm32u585/hw_stm32.c`): signed `v0.2.8+` images run unmodified with zero pin changes.
 - **Inspectable tamper-evident build:** translucent SLA resin enclosure (`JLC3DP 8001 Resin`) reveals the STM32U585 MCU and all 3 secure elements (TROPIC01 + OPTIGA Trust M + ATECC608B) through the back shell.
@@ -11,7 +11,7 @@ A pocketable, zero-jumper hardware build (`59.2 × 121.2 × 21.0 mm` outer case,
 | Path | Purpose |
 |---|---|
 | [`generate_v2.py`](generate_v2.py) | Parametric PCB layout, KiCad exporter, RS-274X Gerber/Excellon generator, and automated DRC verifier (clearance, mechanical overlap, 100% net connectivity). |
-| [`ironbond-v2.kicad_pro`](ironbond-v2.kicad_pro), [`.kicad_sch`](ironbond-v2.kicad_sch), [`.kicad_pcb`](ironbond-v2.kicad_pcb) | KiCad 8/9/10 project files. |
+| [`ironbond-v2.kicad_pro`](ironbond-v2.kicad_pro), [`.kicad_sch`](ironbond-v2.kicad_sch), [`.kicad_pcb`](ironbond-v2.kicad_pcb) | KiCad 8/9/10 project & PCB (note: `.kicad_sch` is a graphical net/pin-list reference; `generate_v2.py` is the source of truth for the PCB netlist). |
 | [`gerbers/ironbond-v2-jlcpcb.zip`](gerbers/ironbond-v2-jlcpcb.zip) | Ready-to-upload JLCPCB Gerber + Excellon drill bundle (2-layer, `54 × 116 mm`). |
 | [`preview-front.png`](preview-front.png) / [`preview-back.png`](preview-back.png) | High-resolution front & back copper/silkscreen renders. |
 | [`../../case/v2/ironbond_v2.scad`](../../case/v2/ironbond_v2.scad) | Parametric OpenSCAD enclosure model (`front_shell`, `back_shell`, `button_caps`). |
@@ -54,7 +54,7 @@ Before uploading `gerbers/ironbond-v2-jlcpcb.zip` to JLCPCB and the STLs to JLC3
   - `ironbond-v2-front-shell.stl` + `ironbond-v2-back-shell.stl`: **8001 Translucent Resin** (clear/frosted inspectable look) or **PA12-MJF Black** (matte everyday carry)
   - `ironbond-v2-button-caps.stl`: **Black Resin** or **PA12-MJF Black** (for sleek dark contrast buttons against the clear shell!)
 - **Fasteners (Amazon / DigiKey, ~$10):**
-  - `4×` `M2.5 × 14 mm` pan/socket head screws (case assembly — tip lands at `Z = 16.2 mm` inside the `17.9 mm` front-boss pilot hole)
+  - `4×` `M2.5 × 14 mm` **pan-head** (DIN 7985, head Ø`5.0 mm`, height `<= 2.0 mm`) screws (case assembly — sits flush inside the `Ø5.5 × 2.2 mm` counterbore, tip lands at `Z = 16.2 mm` inside the `18.1 mm` front-boss pilot hole)
   - `4×` `M2 × 8 mm` screws + nuts + `2.5 mm` nylon spacers (LCD mounting; solder the LCD directly onto a standard `1×8` straight male header — do **not** use a tall `8.5 mm` female socket, as the front cavity leaves `2.5 mm` beneath the LCD PCB)
 
 ## Assembly Order (Zero Soldering Traps!)

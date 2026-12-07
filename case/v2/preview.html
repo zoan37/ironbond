@@ -89,7 +89,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
       <div class="sub">STM32U585 · TROPIC01 · OPTIGA Trust M · ATECC608B · 2.0" ST7789V</div>
     </div>
     <div class="hud-dims">
-      <strong>59.2 × 121.2 × 21.0 mm</strong><br>
+      <strong>59.2 × 121.2 × 21.2 mm</strong><br>
       Carrier PCB: 54 × 116 × 1.6 mm<br>
       DRC: 0 errors · 22/22 nets
     </div>
@@ -226,11 +226,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   const py = y => y - CY;
 
   const OUTER_W = 59.2, OUTER_H = 121.2, OUTER_R = 5.4;
-  const WALL = 2.2, FLOOR_T = 2.0, ROOF_T = 1.8;
+  const WALL = 2.2, FLOOR_T = 2.2, ROOF_T = 1.8;
   const BACK_CAV = 8.8, FRONT_CAV = 6.8;
   const Z_PCB_BOT = -PCB_T / 2;          // -0.8
   const Z_PCB_TOP =  PCB_T / 2;          // +0.8
-  const Z_BACK_EXT = Z_PCB_BOT - BACK_CAV - FLOOR_T;  // -11.6
+  const Z_BACK_EXT = Z_PCB_BOT - BACK_CAV - FLOOR_T;  // -11.8
   const Z_FRONT_EXT = Z_PCB_TOP + FRONT_CAV + ROOF_T; // +9.4
 
   // Device root: portrait upright (Y = vertical height, Z = front/back)
