@@ -255,3 +255,31 @@ the wallet is unlocked.
   without PIN auth, (b) flash-first erase cannot strand wiped chips with a surviving blob, (c) all
   seed/keystore/policy/RAM state is cleared and `ATECC608B` Slot 5 returns to bootstrap state, and
   (d) SE pairing keys remain untouched.
+
+### Planned Feature (Post-Launch): Safe Generic EIP-712 Clear-Signer & Signed Metadata Blobs
+Deferred until needed for new dApps/tokens beyond the current compiled-in decoders; preserves the
+strict zero-blind-signing invariant.
+
+1. **Safe Generic EIP-712 Clear-Signer (Scalar-Only Fallback):**
+   - **Scope:** Only invoked for EIP-712 typed-data schemas that do **not** match a dedicated
+     clear-signing decoder (Hyperliquid, Permit, Permit2, Seaport, Safe, etc.).
+   - **Strict type allowlist:** Accept **only** human-readable scalar fields (`string`, `address`,
+     `uint8..uint256`, `int8..int256`, `bool`) up to bounded field count and nesting depth.
+   - **Hard refusal of opaque bytes:** Strictly **refuse** any schema containing `bytes`,
+     `bytes1..bytes32`, or dynamic/nested raw-hash blobs — this mathematically blocks disguised
+     blind-signing attacks (e.g., Safe `SafeTx.data`, Hyperliquid L1 `Agent.connectionId`, or
+     arbitrary call-hash wrappers).
+   - **Explicit high-risk denylist:** Never allow the generic fallback to handle `Permit`,
+     `PermitSingle`, `PermitBatch`, `OrderComponents`, `Seaport`, `Exchange`, `SafeTx`, or
+     `Hyperliquid*` primary types — those must always go through their dedicated, formally verified
+     decoders.
+   - **UX & verification:** Render the full domain (`name`, `version`, `chainId`,
+     `verifyingContract`) and every field name + formatted value on-device under `RISK_WARN` with a
+     3-second hold-to-confirm, and prove bounds/rejection properties with CBMC.
+2. **Signed ERC-7730 / Token-List Metadata Blobs:**
+   - Allow adding new verified ERC-20 tokens (symbol, decimals, chain ID, contract address) and
+     ERC-7730 contract call descriptors **without reflashing firmware** and without trusting the
+     host.
+   - Every metadata blob is verified on-device against the bootloader's compiled-in **2-of-3
+     post-quantum signing keys** (`ML-DSA-65` + `SLH-DSA-128s`) before the device uses it to
+     format token amounts or contract fields.
