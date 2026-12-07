@@ -9,13 +9,77 @@ import { WalletConnectWallet } from './walletconnect.js';
 
 const statusEl = document.getElementById('status');
 const logEl = document.getElementById('log');
+const addrValEl = document.getElementById('addr-val');
+const addrCopyBtn = document.getElementById('addr-copy');
+const addrVerifyBtn = document.getElementById('addr-verify');
+const addrRefreshBtn = document.getElementById('addr-refresh');
 let client = null;
+let currentAddress = '';
 let connGen = 0;
 let activeClose = null;
 let connectChain = Promise.resolve();
 let bgPort = null;
 
 const log = (line) => { logEl.textContent = `${new Date().toLocaleTimeString()}  ${line}\n` + logEl.textContent; };
+
+function setAddressUi(addr, note) {
+  currentAddress = addr || '';
+  if (addrValEl) addrValEl.textContent = addr || note || 'Connect and unlock your device to view address.';
+  if (addrCopyBtn) addrCopyBtn.disabled = !addr;
+  if (addrVerifyBtn) addrVerifyBtn.disabled = !client;
+  if (addrRefreshBtn) addrRefreshBtn.disabled = !client;
+}
+
+async function refreshAddress() {
+  if (!client) { setAddressUi('', 'Connect and unlock your device to view address.'); return; }
+  if (addrRefreshBtn) addrRefreshBtn.disabled = true;
+  try {
+    const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
+    if (me.status !== 'ok') {
+      setAddressUi('', `Device ${me.status} — unlock on device, then click Refresh.`);
+      return;
+    }
+    const check = me.pubkey && addressOf(me.pubkey);
+    if (!check || check !== me.address?.toLowerCase()) {
+      setAddressUi('', 'STOP: public key does not match address!');
+      log('STOP: public key does not match the address');
+      return;
+    }
+    setAddressUi(me.address);
+    log(`address: ${me.address}`);
+  } catch (e) {
+    setAddressUi('', 'Could not read address — unlock device and click Refresh.');
+    log(`address read: ${e?.message || e}`);
+  }
+}
+
+if (addrCopyBtn) addrCopyBtn.onclick = async () => {
+  if (!currentAddress) return;
+  try {
+    await navigator.clipboard.writeText(currentAddress);
+    log('address copied to clipboard');
+  } catch (e) {
+    log(`copy failed: ${e?.message || e}`);
+  }
+};
+if (addrRefreshBtn) addrRefreshBtn.onclick = () => refreshAddress();
+if (addrVerifyBtn) addrVerifyBtn.onclick = async () => {
+  if (!client) return;
+  log('Compare address on device screen and press OK...');
+  try {
+    const me = await client.request(MSG.SHOW_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
+    if (me.status !== 'ok') { log(`verify: ${me.status}`); return; }
+    const check = me.pubkey && addressOf(me.pubkey);
+    if (!check || check !== me.address?.toLowerCase()) {
+      log('STOP: public key does not match the address');
+      return;
+    }
+    setAddressUi(me.address);
+    log(`verified on device: ${me.address}`);
+  } catch (e) {
+    log(`verify failed: ${e?.message || e}`);
+  }
+};
 
 function notifyBgStatus(connected) {
   try { bgPort?.postMessage({ kind: 'status', connected: !!connected }); } catch { /* ignore */ }
@@ -51,6 +115,7 @@ function open(port) {
       if (connGen === gen) {
         client = null;
         statusEl.textContent = 'Disconnected';
+        setAddressUi('');
         notifyBgStatus(false);
       }
     };
@@ -70,6 +135,7 @@ function open(port) {
       statusEl.textContent = 'Connected';
       notifyBgStatus(true);
       log('device connected');
+      // Start reader loop before querying address so the response arrives cleanly.
     } catch (e) {
       await cleanup('device open failed');
       throw e;
@@ -87,6 +153,7 @@ function open(port) {
         if (wasCurrent) log('device disconnected');
       }
     })();
+    refreshAddress();
   };
   connectChain = connectChain.catch(() => {}).then(run);
   return connectChain;
@@ -118,6 +185,7 @@ function openSim(url) {
       if (connGen === gen) {
         client = null;
         statusEl.textContent = 'Disconnected';
+        setAddressUi('');
         notifyBgStatus(false);
       }
     };
@@ -129,6 +197,7 @@ function openSim(url) {
       statusEl.textContent = `Connected to simulator (${url})`;
       notifyBgStatus(true);
       log('simulator connected (development only)');
+      refreshAddress();
     };
     ws.onmessage = (e) => localClient?.onData(new Uint8Array(e.data));
     ws.onclose = () => {
