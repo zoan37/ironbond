@@ -309,16 +309,15 @@ out:
     return rc;
 }
 
-// After a successful unlock: refill any chip whose counter is below KS_ATTEMPTS.
-// Checking attempts_left first avoids unnecessary counter/metadata wear when a chip
-// already refilled itself on release (e.g. TROPIC01) or has no spent tries.
-static bool refill(const ks_secret_t *s)
+// After a successful unlock: refill any chip whose post-release counter is below
+// KS_ATTEMPTS, using the attempts_left already returned by se_release() instead of
+// opening a redundant authenticated session to every chip.
+static bool refill(const ks_secret_t *s, const uint8_t post_left[SE_COUNT])
 {
     uint8_t R[32];
     bool ok = true;
     for (int i = 0; i < SE_COUNT; i++) {
-        uint8_t left = 0;
-        if (se_attempts_left(i, &left) == SE_OK && left >= KS_ATTEMPTS)
+        if (post_left[i] >= KS_ATTEMPTS)
             continue;
         reset_key(i, s, R);
         if (se_refill(i, R) != SE_OK)
@@ -358,13 +357,14 @@ int keystore_erase(void)
 // Unlocks and returns the key (and salt) so callers can decrypt or re-encrypt.
 // Kept non-inlined so its PIN/SE-secret stack frame is zeroized and released before decryption.
 static __attribute__((noinline)) ks_rc_t open_key(const char *pin, uint8_t blob[BLOB_LEN], uint8_t k[32],
-                                                  int *attempts_left)
+                                                  int *attempts_left, uint8_t post_left[SE_COUNT])
 {
     uint8_t P[32], K[32], proof[32], secrets[SE_COUNT][32], pend[1];
     ks_rc_t rc = KS_ERROR;
     memset(secrets, 0, sizeof(secrets));
     memset(k, 0, 32);
-    *attempts_left = keystore_attempts_left();
+    memset(post_left, 0, SE_COUNT);
+    *attempts_left = -1;
     // Never touch any SE or spend an attempt if a prior setup was interrupted mid-way.
     int prc = hw_storage_read(PENDING_KEY, pend, sizeof(pend));
     if (prc >= 0)
@@ -373,18 +373,20 @@ static __attribute__((noinline)) ks_rc_t open_key(const char *pin, uint8_t blob[
         return KS_ERROR;
     if (hw_storage_read(BLOB_KEY, blob, BLOB_LEN) != BLOB_LEN || memcmp(blob, "IBKS", 4) || blob[4] < 1 || blob[4] > KS_VERSION)
         return KS_NO_SEED;
-    if (!keystore_pin_valid(pin))
+    if (!keystore_pin_valid(pin)) {
+        *attempts_left = keystore_attempts_left();
         return KS_WRONG_PIN;  // malformed input never reaches a chip or costs an attempt
+    }
     stretch(pin, blob + 6, P);
     if (pin_key(blob[4], P, K))
         goto out;
     // SE1 first; stop at the first refusal. Chained (v2), a wrong PIN can only
     // ever be refused by SE1: the later proofs need its secret.
     for (int i = 0; i < SE_COUNT; i++) {
-        uint8_t left = 0;
         proof_for(blob[4], i, K, secrets, proof);
-        se_rc_t r = se_release(i, proof, secrets[i], &left);
+        se_rc_t r = se_release(i, proof, secrets[i], &post_left[i]);
         if ((r == SE_WRONG_PIN || r == SE_LOCKED) && i > 0 && blob[4] >= 2) {
+            *attempts_left = keystore_attempts_left();
             rc = KS_ERROR;  // SE1 already accepted the PIN, so a later chip is out of step (or under attack); never wipe
             goto out;
         }
@@ -399,12 +401,12 @@ static __attribute__((noinline)) ks_rc_t open_key(const char *pin, uint8_t blob[
             goto out;
         }
         if (r != SE_OK) {
+            *attempts_left = keystore_attempts_left();
             rc = KS_ERROR;  // bus, session or storage trouble: keep everything, try again later
             goto out;
         }
     }
     rc = derive_key(secrets, P, blob + 6, k) == 0 ? KS_OK : KS_ERROR;
-    *attempts_left = keystore_attempts_left();
 out:
     hw_zeroize(P, sizeof(P));
     hw_zeroize(K, sizeof(K));
@@ -415,7 +417,7 @@ out:
 
 ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
 {
-    uint8_t blob[BLOB_LEN], k[32], payload[PAYLOAD_LEN], tag[16], pend[1];
+    uint8_t blob[BLOB_LEN], k[32], payload[PAYLOAD_LEN], tag[16], pend[1], post_left[SE_COUNT];
     chacha20poly1305_ctx c;
     volatile ks_rc_t rc = KS_ERROR;  // fail closed in stack memory so compiler cannot alias open_rc == KS_OK
     volatile int tag_ok1 = 0;
@@ -424,7 +426,7 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     volatile int not_pend2 = 0;
     memset(k, 0, sizeof(k));
     not_pend1 = hw_storage_read(PENDING_KEY, pend, sizeof(pend)) == HW_STORAGE_NOT_FOUND ? 1 : 0;
-    ks_rc_t open_rc = open_key(pin, blob, k, attempts_left);
+    ks_rc_t open_rc = open_key(pin, blob, k, attempts_left, post_left);
     if (open_rc != KS_OK || not_pend1 != 1) {
         rc = open_rc != KS_OK ? open_rc : KS_INTERRUPTED;
         goto out;
@@ -457,6 +459,7 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
         rc = KS_INTERRUPTED;
     } else if (tag_ok1 != 1 || tag_ok2 != 1 || unpack(payload, out)) {
         hw_zeroize(out, sizeof(*out));
+        *attempts_left = keystore_attempts_left();
         rc = KS_ERROR;  // corrupted blob, or a chip returned the wrong secret
     } else if (blob[4] < 2) {
         if (tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1 &&
@@ -466,8 +469,8 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
             hw_zeroize(out, sizeof(*out));  // migration failed: surface error instead of silently stranding the v1 blob
         *attempts_left = keystore_attempts_left();
     } else if (tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1) {
-        last_refill_failed = !refill(out);
-        *attempts_left = keystore_attempts_left();
+        last_refill_failed = !refill(out, post_left);
+        *attempts_left = last_refill_failed ? keystore_attempts_left() : KS_ATTEMPTS;
         if (tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1)
             rc = KS_OK;
     }
