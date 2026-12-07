@@ -35,13 +35,19 @@ extern size_t nondet_size_t(void);
 // proved separately in proofs #1, #3, #8).
 static const uint8_t USDC_ETH[20] = {0xA0, 0xb8, 0x69, 0x91, 0xc6, 0x21, 0x8b, 0x36, 0xc1, 0xd1,
                                      0x9D, 0x4a, 0x2e, 0x9E, 0xb0, 0xcE, 0x36, 0x06, 0xeB, 0x48};
+static const uint8_t CORE_DEPOSIT_WALLET[20] = {0x6B, 0x9E, 0x77, 0x31, 0x28, 0xf4, 0x53, 0xf5, 0xc2, 0xC6,
+                                                0x09, 0x35, 0xEe, 0x2D, 0xE2, 0xCb, 0xC5, 0x39, 0x0A, 0x24};
 
 int eth_parse_address(const char *s, uint8_t out[20])
 {
-    // Match the first entry in evm_tokens[] (Ethereum USDC) deterministically; others return -1
-    // so CBMC exercises both known-token and unknown-token branches cleanly and fast.
+    // Match Ethereum USDC and HyperEVM CoreDepositWallet deterministically; others return -1
+    // so CBMC exercises both known-contract and unknown-contract branches cleanly and fast.
     if (s && s[0] == '0' && s[1] == 'x' && s[2] == 'A' && s[3] == '0') {
         memcpy(out, USDC_ETH, 20);
+        return 0;
+    }
+    if (s && s[0] == '0' && s[1] == 'x' && s[2] == '6' && s[3] == 'B' && s[4] == '9') {
+        memcpy(out, CORE_DEPOSIT_WALLET, 20);
         return 0;
     }
     return -1;
@@ -203,7 +209,8 @@ static bool buf_eq20(const uint8_t a[20], const uint8_t b[20])
 static bool known_selector(uint32_t sel)
 {
     return sel == 0xa9059cbbu || sel == 0x095ea7b3u || sel == 0x39509351u ||
-           sel == 0xa22cb465u || sel == 0x23b872ddu || sel == 0x42842e0eu || sel == 0xb88d4fdeu;
+           sel == 0xa22cb465u || sel == 0x23b872ddu || sel == 0x42842e0eu || sel == 0xb88d4fdeu ||
+           sel == 0x2b2dfd2cu || sel == 0xc23c545au;
 }
 
 static void prove_tx_type_guard(void)
@@ -259,14 +266,23 @@ static void prove_never_blind_sign(void)
 
             uint32_t sel = ((uint32_t)calldata[0] << 24) | ((uint32_t)calldata[1] << 16) |
                            ((uint32_t)calldata[2] << 8) | calldata[3];
-            // 4. Strict 7-selector allowlist (ZERO unknown calldata blind-signing!)
+            // 4. Strict 9-selector allowlist (ZERO unknown calldata blind-signing!)
             assert(known_selector(sel));
 
-            // 5. ABI address word 1 must have 12 leading zero bytes
-            for (int i = 0; i < 12; i++)
-                assert(calldata[4 + i] == 0);
+            // 5. ABI address word 1 must have 12 leading zero bytes (except deposit(uint256,uint32))
+            if (sel != 0x2b2dfd2cu) {
+                for (int i = 0; i < 12; i++)
+                    assert(calldata[4 + i] == 0);
+            }
 
-            if (sel == 0xa22cb465u) {
+            if (sel == 0x2b2dfd2cu || sel == 0xc23c545au) {
+                // Circle CoreDepositWallet on HyperEVM (999) ONLY, with strict uint32 padding
+                assert(tx.chain_id == 999 && buf_eq20(tx.to, CORE_DEPOSIT_WALLET));
+                size_t dex_off = (sel == 0xc23c545au) ? 68 : 36;
+                assert(tx.data_len == dex_off + 32);
+                for (int i = 0; i < 28; i++)
+                    assert(calldata[dex_off + i] == 0);
+            } else if (sel == 0xa22cb465u) {
                 // setApprovalForAll(operator, bool)
                 assert(tx.data_len == 68);
                 for (int i = 0; i < 31; i++)

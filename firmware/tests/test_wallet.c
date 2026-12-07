@@ -1534,6 +1534,35 @@ static void test_hl_staking_seaport_nft(void)
     CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.action, "Transfer USDC") &&
               !strcmp(in.fields[0].value, "1 USDC"),
           "ERC-20 transferFrom on known USDC decodes with USDC decimals");
+
+    // HyperEVM (999) Circle native USDC approve + CoreDepositWallet deposit(amount, destinationDex)
+    tx.chain_id = 999;
+    eth_parse_address("0xb88339CB7199b77E23DB6E890353E22632Ba630f", tx.to);
+    memset(cd, 0, sizeof(cd));
+    cd[0] = 0x09, cd[1] = 0x5e, cd[2] = 0xa7, cd[3] = 0xb3;  // approve(address,uint256)
+    eth_parse_address("0x6B9E773128f453f5c2C60935Ee2DE2CBc5390A24", cd + 4 + 12);
+    cd[36 + 28] = 0x05, cd[36 + 29] = 0xf5, cd[36 + 30] = 0xe1, cd[36 + 31] = 0x00;  // 100 USDC
+    tx.data_len = 4 + 64;
+    CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.action, "Approve USDC") &&
+              !strcmp(in.fields[0].value, "100 USDC"),
+          "HyperEVM native USDC approve(100 USDC) clear-signs cleanly");
+
+    eth_parse_address("0x6B9E773128f453f5c2C60935Ee2DE2CBc5390A24", tx.to);
+    memset(cd, 0, sizeof(cd));
+    cd[0] = 0x2b, cd[1] = 0x2d, cd[2] = 0xfd, cd[3] = 0x2c;  // deposit(uint256,uint32)
+    cd[4 + 28] = 0x05, cd[4 + 29] = 0xf5, cd[4 + 30] = 0xe1, cd[4 + 31] = 0x00;  // 100 USDC
+    tx.data_len = 4 + 64;
+    CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.action, "Deposit USDC") &&
+              !strcmp(in.fields[0].value, "100 USDC") && !strcmp(in.fields[1].value, "HyperCore Perps"),
+          "HyperEVM CoreDepositWallet.deposit(100 USDC, Perps) clear-signs cleanly");
+    cd[36 + 28] = 0xFF, cd[36 + 29] = 0xFF, cd[36 + 30] = 0xFF, cd[36 + 31] = 0xFF;  // Spot
+    CHECK(evm_tx_intent(&tx, &in, &why) == 0 && !strcmp(in.fields[1].value, "HyperCore Spot"),
+          "HyperEVM CoreDepositWallet.deposit(100 USDC, Spot) decodes Spot destination");
+    cd[36 + 27] = 0x01;  // non-canonical uint32 upper byte
+    CHECK(evm_tx_intent(&tx, &in, &why) != 0, "CoreDepositWallet refuses non-canonical uint32 destinationDex");
+    cd[36 + 27] = 0x00;
+    tx.chain_id = 1;  // wrong chain
+    CHECK(evm_tx_intent(&tx, &in, &why) != 0, "CoreDepositWallet.deposit refused off HyperEVM");
 }
 
 static void put_le32_buf(uint8_t **p, uint32_t v)

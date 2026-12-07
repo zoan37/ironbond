@@ -45,9 +45,13 @@ const evm_token_t evm_tokens[] = {
     {10, "0x94b008aA00579c1307B0EF2c499aD98a8ce58e58", "USDT", 6},
     {10, "0x4200000000000000000000000000000000000006", "WETH", 18},
     {999, "0x5555555555555555555555555555555555555555", "WHYPE", 18},
+    {999, "0xb88339CB7199b77E23DB6E890353E22632Ba630f", "USDC", 6},
     {11155111, "0xfFf9976782d46CC05630D1f6eBAb18b2324d6B14", "WETH", 18},
 };
 const size_t evm_token_count = sizeof(evm_tokens) / sizeof(evm_tokens[0]);
+
+// Circle's official CoreDepositWallet on HyperEVM (chain 999) for native USDC -> HyperCore deposits.
+static const char HL_CORE_DEPOSIT_WALLET[] = "0x6B9E773128f453f5c2C60935Ee2DE2CBc5390A24";
 
 enum {
     SEL_TRANSFER = 0xa9059cbb,
@@ -57,6 +61,8 @@ enum {
     SEL_TRANSFER_FROM = 0x23b872dd,
     SEL_SAFE_TRANSFER_FROM = 0x42842e0e,
     SEL_SAFE_TRANSFER_FROM_DATA = 0xb88d4fde,
+    SEL_HL_DEPOSIT = 0x2b2dfd2c,      // deposit(uint256 amount, uint32 destinationDex)
+    SEL_HL_DEPOSIT_FOR = 0xc23c545a,  // depositFor(address recipient, uint256 amount, uint32 destinationDex)
 };
 
 const evm_chain_t *evm_chain(uint64_t chain_id)
@@ -298,6 +304,63 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
         }
         in->has_recipient = 1;
         memcpy(in->recipient, to_addr, 20);
+        return 0;
+    }
+
+    // Circle CoreDepositWallet on HyperEVM (chain 999): deposit native USDC into HyperCore.
+    if (sel == SEL_HL_DEPOSIT || sel == SEL_HL_DEPOSIT_FOR) {
+        uint8_t cdw[20];
+        if (tx->chain_id != 999 || eth_parse_address(HL_CORE_DEPOSIT_WALLET, cdw) != 0 ||
+            memcmp(tx->to, cdw, 20) != 0) {
+            *why = "Unknown contract call: refusing to blind-sign";
+            return -1;
+        }
+        bool has_recip = (sel == SEL_HL_DEPOSIT_FOR);
+        size_t need = has_recip ? (4u + 96u) : (4u + 64u);
+        if (tx->data_len != need) {
+            *why = "Malformed contract call";
+            return -1;
+        }
+        uint8_t recip[20];
+        const uint8_t *w_amt = has_recip ? tx->data + 36 : tx->data + 4;
+        const uint8_t *w_dex = has_recip ? tx->data + 68 : tx->data + 36;
+        if (has_recip && abi_address(tx->data + 4, recip)) {
+            *why = "Malformed contract call";
+            return -1;
+        }
+        // Strict uint32 canonical ABI check: top 28 bytes of destinationDex must be zero.
+        for (int i = 0; i < 28; i++)
+            if (w_dex[i] != 0) {
+                *why = "Malformed contract call";
+                return -1;
+            }
+        uint32_t dex = (uint32_t)w_dex[28] << 24 | (uint32_t)w_dex[29] << 16 | (uint32_t)w_dex[30] << 8 | w_dex[31];
+        u256_t amount;
+        u256_from_be(&amount, w_amt, 32);
+        intent_init(in, ch->name, ch->rgb, "Deposit USDC");
+        if (fmt_amount(&amount, 6, "USDC", s, sizeof(s)) != 0) {
+            *why = "Amount too large to display safely";
+            return -1;
+        }
+        intent_add(in, "Amount", s, 0);
+        if (dex == 0u)
+            intent_add(in, "Destination", "HyperCore Perps", 0);
+        else if (dex == 0xFFFFFFFFu)
+            intent_add(in, "Destination", "HyperCore Spot", 0);
+        else {
+            snprintf(s, sizeof(s), "HyperCore DEX #%lu", (unsigned long)dex);
+            intent_add(in, "Destination", s, 0);
+        }
+        if (has_recip) {
+            add_address(in, "Recipient", recip);
+            in->has_recipient = 1;
+            memcpy(in->recipient, recip, 20);
+        }
+        add_address(in, "CoreDepositWallet", tx->to);
+        if (add_fee(in, tx, ch) != 0) {
+            *why = "Fee too large to display safely";
+            return -1;
+        }
         return 0;
     }
 

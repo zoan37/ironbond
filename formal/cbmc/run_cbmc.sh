@@ -152,7 +152,7 @@ run_proof "[11/28] Proving seaport.c (Seaport 1.6 anti-drainer invariants + Lean
 
 run_proof "[12/28] Proving evm.c (never blind-sign: EIP-7702 refusal, 7-selector allowlist & DANGER escalation)..." \
     --slice-formula --unwind 34 --object-bits 10 \
-    --unwindset evm_chain.0:7,find_token.0:22,decode_intent.1:4 \
+    --unwindset evm_chain.0:7,find_token.0:23,decode_intent.1:4 \
     -Dsnprintf=cbmc_snprintf -Dmemcmp=cbmc_fast_memcmp \
     -I"$ROOT/firmware/wallet/include" \
     -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \

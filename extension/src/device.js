@@ -429,6 +429,8 @@ async function serveClient(method, params) {
       return { error: { code: 4100, message: 'Ironbond account unavailable; connect with eth_requestAccounts.' } };
     }
     const unsigned = unsignedTx(tx);
+    const sel = tx.data && tx.data.length >= 10 ? tx.data.slice(0, 10) : '0x';
+    log(`tx: chain=${tx.chainId} to=${tx.to} sel=${sel} data=${tx.data ? (tx.data.length - 2) / 2 : 0}B`);
     const req = { type: MSG.SIGN_EVM_TX, payload: concat(tlv(T.PATH, DEFAULT_PATH), tlv(T.RAW, unsigned)) };
     return deviceSign(req, { digest: keccak256(unsigned), pubkey: me.pubkey, vOffset: 0 },
       (sig) => '0x' + Array.from(signedTx(tx, sig), (b) => b.toString(16).padStart(2, '0')).join(''));
