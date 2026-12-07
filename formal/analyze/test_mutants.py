@@ -7,11 +7,14 @@ PIN policy, Seaport, EVM, Solana, EIP-191/SIWE, Permit, Hyperliquid, Bitcoin,
 Monero, flashstore, EIP-55, Bech32/Bech32m, and SLIP-10 Ed25519 hardening, and
 verifies that our formal proofs detect and kill 100% of mutants.
 """
+import argparse
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -25,6 +28,7 @@ COMMON_CBMC = [
     "--signed-overflow-check",
     "--undefined-shift-check",
     "--unwinding-assertions",
+    "--stop-on-fail",
 ]
 
 MUTANTS = [
@@ -208,11 +212,41 @@ MUTANTS = [
     (
         "M14_hl_allow_spoofed_spot_name",
         "firmware/wallet/hyperliquid.c",
-        "if (known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))",
-        "if (0 && known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))",
+        "        else if (a->kind == HL_SPOT_SEND) {\n"
+        "            const char *colon = strchr(a->token, ':');\n"
+        "            bool name_ok = colon && colon > a->token;\n"
+        "            for (const char *p = a->token; name_ok && p < colon; p++) {\n"
+        "                unsigned char c = (unsigned char)*p;\n"
+        "                if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||\n"
+        "                      c == '_' || c == '-'))\n"
+        "                    name_ok = false;\n"
+        "            }\n"
+        "            if (!name_ok || strncmp(colon + 1, \"0x\", 2) || !is_lower_hex(colon + 3, 32)) {\n"
+        "                *why = \"Bad token (expected NAME:0x<32 lowercase hex>)\";\n"
+        "            } else {\n"
+        "                const hl_spot_token_t *known = hl_find_known_token(a->mainnet, colon + 1);\n"
+        "                size_t nlen = (size_t)(colon - a->token);\n"
+        "                const hl_spot_token_t *by_name = hl_find_known_token_by_name(a->mainnet, a->token, nlen);\n"
+        "                if (known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))",
+        "        else if (a->kind == HL_SPOT_SEND) {\n"
+        "            const char *colon = strchr(a->token, ':');\n"
+        "            bool name_ok = colon && colon > a->token;\n"
+        "            for (const char *p = a->token; name_ok && p < colon; p++) {\n"
+        "                unsigned char c = (unsigned char)*p;\n"
+        "                if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||\n"
+        "                      c == '_' || c == '-'))\n"
+        "                    name_ok = false;\n"
+        "            }\n"
+        "            if (!name_ok || strncmp(colon + 1, \"0x\", 2) || !is_lower_hex(colon + 3, 32)) {\n"
+        "                *why = \"Bad token (expected NAME:0x<32 lowercase hex>)\";\n"
+        "            } else {\n"
+        "                const hl_spot_token_t *known = hl_find_known_token(a->mainnet, colon + 1);\n"
+        "                size_t nlen = (size_t)(colon - a->token);\n"
+        "                const hl_spot_token_t *by_name = hl_find_known_token_by_name(a->mainnet, a->token, nlen);\n"
+        "                if (0 && known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))",
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "48", "--object-bits", "10",
-            "--function", "prove_spot_anti_spoofing",
+            "--function", "prove_lean_hl_spot_equivalence",
             "-Dsnprintf=cbmc_snprintf",
             f"-I{d}/firmware/wallet/include",
             f"{d}/formal/cbmc/proof_hyperliquid.c", f"{d}/firmware/wallet/hyperliquid.c",
@@ -305,45 +339,62 @@ MUTANTS = [
 ]
 
 
+def _run_one(item) -> tuple[str, str, str, float, str]:
+    if len(item) == 5:
+        name, rel_path, old, new, cmd_fn = item
+        edits = [(old, new)]
+    else:
+        name, rel_path, edits, cmd_fn = item
+    t0 = time.monotonic()
+    with tempfile.TemporaryDirectory(prefix=f"ironbond-mut-{name}-") as tmp:
+        work = Path(tmp) / "repo"
+        shutil.copytree(ROOT / "firmware", work / "firmware")
+        shutil.copytree(ROOT / "formal", work / "formal")
+        target = work / rel_path
+        mutated = target.read_text()
+        for old, new in edits:
+            if old not in mutated:
+                return name, rel_path, "ERROR", time.monotonic() - t0, f"pattern {old!r} not found in {rel_path}"
+            mutated = mutated.replace(old, new, 1)
+        target.write_text(mutated)
+        p = subprocess.run(cmd_fn(work), capture_output=True, text=True)
+        dt = time.monotonic() - t0
+        combined = p.stdout + "\n" + p.stderr
+        if p.returncode != 0 and "VERIFICATION FAILED" in combined:
+            return name, rel_path, "KILLED", dt, ""
+        if p.returncode != 0:
+            tail = "\n".join(combined.strip().splitlines()[-8:])
+            return name, rel_path, "ERROR", dt, tail
+        return name, rel_path, "SURVIVED", dt, ""
+
+
 def main() -> int:
-    if not os.path.isfile(CBMC):
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("-j", "--jobs", type=int, default=min(8, os.cpu_count() or 1), help="parallel CBMC workers")
+    args = ap.parse_args()
+    if not CBMC or not os.path.isfile(CBMC):
         print(f"CBMC not found at {CBMC}", file=sys.stderr)
         return 2
     killed = 0
     survived = []
-    with tempfile.TemporaryDirectory(prefix="ironbond-mut-") as tmp:
-        work = Path(tmp) / "repo"
-        shutil.copytree(ROOT / "firmware", work / "firmware")
-        shutil.copytree(ROOT / "formal", work / "formal")
-
-        for item in MUTANTS:
-            if len(item) == 5:
-                name, rel_path, old, new, cmd_fn = item
-                edits = [(old, new)]
+    errors = []
+    t_all = time.monotonic()
+    with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as ex:
+        futs = [ex.submit(_run_one, item) for item in MUTANTS]
+        for fut in as_completed(futs):
+            name, rel_path, status, dt, detail = fut.result()
+            if status == "KILLED":
+                killed += 1
+                print(f"  KILLED    {name:32s}  ({rel_path})  [{dt:.1f}s]", flush=True)
+            elif status == "SURVIVED":
+                survived.append(name)
+                print(f"  SURVIVED! {name:32s}  ({rel_path})  [{dt:.1f}s]", flush=True)
             else:
-                name, rel_path, edits, cmd_fn = item
-            target = work / rel_path
-            orig = target.read_text()
-            mutated = orig
-            for old, new in edits:
-                if old not in mutated:
-                    print(f"[ERROR] {name}: pattern {old!r} not found in {rel_path}")
-                    return 2
-                mutated = mutated.replace(old, new, 1)
-            target.write_text(mutated)
-            try:
-                p = subprocess.run(cmd_fn(work), capture_output=True, text=True)
-                if p.returncode != 0:
-                    killed += 1
-                    print(f"  KILLED    {name:32s}  ({rel_path})")
-                else:
-                    survived.append(name)
-                    print(f"  SURVIVED! {name:32s}  ({rel_path})")
-            finally:
-                target.write_text(orig)
+                errors.append((name, detail))
+                print(f"  ERROR!    {name:32s}  ({rel_path})  [{dt:.1f}s]\n{detail}", flush=True)
 
-    print(f"\nMutation kill score: {killed}/{len(MUTANTS)} killed.")
-    return 1 if survived else 0
+    print(f"\nMutation kill score: {killed}/{len(MUTANTS)} killed in {time.monotonic() - t_all:.1f}s.", flush=True)
+    return 1 if (survived or errors) else 0
 
 
 if __name__ == "__main__":

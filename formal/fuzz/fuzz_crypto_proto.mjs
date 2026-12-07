@@ -70,10 +70,18 @@ mustThrow('proto truncated TLV header 2B', () => parseTlv(Uint8Array.of(0x25, 0x
 mustThrow('proto truncated TLV value', () => parseTlv(Uint8Array.of(0x25, 0x05, 0x00, 0x01, 0x02)));
 // tlv() length > 0xffff MUST NOT silently truncate!
 mustThrow('proto tlv > 65535B', () => tlv(T.TEXT, new Uint8Array(65536)));
-// Malformed decodeResponse field lengths
-mustThrow('proto PUBKEY wrong len 32', () =>
-  decodeResponse(concat(tlv(T.STATUS, u8(0)), tlv(T.PUBKEY, new Uint8Array(32))))
+// Malformed decodeResponse field lengths (32B Taproot x-only & 33B compressed are valid)
+mustThrow('proto PUBKEY wrong len 31', () =>
+  decodeResponse(concat(tlv(T.STATUS, u8(0)), tlv(T.PUBKEY, new Uint8Array(31))))
 );
+mustThrow('proto PUBKEY wrong len 34', () =>
+  decodeResponse(concat(tlv(T.STATUS, u8(0)), tlv(T.PUBKEY, new Uint8Array(34))))
+);
+{
+  targeted++;
+  const r32 = decodeResponse(concat(tlv(T.STATUS, u8(0)), tlv(T.PUBKEY, new Uint8Array(32))));
+  if (!r32.pubkey || r32.pubkey.length !== 32) throw new Error('proto PUBKEY 32B Taproot must succeed');
+}
 mustThrow('proto AE_R0 wrong len 34', () =>
   decodeResponse(concat(tlv(T.STATUS, u8(0)), tlv(T.AE_R0, new Uint8Array(34))))
 );

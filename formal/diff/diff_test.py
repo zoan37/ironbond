@@ -602,10 +602,14 @@ def test_evm(oracles: OraclePair, rng: random.Random, n: int = 200) -> tuple[int
             gas = 21000
         else:
             # ERC-20 transfer(address,uint256) or approve(address,uint256)
+            # Note: C refuses transfer() with undisplayable >= 10^28 amounts (only approve allows uint256_max="UNLIMITED").
             chain_id, to, *_ = rng.choice(KNOWN_TOKENS)
             sel = rng.choice(["a9059cbb", "095ea7b3"])
             recip = rng.randbytes(20).hex()
-            amt = rng.choice([0, 1, 10**6, (1 << 256) - 1, rng.randint(1, 10**12)])
+            if sel == "095ea7b3":
+                amt = rng.choice([0, 1, 10**6, (1 << 256) - 1, rng.randint(1, 10**12)])
+            else:
+                amt = rng.choice([0, 1, 10**6, 10**18, rng.randint(1, 10**12)])
             data = "0x" + sel + "00" * 12 + recip + amt.to_bytes(32, "big").hex()
             val = 0
             gas = 65000
@@ -656,6 +660,16 @@ def test_evm(oracles: OraclePair, rng: random.Random, n: int = 200) -> tuple[int
     ])
     c_ok, _ = oracles.ask_c(f"EVM {bad_raw.hex()}")
     assert not c_ok, "C must refuse unknown calldata selector"
+    refused += 1
+
+    # Negative: ERC-20 transfer with uint256_max must be refused by C (undisplayable amount)
+    bad_xfer = b"\x02" + py_rlp_encode([
+        py_int_bytes(1), py_int_bytes(0), py_int_bytes(10**9), py_int_bytes(10**10),
+        py_int_bytes(65000), bytes.fromhex(KNOWN_TOKENS[0][1][2:]), b"",
+        bytes.fromhex("a9059cbb" + "00" * 12 + "11" * 20 + "ff" * 32), [],
+    ])
+    c_ok, _ = oracles.ask_c(f"EVM {bad_xfer.hex()}")
+    assert not c_ok, "C must refuse ERC-20 transfer with uint256_max"
     refused += 1
     return matched, refused
 

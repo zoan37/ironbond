@@ -24,6 +24,7 @@
 #include "buttons.h"
 #include "host.h"
 #include "hw/display.h"
+#include "hw/fwupdate.h"
 #include "hw/rng.h"
 #include "hw/storage.h"
 #include "hw/time.h"
@@ -123,6 +124,63 @@ static bool g_approved_since_reset;
 static uint64_t g_pending_xmr_ki_req;
 static uint64_t g_xmr_ki_approved_quota;
 static uint64_t g_xmr_ki_emitted;
+static bool g_fw_staged;
+static bool g_fw_verified;
+
+// Stateful firmware-update staging mocks with live security invariants.
+bool hw_fw_update_supported(void) { return true; }
+int hw_fw_stage_begin(void)
+{
+    g_fw_staged = true;
+    g_fw_verified = false;
+    return 0;
+}
+int hw_fw_stage_write(uint32_t offset, const uint8_t *data, size_t len)
+{
+    (void)offset;
+    (void)data;
+    (void)len;
+    if (!g_fw_staged)
+        abort();
+    return 0;
+}
+int hw_fw_stage_verify(uint32_t total_len, const uint8_t expected_img_sha256[32], hw_fw_info_t *info,
+                       const char **why)
+{
+    (void)expected_img_sha256;
+    if (!g_fw_staged || total_len == 0) {
+        if (why)
+            *why = "invalid stage";
+        return -1;
+    }
+    memset(info, 0, sizeof(*info));
+    info->version = 0x00010203u;
+    info->current_version = 0x00010202u;
+    info->payload_size = total_len;
+    info->sig_mask = 0x03u;
+    g_fw_verified = true;
+    return 0;
+}
+int hw_fw_stage_commit(const hw_fw_info_t *info)
+{
+    (void)info;
+    // Invariant: firmware commit MUST require physical approval and never happen while blocked.
+    if (g_blocked || !g_approved_since_reset || !g_fw_staged || !g_fw_verified)
+        abort();
+    g_fw_staged = false;
+    g_fw_verified = false;
+    return 0;
+}
+void hw_fw_stage_abort(void)
+{
+    g_fw_staged = false;
+    g_fw_verified = false;
+}
+void hw_fw_reboot(void)
+{
+    if (g_blocked || !g_approved_since_reset)
+        abort();
+}
 
 static void rx_reset(void)
 {
@@ -250,7 +308,7 @@ static const uint8_t ALL_OPCODES[] = {
     MSG_AE_REVEAL,     MSG_SIGN_MESSAGE, MSG_SIGN_SEAPORT, MSG_UPLOAD,      MSG_SIGN_PSBT,    MSG_PSBT_SIG,
     MSG_GET_XPUB,      MSG_DOWNLOAD,    MSG_PQ_GET_PUBKEY, MSG_PQ_SHOW_ADDRESS, MSG_PQ_SIGN,  MSG_XMR_WATCH_KEY,
     MSG_XMR_KI_SYNC,   MSG_XMR_KEY_IMAGE, MSG_XMR_TX_SIGN, MSG_XMR_TX_PART, MSG_XMR_TX_BP,    MSG_XMR_TX_CLSAG,
-    MSG_SIGN_SOL,
+    MSG_SIGN_SOL,      MSG_FW_UPLOAD,   MSG_FW_COMMIT,
 };
 
 static void ensure_init(void)
@@ -315,6 +373,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     g_pending_xmr_ki_req = 0;
     g_xmr_ki_approved_quota = 0;
     g_xmr_ki_emitted = 0;
+    g_fw_staged = false;
+    g_fw_verified = false;
 
     if (host_waiting_for_user())
         abort();
