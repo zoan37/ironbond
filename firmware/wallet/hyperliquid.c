@@ -23,6 +23,7 @@ static const char *primary_type(hl_kind_t k)
     case HL_USD_CLASS_TRANSFER: return "HyperliquidTransaction:UsdClassTransfer";
     case HL_APPROVE_BUILDER_FEE: return "HyperliquidTransaction:ApproveBuilderFee";
     case HL_ACCEPT_TERMS: return "Hyperliquid:AcceptTerms";
+    case HL_SEND_ASSET: return "HyperliquidTransaction:SendAsset";
     }
     return "";
 }
@@ -73,6 +74,10 @@ static const hl_spot_token_t hl_mainnet_tokens[] = {
     {"0x6d1e7cde53ba9467b783cb7c530ce054", "USDC"},
     {"0x0d01dc56dcaaca66ad901c959b4011ec", "HYPE"},
     {"0xc1fb593aeffbeb02f85e0308e9956a90", "PURR"},
+    {"0x8f254b963e8468305d409b33aa137c67", "UBTC"},
+    {"0xe1edd30daaf5caac3fe63569e24748da", "UETH"},
+    {"0x49b67c39f5566535de22b29b0e51e685", "USOL"},
+    {"0x54e00a5988577cb0b0c9ab0cb6ef7f4b", "USDH"},
 };
 
 static const hl_spot_token_t *hl_find_known_token(bool mainnet, const char *id)
@@ -179,6 +184,49 @@ int hl_validate(const hl_action_t *a, const char **why)
         break;
     case HL_ACCEPT_TERMS:
         break;
+    case HL_SEND_ASSET:
+        if (!is_lower_address(a->destination))
+            *why = "Destination must be a lowercase 0x address";
+        else if (!is_decimal(a->amount))
+            *why = "Bad amount";
+        else if (!is_printable(a->source_dex) || !is_printable(a->destination_dex))
+            *why = "DEX name has unprintable characters";
+        else if (a->from_sub_account[0] && !is_lower_address(a->from_sub_account))
+            *why = "Subaccount must be a lowercase 0x address";
+        else {
+            const char *colon = strchr(a->token, ':');
+            if (colon) {
+                bool name_ok = colon > a->token;
+                for (const char *p = a->token; name_ok && p < colon; p++) {
+                    unsigned char c = (unsigned char)*p;
+                    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+                          c == '_' || c == '-'))
+                        name_ok = false;
+                }
+                if (!name_ok || strncmp(colon + 1, "0x", 2) || !is_lower_hex(colon + 3, 32)) {
+                    *why = "Bad token (expected NAME:0x<32 lowercase hex>)";
+                } else {
+                    const hl_spot_token_t *known = hl_find_known_token(a->mainnet, colon + 1);
+                    size_t nlen = (size_t)(colon - a->token);
+                    const hl_spot_token_t *by_name = hl_find_known_token_by_name(a->mainnet, a->token, nlen);
+                    if (known && (strlen(known->name) != nlen || strncmp(a->token, known->name, nlen) != 0))
+                        *why = "Token name does not match known Hyperliquid token ID";
+                    else if (by_name && strcmp(by_name->id, colon + 1) != 0)
+                        *why = "Token ID does not match known Hyperliquid token name";
+                }
+            } else {
+                bool sym_ok = a->token[0] != '\0';
+                for (const char *p = a->token; sym_ok && *p; p++) {
+                    unsigned char c = (unsigned char)*p;
+                    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' ||
+                          c == '_' || c == '-'))
+                        sym_ok = false;
+                }
+                if (!sym_ok)
+                    *why = "Bad token symbol";
+            }
+        }
+        break;
     case HL_WITHDRAW:
     case HL_USD_SEND:
     case HL_SPOT_SEND:
@@ -231,7 +279,7 @@ static void domain_separator(uint64_t chain_id, uint8_t out[32])
 void hl_digest(const hl_action_t *a, uint8_t digest[32])
 {
     const char *chain = a->mainnet ? "Mainnet" : "Testnet";
-    eip712_field_t f[5];
+    eip712_field_t f[8];
     size_t n = 0;
     uint8_t agent[20];
     f[n++] = (eip712_field_t){.name = "hyperliquidChain", .type = EIP712_STRING, .str = chain};
@@ -279,6 +327,15 @@ void hl_digest(const hl_action_t *a, uint8_t digest[32])
         break;
     case HL_ACCEPT_TERMS:
         f[n++] = (eip712_field_t){.name = "time", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
+        break;
+    case HL_SEND_ASSET:
+        f[n++] = (eip712_field_t){.name = "destination", .type = EIP712_STRING, .str = a->destination};
+        f[n++] = (eip712_field_t){.name = "sourceDex", .type = EIP712_STRING, .str = a->source_dex};
+        f[n++] = (eip712_field_t){.name = "destinationDex", .type = EIP712_STRING, .str = a->destination_dex};
+        f[n++] = (eip712_field_t){.name = "token", .type = EIP712_STRING, .str = a->token};
+        f[n++] = (eip712_field_t){.name = "amount", .type = EIP712_STRING, .str = a->amount};
+        f[n++] = (eip712_field_t){.name = "fromSubAccount", .type = EIP712_STRING, .str = a->from_sub_account};
+        f[n++] = (eip712_field_t){.name = "nonce", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
         break;
     }
     uint8_t dom[32], sh[32];
@@ -422,8 +479,34 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         intent_add(in, "Action", "Accept Hyperliquid Terms of Use & Privacy Policy", 0);
         intent_add(in, "Request time", t, 0);
         break;
+    case HL_SEND_ASSET: {
+        const char *colon = strchr(a->token, ':');
+        int name_len = colon ? (int)(colon - a->token) : (int)strlen(a->token);
+        const hl_spot_token_t *known = colon ? hl_find_known_token(a->mainnet, colon + 1) : NULL;
+        const char *src_lbl = !a->source_dex[0] ? "Perps" : !strcmp(a->source_dex, "spot") ? "Spot" : a->source_dex;
+        const char *dst_lbl = !a->destination_dex[0] ? "Perps" : !strcmp(a->destination_dex, "spot") ? "Spot" : a->destination_dex;
+        snprintf(s, sizeof(s), "Send %.*s", name_len > 20 ? 20 : name_len, a->token);
+        intent_init(in, net, rgb, s);
+        snprintf(s, sizeof(s), "%s %.*s", a->amount, name_len, a->token);
+        intent_add(in, "Amount", s, 0);
+        add_dest(in, "To", a->destination);
+        snprintf(s, sizeof(s), "%s -> %s", src_lbl, dst_lbl);
+        intent_add(in, "Route", s, 0);
+        if (a->from_sub_account[0])
+            add_dest(in, "From subaccount", a->from_sub_account);
+        if (colon)
+            intent_add(in, "Token ID", colon + 1, 1);
+        intent_add(in, "Request time", t, 0);
+        if (colon && !known) {
+            in->risk = RISK_WARN;
+            snprintf(in->warning, sizeof(in->warning),
+                     "Unverified Hyperliquid spot token: verify the Token ID matches the asset you expect "
+                     "(the token name came from the host).");
+        }
+        break;
     }
-    if ((a->kind == HL_WITHDRAW || a->kind == HL_USD_SEND || a->kind == HL_SPOT_SEND) &&
+    }
+    if ((a->kind == HL_WITHDRAW || a->kind == HL_USD_SEND || a->kind == HL_SPOT_SEND || a->kind == HL_SEND_ASSET) &&
         eth_parse_address(a->destination, who) == 0) {
         in->has_recipient = 1;
         memcpy(in->recipient, who, 20);

@@ -386,7 +386,7 @@ static void handle_sign_hl(void)
     reset_sign_modes();
     static const uint8_t allowed[] = {T_PATH, T_HL_KIND, T_HL_MAINNET, T_HL_SIG_CHAIN, T_HL_DEST,
                                       T_HL_AMOUNT, T_HL_TOKEN, T_HL_AGENT, T_HL_AGENT_NAME, T_HL_TIME,
-                                      T_HL_WEI, T_HL_FLAG, T_AE_COMMIT};
+                                      T_HL_WEI, T_HL_FLAG, T_HL_SRC_DEX, T_HL_DST_DEX, T_HL_FROM_SUB, T_AE_COMMIT};
     const char *why = NULL;
     hl_action_t a;
     uint16_t len, klen = 0, mlen = 0, flen = 0;
@@ -394,7 +394,7 @@ static void handle_sign_hl(void)
     const uint8_t *kind = proto_tlv_get(&req, T_HL_KIND, &klen);
     const uint8_t *mainnet = proto_tlv_get(&req, T_HL_MAINNET, &mlen);
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !kind || klen != 1 ||
-        *kind > HL_ACCEPT_TERMS || !mainnet || mlen != 1 ||
+        *kind > HL_SEND_ASSET || !mainnet || mlen != 1 ||
         !proto_tlv_u64(&req, T_HL_SIG_CHAIN, &a.signature_chain_id) ||
         !proto_tlv_u64(&req, T_HL_TIME, &a.time_or_nonce) || !get_ae()) {
         refuse("Malformed request");
@@ -427,6 +427,21 @@ static void handle_sign_hl(void)
     }
     if (proto_tlv_get(&req, T_HL_WEI, &len) && !proto_tlv_u64(&req, T_HL_WEI, &a.wei)) {
         refuse("Malformed wei amount");
+        return;
+    }
+    if (proto_tlv_get(&req, T_HL_SRC_DEX, &len) &&
+        !proto_tlv_str(&req, T_HL_SRC_DEX, a.source_dex, sizeof(a.source_dex))) {
+        refuse("Malformed sourceDex");
+        return;
+    }
+    if (proto_tlv_get(&req, T_HL_DST_DEX, &len) &&
+        !proto_tlv_str(&req, T_HL_DST_DEX, a.destination_dex, sizeof(a.destination_dex))) {
+        refuse("Malformed destinationDex");
+        return;
+    }
+    if (proto_tlv_get(&req, T_HL_FROM_SUB, &len) &&
+        !proto_tlv_str(&req, T_HL_FROM_SUB, a.from_sub_account, sizeof(a.from_sub_account))) {
+        refuse("Malformed fromSubAccount");
         return;
     }
     const uint8_t *flag = proto_tlv_get(&req, T_HL_FLAG, &flen);

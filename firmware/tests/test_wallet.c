@@ -1392,6 +1392,26 @@ static void test_hl_staking_seaport_nft(void)
     CHECK(!strcmp(hex, "b21d6d6a93e08998afeaa0ee06a841dfccde0842ad3cf1552618c752c50a3cc4"),
           "HL AcceptTerms EIP-712 digest matches JS reference");
 
+    memset(&a, 0, sizeof(a));
+    a.kind = HL_SEND_ASSET;
+    a.mainnet = true;
+    a.signature_chain_id = 0x66eee;
+    snprintf(a.destination, sizeof(a.destination), "0x1111111111111111111111111111111111111111");
+    snprintf(a.source_dex, sizeof(a.source_dex), "spot");
+    snprintf(a.destination_dex, sizeof(a.destination_dex), "spot");
+    snprintf(a.token, sizeof(a.token), "UBTC:0x8f254b963e8468305d409b33aa137c67");
+    snprintf(a.amount, sizeof(a.amount), "0.001");
+    a.time_or_nonce = 1735689600006ULL;
+    CHECK(hl_intent(&a, &in, &why) == 0 && !strcmp(in.action, "Send UBTC") &&
+              !strcmp(in.fields[0].value, "0.001 UBTC") && in.risk == RISK_NONE,
+          "HL SendAsset UBTC spot transfer decodes cleanly as known token");
+    hl_digest(&a, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "b06e494a66b474b729ea544adaeefc1b8ea9bb03877a8b42db810a0bed32a4a9"),
+          "HL SendAsset EIP-712 digest matches JS reference");
+    snprintf(a.token, sizeof(a.token), "UBTC:0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+    CHECK(hl_intent(&a, &in, &why) != 0, "HL SendAsset refuses spoofed UBTC token ID");
+
     // 2. OpenSea Seaport 1.6 order: sell any ERC-721 NFT for ETH + OpenSea fee.
     seaport_order_t o;
     memset(&o, 0, sizeof(o));

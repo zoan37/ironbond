@@ -71,6 +71,9 @@ enum {
     T_HL_TIME = 0x18,       // u64 LE (time or nonce, ms)
     T_HL_WEI = 0x19,        // u64 LE (1e-8 HYPE for CDeposit / CWithdraw / TokenDelegate)
     T_HL_FLAG = 0x1a,       // u8 (0/1: isUndelegate for TokenDelegate, toPerp for UsdClassTransfer)
+    T_HL_SRC_DEX = 0x1b,    // string: SendAsset sourceDex ("" = Perps, "spot", ...)
+    T_HL_DST_DEX = 0x1c,    // string: SendAsset destinationDex
+    T_HL_FROM_SUB = 0x1d,   // string: SendAsset fromSubAccount ("" or lowercase 0x address)
     T_P_KIND = 0x30,        // 0 = EIP-2612 permit, 1 = Permit2 PermitSingle
     T_P_CHAIN = 0x31,       // u64 LE
     T_P_TOKEN = 0x32,       // 20 bytes
