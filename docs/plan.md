@@ -283,3 +283,16 @@ strict zero-blind-signing invariant.
    - Every metadata blob is verified on-device against the bootloader's compiled-in **2-of-3
      post-quantum signing keys** (`ML-DSA-65` + `SLH-DSA-128s`) before the device uses it to
      format token amounts or contract fields.
+
+### Planned Hardware Build (Ready to Order): Ironbond v2 Custom Carrier PCB + 3D-Printed Enclosure
+Complete KiCad project, DRC-verified JLCPCB Gerbers (`hardware/v2/gerbers/ironbond-v2-jlcpcb.zip`),
+manifold OpenSCAD STLs (`case/v2/out/`), and interactive Three.js visualizer (`case/v2/preview.html`)
+are checked in and ready whenever you decide to build a compact pocketable v2 using your spare parts
+bin (~$25–$45 total at JLCPCB + JLC3DP, ~5–14 days shipping; keeps live v1 breadboard untouched).
+
+- **Full BOM, assembly order & pre-order verification checklist:** see `hardware/v2/README.md`.
+- **Must-do 3-minute check before clicking Order:**
+  1. **Multimeter beep on spare Secure Tropic Click (`MIKROE-6559`):** confirm Click Snap Pin 1 vs Pin 2 (`GND` vs `NC`), confirm Pins 3–8 (`CS, SCK, SDO, SDI, 3V3, GPO`), and check Click Snap corner hole spacing.
+  2. **Calipers on spare AITRIP 2.0" ST7789V LCD:** confirm PCB width × height, 8-pin header offset from bottom edge, 4× M2 corner hole spacing, and active-area vertical center (so the front bezel window frames the screen symmetrically).
+  3. **Switch height:** sized for your Hilitchi `6×6×5.0 mm` switches under printed caps (or `10.0 mm` bare stems with no caps); WeAct uses 2× 15-pin headers (`Pins 1..15`) so `Y = 39..52 mm` stays clear for the one-handed 4-in-a-row buttons.
+  4. If any measurement differs by > 0.2 mm, edit the constants at the top of `hardware/v2/generate_v2.py` and `case/v2/ironbond_v2.scad`, then re-run `python3 hardware/v2/generate_v2.py` and `tools/export_case_v2.sh`.
