@@ -31,8 +31,8 @@ Before uploading `gerbers/ironbond-v2-jlcpcb.zip` to JLCPCB and the STLs to JLC3
    - Measure distance from bottom edge of LCD PCB to the 8-pin header center (`LCD_HDR_FROM_BOT ≈ 2.54 mm`).
    - Measure the 4 corner M2 mounting hole center-to-center spacing (`LCD_HOLE_DX ≈ 31.0 mm`, `LCD_HOLE_DY ≈ 56.4 mm`).
    - Measure from the bottom edge of the LCD PCB to the **vertical center of the visible display active area** (`lcd_aa_cy - lcd_y0 ≈ 30.5 mm` in `ironbond_v2.scad`) so the front bezel window frames the screen symmetrically!
-3. **Tactile button height:**
-   - The floating button caps (`ironbond-v2-button-caps.stl`) are sized for standard **`6 × 6 × 5.0 mm`** tactile switches (`Adafruit 367` / Omron `B3F-1000`, `sw_total_h = 5.0`). If using taller switches from the Hilitchi kit, update `sw_total_h` in `ironbond_v2.scad`.
+3. **Tactile button height (Hilitchi `6×6 mm` kit):**
+   - The 4-in-a-row buttons (`< > X OK` at `Y = 44 mm`, `10 mm` pitch) use your existing **Hilitchi `6×6×5.0 mm`** through-hole switches under the wide `Ø6.0 mm` 3D-printed floating button caps (`ironbond-v2-button-caps.stl`, `+0.9 mm` proud). You can swap in the `4.3 mm` or `6.0 mm` switches from the same kit to tune cap height, or drop in the **`10.0 mm`** switches directly with no printed caps (`+1.4 mm` proud).
 
 ## Bill of Materials
 
@@ -42,8 +42,8 @@ Before uploading `gerbers/ironbond-v2-jlcpcb.zip` to JLCPCB and the STLs to JLC3
 - `1×` Adafruit OPTIGA Trust M breakout (`4351`)
 - `1×` Adafruit ATECC608B breakout (`4314`)
 - `1×` AITRIP 2.0" ST7789V 240×320 IPS display (`GMT020-02-8P`)
-- `4×` `6 × 6 × 5.0 mm` tactile switches (`Adafruit 367`)
-- `2.54 mm` straight male pin header strips (for WeAct, OPTIGA, ATECC608B) + 8 short solid-core wire stubs or `1.5 mm` header for TROPIC01 Click Snap
+- `4×` `6 × 6 × 5.0 mm` tactile switches (Hilitchi 200-pc kit)
+- `2.54 mm` straight male pin header strips (snap **2× 15-pin** strips for WeAct Pins 1–15, plus 5-pin OPTIGA & 4-pin ATECC) + Kapton tape + 8 short solid-core wire stubs for TROPIC01 Click Snap
 
 ### To Order
 - **PCB (JLCPCB, ~$5 for 5 pcs + shipping):**
@@ -59,9 +59,9 @@ Before uploading `gerbers/ironbond-v2-jlcpcb.zip` to JLCPCB and the STLs to JLC3
 
 ## Assembly Order (Zero Soldering Traps!)
 
-1. **Front first:** Solder the `4×` tactile switches (`SW1..SW4`) on the **Front** (solder on Back, clip leads flush). Solder the `1×8` LCD header on the **Front** (if using a female socket or straight pins, solder on Back and clip flush).
+1. **Front first:** Solder the `4×` tactile switches (`SW1..SW4`, `< > X OK` in a row) on the **Front** (solder on Back, clip leads completely flush, and place a small strip of Kapton tape over the clipped leads on the Back where the top end of the WeAct board overhangs `2.54 mm` above). Solder the `1×8` LCD header on the **Front** (clip flush on Back).
 2. **Back modules next (before plugging in the LCD!):**
-   - Solder the **WeAct STM32U585** onto the **Back** (`2.54 mm` male headers, **components facing OUT** toward the back shell, USB-C flush with the bottom edge). Solder pins cleanly from the wide-open Front side!
+   - Solder the **WeAct STM32U585** onto the **Back** using **2× 15-pin** `2.54 mm` male headers (Pins `1..15` from the USB-C end; Pins `16..20` are unused and left unpopulated so they never touch the 4-in-a-row switches!). Mount **components facing OUT** toward the back shell, USB-C flush with the bottom edge, and solder cleanly from the open Front side!
    - Snap off the **TROPIC01 Click Snap** and mount on the **Back** (`components facing OUT`, 8-pin `1.5 mm` row toward bottom, Pin 1 on left looking at the back / matching silkscreen `1..8`). Drop short clipped component leads (or `24 AWG` solid wire) through the aligned holes and solder both sides.
    - Solder **OPTIGA Trust M** (`5` pins, right half looking at the back) and **ATECC608B** (`4` pins, left half looking at the back) onto the **Back** (`components facing OUT`, headers along bottom edge matching `VCC GND SCL SDA`).
 3. **Continuity & Smoke Check:** Before plugging in USB-C, beep `+3V3` to `GND` on your multimeter to confirm **no short**.

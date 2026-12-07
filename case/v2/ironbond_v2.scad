@@ -54,15 +54,15 @@ lcd_win_h = lcd_aa_h + 1.6;       // 42.4 mm clear window
 lcd_spacer = 2.5;                 // M2 spacer height under LCD PCB
 lcd_module_t = 4.05;              // LCD PCB (1.6) + IPS glass (2.45)
 
-// 4x Tactile switches (6x6x5.0 mm Adafruit 367 / Omron B3F-1000) in 2x2 ergonomic grid
+// 4x Tactile switches (Hilitchi 6x6x5.0 mm kit) in one-handed 4-in-a-row directly under < > X OK
 btn_xy = [
-    [10.0, 32.0],  // SW1: < LEFT
-    [44.0, 32.0],  // SW2: > RIGHT
-    [10.0, 16.0],  // SW3: X REJECT
-    [44.0, 16.0],  // SW4: OK APPROVE
+    [12.0, 44.0],  // SW1: < LEFT
+    [22.0, 44.0],  // SW2: > RIGHT
+    [32.0, 44.0],  // SW3: X REJECT
+    [42.0, 44.0],  // SW4: OK APPROVE
 ];
 btn_labels = ["<", ">", "X", "OK"];
-sw_total_h = 5.0;  // Tactile switch actuator top above Front of Carrier PCB (using 5.0mm switch)
+sw_total_h = 5.0;  // Hilitchi 6x6x5.0mm switch under printed caps (or use 10mm bare switch!)
 
 // WeAct STM32U585 on Back of Carrier PCB (USB-C dead-center at Y=0)
 weact_w = 20.78;
@@ -110,10 +110,10 @@ lip_h = 1.2;
 lip_t = 0.9;
 lip_tol = 0.22;
 
-// Floating captive button cap dimensions
-cap_d = 6.2;                      // Visible button cap diameter
-cap_hole_d = cap_d + 0.5;         // 6.7 mm front bezel hole (0.25mm radial clearance for resin)
-cap_flange_d = 8.4;               // Internal retention flange (cannot fall out!)
+// Floating captive button cap dimensions (10.0mm button pitch -> 8.0mm flange clears neighbors by 2.0mm!)
+cap_d = 6.0;                      // Visible button cap diameter
+cap_hole_d = cap_d + 0.5;         // 6.5 mm front bezel hole (0.25mm radial clearance for resin)
+cap_flange_d = 8.0;               // Internal retention flange (cannot fall out; 2.0mm gap between caps!)
 cap_flange_t = 1.0;
 cap_protrude = 0.9;               // Sticks 0.9mm proud of front bezel for crisp tactile feel
 cap_total_h = (front_cav - sw_total_h) + roof_t + cap_protrude;  // 1.8 + 1.8 + 0.9 = 4.5 mm
@@ -275,20 +275,19 @@ module front_shell() {
                 cylinder(d = cap_hole_d, h = roof_t + 2);
         }
 
-        // Subtle engraved legends (top row labels above buttons, bottom row below -> clean frame around IRONBOND)
+        // Subtle engraved legends directly below each button + IRONBOND wordmark in the palm grip area
         for (i = [0 : 3]) {
             p = btn_xy[i];
-            ly = (i < 2) ? (p[1] + 6.4) : (p[1] - 6.4);
-            translate([p[0], ly, total_z - 0.45])
+            translate([p[0], p[1] - 6.2, total_z - 0.45])
                 linear_extrude(0.6)
-                    text(btn_labels[i], size = 3.0, font = "DejaVu Sans:style=Bold",
+                    text(btn_labels[i], size = 2.9, font = "DejaVu Sans:style=Bold",
                          halign = "center", valign = "center");
         }
-        translate([pcb_w / 2, 24.0, total_z - 0.45])
+        translate([pcb_w / 2, 22.0, total_z - 0.45])
             linear_extrude(0.6)
-                text("IRONBOND", size = 3.4, font = "DejaVu Sans:style=Bold",
+                text("IRONBOND", size = 3.8, font = "DejaVu Sans:style=Bold",
                      halign = "center", valign = "center");
-        translate([pcb_w / 2, 19.2, total_z - 0.45])
+        translate([pcb_w / 2, 16.5, total_z - 0.45])
             linear_extrude(0.6)
                 text("v2", size = 2.4, font = "DejaVu Sans",
                      halign = "center", valign = "center");

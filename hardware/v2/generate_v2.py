@@ -228,47 +228,47 @@ def build_board() -> Board:
     for idx, (sx, sy) in enumerate([(-1, -1), (1, -1), (-1, 1), (1, 1)], 1):
         b.holes.append(Hole(f"H_LCD{idx}", cx + sx * LCD_HOLE_DX / 2.0, lcd_cy + sy * LCD_HOLE_DY / 2.0, LCD_HOLE_DRILL, "LCD M2"))
 
-    # --- FRONT: 4x Tactile Switches (Omron B3F / 6x6mm THT, 2x2 ergonomic grid) ---
-    # Pins 1,2 (top row, y+2.25) shorted internally -> GPIO; Pins 3,4 (bottom row, y-2.25) -> GND.
+    # --- FRONT: 4x Tactile Switches (Hilitchi / Adafruit 367 6x6mm THT, 4-in-a-row right under LCD!) ---
+    # 10.0mm pitch (30.0mm total span) -> 1-to-1 aligned directly beneath < > X OK on the 30.6mm LCD,
+    # effortless one-handed thumb reach!
+    # Pins 1,2 (top, y+2.25) -> GND bus; Pins 3,4 (bottom, y-2.25, facing WeAct MCU) -> GPIO!
     switches = [
-        ("SW1", 10.0, 32.0, "BTN_LEFT",    "< LEFT"),
-        ("SW2", 44.0, 32.0, "BTN_RIGHT",   "> RIGHT"),
-        ("SW3", 10.0, 16.0, "BTN_REJECT",  "X REJECT"),
-        ("SW4", 44.0, 16.0, "BTN_APPROVE", "OK APPROVE"),
+        ("SW1", 12.0, 44.0, "BTN_LEFT",    "<"),
+        ("SW2", 22.0, 44.0, "BTN_RIGHT",   ">"),
+        ("SW3", 32.0, 44.0, "BTN_REJECT",  "X"),
+        ("SW4", 42.0, 44.0, "BTN_APPROVE", "OK"),
     ]
     for ref, sx, sy, net, lbl in switches:
         b.boxes.append(FootprintBox(ref, "F", sx - 3.0, sy - 3.0, sx + 3.0, sy + 3.0, lbl))
         b.add_rect_silk("F.SilkS", sx - 3.0, sy - 3.0, sx + 3.0, sy + 3.0)
-        b.silk_texts.append(SilkText("F.SilkS", lbl, sx, sy - 4.7, 0.85))
-        b.pads.append(Pad(ref, "1", sx - 3.25, sy + 2.25, net,   1.0, 1.75, 1.75))
-        b.pads.append(Pad(ref, "2", sx + 3.25, sy + 2.25, net,   1.0, 1.75, 1.75))
-        b.pads.append(Pad(ref, "3", sx - 3.25, sy - 2.25, "GND", 1.0, 1.75, 1.75))
-        b.pads.append(Pad(ref, "4", sx + 3.25, sy - 2.25, "GND", 1.0, 1.75, 1.75))
+        b.silk_texts.append(SilkText("F.SilkS", lbl, sx, sy - 4.8, 1.0))
+        b.pads.append(Pad(ref, "1", sx - 3.25, sy + 2.25, "GND", 1.0, 1.70, 1.70))
+        b.pads.append(Pad(ref, "2", sx + 3.25, sy + 2.25, "GND", 1.0, 1.70, 1.70))
+        b.pads.append(Pad(ref, "3", sx - 3.25, sy - 2.25, net,   1.0, 1.70, 1.70))
+        b.pads.append(Pad(ref, "4", sx + 3.25, sy - 2.25, net,   1.0, 1.70, 1.70))
 
     # --- BACK: WeAct STM32U585Cx CoreBoard V3.1 (face-out on BACK, USB-C centered at bottom Y=0) ---
+    # Solder 15-pin headers on each side (Pins 1..15, Y=1.40..36.96mm): 100% of used pins live on 1..15,
+    # leaving Y=39..52mm completely clear of WeAct pins for the 4-in-a-row through-hole buttons!
     weact_x0 = cx - WEACT_W / 2.0
     b.boxes.append(FootprintBox("U_MCU", "B", weact_x0, 0.0, weact_x0 + WEACT_W, WEACT_H, "WeAct STM32U585"))
     b.add_rect_silk("B.SilkS", weact_x0, 0.1, weact_x0 + WEACT_W, WEACT_H)
-    b.silk_texts.append(SilkText("B.SilkS", "WeAct STM32U585", cx, 26.0, 1.0))
-    b.silk_texts.append(SilkText("B.SilkS", "(COMPONENTS OUT)", cx, 23.5, 0.75))
+    b.silk_texts.append(SilkText("B.SilkS", "WeAct STM32U585", cx, 24.0, 1.0))
+    b.silk_texts.append(SilkText("B.SilkS", "(15-PIN HEADERS)", cx, 21.3, 0.72))
     b.silk_texts.append(SilkText("B.SilkS", "USB-C", cx, 3.0, 0.9))
 
-    # Verified directly against WeActStudio Board Shape PDF Page 2 & Page 3:
-    # Front-view Left row (X = cx - 7.62 = 19.38) = WeAct P1 (pin 1..20 bottom->top)
+    # Verified directly against WeActStudio Board Shape PDF Page 2 & Page 3 (Pins 1..15):
     p1_nets = [
         ("1",  "NC_5V_1"), ("2",  "GND"),       ("3",  "+3V3"),      ("4",  "LCD_BL"),
         ("5",  "NC_PB2"),  ("6",  "LCD_RST"),   ("7",  "LCD_DC"),    ("8",  "LCD_SDA"),
         ("9",  "NC_PA6"),  ("10", "LCD_SCL"),   ("11", "LCD_CS"),    ("12", "BTN_REJECT"),
-        ("13", "BTN_RIGHT"), ("14", "BTN_LEFT"), ("15", "NC_PA0"),   ("16", "NC_NRST"),
-        ("17", "NC_PC15"), ("18", "NC_PC14"),   ("19", "NC_PC13"),   ("20", "NC_VBAT"),
+        ("13", "BTN_RIGHT"), ("14", "BTN_LEFT"), ("15", "NC_PA0"),
     ]
-    # Front-view Right row (X = cx + 7.62 = 34.62) = WeAct P2 (pin 1..20 bottom->top)
     p2_nets = [
         ("1",  "TR01_CS"),  ("2",  "TR01_SCK"), ("3",  "TR01_MISO"), ("4",  "TR01_MOSI"),
         ("5",  "BTN_APPROVE"), ("6", "UART_TX"), ("7", "UART_RX"),   ("8",  "NC_PA11"),
         ("9",  "NC_PA12"),  ("10", "NC_PA15"),  ("11", "NC_PB3"),    ("12", "NC_PB4"),
-        ("13", "NC_PB5"),   ("14", "I2C_SCL"),  ("15", "I2C_SDA"),   ("16", "NC_PB8"),
-        ("17", "NC_PB9"),   ("18", "NC_5V_2"),  ("19", "GND"),       ("20", "+3V3"),
+        ("13", "NC_PB5"),   ("14", "I2C_SCL"),  ("15", "I2C_SDA"),
     ]
     x_p1 = cx - WEACT_ROW_PITCH / 2.0  # 19.38
     x_p2 = cx + WEACT_ROW_PITCH / 2.0  # 34.62
@@ -357,20 +357,18 @@ def build_board() -> Board:
     for idx, (mx, my) in enumerate([(2.54, 2.54), (22.86, 2.54), (2.54, 15.24), (22.86, 15.24)], 1):
         b.holes.append(Hole(f"H_ATC{idx}", ATECC_X0 + mx, ADA_Y0 + my, 2.5, "ATECC M2.5"))
 
-    # --- BACK: Optional 3-pin Debug UART pads (J_UART: 1=RX/PA10, 2=TX/PA9, 3=GND) ---
-    uart_x = 46.0
-    for idx, (num, net, lbl) in enumerate([("1", "UART_RX", "RX"), ("2", "UART_TX", "TX"), ("3", "GND", "GND")]):
-        py = 42.0 + idx * 2.54
+    # --- BACK: Optional 3-pin Debug UART pads (J_UART: 1=TX/PA9, 2=RX/PA10, 3=GND) ---
+    uart_x = 46.5
+    for idx, (num, net, lbl) in enumerate([("1", "UART_TX", "TX"), ("2", "UART_RX", "RX"), ("3", "GND", "GND")]):
+        py = 14.10 + idx * 2.54
         b.pads.append(Pad("J_UART", num, uart_x, py, net, 1.0, 1.65, 1.65, "rect" if num == "1" else "circle"))
         b.silk_texts.append(SilkText("B.SilkS", lbl, uart_x + 2.5, py, 0.75))
-    b.silk_texts.append(SilkText("B.SilkS", "UART", uart_x, 39.8, 0.75))
+    b.silk_texts.append(SilkText("B.SilkS", "UART", uart_x, 11.8, 0.75))
 
     # --- BACK: 2x Optional 100nF 0805 Decoupling Capacitors (DNP by default; modules have onboard caps) ---
-    # C1 vertical near OPTIGA/ATECC power rail (+3V3 at Y=78.5, GND at Y=76.5)
     b.pads.append(Pad("C1", "1", 26.0, 78.5, "+3V3", 0.0, 1.3, 1.1, "rect", "B.Cu"))
     b.pads.append(Pad("C1", "2", 26.0, 76.5, "GND",  0.0, 1.3, 1.1, "rect", "B.Cu"))
     b.silk_texts.append(SilkText("B.SilkS", "C1 100n", 26.0, 79.9, 0.65))
-    # C2 horizontal near TROPIC01 power rail (+3V3 at X=12.5, GND at X=14.5, Y=63.0)
     b.pads.append(Pad("C2", "1", 12.5, 63.0, "+3V3", 0.0, 1.1, 1.3, "rect", "B.Cu"))
     b.pads.append(Pad("C2", "2", 14.5, 63.0, "GND",  0.0, 1.1, 1.3, "rect", "B.Cu"))
     b.silk_texts.append(SilkText("B.SilkS", "C2 100n", 13.5, 64.5, 0.65))
@@ -382,40 +380,44 @@ def build_board() -> Board:
         p = b.pad(ref, num)
         return (p.x, p.y)
 
-    # --- A. LCD SPI1 + Control Signals (6 nets, inside central WeAct corridor X=23..32.5 on F.Cu) ---
+    # --- A. LCD SPI1 + Control Signals (6 nets threading cleanly through SW2 & SW3 centers on F.Cu!) ---
+    # SW2 pads @ X=18.75 & 25.25 -> open center X=21.25..22.75 carries SCL, SDA, RST!
+    # SW3 pads @ X=28.75 & 35.25 -> open center X=31.25..32.75 carries DC, CS, BL!
     lcd_routes = [
-        ("LCD_SCL", "10", "3", 23.19, None),
-        ("LCD_SDA", "8",  "4", 25.73, None),
-        ("LCD_RST", "6",  "5", 28.27, None),
-        ("LCD_DC",  "7",  "6", 29.80, 52.80),
-        ("LCD_CS",  "11", "7", 31.00, 52.00),
-        ("LCD_BL",  "4",  "8", 32.20, 51.20),
+        ("LCD_SCL", "10", "3", 21.25, 52.80),
+        ("LCD_SDA", "8",  "4", 22.00, 52.00),
+        ("LCD_RST", "6",  "5", 22.75, 51.20),
+        ("LCD_DC",  "7",  "6", 31.25, 52.80),
+        ("LCD_CS",  "11", "7", 32.00, 52.00),
+        ("LCD_BL",  "4",  "8", 32.75, 51.20),
     ]
     for net, p1n, lcdn, lx, hy in lcd_routes:
         x0, y0 = P("U_MCU_P1", p1n)
         x1, y1 = P("J_LCD", lcdn)
         b.route(net, "B.Cu", [(x0, y0), (lx, y0)])
         b.via(net, lx, y0)
-        if hy is None:
-            b.route(net, "F.Cu", [(lx, y0), (x1, y1)])
-        else:
-            b.route(net, "F.Cu", [(lx, y0), (lx, hy), (x1, hy), (x1, y1)])
+        b.route(net, "F.Cu", [(lx, y0), (lx, hy), (x1, hy), (x1, y1)])
 
     # --- B. TROPIC01 SPI2 (4 nets, PB12..PB15 -> U_TR01 pins 3..6) ---
+    # Thread 2 lanes through SW3<->SW4 gap (X=36.65, 37.35) then jog right above SW4 (Y=48.5) to clear J_LCD.8,
+    # and 2 lanes through left of SW4 center (X=40.20, 40.90), staying left of H_LCD2 (42.5, r=1.1)!
     spi2_routes = [
-        ("TR01_MOSI", "4", "6", 37.25, 57.1),
-        ("TR01_MISO", "3", "5", 37.95, 58.1),
-        ("TR01_SCK",  "2", "4", 38.65, 59.1),
-        ("TR01_CS",   "1", "3", 39.35, 60.1),
+        ("TR01_MOSI", "4", "6", 36.65, 37.30, 57.1),
+        ("TR01_MISO", "3", "5", 37.35, 38.00, 58.1),
+        ("TR01_SCK",  "2", "4", 40.20, 40.20, 59.1),
+        ("TR01_CS",   "1", "3", 40.90, 40.90, 60.1),
     ]
-    for net, p2n, trn, rx, by in spi2_routes:
+    for net, p2n, trn, rx, rx_top, by in spi2_routes:
         x0, y0 = P("U_MCU_P2", p2n)
         x1, y1 = P("U_TR01", trn)
         b.route(net, "B.Cu", [(x0, y0), (rx, y0)])
         b.via(net, rx, y0)
-        b.route(net, "F.Cu", [(rx, y0), (rx, by)])
-        b.via(net, rx, by)
-        b.route(net, "B.Cu", [(rx, by), (x1, by), (x1, y1)])
+        if rx == rx_top:
+            b.route(net, "F.Cu", [(rx, y0), (rx, by)])
+        else:
+            b.route(net, "F.Cu", [(rx, y0), (rx, 48.6), (rx_top, 49.4), (rx_top, by)])
+        b.via(net, rx_top, by)
+        b.route(net, "B.Cu", [(rx_top, by), (x1, by), (x1, y1)])
 
     # --- C. Click Snap Pin 2 optional solder jumper JP_TR01 ---
     if TR01_PIN1_IS_GND:
@@ -424,6 +426,7 @@ def build_board() -> Board:
         b.route("TR01_P2_OPT", "B.Cu", [(x_p2, y_p2), (x_j1, 64.5), (x_j1, y_j1)])
 
     # --- D. I2C1 Bus (PB6=SCL, PB7=SDA -> ATECC608B + OPTIGA Trust M) ---
+    # Runs cleanly up RIGHT of SW4.2 (45.25) and H_LCD2 (42.5, r=1.1) at X=46.6 (SDA) & X=47.3 (SCL)!
     x_sda0, y_sda0 = P("U_MCU_P2", "15")
     x_scl0, y_scl0 = P("U_MCU_P2", "14")
     x_atc_sda, y_atc_sda = P("U_ATECC", "4")
@@ -431,45 +434,43 @@ def build_board() -> Board:
     x_opt_sda, y_opt_sda = P("U_OPTG", "4")
     x_opt_scl, y_opt_scl = P("U_OPTG", "3")
 
-    b.route("I2C_SDA", "B.Cu", [(x_sda0, y_sda0), (40.05, y_sda0)])
-    b.via("I2C_SDA", 40.05, y_sda0)
-    b.route("I2C_SDA", "F.Cu", [(40.05, y_sda0), (40.05, 80.60), (x_opt_sda, 80.60)])
+    b.route("I2C_SDA", "B.Cu", [(x_sda0, y_sda0), (46.60, y_sda0)])
+    b.via("I2C_SDA", 46.60, y_sda0)
+    b.route("I2C_SDA", "F.Cu", [(46.60, y_sda0), (46.60, 80.60), (x_opt_sda, 80.60)])
     b.via("I2C_SDA", x_atc_sda, 80.60)
     b.route("I2C_SDA", "B.Cu", [(x_atc_sda, 80.60), (x_atc_sda, y_atc_sda)])
     b.via("I2C_SDA", x_opt_sda, 80.60)
     b.route("I2C_SDA", "B.Cu", [(x_opt_sda, 80.60), (x_opt_sda, y_opt_sda)])
 
-    b.route("I2C_SCL", "B.Cu", [(x_scl0, y_scl0), (36.00, y_scl0), (36.00, 35.69), (40.75, 35.69), (40.75, 38.20)])
-    b.via("I2C_SCL", 40.75, 38.20)
-    b.route("I2C_SCL", "F.Cu", [(40.75, 38.20), (40.75, 81.80), (x_opt_scl, 81.80)])
+    b.route("I2C_SCL", "B.Cu", [(x_scl0, y_scl0), (47.30, y_scl0)])
+    b.via("I2C_SCL", 47.30, y_scl0)
+    b.route("I2C_SCL", "F.Cu", [(47.30, y_scl0), (47.30, 81.80), (x_opt_scl, 81.80)])
     b.via("I2C_SCL", x_atc_scl, 81.80)
     b.route("I2C_SCL", "B.Cu", [(x_atc_scl, 81.80), (x_atc_scl, y_atc_scl)])
     b.via("I2C_SCL", x_opt_scl, 81.80)
     b.route("I2C_SCL", "B.Cu", [(x_opt_scl, 81.80), (x_opt_scl, y_opt_scl)])
 
-    # --- E. 4x Tactile Buttons ---
-    b.route("BTN_LEFT", "F.Cu", [P("SW1", "1"), P("SW1", "2"), P("U_MCU_P1", "14")])
-    sw3_2 = P("SW3", "2")
-    p1_12 = P("U_MCU_P1", "12")
-    b.route("BTN_REJECT", "F.Cu", [P("SW3", "1"), sw3_2, (16.5, sw3_2[1]), (16.5, p1_12[1]), p1_12])
+    # --- E. 4x Tactile Buttons (GPIO on bottom row Y=41.75 facing WeAct MCU right below!) ---
+    p1_14 = P("U_MCU_P1", "14")
+    b.route("BTN_LEFT", "F.Cu", [p1_14, (15.25, p1_14[1]), P("SW1", "4"), P("SW1", "3")])
     p1_13 = P("U_MCU_P1", "13")
-    sw2_1 = P("SW2", "1")
-    b.route("BTN_RIGHT", "B.Cu", [p1_13, (21.2, p1_13[1]), (21.2, 30.61), (39.3, 30.61), (39.3, 32.8), sw2_1, P("SW2", "2")])
+    b.route("BTN_RIGHT", "B.Cu", [p1_13, (25.25, p1_13[1]), P("SW2", "4"), P("SW2", "3")])
+    p1_12 = P("U_MCU_P1", "12")
+    b.route("BTN_REJECT", "B.Cu", [p1_12, (28.75, p1_12[1]), P("SW3", "3"), P("SW3", "4")])
+    # SW4 vertical segment runs cleanly on F.Cu at X=43.0 (avoids UART & I2C on B.Cu!)
     p2_5 = P("U_MCU_P2", "5")
-    sw4_1 = P("SW4", "1")
-    b.route("BTN_APPROVE", "B.Cu", [p2_5, (38.3, p2_5[1]), (38.3, sw4_1[1]), sw4_1, P("SW4", "2")])
+    b.route("BTN_APPROVE", "B.Cu", [p2_5, (43.0, p2_5[1])])
+    b.via("BTN_APPROVE", 43.0, p2_5[1])
+    b.route("BTN_APPROVE", "F.Cu", [(43.0, p2_5[1]), (43.0, 39.5)])
+    b.via("BTN_APPROVE", 43.0, 39.5)
+    b.route("BTN_APPROVE", "B.Cu", [(43.0, 39.5), (38.75, 39.5), P("SW4", "3"), P("SW4", "4")])
 
-    # --- F. Debug UART ---
-    p2_6 = P("U_MCU_P2", "6")
-    p2_7 = P("U_MCU_P2", "7")
-    ju_rx = P("J_UART", "1")
-    ju_tx = P("J_UART", "2")
-    b.route("UART_TX", "B.Cu", [p2_6, (36.8, p2_6[1]), (36.8, 22.8), (50.1, 22.8), (50.1, ju_tx[1]), ju_tx])
-    b.route("UART_RX", "B.Cu", [p2_7, (35.9, p2_7[1]), (35.9, 24.0), (49.2, 24.0), (49.2, ju_rx[1]), ju_rx])
+    # --- F. Debug UART (direct short horizontal stubs from P2.6/P2.7 @ Y=14.10/16.64 to J_UART @ X=46.5!) ---
+    b.route("UART_TX", "B.Cu", [P("U_MCU_P2", "6"), P("J_UART", "1")])
+    b.route("UART_RX", "B.Cu", [P("U_MCU_P2", "7"), P("J_UART", "2")])
 
-    # --- G. +3V3 Power Distribution (0.50mm wide!) ---
+    # --- G. +3V3 Power Distribution (0.50mm wide, threads SW1<->SW2 at X=17.0 then jogs left to 16.0 above SW1/2!) ---
     p1_3 = P("U_MCU_P1", "3")
-    p2_20 = P("U_MCU_P2", "20")
     lcd_vcc = P("J_LCD", "2")
     tr_vcc = P("U_TR01", "7")
     opt_vcc = P("U_OPTG", "1")
@@ -477,8 +478,7 @@ def build_board() -> Board:
     c1_vcc = P("C1", "1")
     c2_vcc = P("C2", "1")
 
-    b.route("+3V3", "B.Cu", [p1_3, (16.00, p1_3[1]), (16.00, 78.50)])
-    b.route("+3V3", "B.Cu", [p2_20, (33.0, 48.39), (16.00, 48.39)])
+    b.route("+3V3", "B.Cu", [p1_3, (17.00, p1_3[1]), (17.00, 48.40), (16.00, 49.40), (16.00, 78.50)])
     b.route("+3V3", "B.Cu", [(16.00, 51.60), (lcd_vcc[0], 51.60), lcd_vcc])
     b.route("+3V3", "F.Cu", [lcd_vcc, (lcd_vcc[0], 61.30), (tr_vcc[0], 61.30), tr_vcc])
     b.route("+3V3", "B.Cu", [(16.00, 65.00), (c2_vcc[0], 65.00), c2_vcc])
@@ -487,7 +487,6 @@ def build_board() -> Board:
 
     # --- H. Explicit GND Backbone Traces (0.50mm wide, ALSO backed by solid F.Cu & B.Cu GND pours!) ---
     p1_2 = P("U_MCU_P1", "2")
-    p2_19 = P("U_MCU_P2", "19")
     lcd_gnd = P("J_LCD", "1")
     tr_gnd = P("U_TR01", "1")
     jp_gnd = P("JP_TR01", "2")
@@ -497,15 +496,14 @@ def build_board() -> Board:
     c1_gnd = P("C1", "2")
     c2_gnd = P("C2", "2")
 
-    b.route("GND", "F.Cu", [p1_2, (16.5, p1_2[1]), (16.5, 6.4), (4.9, 6.4), (4.9, 13.75), P("SW3", "3"), P("SW3", "4")])
-    b.route("GND", "F.Cu", [(4.9, 13.75), (4.9, 29.75), P("SW1", "3"), P("SW1", "4")])
-    b.route("GND", "F.Cu", [(4.9, 29.75), (4.9, 38.0), (6.2, 38.0), (6.2, 89.8), (opt_gnd[0], 89.8), opt_gnd])
+    b.route("GND", "F.Cu", [p1_2, (16.5, p1_2[1]), (16.5, 6.4), (6.2, 6.4), (6.2, 89.8), (opt_gnd[0], 89.8), opt_gnd])
+    b.route("GND", "F.Cu", [(6.2, 46.25), P("SW1", "1"), P("SW1", "2")])
     b.route("GND", "F.Cu", [(6.2, 57.0), (lcd_gnd[0], 57.0), lcd_gnd])
+    # Right GND spine runs at X=48.50 (clears I2C_SCL @ 47.30 AND H_ATC2 @ 50.66, r=1.25!)
     b.route("GND", "F.Cu", [(opt_gnd[0], 89.8), (atc_gnd[0], 89.8), atc_gnd])
-    b.route("GND", "F.Cu", [(atc_gnd[0], 89.8), (47.5, 89.8), (47.5, ju_gnd[1]), ju_gnd])
-    b.route("GND", "F.Cu", [(47.5, ju_gnd[1]), (47.5, 42.0), (51.5, 42.0), (51.5, 29.75), P("SW2", "4"), P("SW2", "3")])
-    b.route("GND", "F.Cu", [(51.5, 29.75), (51.5, 13.75), P("SW4", "4"), P("SW4", "3")])
-    b.route("GND", "B.Cu", [p2_19, (ju_gnd[0], p2_19[1]), ju_gnd])
+    b.route("GND", "F.Cu", [(atc_gnd[0], 89.8), (48.50, 89.8), (48.50, ju_gnd[1]), ju_gnd])
+    b.route("GND", "B.Cu", [P("SW2", "1"), P("SW2", "2"), P("SW3", "1"), P("SW3", "2"), P("SW4", "1"), P("SW4", "2"), (48.50, 46.25)])
+    b.via("GND", 48.50, 46.25)
     b.route("GND", "B.Cu", [tr_gnd, (31.6, 64.1), jp_gnd])
     b.via("GND", 31.6, 70.5)
     b.route("GND", "B.Cu", [jp_gnd, (31.6, 70.5)])
@@ -515,7 +513,7 @@ def build_board() -> Board:
     b.route("GND", "B.Cu", [c2_gnd, (14.5, 61.0), (6.2, 61.0)])
     b.via("GND", 6.2, 61.0)
 
-    for vx, vy in [(6.2, 42.0), (6.2, 73.0), (47.5, 70.0), (51.5, 22.0), (24.0, 89.8)]:
+    for vx, vy in [(6.2, 24.0), (6.2, 73.0), (48.50, 70.0), (48.50, 30.0), (24.0, 89.8)]:
         b.via("GND", vx, vy)
 
     return b

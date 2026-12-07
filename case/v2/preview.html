@@ -461,8 +461,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     }
   }
 
-  // WeAct 2x20 header pads
-  for (let i = 0; i < 20; i++) {
+  // WeAct 2x15 header pads (Pins 1..15 leave Y=39..52mm clear for 4-in-a-row switches!)
+  for (let i = 0; i < 15; i++) {
     addPad(19.38, 1.40 + i * 2.54);
     addPad(34.62, 1.40 + i * 2.54);
   }
@@ -476,27 +476,30 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
 
   // Key representative copper traces (F.Cu coral-red, B.Cu emerald, +3V3 amber)
   const RED = 0xef4444, GRN = 0x22c55e, PWR = 0xf59e0b;
-  // LCD SPI1 bus up the center
-  [23.19, 25.73, 28.27].forEach((lx, k) => addTrace([[lx, 24.26 - k * 5.08], [lx, 54.80]], 'F', RED));
-  addTrace([[29.8, 16.64], [29.8, 52.8], [30.81, 52.8], [30.81, 54.80]], 'F', RED);
-  addTrace([[31.0, 26.80], [31.0, 52.0], [33.35, 52.0], [33.35, 54.80]], 'F', RED);
-  addTrace([[32.2, 9.02], [32.2, 51.2], [35.89, 51.2], [35.89, 54.80]], 'F', RED);
-  // TROPIC01 SPI2 bus on right
-  [[37.25, 9.02, 57.1, 24.75], [37.95, 6.48, 58.1, 26.25], [38.65, 3.94, 59.1, 27.75], [39.35, 1.40, 60.1, 29.25]].forEach(([rx, y0, by, x1]) => {
-    addTrace([[34.62, y0], [rx, y0]], 'B', GRN);
-    addTrace([[rx, y0], [rx, by]], 'F', RED);
-    addTrace([[rx, by], [x1, by], [x1, 63.0]], 'B', GRN);
+  // LCD SPI1 bus threading cleanly through SW2 & SW3 centers
+  [[21.25, 24.26, 52.8, 23.19], [22.00, 19.18, 52.0, 25.73], [22.75, 14.10, 51.2, 28.27],
+   [31.25, 16.64, 52.8, 30.81], [32.00, 26.80, 52.0, 33.35], [32.75,  9.02, 51.2, 35.89]].forEach(([lx, y0, hy, x1]) => {
+    addTrace([[19.38, y0], [lx, y0]], 'B', GRN);
+    addTrace([[lx, y0], [lx, hy], [x1, hy], [x1, 54.80]], 'F', RED);
   });
-  // I2C1 bus up to OPTIGA + ATECC
-  addTrace([[34.62, 36.96], [40.05, 36.96]], 'B', GRN);
-  addTrace([[40.05, 36.96], [40.05, 80.6], [10.96, 80.6]], 'F', RED);
+  // TROPIC01 SPI2 bus on right
+  [[36.65, 37.30, 9.02, 57.1, 24.75], [37.35, 38.00, 6.48, 58.1, 26.25],
+   [40.20, 40.20, 3.94, 59.1, 27.75], [40.90, 40.90, 1.40, 60.1, 29.25]].forEach(([rx, rxt, y0, by, x1]) => {
+    addTrace([[34.62, y0], [rx, y0]], 'B', GRN);
+    addTrace([[rx, y0], [rx, 48.6], [rxt, 49.4], [rxt, by]], 'F', RED);
+    addTrace([[rxt, by], [x1, by], [x1, 63.0]], 'B', GRN);
+  });
+  // I2C1 bus up right of SW4 to OPTIGA + ATECC
+  addTrace([[34.62, 36.96], [46.60, 36.96]], 'B', GRN);
+  addTrace([[46.60, 36.96], [46.60, 80.6], [10.96, 80.6]], 'F', RED);
   addTrace([[36.69, 80.6], [36.69, 86.54]], 'B', GRN);
   addTrace([[10.96, 80.6], [10.96, 86.54]], 'B', GRN);
-  addTrace([[40.75, 38.2], [40.75, 81.8], [13.50, 81.8]], 'F', RED);
+  addTrace([[34.62, 34.42], [47.30, 34.42]], 'B', GRN);
+  addTrace([[47.30, 34.42], [47.30, 81.8], [13.50, 81.8]], 'F', RED);
   addTrace([[39.23, 81.8], [39.23, 86.54]], 'B', GRN);
   addTrace([[13.50, 81.8], [13.50, 86.54]], 'B', GRN);
   // +3V3 amber power trunk
-  addTrace([[19.38, 6.48], [16.0, 6.48], [16.0, 78.5], [44.31, 78.5], [44.31, 86.54]], 'B', PWR, 0.50);
+  addTrace([[19.38, 6.48], [17.0, 6.48], [17.0, 48.4], [16.0, 49.4], [16.0, 78.5], [44.31, 78.5], [44.31, 86.54]], 'B', PWR, 0.50);
   addTrace([[18.58, 78.5], [18.58, 86.54]], 'B', PWR, 0.50);
   addTrace([[16.0, 51.6], [20.65, 51.6], [20.65, 54.8]], 'B', PWR, 0.50);
   addTrace([[20.65, 54.8], [20.65, 61.3], [23.25, 61.3], [23.25, 63.0]], 'F', PWR, 0.50);
@@ -529,8 +532,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   lcdScreen.position.set(0, py(lcdY0 + 30.5), Z_PCB_TOP + 2.5 + 1.6 + 2.48);
   gFrontMods.add(lcdScreen);
 
-  // 4x 6x6mm tactile switches + floating captive button caps
-  const btnXY = [[10.0, 32.0], [44.0, 32.0], [10.0, 16.0], [44.0, 16.0]];
+  // 4x 6x6mm tactile switches (Hilitchi kit) in one-handed 4-in-a-row directly under < > X OK!
+  const btnXY = [[12.0, 44.0], [22.0, 44.0], [32.0, 44.0], [42.0, 44.0]];
   const capMeshes = [];
   btnXY.forEach(([bx, by]) => {
     const swBody = new THREE.Mesh(new THREE.BoxGeometry(6.0, 6.0, 3.4), new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.5 }));
@@ -542,11 +545,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     swStem.position.set(px(bx), py(by), Z_PCB_TOP + 3.4 + 0.8);
     gFrontMods.add(swStem);
 
-    // Captive button cap (flange + shaft)
+    // Captive button cap (8.0mm flange + 6.0mm shaft)
     const capGrp = new THREE.Group();
-    const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 4.2, 1.0, 24), matCap);
+    const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, 1.0, 24), matCap);
     fl.rotation.x = Math.PI / 2; fl.position.z = 0.5;
-    const sh = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 3.1, 4.5, 24), matCap);
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.0, 4.5, 24), matCap);
     sh.rotation.x = Math.PI / 2; sh.position.z = 2.25;
     capGrp.add(fl, sh);
     capGrp.position.set(px(bx), py(by), Z_PCB_TOP + 5.0);
@@ -564,10 +567,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   weactBoard.position.set(0, py(52.81 / 2), weactZ);
   gBackMods.add(weactBoard);
 
-  // Header pin bars connecting WeAct to Carrier PCB
+  // 15-pin header bars connecting WeAct to Carrier PCB (Pins 1..15)
   [-7.62, 7.62].forEach(dx => {
-    const hdr = new THREE.Mesh(new THREE.BoxGeometry(2.5, 50.8, 2.54), matIc);
-    hdr.position.set(dx, py(1.4 + 19 * 2.54 / 2), Z_PCB_BOT - 1.27);
+    const hdr = new THREE.Mesh(new THREE.BoxGeometry(2.5, 38.1, 2.54), matIc);
+    hdr.position.set(dx, py(1.4 + 14 * 2.54 / 2), Z_PCB_BOT - 1.27);
     gBackMods.add(hdr);
   });
 
@@ -667,27 +670,27 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   const frontFaceShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
   // 2.0" display window cutout
   frontFaceShape.holes.push(roundedRectPath(0, py(lcdY0 + 30.5), 32.2, 42.4, 1.2));
-  // 4 button cap cutouts
-  btnXY.forEach(([bx, by]) => frontFaceShape.holes.push(circlePath(px(bx), py(by), 3.35)));
+  // 4 button cap cutouts (6.5mm holes for 6.0mm caps)
+  btnXY.forEach(([bx, by]) => frontFaceShape.holes.push(circlePath(px(bx), py(by), 3.25)));
   const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, { depth: ROOF_T, bevelEnabled: true, bevelThickness: 0.8, bevelSize: 0.8, bevelSegments: 2 });
   addShellMesh(gFrontShell, frontFaceGeo, Z_PCB_TOP + FRONT_CAV);
 
-  // Front bezel engraved label overlay (canvas texture with crisp <, >, X, OK & IRONBOND v2)
+  // Front bezel engraved label overlay (< > X OK directly below the 4-in-a-row buttons + IRONBOND v2)
   const lblCanvas = document.createElement('canvas');
   lblCanvas.width = 540; lblCanvas.height = 1160;
   const lctx = lblCanvas.getContext('2d');
   lctx.clearRect(0, 0, 540, 1160);
   lctx.fillStyle = 'rgba(226, 238, 252, 0.72)';
   lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
-  lctx.font = 'bold 34px "Space Grotesk", sans-serif';
-  lctx.fillText('IRONBOND', 270, 1160 - 240);
+  lctx.font = 'bold 38px "Space Grotesk", sans-serif';
+  lctx.fillText('IRONBOND', 270, 1160 - 220);
   lctx.font = '600 22px monospace';
-  lctx.fillText('v2', 270, 1160 - 194);
+  lctx.fillText('v2', 270, 1160 - 165);
   lctx.font = 'bold 28px monospace';
-  lctx.fillText('<',  100, 1160 - 384);
-  lctx.fillText('>',  440, 1160 - 384);
-  lctx.fillText('X',  100, 1160 - 96);
-  lctx.fillText('OK', 440, 1160 - 96);
+  lctx.fillText('<',  120, 1160 - 378);
+  lctx.fillText('>',  220, 1160 - 378);
+  lctx.fillText('X',  320, 1160 - 378);
+  lctx.fillText('OK', 420, 1160 - 378);
   const lblTex = new THREE.CanvasTexture(lblCanvas);
   const lblPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(PCB_W, PCB_H),
