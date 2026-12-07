@@ -8,6 +8,7 @@
 #include "btc.h"
 #include "buttons.h"
 #include "ed25519.h"
+#include "eip712_generic.h"
 #include "eth.h"
 #include "evm.h"
 #include "fault.h"
@@ -576,6 +577,38 @@ static void handle_sign_seaport(void)
     }
     add_eth_from();
     seaport_digest(&o, digest);
+    review_intent(27);
+}
+
+static void handle_sign_eip712(void)
+{
+    reset_sign_modes();
+    static const uint8_t allowed[] = {T_PATH, T_RAW, T_AE_COMMIT};
+    static eip712_generic_t gen_td;
+    const char *why = NULL;
+    uint16_t len;
+    const uint8_t *raw = proto_tlv_get(&req, T_RAW, &len);
+    if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !raw || !get_ae()) {
+        refuse("Malformed request");
+        return;
+    }
+    if (!derive_address(&why)) {
+        refuse(why);
+        return;
+    }
+    if (eip712_gen_parse(raw, len, &gen_td, &why) != 0) {
+        hw_zeroize(&gen_td, sizeof(gen_td));
+        refuse(why);
+        return;
+    }
+    if (eip712_gen_intent(&gen_td, &intent, &why) != 0) {
+        hw_zeroize(&gen_td, sizeof(gen_td));
+        refuse(why);
+        return;
+    }
+    add_eth_from();
+    eip712_gen_digest(&gen_td, digest);
+    hw_zeroize(&gen_td, sizeof(gen_td));
     review_intent(27);
 }
 
@@ -1426,6 +1459,7 @@ static void handle(void)
     case MSG_AE_REVEAL: handle_ae_reveal(); break;
     case MSG_SIGN_MESSAGE: handle_sign_message(); break;
     case MSG_SIGN_SEAPORT: handle_sign_seaport(); break;
+    case MSG_SIGN_EIP712: handle_sign_eip712(); break;
     case MSG_UPLOAD: handle_upload(); break;
     case MSG_SIGN_PSBT: handle_sign_psbt(); break;
     case MSG_PSBT_SIG: handle_psbt_sig(); break;

@@ -31,6 +31,7 @@
 #include "btc.h"
 #include "buttons.h"
 #include "ed25519.h"
+#include "eip712_generic.h"
 #include "eth.h"
 #include "evm.h"
 #include "fault.h"
@@ -383,6 +384,9 @@ void permit_digest(const permit_t *p, uint8_t out[32]) { (void)p; memset(out, 0,
 int seaport_parse_raw(const uint8_t *raw, size_t len, seaport_order_t *o, const char **why) { (void)raw; (void)len; (void)o; *why = "s"; return -1; }
 int seaport_intent(const seaport_order_t *o, const uint8_t s[20], intent_t *in, const char **why) { (void)o; (void)s; (void)in; *why = "s"; return -1; }
 void seaport_digest(const seaport_order_t *o, uint8_t out[32]) { (void)o; memset(out, 0, 32); }
+int eip712_gen_parse(const uint8_t *raw, size_t len, eip712_generic_t *out, const char **why) { (void)raw; (void)len; (void)out; *why = "s"; return -1; }
+int eip712_gen_intent(const eip712_generic_t *g, intent_t *in, const char **why) { (void)g; (void)in; *why = "s"; return -1; }
+void eip712_gen_digest(const eip712_generic_t *g, uint8_t out[32]) { (void)g; memset(out, 0, 32); }
 int sol_message_intent(const uint8_t *m, size_t l, const uint8_t s[32], const uint8_t *o, size_t on, intent_t *in, const char **why)
 {
     (void)m; (void)l; (void)s; (void)o; (void)on; (void)in; *why = "s"; return -1;

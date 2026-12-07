@@ -2,7 +2,7 @@
 //   node extension/test/rpc.test.mjs
 import assert from 'node:assert/strict';
 import { RpcError, fillTx, httpRpc } from '../src/rpc.js';
-import { Refused, codeWarning, permitTypedDataToRequest, seaportTypedDataToRequest, unsignedTx } from '../src/requests.js';
+import { Refused, codeWarning, genericTypedDataToRequest, permitTypedDataToRequest, seaportTypedDataToRequest, unsignedTx } from '../src/requests.js';
 
 const ME = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
 const TO = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
@@ -109,4 +109,55 @@ assert.throws(() => seaportTypedDataToRequest({
   types: { ...goodSeaport.types, OrderComponents: goodSeaport.types.OrderComponents.map((f) => f.name === 'startTime' ? { name: 'startTime', type: 'uint64' } : f) },
 }, ME), Refused);
 ok('Permit & Seaport reject altered EIP-712 field types and unexpected domain fields');
+
+// Safe Generic EIP-712 Clear-Signer (Scalar-Only Fallback)
+const goodGeneric = {
+  types: {
+    EIP712Domain: [
+      { name: 'name', type: 'string' },
+      { name: 'version', type: 'string' },
+      { name: 'chainId', type: 'uint256' },
+      { name: 'verifyingContract', type: 'address' },
+    ],
+    SnapshotVote: [
+      { name: 'voter', type: 'address' },
+      { name: 'proposal', type: 'string' },
+      { name: 'choice', type: 'uint8' },
+      { name: 'delta', type: 'int8' },
+      { name: 'active', type: 'bool' },
+    ],
+  },
+  primaryType: 'SnapshotVote',
+  domain: { name: 'Snapshot', version: '1', chainId: 1, verifyingContract: TO },
+  message: { voter: ME, proposal: 'Approve #42', choice: 3, delta: -128, active: true },
+};
+assert.ok(genericTypedDataToRequest(goodGeneric));
+// Hard refusal of opaque bytes, bytes32, arrays, nested structs, domain salt, bare hex hashes, and denylisted types
+assert.throws(() => genericTypedDataToRequest({
+  ...goodGeneric,
+  types: { ...goodGeneric.types, SnapshotVote: [{ name: 'data', type: 'bytes' }] },
+  message: { data: '0x1234' },
+}), Refused);
+assert.throws(() => genericTypedDataToRequest({
+  ...goodGeneric,
+  types: { ...goodGeneric.types, SnapshotVote: [{ name: 'digest', type: 'bytes32' }] },
+  message: { digest: '0x' + '11'.repeat(32) },
+}), Refused);
+assert.throws(() => genericTypedDataToRequest({
+  ...goodGeneric,
+  domain: { ...goodGeneric.domain, salt: '0x' + '22'.repeat(32) },
+}), Refused);
+assert.throws(() => genericTypedDataToRequest({
+  ...goodGeneric,
+  message: { ...goodGeneric.message, proposal: '0x' + 'ab'.repeat(32) },
+}), Refused);
+for (const badType of ['Permit', 'PermitSingle', 'OrderComponents', 'SafeTx', 'Agent', 'HyperliquidOrder', 'ForwardRequest']) {
+  assert.throws(() => genericTypedDataToRequest({
+    ...goodGeneric,
+    primaryType: badType,
+    types: { EIP712Domain: goodGeneric.types.EIP712Domain, [badType]: [{ name: 'ok', type: 'bool' }] },
+    message: { ok: true },
+  }), Refused);
+}
+ok('Generic EIP-712 accepts flat scalar schemas and refuses bytes/bytes32/salt/hex-hash/denylist');
 console.log(`PASS (${n})`);

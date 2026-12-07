@@ -1,6 +1,6 @@
 // ironbond protocol codec (mirror of firmware/ui/include/proto.h). Pure, no I/O:
 // works in the extension (Web Serial / WebHID) and in Node tests (TCP to the simulator).
-export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12, AE_REVEAL: 0x13, SIGN_MESSAGE: 0x14, SIGN_SEAPORT: 0x15 };
+export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12, AE_REVEAL: 0x13, SIGN_MESSAGE: 0x14, SIGN_SEAPORT: 0x15, SIGN_EIP712: 0x16 };
 export const T = {
   PATH: 0x01, RAW: 0x02,
   HL_KIND: 0x10, HL_MAINNET: 0x11, HL_SIG_CHAIN: 0x12, HL_DEST: 0x13, HL_AMOUNT: 0x14,

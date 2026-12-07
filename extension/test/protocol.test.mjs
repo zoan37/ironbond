@@ -9,7 +9,7 @@ import { Client, MSG, T, concat, tlv } from '../src/proto.js';
 import { addressOf, hostCommit, signWithAntiExfil } from '../src/antiexfil.js';
 import { hashTypedData, personalDigest } from '../src/eip712.js';
 import { keccak256 } from '../src/keccak.js';
-import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, signedTx, unsignedTx } from '../src/requests.js';
+import { DEFAULT_PATH, Refused, genericTypedDataToRequest, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, signedTx, unsignedTx } from '../src/requests.js';
 
 const vec = readFileSync('firmware/tests/signing_vectors.h', 'utf8');
 const hl = [...vec.matchAll(/\{"(\w+)", "(\w+)", "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)", "([^"]*)", (\d+)ULL, "[0-9a-f]{64}", "([0-9a-f]{64})", "([0-9a-f]{64})", (\d+)\}/g)];
@@ -166,6 +166,32 @@ try {
     const td = permitTypedData(Number(kind), Number(chain), token, dname, dver, spender, BigInt('0x' + value), BigInt('0x' + nonce), BigInt(deadline), BigInt(expiration));
     const out = await signWithAntiExfil(client, permitTypedDataToRequest(td, ACCOUNT), { digest: hashTypedData(td), pubkey, vOffset: 27 });
     check(out.status === 'ok', `anti-exfil permit ${name}: signed and verified`);
+  }
+
+  // Safe Generic EIP-712 clear-signing fallback end-to-end against simulator (with anti-exfil + digest check)
+  {
+    const genTd = {
+      types: {
+        EIP712Domain: [
+          { name: 'name', type: 'string' },
+          { name: 'version', type: 'string' },
+          { name: 'chainId', type: 'uint256' },
+          { name: 'verifyingContract', type: 'address' },
+        ],
+        SnapshotVote: [
+          { name: 'voter', type: 'address' },
+          { name: 'proposal', type: 'string' },
+          { name: 'choice', type: 'uint8' },
+          { name: 'delta', type: 'int8' },
+          { name: 'active', type: 'bool' },
+        ],
+      },
+      primaryType: 'SnapshotVote',
+      domain: { name: 'Snapshot', version: '1', chainId: 1, verifyingContract: '0x112233445566778899aabbccddeeff0102030405' },
+      message: { voter: ACCOUNT, proposal: 'Approve #42', choice: 3, delta: -128, active: true },
+    };
+    const genOut = await signWithAntiExfil(client, genericTypedDataToRequest(genTd), { digest: hashTypedData(genTd), pubkey, vOffset: 27 });
+    check(genOut.status === 'ok', 'anti-exfil generic scalar EIP-712: signed and verified against hashTypedData()');
   }
 
   check(msgs.length === 4, `${msgs.length} personal_sign vectors`);

@@ -12,6 +12,7 @@
 #include <string.h>
 
 #include "btc.h"
+#include "eip712_generic.h"
 #include "evm.h"
 #include "hw/rng.h"
 #include "hw/storage.h"
@@ -62,7 +63,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (size < 2)
         return 0;
 
-    uint8_t sel = data[0] & 7u;
+    uint8_t sel = data[0] % 9u;
     const uint8_t *buf = data + 1;
     size_t len = size - 1;
     const char *why = NULL;
@@ -152,6 +153,16 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             (void)rb_scan(buf, page_len, &ver, &next_pair);
         uint32_t msp = 0, entry = 0;
         (void)fw_check_arm_vectors(buf, len, 0x08024000u, 16u, 0x20000000u, 0x200C0000u, &msp, &entry, &why);
+        break;
+    }
+    case 8: {
+        eip712_generic_t g;
+        if (eip712_gen_parse(buf, len, &g, &why) == 0) {
+            if (eip712_gen_intent(&g, &in, &why) == 0) {
+                uint8_t d[32];
+                eip712_gen_digest(&g, d);
+            }
+        }
         break;
     }
     }

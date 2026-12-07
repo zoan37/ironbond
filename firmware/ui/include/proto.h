@@ -27,6 +27,7 @@ enum {
     MSG_AE_REVEAL = 0x13,     // T_AE_DATA -> T_R, T_S, T_V
     MSG_SIGN_MESSAGE = 0x14,  // T_PATH, T_MSG -> T_R, T_S, T_V (27/28): personal_sign, SIWE or plain text
     MSG_SIGN_SEAPORT = 0x15,  // T_PATH, T_RAW -> T_R, T_S, T_V (27/28): OpenSea Seaport 1.6 OrderComponents
+    MSG_SIGN_EIP712 = 0x16,   // T_PATH, T_RAW -> T_R, T_S, T_V (27/28): safe generic scalar-only EIP-712 fallback
     // Bitcoin: PSBTs don't fit one frame, so they are uploaded first (in order,
     // offset 0 restarts), then signed by length + SHA-256. With anti-exfil,
     // T_AE_COMMIT / T_AE_R0 / T_AE_DATA hold one entry per input.

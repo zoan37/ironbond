@@ -13,6 +13,8 @@
 #include "sol.h"
 #include "sol_vectors.h"
 #include "bip39.h"
+#include "eip712.h"
+#include "eip712_generic.h"
 #include "entropy.h"
 #include "eth.h"
 #include "hw/rng.h"
@@ -1851,6 +1853,138 @@ static void test_monero_tx(void)
     CHECK(btc_tx_intent(&btx, &in, &why) == 0 && !in.overflow, "DOGE > 21M DOGE intent succeeds cleanly");
 }
 
+static size_t gen_put_u16(uint8_t *b, size_t p, uint16_t v)
+{
+    b[p++] = (uint8_t)(v & 0xFFu);
+    b[p++] = (uint8_t)(v >> 8);
+    return p;
+}
+
+static size_t gen_put_u64(uint8_t *b, size_t p, uint64_t v)
+{
+    for (int i = 0; i < 8; i++)
+        b[p++] = (uint8_t)(v >> (8 * i));
+    return p;
+}
+
+static void test_eip712_generic(void)
+{
+    uint8_t raw[512];
+    size_t p = 0;
+    const uint8_t contract[20] = {0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99, 0xaa,
+                                  0xbb, 0xcc, 0xdd, 0xee, 0xff, 0x01, 0x02, 0x03, 0x04, 0x05};
+    const uint8_t voter[20] = {0xde, 0xad, 0xbe, 0xef, 0x00, 0x01, 0x02, 0x03, 0x04, 0x05,
+                               0x06, 0x07, 0x08, 0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x0e, 0x0f};
+
+    // Valid flat scalar schema: SnapshotVote(address voter,string proposal,uint8 choice,int8 delta,bool active)
+    raw[p++] = EIP712_GEN_VERSION;
+    raw[p++] = EIP712_DOM_NAME | EIP712_DOM_VERSION | EIP712_DOM_CHAIN_ID | EIP712_DOM_CONTRACT;
+    raw[p++] = 8; memcpy(raw + p, "Snapshot", 8); p += 8;
+    raw[p++] = 1; raw[p++] = '1';
+    p = gen_put_u64(raw, p, 1ULL);
+    memcpy(raw + p, contract, 20); p += 20;
+    raw[p++] = 12; memcpy(raw + p, "SnapshotVote", 12); p += 12;
+    raw[p++] = 5;
+
+    // 1. address voter
+    raw[p++] = EIP712_GEN_ADDRESS; raw[p++] = 0; raw[p++] = 5; memcpy(raw + p, "voter", 5); p += 5;
+    p = gen_put_u16(raw, p, 20); memcpy(raw + p, voter, 20); p += 20;
+    // 2. string proposal
+    raw[p++] = EIP712_GEN_STRING; raw[p++] = 0; raw[p++] = 8; memcpy(raw + p, "proposal", 8); p += 8;
+    p = gen_put_u16(raw, p, 11); memcpy(raw + p, "Approve #42", 11); p += 11;
+    // 3. uint8 choice = 3
+    raw[p++] = EIP712_GEN_UINT; raw[p++] = 1; raw[p++] = 6; memcpy(raw + p, "choice", 6); p += 6;
+    p = gen_put_u16(raw, p, 32); memset(raw + p, 0, 31); raw[p + 31] = 3; p += 32;
+    // 4. int8 delta = -128 (0xFF..FF 0x80)
+    raw[p++] = EIP712_GEN_INT; raw[p++] = 1; raw[p++] = 5; memcpy(raw + p, "delta", 5); p += 5;
+    p = gen_put_u16(raw, p, 32); memset(raw + p, 0xFF, 31); raw[p + 31] = 0x80; p += 32;
+    // 5. bool active = true
+    raw[p++] = EIP712_GEN_BOOL; raw[p++] = 0; raw[p++] = 6; memcpy(raw + p, "active", 6); p += 6;
+    p = gen_put_u16(raw, p, 1); raw[p++] = 1;
+
+    eip712_generic_t g;
+    intent_t in;
+    const char *why = NULL;
+    CHECK(eip712_gen_parse(raw, p, &g, &why) == 0, "generic EIP-712 parses valid scalar schema (%s)", why ? why : "ok");
+    CHECK(eip712_gen_intent(&g, &in, &why) == 0 && !in.overflow, "generic EIP-712 builds intent cleanly");
+    CHECK(in.risk == RISK_WARN && in.warning[0] != 0, "generic EIP-712 enforces RISK_WARN");
+    bool saw_delta = false, saw_choice = false;
+    for (int i = 0; i < in.nfields; i++) {
+        if (!strcmp(in.fields[i].label, "delta") && !strcmp(in.fields[i].value, "-128"))
+            saw_delta = true;
+        if (!strcmp(in.fields[i].label, "choice") && !strcmp(in.fields[i].value, "3"))
+            saw_choice = true;
+    }
+    CHECK(saw_delta && saw_choice, "generic EIP-712 formats signed int8(-128) and uint8(3) accurately");
+
+    // Cross-check digest against direct eip712_hash_struct for a flat uint8/string/address/bool struct
+    uint8_t d1[32], d2[32], dom[32], sh[32];
+    eip712_gen_digest(&g, d1);
+    eip712_field_t dom_f[] = {
+        {.name = "name", .type = EIP712_STRING, .str = "Snapshot"},
+        {.name = "version", .type = EIP712_STRING, .str = "1"},
+        {.name = "chainId", .type = EIP712_UINT256, .u64 = 1},
+        {.name = "verifyingContract", .type = EIP712_ADDRESS, .addr = contract},
+    };
+    eip712_hash_struct("EIP712Domain", dom_f, 4, dom);
+    uint8_t delta_word[32];
+    memset(delta_word, 0xFF, 31); delta_word[31] = 0x80;
+    eip712_field_t msg_f[] = {
+        {.name = "voter", .type = EIP712_ADDRESS, .addr = voter},
+        {.name = "proposal", .type = EIP712_STRING, .str = "Approve #42"},
+        {.name = "choice", .type = EIP712_UINT8, .u64 = 3},
+        {.name = "delta", .type = EIP712_STRUCT, .u256 = delta_word, .struct_type = "int8"},
+        {.name = "active", .type = EIP712_BOOL, .b = true},
+    };
+    eip712_hash_struct("SnapshotVote", msg_f, 5, sh);
+    eip712_digest(dom, sh, d2);
+    CHECK(memcmp(d1, d2, 32) == 0, "generic EIP-712 digest matches canonical EIP-712 keccak256 bit-for-bit");
+
+    // Negative: trailing byte refused
+    raw[p] = 0;
+    CHECK(eip712_gen_parse(raw, p + 1, &g, &why) == -1, "generic EIP-712 refuses trailing bytes");
+
+    // Negative: domain salt bit (0x10) refused
+    raw[1] |= 0x10;
+    CHECK(eip712_gen_parse(raw, p, &g, &why) == -1, "generic EIP-712 refuses domain salt/unknown mask bit");
+    raw[1] &= (uint8_t)~0x10;
+
+    // Negative: denylisted primary types (Permit, SafeTx, OrderComponents, Hyperliquid*) refused
+    static const char *const deny[] = {"Permit", "PermitSingle", "OrderComponents", "SafeTx", "Agent", "HyperliquidFoo"};
+    for (size_t i = 0; i < sizeof(deny) / sizeof(deny[0]); i++) {
+        uint8_t b[96];
+        size_t q = 0;
+        b[q++] = 1; b[q++] = EIP712_DOM_NAME;
+        b[q++] = 4; memcpy(b + q, "Dapp", 4); q += 4;
+        uint8_t tl = (uint8_t)strlen(deny[i]);
+        b[q++] = tl; memcpy(b + q, deny[i], tl); q += tl;
+        b[q++] = 1; b[q++] = EIP712_GEN_BOOL; b[q++] = 0; b[q++] = 2; memcpy(b + q, "ok", 2); q += 2;
+        q = gen_put_u16(b, q, 1); b[q++] = 1;
+        CHECK(eip712_gen_parse(b, q, &g, &why) == -1, "generic EIP-712 refuses denylisted type %s", deny[i]);
+    }
+
+    // Negative: opaque bytes kind (6) and bare 0x+64 hex string refused
+    {
+        uint8_t b[128];
+        size_t q = 0;
+        b[q++] = 1; b[q++] = EIP712_DOM_NAME;
+        b[q++] = 4; memcpy(b + q, "Dapp", 4); q += 4;
+        b[q++] = 5; memcpy(b + q, "Login", 5); q += 5;
+        b[q++] = 1; b[q++] = 6; b[q++] = 0; b[q++] = 4; memcpy(b + q, "blob", 4); q += 4;
+        q = gen_put_u16(b, q, 2); b[q++] = 0xAA; b[q++] = 0xBB;
+        CHECK(eip712_gen_parse(b, q, &g, &why) == -1, "generic EIP-712 refuses opaque bytes field kind");
+
+        q = 0;
+        b[q++] = 1; b[q++] = EIP712_DOM_NAME;
+        b[q++] = 4; memcpy(b + q, "Dapp", 4); q += 4;
+        b[q++] = 5; memcpy(b + q, "Login", 5); q += 5;
+        b[q++] = 1; b[q++] = EIP712_GEN_STRING; b[q++] = 0; b[q++] = 4; memcpy(b + q, "hash", 4); q += 4;
+        static const char hx[] = "0xdeadbeef0123456789abcdef0123456789abcdef0123456789abcdef01234567";
+        q = gen_put_u16(b, q, (uint16_t)(sizeof(hx) - 1)); memcpy(b + q, hx, sizeof(hx) - 1); q += sizeof(hx) - 1;
+        CHECK(eip712_gen_parse(b, q, &g, &why) == -1, "generic EIP-712 refuses bare hex hash string");
+    }
+}
+
 int main(void)
 {
     test_wordlist();
@@ -1864,6 +1998,7 @@ int main(void)
     test_hyperliquid();
     test_hl_staking_seaport_nft();
     test_permits();
+    test_eip712_generic();
     test_antiexfil();
     test_messages();
     test_btc();

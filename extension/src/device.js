@@ -4,7 +4,7 @@ import { AntiExfilError, addressOf, signWithAntiExfil } from './antiexfil.js';
 import { hashTypedData, personalDigest } from './eip712.js';
 import { keccak256 } from './keccak.js';
 import { Client, MSG, T, concat, tlv } from './proto.js';
-import { DEFAULT_PATH, Refused, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, seaportTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
+import { DEFAULT_PATH, Refused, genericTypedDataToRequest, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, seaportTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
 import { parsePoint } from './secp256k1.js';
 import { WalletConnectWallet } from './walletconnect.js';
 
@@ -532,11 +532,16 @@ async function serveClient(method, params) {
       const isHL = td?.domain?.name === 'HyperliquidSignTransaction' || td?.domain?.name === 'Exchange';
       if (!isHL && activeChain !== null && td?.domain?.chainId !== undefined && BigInt(td.domain.chainId) !== activeChain)
         throw new Refused(`Typed-data chainId (${td.domain.chainId}) does not match active chain (${activeChain}).`);
+      const isSeaport = td?.domain?.name === 'Seaport';
+      const isPermit = td?.primaryType === 'Permit' || td?.primaryType === 'PermitSingle' ||
+        td?.primaryType === 'PermitBatch' || td?.domain?.name === 'Permit2';
       req = isHL
         ? hlTypedDataToRequest(td)
-        : td?.domain?.name === 'Seaport'
+        : isSeaport
           ? seaportTypedDataToRequest(td, me.address)
-          : permitTypedDataToRequest(td, me.address);
+          : isPermit
+            ? permitTypedDataToRequest(td, me.address)
+            : genericTypedDataToRequest(td);
       digest = hashTypedData(td);
     } catch (e) {
       const detail = td ? ` [domain=${td.domain?.name ?? '?'} primaryType=${td.primaryType ?? '?'} fields=${(td.types?.[td.primaryType] || []).map((f) => `${f.name}:${f.type}`).join(',')}]` : '';

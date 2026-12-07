@@ -334,6 +334,175 @@ export function signedTx(tx, { r, s, v }) {
   return concat(Uint8Array.of(2), rlpEncode([...fields(tx), intBytes(v), intBytes(BigInt(r)), intBytes(BigInt(s))]));
 }
 
+// ---- Safe generic scalar-only EIP-712 clear-signing fallback ----
+const GEN_DENY_TYPES = new Set([
+  'eip712domain', 'permit', 'permitsingle', 'permitbatch', 'permitdetails',
+  'permittransferfrom', 'permitbatchtransferfrom', 'permitwitnesstransferfrom',
+  'tokenpermissions', 'ordercomponents', 'order', 'bulkorder', 'seaport',
+  'exchange', 'agent', 'safetx', 'safemessage', 'safeop', 'forwardrequest',
+  'metatransaction', 'useroperation', 'packeduseroperation', 'delegation',
+  'batchdelegation',
+]);
+const GEN_DENY_DOMAINS = new Set([
+  'hyperliquidsigntransaction', 'hyperliquid', 'exchange', 'seaport',
+  'permit2', 'safe', 'gnosis safe',
+]);
+const GEN_IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]{0,26}$/;
+const GEN_PRINTABLE_RE = /^[\x20-\x7e]*$/;
+const GEN_HEX_HASH_RE = /^(?:0x)?[0-9a-fA-F]{40,}$/;
+const GEN_DOM_SPEC = [
+  ['name', 'string', 0x01],
+  ['version', 'string', 0x02],
+  ['chainId', 'uint256', 0x04],
+  ['verifyingContract', 'address', 0x08],
+];
+
+const parseSignedBigInt = (v, label = 'integer') => {
+  if (typeof v === 'bigint') return v;
+  if (typeof v === 'number') {
+    if (!Number.isSafeInteger(v)) throw new Refused(`Unsafe ${label} in typed data.`);
+    return BigInt(v);
+  }
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (/^(?:-?[0-9]+|0x[0-9a-fA-F]+)$/.test(s)) return BigInt(s);
+  }
+  throw new Refused(`Malformed ${label} in typed data.`);
+};
+
+const u16le = (v) => Uint8Array.of(v & 0xff, (v >> 8) & 0xff);
+
+// eth_signTypedData_v4 -> MSG.SIGN_EIP712 payload for flat scalar-only schemas.
+// Hard-refuses opaque bytes/bytesN, arrays, nested structs, domain salt, bare hex
+// hashes, and any high-risk / dedicated-decoder primary type or domain.
+export function genericTypedDataToRequest(typed, path = DEFAULT_PATH) {
+  const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
+  if (!td || typeof td !== 'object' || Array.isArray(td))
+    throw new Refused('Malformed typed data request.');
+  const d = td.domain, m = td.message, types = td.types;
+  if (!d || typeof d !== 'object' || Array.isArray(d))
+    throw new Refused('Missing EIP-712 domain.');
+  if (!m || typeof m !== 'object' || Array.isArray(m))
+    throw new Refused('Missing EIP-712 message.');
+  if (!types || typeof types !== 'object' || Array.isArray(types))
+    throw new Refused('Missing EIP-712 types.');
+
+  // Validate domain fields: canonical subset of [name, version, chainId, verifyingContract] only (no salt).
+  const allowedDomKeys = new Set(GEN_DOM_SPEC.map(([k]) => k));
+  for (const k of Object.keys(d)) {
+    if (d[k] !== undefined && !allowedDomKeys.has(k))
+      throw new Refused(`Unsupported EIP-712 domain field "${k}" (salt/opaque domain fields refused).`);
+  }
+  const presentDom = GEN_DOM_SPEC.filter(([k]) => d[k] !== undefined);
+  if (!presentDom.length || d.name === undefined)
+    throw new Refused('EIP-712 domain name is required.');
+  if (types.EIP712Domain?.length && !sameSchema(types.EIP712Domain, presentDom.map(([k, t]) => [k, t])))
+    throw new Refused('Unsupported EIP-712 domain schema.');
+
+  if (typeof d.name !== 'string' || !d.name.length || d.name.length > 64 || !GEN_PRINTABLE_RE.test(d.name))
+    throw new Refused('Invalid EIP-712 domain name.');
+  const domLower = d.name.toLowerCase();
+  if (GEN_DENY_DOMAINS.has(domLower) || domLower.startsWith('hyperliquid'))
+    throw new Refused(`Domain "${d.name}" must use its dedicated Ironbond clear-signer.`);
+
+  const pt = td.primaryType;
+  if (typeof pt !== 'string' || !GEN_IDENT_RE.test(pt))
+    throw new Refused('Invalid EIP-712 primaryType.');
+  const ptLower = pt.toLowerCase();
+  if (GEN_DENY_TYPES.has(ptLower) || ptLower.startsWith('hyperliquid') || ptLower.startsWith('seaport') || ptLower.startsWith('permit'))
+    throw new Refused(`Type "${pt}" requires a dedicated clear-signer and is refused by generic fallback.`);
+
+  const decl = Object.hasOwn(types, pt) ? types[pt] : null;
+  if (!Array.isArray(decl) || decl.length === 0 || decl.length > 10)
+    throw new Refused('Generic EIP-712 supports 1..10 flat scalar fields only.');
+
+  const enc = new TextEncoder();
+  const parts = [];
+  let dmask = 0;
+  for (const [, , bit] of presentDom) dmask |= bit;
+  parts.push(u8(1), u8(dmask));
+
+  const nameBytes = enc.encode(d.name);
+  parts.push(u8(nameBytes.length), nameBytes);
+
+  if (d.version !== undefined) {
+    if (typeof d.version !== 'string' || !d.version.length || d.version.length > 32 || !GEN_PRINTABLE_RE.test(d.version))
+      throw new Refused('Invalid EIP-712 domain version.');
+    const vb = enc.encode(d.version);
+    parts.push(u8(vb.length), vb);
+  }
+  if (d.chainId !== undefined) {
+    const cid = parseNonNegBigInt(d.chainId, 'chainId');
+    if (cid === 0n || cid >= 1n << 64n) throw new Refused('Unsupported EIP-712 chainId.');
+    parts.push(u64le(cid));
+  }
+  if (d.verifyingContract !== undefined) {
+    parts.push(hexToBytes(d.verifyingContract, 20));
+  }
+
+  const ptBytes = enc.encode(pt);
+  parts.push(u8(ptBytes.length), ptBytes, u8(decl.length));
+
+  const seen = new Set();
+  for (const f of decl) {
+    if (!f || typeof f.name !== 'string' || typeof f.type !== 'string')
+      throw new Refused('Malformed EIP-712 field declaration.');
+    if (!GEN_IDENT_RE.test(f.name) || seen.has(f.name))
+      throw new Refused(`Invalid or duplicate EIP-712 field "${f.name}".`);
+    seen.add(f.name);
+    if (!Object.hasOwn(m, f.name) || m[f.name] === undefined || m[f.name] === null)
+      throw new Refused(`Missing EIP-712 field "${f.name}".`);
+    const v = m[f.name];
+    const fnBytes = enc.encode(f.name);
+
+    if (f.type === 'string') {
+      if (typeof v !== 'string' || v.length > 96 || !GEN_PRINTABLE_RE.test(v))
+        throw new Refused(`Invalid or non-printable string in field "${f.name}".`);
+      if (GEN_HEX_HASH_RE.test(v))
+        throw new Refused(`Opaque hex hash in field "${f.name}" (blind signing refused).`);
+      const vb = enc.encode(v);
+      parts.push(u8(1), u8(0), u8(fnBytes.length), fnBytes, u16le(vb.length), vb);
+    } else if (f.type === 'address') {
+      const ab = hexToBytes(v, 20);
+      parts.push(u8(2), u8(0), u8(fnBytes.length), fnBytes, u16le(20), ab);
+    } else if (f.type === 'bool') {
+      if (typeof v !== 'boolean') throw new Refused(`Invalid bool in field "${f.name}".`);
+      parts.push(u8(3), u8(0), u8(fnBytes.length), fnBytes, u16le(1), u8(v ? 1 : 0));
+    } else if (/^uint(\d+)$/.test(f.type)) {
+      const bits = Number(f.type.slice(4));
+      if (bits < 8 || bits > 256 || bits % 8 !== 0)
+        throw new Refused(`Unsupported EIP-712 type "${f.type}".`);
+      const x = parseNonNegBigInt(v, f.name);
+      if (x >= 1n << BigInt(bits))
+        throw new Refused(`Value in "${f.name}" exceeds ${f.type}.`);
+      const wb = new Uint8Array(32);
+      let tmp = x;
+      for (let i = 31; i >= 0; i--, tmp >>= 8n) wb[i] = Number(tmp & 0xffn);
+      parts.push(u8(4), u8(bits / 8), u8(fnBytes.length), fnBytes, u16le(32), wb);
+    } else if (/^int(\d+)$/.test(f.type)) {
+      const bits = Number(f.type.slice(3));
+      if (bits < 8 || bits > 256 || bits % 8 !== 0)
+        throw new Refused(`Unsupported EIP-712 type "${f.type}".`);
+      const x = parseSignedBigInt(v, f.name);
+      const min = -(1n << BigInt(bits - 1));
+      const max = (1n << BigInt(bits - 1)) - 1n;
+      if (x < min || x > max)
+        throw new Refused(`Value in "${f.name}" out of ${f.type} range.`);
+      const wb = new Uint8Array(32);
+      let tmp = BigInt.asUintN(256, x);
+      for (let i = 31; i >= 0; i--, tmp >>= 8n) wb[i] = Number(tmp & 0xffn);
+      parts.push(u8(5), u8(bits / 8), u8(fnBytes.length), fnBytes, u16le(32), wb);
+    } else {
+      throw new Refused(`Unsupported EIP-712 field type "${f.type}" (opaque bytes, arrays, and nested structs are refused).`);
+    }
+  }
+
+  const raw = concat(...parts);
+  if (raw.length > 920)
+    throw new Refused('Generic EIP-712 payload too large for device.');
+  return { type: MSG.SIGN_EIP712, payload: concat(tlv(T.PATH, path), tlv(T.RAW, raw)) };
+}
+
 // ---- personal_sign ----
 const SIWE_TAIL = ' wants you to sign in with your Ethereum account:';
 // personal_sign params: [message, address]. message is 0x-hex (as most dapps send) or text.

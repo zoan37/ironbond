@@ -303,7 +303,7 @@ run_proof "[27/28] Proving STM32U585 boot_gates.h + usb_cdc.c <-> Lean 4 (WRP1A/
     -I"$ROOT/firmware/hw/include" \
     "$ROOT/formal/cbmc/proof_lean_stm32_gates.c"
 
-run_proof "[28/28] Proving STM32U585 boot_stage.h <-> Lean 4 (A/B signed firmware update commit + flash fence)..." \
+run_proof "[28/29] Proving STM32U585 boot_stage.h <-> Lean 4 (A/B signed firmware update commit + flash fence)..." \
     --slice-formula --unwind 40 --object-bits 10 \
     -DMLD_CONFIG_FILE=\"mldsa_ironbond_config.h\" \
     -I"$ROOT/firmware/ports/stm32u585" \
@@ -311,6 +311,17 @@ run_proof "[28/28] Proving STM32U585 boot_stage.h <-> Lean 4 (A/B signed firmwar
     -I"$ROOT/firmware/third_party/mldsa_native" \
     -I"$ROOT/firmware/third_party/mldsa_native/upstream/mldsa" \
     "$ROOT/formal/cbmc/proof_lean_fwupdate.c"
+
+for fn in prove_bad_kind_and_salt_refused prove_denylist_refused prove_int_bounds_and_hex_refused prove_symbolic_wire_safety; do
+    run_proof "[29/29] Proving eip712_generic.c::$fn (scalar-only fallback, opaque bytes/denylist/hex refusal, RISK_WARN)..." \
+        --function "$fn" --slice-formula --unwind 26 --object-bits 10 \
+        --unwindset eip712_gen_parse.3:3,eip712_gen_parse.0:3,eip712_gen_parse.1:33,eip712_gen_parse.2:33,eip712_gen_intent.0:3,is_denylisted_type.0:26,is_denylisted_domain.0:9,ascii_ieq.0:28,ascii_istarts_with.0:14,is_valid_ident.0:28,is_printable_ascii.0:68,looks_like_hex_hash.0:68,u256_be_to_dec.0:9,u256_be_to_dec.1:9,u256_be_to_dec.2:2,u256_be_to_dec.3:2,i256_be_to_dec.0:33 \
+        -Dsnprintf=cbmc_snprintf \
+        -I"$ROOT/firmware/wallet/include" \
+        -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \
+        "$ROOT/formal/cbmc/proof_eip712_generic.c" \
+        "$ROOT/firmware/wallet/eip712_generic.c"
+done
 
 if [ "$CBMC_JOBS" -gt 1 ]; then
     fail=0
