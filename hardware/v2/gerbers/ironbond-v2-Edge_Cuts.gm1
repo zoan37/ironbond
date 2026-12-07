@@ -2,6 +2,7 @@ G04 Ironbond v2 Carrier PCB - Edge.Cuts*
 %FSLAX46Y46*%
 %MOMM*%
 %LPD*%
+G01*
 %ADD10C,0.1000*%
 D10*
 X51000000Y0D02*

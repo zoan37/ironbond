@@ -5,11 +5,11 @@
 // internals!) or MJF PA12 Matte Nylon.
 //
 // Matches hardware/v2/generate_v2.py (54.0 x 116.0 x 1.6 mm Carrier PCB):
-//   - Front (+Z): 2.0" ST7789V IPS LCD + 4x 6x6mm tactile buttons (2x2 grid)
+//   - Front (+Z): 2.0" ST7789V IPS LCD + 4x 6x6mm tactile buttons (4-in-a-row)
 //                 with captive floating button caps (<, >, X, OK)
 //   - Back  (-Z): WeAct STM32U585 (USB-C dead-center bottom), TROPIC01 Click Snap,
 //                 Adafruit OPTIGA Trust M (4351), Adafruit ATECC608B (4314)
-//   - Fasteners : 4x M2.5 x 16mm screws through the back shell & PCB into front bosses
+//   - Fasteners : 4x M2.5 x 14mm screws through the back shell & PCB into front bosses
 //
 // Usage:
 //   openscad -D 'part="front"' -o front_shell.stl ironbond_v2.scad
@@ -74,7 +74,7 @@ usbc_h = 3.25;
 
 // ---------------- Enclosure shell geometry ----------------
 wall = 2.2;                       // Side wall thickness
-floor_t = 1.8;                    // Back face thickness (thin for optical clarity in 8001 resin!)
+floor_t = 2.0;                    // Back face thickness (thin for optical clarity, >=1.7mm under USB-C!)
 roof_t = 1.8;                     // Front bezel thickness
 pcb_gap = 0.4;                    // Radial clearance around PCB
 
@@ -86,23 +86,23 @@ outer_r = 5.4;                    // Smooth pocketable corner radius
 bevel = 1.2;                      // Front & back perimeter chamfer
 
 // Vertical Z stackup (Z=0 = exterior of back shell, Z=total_z = exterior of front bezel)
-back_cav = 7.8;                   // Clears WeAct (2.54 + 1.50 + 3.25 = 7.29mm) + OPTIGA/ATECC (~7.2mm)
+back_cav = 8.8;                   // Clears WeAct (2.54 + 1.50 + 3.25 = 7.29mm) + leaves >=1.7mm solid floor under USB-C!
 front_cav = 6.8;                  // Clears LCD (2.50 spacer + 4.05 module = 6.55mm)
-z_pcb_bot = floor_t + back_cav;   // 9.6 mm
-z_pcb_top = z_pcb_bot + pcb_t;    // 11.2 mm
+z_pcb_bot = floor_t + back_cav;   // 10.8 mm
+z_pcb_top = z_pcb_bot + pcb_t;    // 12.4 mm
 z_split = z_pcb_top;              // Shell seam right at top surface of Carrier PCB (clamps PCB cleanly!)
-total_z = z_pcb_top + front_cav + roof_t;  // 19.8 mm
+total_z = z_pcb_top + front_cav + roof_t;  // 21.0 mm
 
 // USB-C cutout center Z (hanging below z_pcb_bot)
-usbc_cz = z_pcb_bot - weact_hdr_h - weact_pcb_t - usbc_h / 2;  // 3.935 mm
+usbc_cz = z_pcb_bot - weact_hdr_h - weact_pcb_t - usbc_h / 2;  // 5.135 mm
 usbc_cut_w = 13.8;                // Fits chunky braided USB-C cable overmolds
-usbc_cut_h = 7.4;
+usbc_cut_h = 6.8;                 // Bottom edge at Z=1.735mm -> 1.735mm solid SLA resin below port (>1.0mm DFM min!)
 
-// Screw & boss geometry (M2.5 x 16mm pan/countersunk screws from back)
+// Screw & boss geometry (M2.5 x 14mm pan/socket-head screws from back; tip ends at Z=16.2mm inside 17.9mm pilot)
 boss_od = 6.4;
 screw_clear_d = 2.8;              // Clearance hole in back shell
 screw_head_d = 5.2;               // Counterbore for M2.5 socket/pan head
-screw_head_depth = 1.6;
+screw_head_depth = 2.2;           // Flush counterbore (8.6mm boss height remains above seat to z_pcb_bot)
 screw_tap_d = 2.15;               // Direct-tap pilot for M2.5 in SLA resin / PA12 (or 3.5 for heat-set insert)
 
 // Interlocking lip between front and back shells
@@ -137,7 +137,7 @@ module inner_cavity_2d(inset = 0) {
         rrect2d(inner_w - 2 * inset, inner_h - 2 * inset, max(0.5, pcb_r + pcb_gap - inset));
 }
 
-// Extruded body with clean top or bottom chamfer (fast, manifold, zero minkowski artifacts!)
+// Extruded body with clean top or bottom chamfer (0.01mm overlap avoids coplanar union seams!)
 module beveled_slab(z0, z1, bev_bot = 0, bev_top = 0) {
     h = z1 - z0;
     translate([0, 0, z0]) {
@@ -146,7 +146,7 @@ module beveled_slab(z0, z1, bev_bot = 0, bev_top = 0) {
                 linear_extrude(0.01) outer_shell_2d(bev_bot);
                 translate([0, 0, bev_bot]) linear_extrude(0.01) outer_shell_2d(0);
             }
-            translate([0, 0, bev_bot]) linear_extrude(h - bev_bot - bev_top) outer_shell_2d(0);
+            translate([0, 0, bev_bot - 0.01]) linear_extrude(h - bev_bot - bev_top + 0.02) outer_shell_2d(0);
             hull() {
                 translate([0, 0, h - bev_top]) linear_extrude(0.01) outer_shell_2d(0);
                 translate([0, 0, h - 0.01]) linear_extrude(0.01) outer_shell_2d(bev_top);
@@ -156,9 +156,9 @@ module beveled_slab(z0, z1, bev_bot = 0, bev_top = 0) {
                 linear_extrude(0.01) outer_shell_2d(bev_bot);
                 translate([0, 0, bev_bot]) linear_extrude(0.01) outer_shell_2d(0);
             }
-            translate([0, 0, bev_bot]) linear_extrude(h - bev_bot) outer_shell_2d(0);
+            translate([0, 0, bev_bot - 0.01]) linear_extrude(h - bev_bot + 0.01) outer_shell_2d(0);
         } else if (bev_top > 0) {
-            linear_extrude(h - bev_top) outer_shell_2d(0);
+            linear_extrude(h - bev_top + 0.01) outer_shell_2d(0);
             hull() {
                 translate([0, 0, h - bev_top]) linear_extrude(0.01) outer_shell_2d(0);
                 translate([0, 0, h - 0.01]) linear_extrude(0.01) outer_shell_2d(bev_top);
@@ -200,8 +200,8 @@ module back_shell() {
             linear_extrude(z_split + lip_h + 1)
                 inner_cavity_2d(0);
 
-        // Centered USB-C cutout on bottom wall (Y = -pcb_gap - wall)
-        translate([pcb_w / 2, -pcb_gap - wall / 2, max(usbc_cut_h / 2 + 0.4, usbc_cz)])
+        // Centered USB-C cutout on bottom wall (Y = -pcb_gap - wall; >=1.7mm solid resin floor below)
+        translate([pcb_w / 2, -pcb_gap - wall / 2, usbc_cz])
             stadium_x(usbc_cut_w, usbc_cut_h, wall + 6);
     }
 

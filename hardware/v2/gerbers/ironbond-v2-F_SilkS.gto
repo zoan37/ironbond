@@ -2,6 +2,7 @@ G04 Ironbond v2 Carrier PCB - F.SilkS*
 %FSLAX46Y46*%
 %MOMM*%
 %LPD*%
+G01*
 %ADD10C,0.1500*%
 D10*
 X8850000Y52260000D02*

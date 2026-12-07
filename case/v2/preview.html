@@ -89,7 +89,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
       <div class="sub">STM32U585 · TROPIC01 · OPTIGA Trust M · ATECC608B · 2.0" ST7789V</div>
     </div>
     <div class="hud-dims">
-      <strong>59.2 × 121.2 × 19.8 mm</strong><br>
+      <strong>59.2 × 121.2 × 21.0 mm</strong><br>
       Carrier PCB: 54 × 116 × 1.6 mm<br>
       DRC: 0 errors · 22/22 nets
     </div>
@@ -226,11 +226,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   const py = y => y - CY;
 
   const OUTER_W = 59.2, OUTER_H = 121.2, OUTER_R = 5.4;
-  const WALL = 2.2, FLOOR_T = 1.8, ROOF_T = 1.8;
-  const BACK_CAV = 7.8, FRONT_CAV = 6.8;
+  const WALL = 2.2, FLOOR_T = 2.0, ROOF_T = 1.8;
+  const BACK_CAV = 8.8, FRONT_CAV = 6.8;
   const Z_PCB_BOT = -PCB_T / 2;          // -0.8
   const Z_PCB_TOP =  PCB_T / 2;          // +0.8
-  const Z_BACK_EXT = Z_PCB_BOT - BACK_CAV - FLOOR_T;  // -10.4
+  const Z_BACK_EXT = Z_PCB_BOT - BACK_CAV - FLOOR_T;  // -11.6
   const Z_FRONT_EXT = Z_PCB_TOP + FRONT_CAV + ROOF_T; // +9.4
 
   // Device root: portrait upright (Y = vertical height, Z = front/back)
@@ -474,34 +474,34 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   [7.62, 10.16, 12.70, 15.24, 17.78].forEach(xl => addPad(0.80 + (25.4 - xl), 86.54));
   [8.89, 11.43, 13.97, 16.51].forEach(xl => addPad(27.80 + (25.4 - xl), 86.54));
 
-  // Key representative copper traces (F.Cu coral-red, B.Cu emerald, +3V3 amber)
+  // Key representative copper traces matching un-mirrored generate_v2.py (P1 @ X=34.62, P2 @ X=19.38)
   const RED = 0xef4444, GRN = 0x22c55e, PWR = 0xf59e0b;
-  // LCD SPI1 bus threading cleanly through SW2 & SW3 centers
+  // LCD SPI1 bus from P1 (34.62) threading cleanly through SW2 & SW3 centers
   [[21.25, 24.26, 52.8, 23.19], [22.00, 19.18, 52.0, 25.73], [22.75, 14.10, 51.2, 28.27],
    [31.25, 16.64, 52.8, 30.81], [32.00, 26.80, 52.0, 33.35], [32.75,  9.02, 51.2, 35.89]].forEach(([lx, y0, hy, x1]) => {
-    addTrace([[19.38, y0], [lx, y0]], 'B', GRN);
+    addTrace([[34.62, y0], [lx, y0]], 'B', GRN);
     addTrace([[lx, y0], [lx, hy], [x1, hy], [x1, 54.80]], 'F', RED);
   });
-  // TROPIC01 SPI2 bus on right
-  [[36.65, 37.30, 9.02, 57.1, 24.75], [37.35, 38.00, 6.48, 58.1, 26.25],
-   [40.20, 40.20, 3.94, 59.1, 27.75], [40.90, 40.90, 1.40, 60.1, 29.25]].forEach(([rx, rxt, y0, by, x1]) => {
-    addTrace([[34.62, y0], [rx, y0]], 'B', GRN);
-    addTrace([[rx, y0], [rx, 48.6], [rxt, 49.4], [rxt, by]], 'F', RED);
+  // TROPIC01 SPI2 bus from P2 (19.38) up SW1 center then clearing H_LCD1 to TROPIC01
+  [[12.90, 16.10, 9.02, 48.0, 50.0, 60.5, 24.75], [12.10, 15.30, 6.48, 48.6, 50.6, 59.5, 26.25],
+   [11.30, 14.50, 3.94, 49.2, 51.2, 58.5, 27.75], [10.50, 13.70, 1.40, 49.8, 51.8, 57.5, 29.25]].forEach(([rx, rxt, y0, yj0, yj1, by, x1]) => {
+    addTrace([[19.38, y0], [rx, y0]], 'B', GRN);
+    addTrace([[rx, y0], [rx, yj0], [rxt, yj1], [rxt, by]], 'F', RED);
     addTrace([[rxt, by], [x1, by], [x1, 63.0]], 'B', GRN);
   });
-  // I2C1 bus up right of SW4 to OPTIGA + ATECC
-  addTrace([[34.62, 36.96], [46.60, 36.96]], 'B', GRN);
-  addTrace([[46.60, 36.96], [46.60, 80.6], [10.96, 80.6]], 'F', RED);
-  addTrace([[36.69, 80.6], [36.69, 86.54]], 'B', GRN);
+  // I2C1 bus from P2 (19.38) up left of SW1 to OPTIGA + ATECC
+  addTrace([[19.38, 36.96], [7.15, 36.96]], 'B', GRN);
+  addTrace([[7.15, 36.96], [7.15, 80.6], [36.69, 80.6]], 'F', RED);
   addTrace([[10.96, 80.6], [10.96, 86.54]], 'B', GRN);
-  addTrace([[34.62, 34.42], [47.30, 34.42]], 'B', GRN);
-  addTrace([[47.30, 34.42], [47.30, 81.8], [13.50, 81.8]], 'F', RED);
-  addTrace([[39.23, 81.8], [39.23, 86.54]], 'B', GRN);
+  addTrace([[36.69, 80.6], [36.69, 86.54]], 'B', GRN);
+  addTrace([[19.38, 34.42], [6.45, 34.42]], 'B', GRN);
+  addTrace([[6.45, 34.42], [6.45, 81.8], [39.23, 81.8]], 'F', RED);
   addTrace([[13.50, 81.8], [13.50, 86.54]], 'B', GRN);
-  // +3V3 amber power trunk
-  addTrace([[19.38, 6.48], [17.0, 6.48], [17.0, 48.4], [16.0, 49.4], [16.0, 78.5], [44.31, 78.5], [44.31, 86.54]], 'B', PWR, 0.50);
-  addTrace([[18.58, 78.5], [18.58, 86.54]], 'B', PWR, 0.50);
-  addTrace([[16.0, 51.6], [20.65, 51.6], [20.65, 54.8]], 'B', PWR, 0.50);
+  addTrace([[39.23, 81.8], [39.23, 86.54]], 'B', GRN);
+  // +3V3 amber power trunk from P1.3 (34.62) up right side @ 46.90
+  addTrace([[34.62, 6.48], [46.90, 6.48], [46.90, 78.5], [18.58, 78.5], [18.58, 86.54]], 'B', PWR, 0.50);
+  addTrace([[44.31, 78.5], [44.31, 86.54]], 'B', PWR, 0.50);
+  addTrace([[46.90, 50.4], [20.65, 50.4], [20.65, 54.8]], 'B', PWR, 0.50);
   addTrace([[20.65, 54.8], [20.65, 61.3], [23.25, 61.3], [23.25, 63.0]], 'F', PWR, 0.50);
 
   // =========================================================================

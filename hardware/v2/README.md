@@ -1,6 +1,6 @@
 # Ironbond v2 — Compact Custom Carrier PCB & 3D-Printed Enclosure
 
-A pocketable, zero-jumper hardware build (`59.2 × 121.2 × 19.8 mm` outer case, `54.0 × 116.0 × 1.6 mm` 2-layer carrier PCB) that uses the **exact spare modules** already proven on Ironbond v1.
+A pocketable, zero-jumper hardware build (`59.2 × 121.2 × 21.0 mm` outer case, `54.0 × 116.0 × 1.6 mm` 2-layer carrier PCB) that uses the **exact spare modules** already proven on Ironbond v1.
 
 - **100% firmware-binary compatible** with Ironbond v1 (`firmware/ports/stm32u585/hw_stm32.c`): signed `v0.2.8+` images run unmodified with zero pin changes.
 - **Inspectable tamper-evident build:** translucent SLA resin enclosure (`JLC3DP 8001 Resin`) reveals the STM32U585 MCU and all 3 secure elements (TROPIC01 + OPTIGA Trust M + ATECC608B) through the back shell.
@@ -47,27 +47,27 @@ Before uploading `gerbers/ironbond-v2-jlcpcb.zip` to JLCPCB and the STLs to JLC3
 
 ### To Order
 - **PCB (JLCPCB, ~$5 for 5 pcs + shipping):**
-  - Upload `hardware/v2/gerbers/ironbond-v2-jlcpcb.zip`
+  - Upload `hardware/v2/gerbers/ironbond-v2-jlcpcb.zip` *(optional: if you want solid copper GND pours in addition to the `0.50 mm` GND backbone traces, open `ironbond-v2.kicad_pcb` in KiCad, press `B` to fill zones, and plot Gerbers from KiCad)*
   - 2 Layers · `54 × 116 mm` · `1.6 mm` FR4 · **Matte Black** soldermask · White silkscreen · Lead-Free HASL (or ENIG)
+  - *Tip:* Print `preview-front.svg` and `preview-back.svg` at 1:1 scale on paper and lay your physical WeAct, LCD, TROPIC01, OPTIGA, and ATECC boards directly on top before clicking Order!
 - **Enclosure (JLC3DP, ~$8–$15 total + shipping):**
   - `ironbond-v2-front-shell.stl` + `ironbond-v2-back-shell.stl`: **8001 Translucent Resin** (clear/frosted inspectable look) or **PA12-MJF Black** (matte everyday carry)
   - `ironbond-v2-button-caps.stl`: **Black Resin** or **PA12-MJF Black** (for sleek dark contrast buttons against the clear shell!)
-- **Fasteners & Sockets (Amazon / DigiKey, ~$10):**
-  - `1×` `1×8` `2.54 mm` female pin header (low-profile or standard, for plug-in LCD) — or solder LCD straight onto male header with `2.5 mm` M2 spacers
-  - `4×` `M2.5 × 16 mm` pan/socket head screws (case assembly)
-  - `4×` `M2 × 6 mm` screws + nuts + `2.5 mm` nylon spacers (LCD mounting)
+- **Fasteners (Amazon / DigiKey, ~$10):**
+  - `4×` `M2.5 × 14 mm` pan/socket head screws (case assembly — tip lands at `Z = 16.2 mm` inside the `17.9 mm` front-boss pilot hole)
+  - `4×` `M2 × 8 mm` screws + nuts + `2.5 mm` nylon spacers (LCD mounting; solder the LCD directly onto a standard `1×8` straight male header — do **not** use a tall `8.5 mm` female socket, as the front cavity leaves `2.5 mm` beneath the LCD PCB)
 
 ## Assembly Order (Zero Soldering Traps!)
 
-1. **Front first:** Solder the `4×` tactile switches (`SW1..SW4`, `< > X OK` in a row) on the **Front** (solder on Back, clip leads completely flush, and place a small strip of Kapton tape over the clipped leads on the Back where the top end of the WeAct board overhangs `2.54 mm` above). Solder the `1×8` LCD header on the **Front** (clip flush on Back).
-2. **Back modules next (before plugging in the LCD!):**
-   - Solder the **WeAct STM32U585** onto the **Back** using **2× 15-pin** `2.54 mm` male headers (Pins `1..15` from the USB-C end; Pins `16..20` are unused and left unpopulated so they never touch the 4-in-a-row switches!). Mount **components facing OUT** toward the back shell, USB-C flush with the bottom edge, and solder cleanly from the open Front side!
-   - Snap off the **TROPIC01 Click Snap** and mount on the **Back** (`components facing OUT`, 8-pin `1.5 mm` row toward bottom, Pin 1 on left looking at the back / matching silkscreen `1..8`). Drop short clipped component leads (or `24 AWG` solid wire) through the aligned holes and solder both sides.
+1. **Front first:** Solder the `4×` tactile switches (`SW1..SW4`, `< > X OK` in a row) on the **Front** (solder on Back, clip leads completely flush, and place a small strip of Kapton tape over the clipped leads on the Back where the top end of the WeAct board overhangs `2.54 mm` above). Solder the `1×8` straight male LCD header on the **Front** (clip flush on Back).
+2. **Back modules next (before mounting the LCD!):**
+   - Solder the **WeAct STM32U585** onto the **Back** using **2× 15-pin** `2.54 mm` male headers (Pins `1..15` from the USB-C end; Pins `16..20` are unused and left unpopulated so they never touch the 4-in-a-row switches!). Mount **components facing OUT** toward the back shell, USB-C flush with the bottom edge, verifying **`5V` (left) and `B12` (right)** match the back silkscreen, and solder cleanly from the open Front side!
+   - Snap off the **TROPIC01 Click Snap** and mount on the **Back** (`components facing OUT`, 8-pin `1.5 mm` row toward bottom, Pin 1 on left looking at the back / matching silkscreen `1..8`; solder jumper `JP1` sits outside the module outline if Pin 2 ever needs grounding). Drop short clipped component leads (or `24 AWG` solid wire) through the aligned holes and solder both sides.
    - Solder **OPTIGA Trust M** (`5` pins, right half looking at the back) and **ATECC608B** (`4` pins, left half looking at the back) onto the **Back** (`components facing OUT`, headers along bottom edge matching `VCC GND SCL SDA`).
 3. **Continuity & Smoke Check:** Before plugging in USB-C, beep `+3V3` to `GND` on your multimeter to confirm **no short**.
-4. **Mount LCD:** Plug the AITRIP 2.0" ST7789V display onto the Front `1×8` header (verifying `GND..BL` matches the PCB silkscreen!) and secure with `4×` M2 spacers/screws.
-5. **Bring-up & Provision:** Attach DAPLink to the WeAct's exposed back SWD header, flash `ironbond-boot` + signed `v0.2.8` app, verify all 3 SEs + LCD + 4 buttons on a throwaway seed, enable **RDP Level 1**, unplug DAPLink forever.
-6. **Final Enclosure:** Drop the `4×` printed button caps into the front shell, seat the assembled PCB onto the back shell's corner bosses, snap the front shell over the alignment lip, and drive the `4×` `M2.5 × 16 mm` screws through the back!
+4. **Mount LCD:** Seat the AITRIP 2.0" ST7789V display onto the Front `1×8` male header with `2.5 mm` nylon spacers underneath (verifying `GND..BL` matches the PCB silkscreen!), secure with `4×` `M2 × 8 mm` screws + nuts, and solder the 8 pins on the front of the LCD PCB.
+5. **Bring-up & Provision:** Attach DAPLink to the WeAct's exposed back SWD header, flash `ironbond-boot` + signed `v0.2.9+` app, verify all 3 SEs + LCD + 4 buttons on a throwaway seed, enable **RDP Level 1**, unplug DAPLink forever.
+6. **Final Enclosure:** Drop the `4×` printed button caps into the front shell, seat the assembled PCB onto the back shell's corner bosses, snap the front shell over the alignment lip, and drive the `4×` `M2.5 × 14 mm` screws through the back!
 
 ## Regenerating Outputs
 
