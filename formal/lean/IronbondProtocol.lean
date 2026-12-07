@@ -1201,6 +1201,64 @@ theorem vault_erase_flash_first_no_strand (v : VaultState) :
     ok = false ∧ v'.seWiped = v.seWiped ∧ v'.blobExists = v.blobExists := by
   simp [vaultErase]
 
+/-- Model of `keystore_factory_reset` (authenticated, flash-first, clean-slate unbind):
+    authenticates PIN via `vaultUnlock`, erases blob flash-first (aborting before touching SEs on
+    flash error), then wipes SE secrets and unbinds reset-key-bound chips (`seBound := false`)
+    while preserving hardware SE pairing keys. -/
+def vaultFactoryReset (v : VaultState) (seBound : Bool) (pinCorrect flashEraseOk : Bool) :
+    VaultState × Bool × KsUnlockRc :=
+  let (v1, urc) := vaultUnlock v pinCorrect
+  match urc with
+  | .ok =>
+      if !flashEraseOk then
+        (v1, seBound, .error)
+      else
+        ({ v1 with blobExists := false, ksPend := false, seWiped := true, se1Attempts := 0 }, false, .ok)
+  | .wiped =>
+      if !flashEraseOk then
+        ({ v1 with blobExists := v.blobExists }, seBound, .error)
+      else
+        (v1, seBound, .wiped)
+  | other => (v1, seBound, other)
+
+/-- Theorem 12.3 (Factory Reset Requires Valid PIN):
+    With `pinCorrect = false`, `vaultFactoryReset` NEVER returns `.ok` and NEVER unbinds chips. -/
+theorem vault_factory_reset_requires_pin (v : VaultState) (seBound flashOk : Bool) :
+    let (_, b', rc) := vaultFactoryReset v seBound false flashOk
+    rc ≠ .ok ∧ b' = seBound := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases flashOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, vaultFactoryReset, vaultUnlock]
+
+/-- Theorem 12.4 (Factory Reset Under Interrupted Setup Never Touches SEs):
+    While `ksPend = true`, `vaultFactoryReset` returns `.interrupted` and leaves chips untouched. -/
+theorem vault_factory_reset_interrupted_no_touch (v : VaultState) (seBound pinOk flashOk : Bool)
+    (hpend : v.ksPend = true) :
+    let (v', b', rc) := vaultFactoryReset v seBound pinOk flashOk
+    rc = .interrupted ∧ b' = seBound ∧ v'.se1Attempts = v.se1Attempts ∧ v'.seWiped = v.seWiped := by
+  simp [vaultFactoryReset, vaultUnlock, hpend]
+
+/-- Theorem 12.5 (Factory Reset Flash-First Safety):
+    If `hw_storage_erase("seed")` fails (`flashEraseOk = false`), `vaultFactoryReset` returns
+    `.error` and NEVER wipes or unbinds the secure elements while `blobExists` remains `true`. -/
+theorem vault_factory_reset_flash_first_no_strand (v : VaultState) (seBound : Bool)
+    (hnp : v.ksPend = false) (hb : v.blobExists = true)
+    (hnw : v.seWiped = false) (ha : v.se1Attempts ≠ 0) :
+    let (v', b', rc) := vaultFactoryReset v seBound true false
+    rc = .error ∧ v'.seWiped = false ∧ b' = seBound ∧ v'.blobExists = true := by
+  simp [vaultFactoryReset, vaultUnlock, hnp, hb, hnw, ha]
+
+/-- Theorem 12.6 (Factory Reset Clean-Slate Unbind):
+    With valid PIN and working flash erase on an active vault, `vaultFactoryReset` clears the
+    blob + pending flag, wipes SE secrets, and unbinds chips (`seBound' = false`). -/
+theorem vault_factory_reset_clean_slate (v : VaultState) (seBound : Bool)
+    (hnp : v.ksPend = false) (hb : v.blobExists = true)
+    (hnw : v.seWiped = false) (ha : v.se1Attempts ≠ 0) :
+    let (v', b', rc) := vaultFactoryReset v seBound true true
+    rc = .ok ∧ v'.blobExists = false ∧ v'.ksPend = false ∧ v'.seWiped = true ∧ b' = false := by
+  simp [vaultFactoryReset, vaultUnlock, hnp, hb, hnw, ha]
+
 inductive BankStatus where
   | none
   | partialP

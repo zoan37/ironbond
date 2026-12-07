@@ -122,9 +122,12 @@ static bool g_ks_pend;
 static bool g_blob_exists;
 static uint8_t g_se1_attempts;
 static bool g_se_wiped;
+static bool g_se_bound;
+static bool g_se_paired;
 static bool g_flash_erase_ok;
 static int g_se_release_calls;
 static int g_se_wipe_calls;
+static int g_se_unbind_calls;
 
 static bool str_eq(const char *a, const char *b)
 {
@@ -184,6 +187,10 @@ int hw_storage_erase(const char *name)
         g_ks_pend = false;
         return 0;
     }
+    if (str_eq(name, "atecc_pair") || str_eq(name, "optiga_pbs") || str_eq(name, "tr01_stpub")) {
+        g_se_paired = false;  // factory reset MUST NEVER erase SE pairing records
+        return 0;
+    }
     return 0;
 }
 
@@ -235,6 +242,15 @@ se_rc_t se_wipe(int i)
     g_se_wipe_calls++;
     g_se_wiped = true;
     g_se1_attempts = 0u;
+    return SE_OK;
+}
+
+se_rc_t se_unbind(int i, const uint8_t reset_key[32])
+{
+    (void)i;
+    (void)reset_key;
+    g_se_unbind_calls++;
+    g_se_bound = false;
     return SE_OK;
 }
 
@@ -315,9 +331,57 @@ static void prove_vault_erase_bisim(void)
         assert(g_se_wipe_calls == 0 && g_blob_exists == blob0);
 }
 
+static void prove_vault_factory_reset_bisim(void)
+{
+    bool ks_pend0 = nondet_bool();
+    bool blob0 = nondet_bool();
+    uint8_t att0 = nondet_u8();
+    __CPROVER_assume(att0 <= KS_ATTEMPTS);
+    bool wiped0 = nondet_bool();
+    bool bound0 = nondet_bool();
+    bool pin_ok = nondet_bool();
+    bool flash_ok = nondet_bool();
+
+    g_ks_pend = ks_pend0;
+    g_blob_exists = blob0;
+    g_se1_attempts = att0;
+    g_se_wiped = wiped0;
+    g_se_bound = bound0;
+    g_se_paired = true;
+    g_flash_erase_ok = flash_ok;
+    g_se_release_calls = 0;
+    g_se_wipe_calls = 0;
+    g_se_unbind_calls = 0;
+
+    int left = -1;
+    ks_rc_t rc = keystore_factory_reset(pin_ok ? "123456" : "000000", &left);
+
+    uint64_t lean_rc = lean_spec_vault_factory_reset_rc(ks_pend0, blob0, (uint64_t)att0, wiped0, bound0, pin_ok, flash_ok);
+    bool lean_wiped = lean_spec_vault_factory_reset_wiped(ks_pend0, blob0, (uint64_t)att0, wiped0, bound0, pin_ok, flash_ok);
+    bool lean_blob = lean_spec_vault_factory_reset_blob(ks_pend0, blob0, (uint64_t)att0, wiped0, bound0, pin_ok, flash_ok);
+    bool lean_bound = lean_spec_vault_factory_reset_bound(ks_pend0, blob0, (uint64_t)att0, wiped0, bound0, pin_ok, flash_ok);
+
+    assert(encode_ks_rc(rc) == lean_rc);
+    assert(g_se_wiped == lean_wiped);
+    assert(g_blob_exists == lean_blob);
+    assert(g_se_bound == lean_bound);
+    // Hardware pairing records MUST NEVER be erased during factory reset!
+    assert(g_se_paired);
+    // Without valid PIN, under interrupted setup, or when flash erase fails: ZERO unbind calls!
+    if (!pin_ok || ks_pend0 || !flash_ok)
+        assert(g_se_unbind_calls == 0);
+    // On clean success: all 3 chips wiped + unbound + blob & pending marker gone!
+    if (rc == KS_OK) {
+        assert(g_se_wipe_calls == SE_COUNT);
+        assert(g_se_unbind_calls == SE_COUNT);
+        assert(!g_blob_exists && !g_ks_pend && g_se_wiped && !g_se_bound);
+    }
+}
+
 int main(void)
 {
     prove_vault_unlock_bisim();
     prove_vault_erase_bisim();
+    prove_vault_factory_reset_bisim();
     return 0;
 }

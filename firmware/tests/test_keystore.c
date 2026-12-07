@@ -598,6 +598,52 @@ static void test_policy(void)
     wallet_set_passphrase("");
 }
 
+static void test_factory_reset(void)
+{
+    memset(rec, 0, sizeof(rec));
+    ks_secret_t s1, s2, out;
+    memset(&s1, 0, sizeof(s1));
+    memset(&s2, 0, sizeof(s2));
+    s1.entropy_len = 16;
+    s2.entropy_len = 16;
+    for (int i = 0; i < 16; i++) {
+        s1.entropy[i] = (uint8_t)(0x10 + i);
+        s2.entropy[i] = (uint8_t)(0x90 + i);
+    }
+    CHECK(keystore_setup("123456", &s1) == KS_OK, "factory reset setup Seed 1");
+    CHECK(se_bind_state() == SE_BIND_BOUND, "chips bound after setup Seed 1");
+    CHECK(keystore_setup("654321", &s2) == KS_BOUND, "other seed refused before factory reset");
+
+    // Wrong PIN must NOT reset or unbind.
+    int left = -1;
+    CHECK(keystore_factory_reset("000000", &left) == KS_WRONG_PIN && left == 9,
+          "factory reset with wrong PIN refused (9 attempts left)");
+    CHECK(keystore_exists() && se_bind_state() == SE_BIND_BOUND,
+          "wrong-PIN factory reset leaves blob and SE binding intact");
+
+    // Correct PIN erases blob, wipes SEs, and unbinds chips so Seed 2 can bind cleanly!
+    CHECK(keystore_factory_reset("123456", &left) == KS_OK, "factory reset with correct PIN succeeds");
+    CHECK(!keystore_exists(), "factory reset erases sealed blob");
+    CHECK(se_bind_state() == SE_BIND_FRESH, "factory reset unbinds SEs back to SE_BIND_FRESH");
+    CHECK(keystore_setup("654321", &s2) == KS_OK, "brand-new Seed 2 binds cleanly after factory reset");
+    CHECK(keystore_unlock("654321", &out, &left) == KS_OK && !memcmp(out.entropy, s2.entropy, 16),
+          "Seed 2 unlocks cleanly with new PIN");
+
+    // policy_erase_wallet clears base wallet policy books from flash, leaves passphrase wallet zero-flash.
+    wallet_set_entropy(s2.entropy, s2.entropy_len, "");
+    uint8_t friend[20] = {0xAA, 0xBB, 0xCC, 0xDD, 0xEE};
+    intent_t in;
+    memset(&in, 0, sizeof(in));
+    in.has_recipient = 1;
+    memcpy(in.recipient, friend, 20);
+    CHECK(policy_record(&in) == 0, "recorded base wallet recipient");
+    int uses = 0;
+    uint8_t sim[20];
+    CHECK(policy_recipient(friend, &uses, sim) == RECIPIENT_KNOWN, "recipient known before erase");
+    policy_erase_wallet();
+    CHECK(policy_recipient(friend, &uses, sim) == RECIPIENT_NEW, "policy_erase_wallet cleared base wallet book");
+}
+
 int main(void)
 {
     test_primitives();
@@ -606,6 +652,7 @@ int main(void)
     test_migration();
     test_v2();
     test_policy();
+    test_factory_reset();
     printf("%d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

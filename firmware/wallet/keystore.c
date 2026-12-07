@@ -519,3 +519,43 @@ ks_rc_t keystore_update(const char *pin, const ks_secret_t *s, int *attempts_lef
     hw_zeroize(&cur, sizeof(cur));
     return rc;
 }
+
+ks_rc_t keystore_factory_reset(const char *pin, int *attempts_left)
+{
+    ks_secret_t cur;
+    uint8_t R[32];
+    memset(&cur, 0, sizeof(cur));
+    memset(R, 0, sizeof(R));
+
+    // Step 1: Authenticate current PIN and recover current seed entropy (needed for reset_key).
+    ks_rc_t rc = keystore_unlock(pin, &cur, attempts_left);
+    if (rc != KS_OK) {
+        hw_zeroize(&cur, sizeof(cur));
+        return rc;
+    }
+
+    // Step 2 (Flash-first fail-closed): Erase the sealed blob BEFORE mutating any SE so a
+    // flash erase failure can never leave wiped/unbound chips with a surviving blob.
+    if (hw_storage_erase(BLOB_KEY) != 0) {
+        hw_zeroize(&cur, sizeof(cur));
+        return KS_ERROR;
+    }
+
+    bool all_ok = (hw_storage_erase(PENDING_KEY) == 0);
+    // Step 3: Wipe all 3 SE secrets, then unbind reset-key-bound chips back to fresh state
+    // (preserving SE pairing keys in flashstore).
+    for (int i = 0; i < SE_COUNT; i++) {
+        if (se_wipe(i) != SE_OK)
+            all_ok = false;
+    }
+    for (int i = 0; i < SE_COUNT; i++) {
+        reset_key(i, &cur, R);
+        if (se_unbind(i, R) != SE_OK)
+            all_ok = false;
+    }
+
+    last_refill_failed = false;
+    hw_zeroize(R, sizeof(R));
+    hw_zeroize(&cur, sizeof(cur));
+    return all_ok ? KS_OK : KS_WIPE_FAILED;
+}

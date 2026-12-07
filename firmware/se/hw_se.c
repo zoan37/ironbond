@@ -188,3 +188,14 @@ se_rc_t se_wipe(int idx)
         return atc_wipe();
     return SE_ERROR;
 }
+
+se_rc_t se_unbind(int idx, const uint8_t reset_key[32])
+{
+    if (idx == 0)
+        return SE_OK;  // TROPIC01 has no reset-key binding
+    if (idx == 1)
+        return opt_unbind(reset_key);
+    if (idx == 2)
+        return atc_unbind(reset_key);
+    return SE_ERROR;
+}

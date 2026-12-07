@@ -42,5 +42,8 @@ se_rc_t opt_refill(const uint8_t reset_key[32]);
 se_rc_t opt_release(const uint8_t proof[32], uint8_t secret[32], uint8_t *attempts_left);
 se_rc_t opt_attempts_left(uint8_t *left);
 se_rc_t opt_wipe(void);
+// Authenticated factory reset: verify reset_key matches Trust Anchor 0xE0E8 and
+// confirm 0xE0E8 can accept a new seed (creation state). Preserves optiga_pbs.
+se_rc_t opt_unbind(const uint8_t reset_key[32]);
 // Returns the expected final access-condition metadata blob for an OID (for tests).
 bool opt_policy_metadata(uint16_t oid, const uint8_t **out, size_t *len);

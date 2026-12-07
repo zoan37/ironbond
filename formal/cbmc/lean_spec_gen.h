@@ -93,6 +93,22 @@ static inline bool lean_spec_vault_erase_wiped(bool seWiped, bool flashEraseOk) 
     return (((!(flashEraseOk))) ? (seWiped) : (true));
 }
 
+static inline uint64_t lean_spec_vault_factory_reset_rc(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {
+    (void)seBound; return (((((!(ksPend))) && ((((!((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))))) && (pinCorrect))))) ? (((flashEraseOk) ? (0ULL) : (4ULL))) : ((((((!(ksPend))) && ((((!((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))))) && ((((!(pinCorrect))) && (((((se1Attempts) == (1ULL))) && ((!(flashEraseOk))))))))))) ? (4ULL) : (((ksPend) ? (3ULL) : ((((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))) ? (4ULL) : (((pinCorrect) ? (0ULL) : (((((se1Attempts) == (1ULL))) ? (2ULL) : (1ULL))))))))))));
+}
+
+static inline bool lean_spec_vault_factory_reset_wiped(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {
+    (void)seBound; return (((((!(ksPend))) && ((((!((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))))) && (pinCorrect))))) ? (((flashEraseOk) ? (true) : (seWiped))) : (((ksPend) ? (seWiped) : ((((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))) ? (seWiped) : (((pinCorrect) ? (seWiped) : (((((se1Attempts) == (1ULL))) ? (true) : (seWiped))))))))));
+}
+
+static inline bool lean_spec_vault_factory_reset_blob(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {
+    (void)seBound; return (((((!(ksPend))) && ((((!((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))))) && (pinCorrect))))) ? (((flashEraseOk) ? (false) : (blobExists))) : ((((((!(ksPend))) && ((((!((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))))) && ((((!(pinCorrect))) && (((((se1Attempts) == (1ULL))) && ((!(flashEraseOk))))))))))) ? (blobExists) : (((ksPend) ? (blobExists) : ((((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))) ? (blobExists) : (((pinCorrect) ? (blobExists) : (((((se1Attempts) == (1ULL))) ? (false) : (blobExists))))))))))));
+}
+
+static inline bool lean_spec_vault_factory_reset_bound(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {
+    return (((((((!(ksPend))) && ((((!((((!(blobExists))) || (((seWiped) || (((se1Attempts) == (0ULL))))))))) && (pinCorrect))))) && (flashEraseOk))) ? (false) : (seBound));
+}
+
 static inline uint64_t lean_spec_policy_flash_delta(bool hasPassphrase) {
     return ((hasPassphrase) ? (0ULL) : (1ULL));
 }

@@ -19,7 +19,19 @@
 #include "seedflow.h"
 #include "wallet.h"
 
-typedef enum { S_IDLE, S_UNLOCK, S_AUTH_CHANGE, S_MESSAGE, S_NEW, S_CONFIRM, S_REMEMBER, S_FORGET } state_t;
+typedef enum {
+    S_IDLE,
+    S_UNLOCK,
+    S_MANAGE,
+    S_AUTH_CHANGE,
+    S_CONFIRM_RESET,
+    S_AUTH_RESET,
+    S_MESSAGE,
+    S_NEW,
+    S_CONFIRM,
+    S_REMEMBER,
+    S_FORGET,
+} state_t;
 
 static hw_display_t *disp;
 static state_t state;
@@ -29,7 +41,10 @@ static HW_SECRET_BSS char first[KS_PIN_MAX + 1];
 static char note[40];
 static uint32_t remember_since;
 static bool remember_released;
+static uint32_t reset_hold_start;
+static int reset_last_pm;
 #define REMEMBER_GUARD_MS 500u
+#define RESET_HOLD_MS 3000u
 
 static void message_ex(const char *title, hw_color_t color, const char *l1, const char *l2, const char *l3,
                        state_t next, bool can_recover)
@@ -71,6 +86,8 @@ void security_clear_ram(void)
     stored_fp = 0;
     stored_fp_valid = false;
     msg_can_recover = false;
+    reset_hold_start = 0;
+    reset_last_pm = -1;
     state = S_IDLE;
 }
 
@@ -257,7 +274,7 @@ void security_draw_page(void)
     intent_add(&in, "Passphrase", pdesc, 0);
     intent_add(&in, "Secure chips",
                sim_se ? "SIMULATED (dev)" : rdp0_hw ? "TROPIC01+OPTG+608B (RDP0!)" : "TROPIC01 + OPTIGA + ATECC608", 0);
-    review_draw(disp, &in, "< >  X change PIN  OK lock");
+    review_draw(disp, &in, "< >  X manage  OK lock");
 }
 
 bool security_lock_now(void)
@@ -291,14 +308,55 @@ bool security_page_ok(void)
     return false;
 }
 
+static void draw_manage(void)
+{
+    gfx_clear(disp, C_BLACK);
+    disp->fill_rect(disp, 0, 0, disp->width, 40, C_AMBER);
+    gfx_text_centered(disp, 4, "SECURITY", 2, C_BLACK, C_AMBER);
+    gfx_text_wrapped(disp, 8, 56, "OK   Change PIN / passphrase", 28, 1, C_WHITE, C_BLACK);
+    gfx_text_wrapped(disp, 8, 108, ">    Factory reset (erase all)", 28, 1, C_RED, C_BLACK);
+    gfx_text_wrapped(disp, 8, 144, "Erases stored seed, policy books, and unbinds chips so a new seed can be set.",
+                     28, 1, C_GREY, C_BLACK);
+    uint16_t bar = disp->height - 36;
+    disp->fill_rect(disp, 0, bar, disp->width, 36, C_DARK);
+    gfx_text_centered(disp, bar + 10, "X back   > reset   OK PIN", 1, C_GREY, C_DARK);
+}
+
+static void draw_confirm_reset(int permille)
+{
+    if (permille < 0) {
+        gfx_clear(disp, C_BLACK);
+        disp->fill_rect(disp, 0, 0, disp->width, 40, C_RED);
+        gfx_text_centered(disp, 4, "FACTORY RESET", 2, C_BLACK, C_RED);
+        gfx_text_wrapped(disp, 8, 52, "DANGER: Erases stored seed, policy books, and unbinds secure chips.", 28, 1,
+                         C_WHITE, C_BLACK);
+        gfx_text_wrapped(disp, 8, 128, "Only proceed if your 24-word backup is verified safe!", 28, 1, C_AMBER,
+                         C_BLACK);
+        gfx_text_wrapped(disp, 8, 192, "Hold OK for 3 seconds, then enter your current PIN to confirm.", 28, 1, C_GREY,
+                         C_BLACK);
+        permille = 0;
+    }
+    uint16_t bar = disp->height - 36;
+    disp->fill_rect(disp, 0, bar, disp->width, 36, C_DARK);
+    if (permille > 0) {
+        uint16_t fill = (uint16_t)((uint32_t)disp->width * (uint32_t)permille / 1000u);
+        if (fill > disp->width)
+            fill = disp->width;
+        disp->fill_rect(disp, 0, bar, fill, 36, C_RED);
+        gfx_text_centered(disp, bar + 10, "HOLDING OK...", 1, C_WHITE, fill > disp->width / 2 ? C_RED : C_DARK);
+    } else {
+        gfx_text_centered(disp, bar + 10, "X cancel   HOLD OK 3s", 1, C_GREY, C_DARK);
+    }
+}
+
 bool security_page_manage(void)
 {
     if (keystore_storage_error() || keystore_setup_interrupted())
         return false;
     if (!keystore_exists() || !stored_active || !wallet_has_seed())
         return false;
-    pinflow_start(disp, "CURRENT PIN", "Verify PIN to change PIN/pass", 1);
-    state = S_AUTH_CHANGE;
+    draw_manage();
+    state = S_MANAGE;
     return true;
 }
 
@@ -436,6 +494,104 @@ bool security_tick(uint8_t pressed, uint8_t held)
         } else {
             message_ex("ERROR", C_RED, "Unlock failed (chip or storage error).", "Press X to recover with 24 words,",
                        "or OK to try again.", S_UNLOCK, true);
+        }
+        return true;
+    }
+
+    case S_MANAGE:
+        if (pressed & BTN_MASK(BTN_REJECT)) {
+            state = S_IDLE;
+            return false;
+        }
+        if (pressed & BTN_MASK(BTN_APPROVE)) {
+            pinflow_start(disp, "CURRENT PIN", "Verify PIN to change PIN/pass", 1);
+            state = S_AUTH_CHANGE;
+            return true;
+        }
+        if (pressed & BTN_MASK(BTN_RIGHT)) {
+            remember_since = hw_millis();
+            remember_released = false;
+            reset_hold_start = 0;
+            reset_last_pm = -1;
+            draw_confirm_reset(-1);
+            state = S_CONFIRM_RESET;
+            return true;
+        }
+        return true;
+
+    case S_CONFIRM_RESET: {
+        bool ok_held = (held & BTN_MASK(BTN_APPROVE)) != 0;
+        if (!ok_held) {
+            remember_released = true;
+            if (reset_hold_start != 0) {
+                reset_hold_start = 0;
+                reset_last_pm = 0;
+                draw_confirm_reset(0);
+            }
+        }
+        if (pressed & BTN_MASK(BTN_REJECT)) {
+            reset_hold_start = 0;
+            state = S_IDLE;
+            return false;
+        }
+        uint32_t now = hw_millis();
+        if (ok_held && remember_released && (now - remember_since >= REMEMBER_GUARD_MS)) {
+            if (reset_hold_start == 0)
+                reset_hold_start = now;
+            uint32_t elapsed = now - reset_hold_start;
+            if (elapsed >= RESET_HOLD_MS) {
+                reset_hold_start = 0;
+                pinflow_start(disp, "FACTORY RESET", "Enter current PIN to erase", 1);
+                state = S_AUTH_RESET;
+                return true;
+            }
+            int pm = (int)(elapsed * 1000u / RESET_HOLD_MS);
+            if (pm / 50 != reset_last_pm / 50) {
+                reset_last_pm = pm;
+                draw_confirm_reset(pm);
+            }
+        }
+        return true;
+    }
+
+    case S_AUTH_RESET: {
+        pinflow_result_t r = pinflow_tick(pressed, held);
+        if (r == PINFLOW_CANCELLED) {
+            state = S_IDLE;
+            return false;
+        }
+        if (r != PINFLOW_DONE)
+            return true;
+        gfx_clear(disp, C_BLACK);
+        gfx_text_centered(disp, disp->height / 2 - 8, "Factory resetting...", 1, C_GREY, C_BLACK);
+        int left = 0;
+        ks_rc_t rc = keystore_factory_reset(pinflow_pin(), &left);
+        pinflow_wipe();
+        if (rc == KS_OK || rc == KS_WIPE_FAILED) {
+            policy_erase_wallet();
+            clear_all_ram();
+            if (hw_test_seed_allowed())
+                wallet_use_test_seed();
+            if (rc == KS_OK)
+                message("FACTORY RESET", C_GREEN, "All keys erased and secure chips unbound.",
+                        "Ready to generate or restore a new seed.", NULL, S_IDLE);
+            else
+                message("PARTIAL RESET", C_AMBER, "Stored seed erased, but a chip unbind failed.",
+                        "Check chip connections or restore original words.", NULL, S_IDLE);
+            return true;
+        }
+        if (rc == KS_WRONG_PIN) {
+            char l[40];
+            fmt_attempts(l, sizeof(l), left, false);
+            message("WRONG PIN", left <= 3 ? C_RED : C_AMBER, l, "Factory reset cancelled.", NULL, S_IDLE);
+        } else if (rc == KS_WIPED || rc == KS_NO_SEED || left == 0 || !keystore_exists()) {
+            clear_all_ram();
+            if (hw_test_seed_allowed())
+                wallet_use_test_seed();
+            message("ERASED", C_RED, "Too many wrong PINs: keys locked/erased.", "Restore from your 24-word backup.",
+                    NULL, S_IDLE);
+        } else {
+            message("ERROR", C_RED, "Could not erase stored seed.", "Nothing was changed.", NULL, S_IDLE);
         }
         return true;
     }

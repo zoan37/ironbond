@@ -25,3 +25,7 @@ int policy_record(const intent_t *in);
 recipient_t policy_recipient(const uint8_t addr[20], int *uses, uint8_t similar[20]);
 // Wipe any in-RAM session policy books (called on wallet_clear / lock).
 void policy_clear_ram(void);
+// Erase the current non-passphrase wallet's persisted policy books from flash
+// and wipe RAM policy state (called during authenticated factory reset; strictly
+// zero flash operations when wallet_has_passphrase() is active).
+void policy_erase_wallet(void);

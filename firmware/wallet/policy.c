@@ -90,6 +90,18 @@ static int book_name(int kind, char out[16])
     return 0;
 }
 
+void policy_erase_wallet(void)
+{
+    if (!wallet_has_passphrase()) {
+        char name[16];
+        if (book_name(BOOK_RECIPIENTS, name) == 0)
+            (void)hw_storage_erase(name);
+        if (book_name(BOOK_AGENTS, name) == 0)
+            (void)hw_storage_erase(name);
+    }
+    policy_clear_ram();
+}
+
 static void init_empty_book(book_t *b, int kind)
 {
     memset(b, 0, sizeof(*b));

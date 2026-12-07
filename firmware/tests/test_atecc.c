@@ -461,6 +461,17 @@ int main(void)
               "torn Slot 6: re-provisioning with R repairs Slot 6 cleanly");
     }
 
+    // Authenticated factory reset: atc_unbind restores Slot 5 to atc_bootstrap_key(pair) while
+    // preserving atecc_pair so a completely different seed's reset key R2 can now bind!
+    {
+        CHECK(atc_unbind(R2) == SE_BOUND, "atc_unbind with wrong reset key R2 refused");
+        CHECK(atc_bind_state() == SE_BIND_BOUND, "chip stays bound after wrong-key atc_unbind");
+        CHECK(atc_wipe() == SE_OK && atc_unbind(R) == SE_OK, "atc_wipe + atc_unbind with current key R succeeds");
+        CHECK(atc_bind_state() == SE_BIND_FRESH, "after atc_unbind: chip reports SE_BIND_FRESH");
+        CHECK(atc_provision(A, 10, R2, s1) == SE_OK && atc_release(A, s, &left) == SE_OK && !memcmp(s, s1, 32),
+              "after atc_unbind: brand-new seed key R2 provisions and releases cleanly");
+    }
+
     // No chip at all: must fail closed (SE_BIND_UNKNOWN, never SE_BIND_FRESH).
     memset(&chip, 0, sizeof(chip));
     chip.cut_after = -1;

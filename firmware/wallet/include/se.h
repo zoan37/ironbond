@@ -59,3 +59,7 @@ se_rc_t se_attempts_left(int idx, uint8_t *left);
 // Destroys the secret (no key needed: it can only destroy). The chip stays bound
 // to its reset key. Returns SE_OK if destroyed, SE_ERROR if wipe could not complete.
 se_rc_t se_wipe(int idx);
+// Unbinds a reset-key-bound chip back to its fresh/bootstrap state using the
+// current seed's reset_key (authenticated factory reset only). Preserves hardware
+// pairing keys so the board can bind to a brand-new seed without replacing chips.
+se_rc_t se_unbind(int idx, const uint8_t reset_key[32]);

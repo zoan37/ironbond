@@ -869,6 +869,41 @@ se_rc_t opt_wipe(void)
     return ok ? SE_OK : SE_ERROR;
 }
 
+se_rc_t opt_unbind(const uint8_t reset_key[32])
+{
+    // Verify reset_key against Trust Anchor 0xE0E8. While 0xE0E8 is in creation state
+    // (LcsO == 0x01), opt_provision() can install a fresh Trust Anchor for a new seed
+    // while preserving optiga_pbs. If 0xE0E8 was irreversibly locked to operational
+    // (LcsO == 0x07), return SE_BOUND honestly.
+    se_rc_t rc = SE_ERROR;
+    uint8_t sk[32], pub65[65], cert[320];
+    if (opt_ensure_paired() != SE_OK)
+        return SE_ERROR;
+    p256_derive_key(reset_key, sk);
+    bool pk_ok = p256_public_key(sk, pub65);
+    hw_zeroize(sk, sizeof(sk));
+    if (!pk_ok || !open_app())
+        return SE_ERROR;
+
+    uint16_t cert_len = sizeof(cert);
+    optiga_lib_status_t v = UTIL(optiga_util_read_data(util, OPT_OID_ANCHOR, 0, cert, &cert_len));
+    if (v == OPTIGA_LIB_SUCCESS && cert_len > 0 && !cert_matches_pub(cert, cert_len, pub65)) {
+        rc = SE_BOUND;
+        goto out;
+    }
+    if (obj_is_creation(OPT_OID_ANCHOR)) {
+        // Clear 0xE0E8 content (1 zero byte) or leave replaceable in creation state.
+        static const uint8_t empty[1] = {0};
+        (void)write_obj(OPT_OID_ANCHOR, empty, 0);
+        rc = SE_OK;
+    } else {
+        rc = SE_BOUND;
+    }
+out:
+    close_app();
+    return rc;
+}
+
 int opt_selftest_ro(char *out, size_t cap)
 {
     if (!open_app()) {

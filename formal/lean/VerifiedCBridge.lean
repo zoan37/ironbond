@@ -983,6 +983,84 @@ theorem ast_vaultErase_wiped_sound (v : VaultState) (pinOk flashOk : Bool) :
     (vaultErase v flashOk).1.seWiped := by
   cases flashOk <;> cases v.seWiped <;> rfl
 
+def env_vaultReset (v : VaultState) (seBound pinOk flashOk : Bool) : Env
+  | "ksPend"       => .bv v.ksPend
+  | "blobExists"   => .bv v.blobExists
+  | "se1Attempts"  => .nv v.se1Attempts
+  | "seWiped"      => .bv v.seWiped
+  | "seBound"      => .bv seBound
+  | "pinCorrect"   => .bv pinOk
+  | "flashEraseOk" => .bv flashOk
+  | _              => .nv 0
+
+def vaultResetAuthOk : CExpr :=
+  CExpr.and (CExpr.not (.var "ksPend"))
+    (CExpr.and (CExpr.not vaultErrCond) (.var "pinCorrect"))
+
+def vaultResetWipeFail : CExpr :=
+  CExpr.and (CExpr.not (.var "ksPend"))
+    (CExpr.and (CExpr.not vaultErrCond)
+      (CExpr.and (CExpr.not (.var "pinCorrect"))
+        (CExpr.and (CExpr.eq (.var "se1Attempts") (.u64 1)) (CExpr.not (.var "flashEraseOk")))))
+
+def ast_vaultFactoryReset_rc : CExpr :=
+  CExpr.ite vaultResetAuthOk
+    (CExpr.ite (.var "flashEraseOk") (.u64 0) (.u64 4))
+    (CExpr.ite vaultResetWipeFail (.u64 4) ast_vaultUnlock_rc)
+
+def ast_vaultFactoryReset_wiped : CExpr :=
+  CExpr.ite vaultResetAuthOk
+    (CExpr.ite (.var "flashEraseOk") (.bool true) (.var "seWiped"))
+    ast_vaultUnlock_wiped
+
+def ast_vaultFactoryReset_blob : CExpr :=
+  CExpr.ite vaultResetAuthOk
+    (CExpr.ite (.var "flashEraseOk") (.bool false) (.var "blobExists"))
+    (CExpr.ite vaultResetWipeFail (.var "blobExists") ast_vaultUnlock_blob)
+
+def ast_vaultFactoryReset_bound : CExpr :=
+  CExpr.ite (CExpr.and vaultResetAuthOk (.var "flashEraseOk")) (.bool false) (.var "seBound")
+
+/-- Soundness Theorem B22a: `ast_vaultFactoryReset_rc` equals `encodeKsRc (vaultFactoryReset ...).2.2`. -/
+theorem ast_vaultFactoryReset_rc_sound (v : VaultState) (seBound pinOk flashOk : Bool) :
+    (eval (env_vaultReset v seBound pinOk flashOk) ast_vaultFactoryReset_rc).asNat =
+    encodeKsRc (vaultFactoryReset v seBound pinOk flashOk).2.2 := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases seBound <;> cases pinOk <;> cases flashOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultFactoryReset_rc, vaultResetAuthOk, vaultResetWipeFail, ast_vaultUnlock_rc, vaultErrCond,
+          vaultFactoryReset, vaultUnlock, encodeKsRc, env_vaultReset, eval, CVal.asNat, CVal.asBool]
+
+/-- Soundness Theorem B22b: `ast_vaultFactoryReset_wiped` equals `(vaultFactoryReset ...).1.seWiped`. -/
+theorem ast_vaultFactoryReset_wiped_sound (v : VaultState) (seBound pinOk flashOk : Bool) :
+    (eval (env_vaultReset v seBound pinOk flashOk) ast_vaultFactoryReset_wiped).asBool =
+    (vaultFactoryReset v seBound pinOk flashOk).1.seWiped := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases seBound <;> cases pinOk <;> cases flashOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultFactoryReset_wiped, vaultResetAuthOk, ast_vaultUnlock_wiped, vaultErrCond,
+          vaultFactoryReset, vaultUnlock, env_vaultReset, eval, CVal.asNat, CVal.asBool]
+
+/-- Soundness Theorem B22c: `ast_vaultFactoryReset_blob` equals `(vaultFactoryReset ...).1.blobExists`. -/
+theorem ast_vaultFactoryReset_blob_sound (v : VaultState) (seBound pinOk flashOk : Bool) :
+    (eval (env_vaultReset v seBound pinOk flashOk) ast_vaultFactoryReset_blob).asBool =
+    (vaultFactoryReset v seBound pinOk flashOk).1.blobExists := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases seBound <;> cases pinOk <;> cases flashOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultFactoryReset_blob, vaultResetAuthOk, vaultResetWipeFail, ast_vaultUnlock_blob, vaultErrCond,
+          vaultFactoryReset, vaultUnlock, env_vaultReset, eval, CVal.asNat, CVal.asBool]
+
+/-- Soundness Theorem B22d: `ast_vaultFactoryReset_bound` equals `(vaultFactoryReset ...).2.1`. -/
+theorem ast_vaultFactoryReset_bound_sound (v : VaultState) (seBound pinOk flashOk : Bool) :
+    (eval (env_vaultReset v seBound pinOk flashOk) ast_vaultFactoryReset_bound).asBool =
+    (vaultFactoryReset v seBound pinOk flashOk).2.1 := by
+  rcases v with ⟨kp, be, att, sw⟩
+  cases kp <;> cases be <;> cases sw <;> cases seBound <;> cases pinOk <;> cases flashOk <;>
+    by_cases h0 : att = 0 <;> by_cases h1 : att = 1 <;>
+    simp [h0, h1, ast_vaultFactoryReset_bound, vaultResetAuthOk, vaultErrCond,
+          vaultFactoryReset, vaultUnlock, env_vaultReset, eval, CVal.asNat, CVal.asBool]
+
 -- ============================================================================
 -- 13. 25th-Word Plausible Deniability Policy AST (`policy.c`)
 -- ============================================================================
@@ -1484,6 +1562,22 @@ def emitHeader : String :=
     "",
     "static inline bool lean_spec_vault_erase_wiped(bool seWiped, bool flashEraseOk) {",
     s!"    return {emitExpr ast_vaultErase_wiped};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_vault_factory_reset_rc(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {",
+    s!"    (void)seBound; return {emitExpr ast_vaultFactoryReset_rc};",
+    "}",
+    "",
+    "static inline bool lean_spec_vault_factory_reset_wiped(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {",
+    s!"    (void)seBound; return {emitExpr ast_vaultFactoryReset_wiped};",
+    "}",
+    "",
+    "static inline bool lean_spec_vault_factory_reset_blob(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {",
+    s!"    (void)seBound; return {emitExpr ast_vaultFactoryReset_blob};",
+    "}",
+    "",
+    "static inline bool lean_spec_vault_factory_reset_bound(bool ksPend, bool blobExists, uint64_t se1Attempts, bool seWiped, bool seBound, bool pinCorrect, bool flashEraseOk) {",
+    s!"    return {emitExpr ast_vaultFactoryReset_bound};",
     "}",
     "",
     "static inline uint64_t lean_spec_policy_flash_delta(bool hasPassphrase) {",

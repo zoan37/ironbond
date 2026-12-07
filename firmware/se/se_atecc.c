@@ -614,6 +614,28 @@ se_rc_t atc_wipe(void)
     return rc;
 }
 
+se_rc_t atc_unbind(const uint8_t reset_key[32])
+{
+    // Authenticated factory reset: restore Slot 5 (ATC_SLOT_RESET) to the per-device
+    // bootstrap key using the current seed's reset_key, preserving atecc_pair.
+    uint8_t boot[32];
+    session_t s;
+    se_rc_t rc = begin_recovery(&s);
+    if (rc != SE_OK)
+        return rc;
+    atc_bootstrap_key(s.pair, boot);
+    atecc_rc_t wr = atecc_write_enc(ATC_SLOT_RESET, ATC_SLOT_RESET, reset_key, s.sn, boot);
+    if (wr == ATECC_OK)
+        rc = SE_OK;
+    else if (wr == ATECC_BUS_ERROR)
+        rc = SE_ERROR;
+    else
+        rc = SE_BOUND;
+    hw_zeroize(boot, sizeof(boot));
+    end(&s);
+    return rc;
+}
+
 se_bind_state_t atc_bind_state(void)
 {
     uint8_t cfg2[32] = {0};
