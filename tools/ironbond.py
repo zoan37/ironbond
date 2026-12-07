@@ -55,6 +55,7 @@ STATUS = {0: "ok", 1: "rejected", 2: "refused", 3: "busy", 4: "bad request"}
 HL_KINDS = {
     "withdraw": 0, "usdsend": 1, "spotsend": 2, "approveagent": 3,
     "cdeposit": 4, "cwithdraw": 5, "delegate": 6, "usdclasstransfer": 7, "approvebuilderfee": 8,
+    "acceptterms": 9,
 }
 DEFAULT_PATH = "m/44'/60'/0'/0/0"
 

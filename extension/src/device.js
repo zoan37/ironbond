@@ -33,24 +33,27 @@ function setAddressUi(addr, note) {
 async function refreshAddress() {
   if (!client) { setAddressUi('', 'Connect and unlock your device to view address.'); return; }
   if (addrRefreshBtn) addrRefreshBtn.disabled = true;
-  try {
-    const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
-    if (me.status !== 'ok') {
-      setAddressUi('', `Device ${me.status} — unlock on device, then click Refresh.`);
-      return;
+  return withClient(async () => {
+    if (!client) { setAddressUi('', 'Connect and unlock your device to view address.'); return; }
+    try {
+      const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
+      if (me.status !== 'ok') {
+        setAddressUi('', `Device ${me.status} — unlock on device, then click Refresh.`);
+        return;
+      }
+      const check = me.pubkey && addressOf(me.pubkey);
+      if (!check || check !== me.address?.toLowerCase()) {
+        setAddressUi('', 'STOP: public key does not match address!');
+        log('STOP: public key does not match the address');
+        return;
+      }
+      setAddressUi(me.address);
+      log(`address: ${me.address}`);
+    } catch (e) {
+      setAddressUi('', 'Could not read address — unlock device and click Refresh.');
+      log(`address read: ${e?.message || e}`);
     }
-    const check = me.pubkey && addressOf(me.pubkey);
-    if (!check || check !== me.address?.toLowerCase()) {
-      setAddressUi('', 'STOP: public key does not match address!');
-      log('STOP: public key does not match the address');
-      return;
-    }
-    setAddressUi(me.address);
-    log(`address: ${me.address}`);
-  } catch (e) {
-    setAddressUi('', 'Could not read address — unlock device and click Refresh.');
-    log(`address read: ${e?.message || e}`);
-  }
+  });
 }
 
 if (addrCopyBtn) addrCopyBtn.onclick = async () => {
@@ -66,19 +69,22 @@ if (addrRefreshBtn) addrRefreshBtn.onclick = () => refreshAddress();
 if (addrVerifyBtn) addrVerifyBtn.onclick = async () => {
   if (!client) return;
   log('Compare address on device screen and press OK...');
-  try {
-    const me = await client.request(MSG.SHOW_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
-    if (me.status !== 'ok') { log(`verify: ${me.status}`); return; }
-    const check = me.pubkey && addressOf(me.pubkey);
-    if (!check || check !== me.address?.toLowerCase()) {
-      log('STOP: public key does not match the address');
-      return;
+  return withClient(async () => {
+    if (!client) return;
+    try {
+      const expected = await account();
+      const me = await client.request(MSG.SHOW_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
+      if (me.status !== 'ok') { log(`verify: ${me.status}`); return; }
+      if (!me.address || me.address.toLowerCase() !== expected.address) {
+        log('STOP: verified address does not match pubkey-derived address');
+        return;
+      }
+      setAddressUi(me.address);
+      log(`verified on device: ${me.address}`);
+    } catch (e) {
+      log(`verify failed: ${e?.message || e}`);
     }
-    setAddressUi(me.address);
-    log(`verified on device: ${me.address}`);
-  } catch (e) {
-    log(`verify failed: ${e?.message || e}`);
-  }
+  });
 };
 
 function notifyBgStatus(connected) {
@@ -383,7 +389,8 @@ async function serveClient(method, params) {
           : permitTypedDataToRequest(td, me.address);
       digest = hashTypedData(td);
     } catch (e) {
-      log(`refused before the device: ${e.message}`);
+      const detail = td ? ` [domain=${td.domain?.name ?? '?'} primaryType=${td.primaryType ?? '?'} fields=${(td.types?.[td.primaryType] || []).map((f) => `${f.name}:${f.type}`).join(',')}]` : '';
+      log(`refused before the device: ${e.message}${detail}`);
       return { error: { code: e instanceof Refused ? 4200 : 4100, message: e.message } };
     }
     return deviceSign(req, { digest, pubkey: me.pubkey, vOffset: 27 }, joinSignature);

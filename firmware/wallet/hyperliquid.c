@@ -22,6 +22,7 @@ static const char *primary_type(hl_kind_t k)
     case HL_TOKEN_DELEGATE: return "HyperliquidTransaction:TokenDelegate";
     case HL_USD_CLASS_TRANSFER: return "HyperliquidTransaction:UsdClassTransfer";
     case HL_APPROVE_BUILDER_FEE: return "HyperliquidTransaction:ApproveBuilderFee";
+    case HL_ACCEPT_TERMS: return "Hyperliquid:AcceptTerms";
     }
     return "";
 }
@@ -176,6 +177,8 @@ int hl_validate(const hl_action_t *a, const char **why)
         else if (!is_fee_rate(a->amount))
             *why = "Bad max fee rate (expected e.g. 0.01%)";
         break;
+    case HL_ACCEPT_TERMS:
+        break;
     case HL_WITHDRAW:
     case HL_USD_SEND:
     case HL_SPOT_SEND:
@@ -273,6 +276,9 @@ void hl_digest(const hl_action_t *a, uint8_t digest[32])
         f[n++] = (eip712_field_t){.name = "maxFeeRate", .type = EIP712_STRING, .str = a->amount};
         f[n++] = (eip712_field_t){.name = "builder", .type = EIP712_ADDRESS, .addr = agent};
         f[n++] = (eip712_field_t){.name = "nonce", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
+        break;
+    case HL_ACCEPT_TERMS:
+        f[n++] = (eip712_field_t){.name = "time", .type = EIP712_UINT64, .u64 = a->time_or_nonce};
         break;
     }
     uint8_t dom[32], sh[32];
@@ -410,6 +416,11 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         in->risk = RISK_WARN;
         snprintf(in->warning, sizeof(in->warning),
                  "This builder may charge up to %s extra fee on trades routed through them.", a->amount);
+        break;
+    case HL_ACCEPT_TERMS:
+        intent_init(in, net, rgb, "Accept Terms");
+        intent_add(in, "Action", "Accept Hyperliquid Terms of Use & Privacy Policy", 0);
+        intent_add(in, "Request time", t, 0);
         break;
     }
     if ((a->kind == HL_WITHDRAW || a->kind == HL_USD_SEND || a->kind == HL_SPOT_SEND) &&

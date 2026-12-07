@@ -1380,6 +1380,18 @@ static void test_hl_staking_seaport_nft(void)
     snprintf(a.amount, sizeof(a.amount), "0.01");  // missing '%'
     CHECK(hl_intent(&a, &in, &why) != 0, "HL ApproveBuilderFee refuses malformed rate without %%");
 
+    memset(&a, 0, sizeof(a));
+    a.kind = HL_ACCEPT_TERMS;
+    a.mainnet = true;
+    a.signature_chain_id = 0x66eee;
+    a.time_or_nonce = 1735689600005ULL;
+    CHECK(hl_intent(&a, &in, &why) == 0 && !strcmp(in.action, "Accept Terms"),
+          "HL AcceptTerms intent decodes cleanly");
+    hl_digest(&a, digest);
+    tohex(digest, 32, hex);
+    CHECK(!strcmp(hex, "b21d6d6a93e08998afeaa0ee06a841dfccde0842ad3cf1552618c752c50a3cc4"),
+          "HL AcceptTerms EIP-712 digest matches JS reference");
+
     // 2. OpenSea Seaport 1.6 order: sell any ERC-721 NFT for ETH + OpenSea fee.
     seaport_order_t o;
     memset(&o, 0, sizeof(o));

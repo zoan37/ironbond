@@ -169,7 +169,7 @@ static void prove_all_kinds(void)
     int rc = hl_intent(&a, &in, &why);
 
     if (rc == 0) {
-        assert((unsigned)a.kind <= (unsigned)HL_APPROVE_BUILDER_FEE);
+        assert((unsigned)a.kind <= (unsigned)HL_ACCEPT_TERMS);
         assert(in.nfields > 0 && !in.overflow);
 
         if (a.kind == HL_APPROVE_AGENT) {

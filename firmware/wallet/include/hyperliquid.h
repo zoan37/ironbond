@@ -18,6 +18,7 @@ typedef enum {
     HL_TOKEN_DELEGATE = 6,
     HL_USD_CLASS_TRANSFER = 7,
     HL_APPROVE_BUILDER_FEE = 8,
+    HL_ACCEPT_TERMS = 9,
 } hl_kind_t;
 
 typedef struct {

@@ -44,6 +44,10 @@ const HL_TYPES = {
     kind: 8,
     fields: [['hyperliquidChain', 'string'], ['maxFeeRate', 'string'], ['builder', 'address'], ['nonce', 'uint64']],
   },
+  'Hyperliquid:AcceptTerms': {
+    kind: 9,
+    fields: [['hyperliquidChain', 'string'], ['time', 'uint64']],
+  },
 };
 
 export class Refused extends Error {
@@ -129,7 +133,7 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
     if (typeof v !== 'boolean') throw new Refused(`Malformed ${label} in Hyperliquid request.`);
     return u8(v ? 1 : 0);
   };
-  const usesNonce = spec.kind >= 3;
+  const usesNonce = spec.kind >= 3 && spec.kind <= 8;
   let p = concat(
     tlv(T.PATH, path), tlv(T.HL_KIND, u8(spec.kind)), tlv(T.HL_MAINNET, u8(chain === 'Mainnet' ? 1 : 0)),
     tlv(T.HL_SIG_CHAIN, u64Checked(td.domain.chainId, 'chainId')),
@@ -147,6 +151,8 @@ export function hlTypedDataToRequest(typed, path = DEFAULT_PATH) {
     p = concat(p, tlv(T.HL_AMOUNT, reqStr(m.amount, 'amount')), tlv(T.HL_FLAG, reqBool(m.toPerp, 'toPerp')));
   } else if (spec.kind === 8) {
     p = concat(p, tlv(T.HL_DEST, reqStr(m.builder, 'builder')), tlv(T.HL_AMOUNT, reqStr(m.maxFeeRate, 'maxFeeRate')));
+  } else if (spec.kind === 9) {
+    // Hyperliquid:AcceptTerms carries only hyperliquidChain + time (already encoded above).
   } else {
     p = concat(p, tlv(T.HL_DEST, reqStr(m.destination, 'destination')), tlv(T.HL_AMOUNT, reqStr(m.amount, 'amount')));
     if (spec.kind === 2) p = concat(p, tlv(T.HL_TOKEN, reqStr(m.token, 'token')));

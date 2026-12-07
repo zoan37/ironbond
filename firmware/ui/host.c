@@ -394,7 +394,7 @@ static void handle_sign_hl(void)
     const uint8_t *kind = proto_tlv_get(&req, T_HL_KIND, &klen);
     const uint8_t *mainnet = proto_tlv_get(&req, T_HL_MAINNET, &mlen);
     if (!proto_tlv_check(&req, allowed, sizeof(allowed)) || !get_path() || !kind || klen != 1 ||
-        *kind > HL_APPROVE_BUILDER_FEE || !mainnet || mlen != 1 ||
+        *kind > HL_ACCEPT_TERMS || !mainnet || mlen != 1 ||
         !proto_tlv_u64(&req, T_HL_SIG_CHAIN, &a.signature_chain_id) ||
         !proto_tlv_u64(&req, T_HL_TIME, &a.time_or_nonce) || !get_ae()) {
         refuse("Malformed request");
