@@ -57,6 +57,18 @@ static bool is_printable_ascii(const uint8_t *p, size_t len)
     return true;
 }
 
+static bool is_nonblank_printable_ascii(const uint8_t *p, size_t len)
+{
+    bool non_space = false;
+    for (size_t i = 0; i < len; i++) {
+        if (p[i] < 0x20u || p[i] > 0x7Eu)
+            return false;
+        if (p[i] != ' ')
+            non_space = true;
+    }
+    return non_space;
+}
+
 static bool is_valid_ident(const uint8_t *p, size_t len)
 {
     if (len == 0 || len > EIP712_GEN_MAX_IDENT)
@@ -219,8 +231,8 @@ int eip712_gen_parse(const uint8_t *raw, size_t len, const uint8_t signer_addr[2
         *why = "Invalid EIP-712 domain name length";
         return -1;
     }
-    if (!is_printable_ascii(raw + pos, dn_len)) {
-        *why = "Non-printable EIP-712 domain name";
+    if (!is_nonblank_printable_ascii(raw + pos, dn_len)) {
+        *why = "Blank or non-printable EIP-712 domain name";
         return -1;
     }
     memcpy(out->domain_name, raw + pos, dn_len);
@@ -482,9 +494,16 @@ int eip712_gen_intent(const eip712_generic_t *g, intent_t *in, const char **why)
     // (is_valid_ident), making domain-label spoofing by message fields impossible.
     // Domain name/version and string values use is_address=2 (lay_exact) so spaces
     // are rendered byte-for-byte and never collapsed.
-    intent_add(in, "Domain name", g->domain_name, 2);
-    if (g->domain_mask & EIP712_DOM_VERSION)
-        intent_add(in, "Domain version", g->domain_version, 2);
+    {
+        char qdom[EIP712_GEN_MAX_DOMAIN_NAME + 4];
+        snprintf(qdom, sizeof(qdom), "\"%s\"", g->domain_name);
+        intent_add(in, "Domain name", qdom, 2);
+    }
+    if (g->domain_mask & EIP712_DOM_VERSION) {
+        char qver[EIP712_GEN_MAX_DOMAIN_VER + 4];
+        snprintf(qver, sizeof(qver), "\"%s\"", g->domain_version);
+        intent_add(in, "Domain version", qver, 2);
+    }
     if (g->domain_mask & EIP712_DOM_CHAIN_ID) {
         char ch[48];
         const char *cname = chain_label(g->chain_id);

@@ -437,6 +437,7 @@ seedflow_result_t seedflow_tick(uint8_t pressed)
             quit_return_stage = S_DEVICE_WORDS;
             stage = S_CONFIRM_QUIT;
         } else if (ok) {
+            hw_zeroize(device_words, sizeof(device_words));
             stage = S_SEED_WORDS;
         }
         break;

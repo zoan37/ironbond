@@ -49,8 +49,11 @@ static bool is_psbt;
 static btc_tx_t btx;              // the PSBT under review (points into upload[])
 static uint8_t sigs[MAX_SIGS][64];
 static bool sigs_ready;           // PSBT signatures, fetched with MSG_PSBT_SIG
-static uint8_t upload[32768];     // MSG_UPLOAD buffer (a PSBT with its previous transactions)
+static uint8_t upload[65536];     // MSG_UPLOAD buffer (PSBTs with full prev-txs, incl. large exchange batches)
 static size_t upload_len;
+static uint8_t ae_r0s[MAX_SIGS][33];
+static xmr_clsag_t clsag_sig;
+static uint8_t clsag_out[16 * 32 + 64];
 static bool is_sol;               // Solana: sol_msg is signed with Ed25519
 static bool is_pq;                // Post-quantum (ML-DSA-65 / SLH-DSA-128s) signing request
 static pq_alg_t pq_alg;
@@ -90,7 +93,7 @@ static uint32_t session_start_ms;
 static uint32_t sigs_fetched_mask;
 #define AE_TIMEOUT_MS 30000
 #define HOST_SESSION_IDLE_MS 30000u
-#define HOST_SESSION_MAX_MS 420000u  // 5m idle + up to 2m active multi-packet fetch extension
+#define HOST_SESSION_MAX_MS 120000u  // up to 2m active approved multi-packet fetch extension
 
 static void ae_cancel(void);
 
@@ -129,6 +132,18 @@ static void host_reset_session(bool cancel_ui)
 // pending or approved ends here, so nothing from one session runs on another.
 void host_set_blocked(bool b)
 {
+    if (!b && blocked) {
+        // Discard any stale/partial bytes queued while locked or in a modal screen
+        // before unblocking so pre-queued frames cannot execute immediately on unlock.
+        uint8_t discard[64];
+        for (int i = 0; i < 8; i++) {
+            if (hw_transport_read(discard, sizeof(discard), 0) <= 0)
+                break;
+        }
+        hw_zeroize(discard, sizeof(discard));
+        hw_zeroize(&rx, sizeof(rx));
+        proto_rx_init(&rx);
+    }
     blocked = b;
     if (!b)
         return;
@@ -138,18 +153,29 @@ void host_set_blocked(bool b)
 void host_clear_ram(void)
 {
     host_reset_session(true);
+    ae_cancel();
     xmr_tx_clear(&xtx);
     hw_zeroize(&rx, sizeof(rx));
     proto_rx_init(&rx);
     hw_zeroize(sigs, sizeof(sigs));
     sigs_ready = false;
+    nsig = 0;
+    v_offset = 0;
     hw_zeroize(&intent, sizeof(intent));
     hw_zeroize(digests, sizeof(digests));
+    hw_zeroize(ae_commits, sizeof(ae_commits));
+    hw_zeroize(ae_r0s, sizeof(ae_r0s));
+    hw_zeroize(&clsag_sig, sizeof(clsag_sig));
+    hw_zeroize(clsag_out, sizeof(clsag_out));
     hw_zeroize(&btx, sizeof(btx));
     hw_zeroize(upload, sizeof(upload));
     upload_len = 0;
     hw_zeroize(sol_msg, sizeof(sol_msg));
     sol_len = 0;
+    hw_zeroize(sol_path, sizeof(sol_path));
+    hw_zeroize(xmr_path, sizeof(xmr_path));
+    hw_zeroize(pq_out, sizeof(pq_out));
+    pq_out_len = 0;
     hw_zeroize(pq_payload, sizeof(pq_payload));
     pq_payload_len = 0;
     hw_zeroize(pq_sk, sizeof(pq_sk));
@@ -185,7 +211,9 @@ bool host_waiting_for_user(void)
 
 bool host_session_active(uint32_t now_ms)
 {
-    bool approved_transfer = xmr_ki_left > 0 || xmr_tx_ready || sigs_ready || fw_staging;
+    // Only ALREADY-APPROVED multi-packet transfers pause idle auto-lock; unauthenticated
+    // fw_staging must never suppress idle auto-lock.
+    bool approved_transfer = xmr_ki_left > 0 || xmr_tx_ready || sigs_ready;
     return approved_transfer && (now_ms - session_rx_ms < HOST_SESSION_IDLE_MS) &&
            (now_ms - session_start_ms < HOST_SESSION_MAX_MS);
 }
@@ -323,6 +351,8 @@ static void reset_sign_modes(void)
 // screen up until the user dismisses it.
 static void refuse(const char *why)
 {
+    if (!why)
+        why = "Invalid request";
     if (is_fw_update || fw_staging) {
         hw_fw_stage_abort();
         fw_staging = false;
@@ -705,8 +735,9 @@ static void handle_address(bool show)
         uint32_t major = (uint32_t)sub[0] | (uint32_t)sub[1] << 8 | (uint32_t)sub[2] << 16 | (uint32_t)sub[3] << 24;
         uint32_t minor = (uint32_t)sub[4] | (uint32_t)sub[5] << 8 | (uint32_t)sub[6] << 16 | (uint32_t)sub[7] << 24;
         if (!proto_tlv_check(&req, allowed_xmr, sizeof(allowed_xmr)) || (sv && sl != 8) || !xmr_path_from_req() ||
+            major >= 50u || minor >= 200u ||
             xmr_address(xmr_path, 3, major, minor, address, sizeof(address))) {
-            respond(ST_BAD_REQUEST, "Only m/44'/128'/a' Monero accounts");
+            respond(ST_BAD_REQUEST, "Only m/44'/128'/a' Monero accounts (subaddress < 50/200)");
             return;
         }
         if (!show) {
@@ -714,7 +745,7 @@ static void handle_address(bool show)
             respond(ST_OK, NULL);
             return;
         }
-        char idx[32];
+        char idx[40];
         snprintf(idx, sizeof(idx), major || minor ? "subaddress %lu/%lu" : "primary address", (unsigned long)major,
                  (unsigned long)minor);
         intent_init(&intent, "MONERO", 0xFF6600, "Verify address");
@@ -979,6 +1010,7 @@ static void handle_xmr_key_image(void)
         return;
     }
     xmr_ki_left--;  // every answered request counts, ours or not
+    session_rx_ms = hw_millis();
     uint32_t index = (uint32_t)idx[0] | (uint32_t)idx[1] << 8 | (uint32_t)idx[2] << 16 | (uint32_t)idx[3] << 24;
     uint32_t major = (uint32_t)sub[0] | (uint32_t)sub[1] << 8 | (uint32_t)sub[2] << 16 | (uint32_t)sub[3] << 24;
     uint32_t minor = (uint32_t)sub[4] | (uint32_t)sub[5] << 8 | (uint32_t)sub[6] << 16 | (uint32_t)sub[7] << 24;
@@ -1061,6 +1093,7 @@ static void handle_xmr_tx_part(void)
         respond(ST_BAD_REQUEST, "No such part");
         return;
     }
+    session_rx_ms = hw_millis();
     respond(ST_OK, NULL);
 }
 
@@ -1074,35 +1107,37 @@ static void handle_xmr_tx_bp(void)
         return;
     }
     xmr_tx_set_bp(&xtx, h);
+    session_rx_ms = hw_millis();
     respond(ST_OK, NULL);
 }
 
 static void handle_xmr_tx_clsag(void)
 {
     static const uint8_t allowed[] = {T_INDEX};
-    static xmr_clsag_t sig;
-    static uint8_t out[16 * 32 + 64];
     uint8_t idx;
     begin_response();
     if (!xmr_tx_ready || !proto_tlv_check(&req, allowed, sizeof(allowed)) || !tlv_fixed(T_INDEX, &idx, 1)) {
         respond(ST_BAD_REQUEST, xmr_tx_ready ? "Malformed request" : "No approved Monero transaction");
         return;
     }
-    if (xmr_tx_clsag(&xtx, idx, &sig)) {
+    if (xmr_tx_clsag(&xtx, idx, &clsag_sig)) {
         respond(ST_REFUSED, "Can't sign that input (range proof hash missing, or already signed)");
         return;
     }
     // Independent post-sign Bellcore check before releasing CLSAG signature.
     volatile uint32_t chk =
-        xmr_clsag_verify_checked(xtx.prehash, XMR_RING, xtx.in[idx].P, xtx.in[idx].C, xtx.in[idx].pseudo_out, &sig);
+        xmr_clsag_verify_checked(xtx.prehash, XMR_RING, xtx.in[idx].P, xtx.in[idx].C, xtx.in[idx].pseudo_out, &clsag_sig);
     if (chk != XMR_CHECK_OK)
         fault_detected();
     if (chk != XMR_CHECK_OK)
         fault_detected();
-    memcpy(out, sig.s, 16 * 32);
-    memcpy(out + 512, sig.c1, 32);
-    memcpy(out + 544, sig.D, 32);
-    proto_tlv_add(&resp, T_DATA, out, sizeof(out));
+    memcpy(clsag_out, clsag_sig.s, 16 * 32);
+    memcpy(clsag_out + 512, clsag_sig.c1, 32);
+    memcpy(clsag_out + 544, clsag_sig.D, 32);
+    proto_tlv_add(&resp, T_DATA, clsag_out, sizeof(clsag_out));
+    hw_zeroize(&clsag_sig, sizeof(clsag_sig));
+    hw_zeroize(clsag_out, sizeof(clsag_out));
+    session_rx_ms = hw_millis();
     respond(ST_OK, NULL);
     bool all = true;
     for (size_t i = 0; i < xtx.n_in; i++)
@@ -1435,10 +1470,6 @@ static void handle(void)
         hw_fw_stage_abort();
         fw_staging = false;
     }
-    if ((req.type == MSG_XMR_KEY_IMAGE && xmr_ki_left > 0) ||
-        ((req.type == MSG_XMR_TX_PART || req.type == MSG_XMR_TX_BP || req.type == MSG_XMR_TX_CLSAG) && xmr_tx_ready) ||
-        (req.type == MSG_FW_UPLOAD && fw_staging))
-        session_rx_ms = hw_millis();
     switch (req.type) {
     case MSG_INFO: {
         char text[256];
@@ -1532,6 +1563,13 @@ static void handle_ae_reveal(void)
     begin_response();
     if (state != H_AE_WAIT) {
         respond(ST_BAD_REQUEST, "Nothing is waiting to be signed");
+        return;
+    }
+    if (hw_millis() - ae_since > AE_TIMEOUT_MS) {
+        respond(ST_REFUSED, "Signing session timed out");
+        ae_cancel();
+        review_draw_result(disp, false, "Timed out. Nothing was signed.");
+        state = H_RESULT;
         return;
     }
     state = H_IDLE;
@@ -1701,15 +1739,15 @@ static void finish_signing(flow_result_t res)
     } else if (res == FLOW_APPROVED && ae) {
         REQUIRE_APPROVED(res);
         // Anti-exfil step 1: commit to our nonces, then wait for the host's data.
-        static uint8_t r0s[MAX_SIGS][33];
         uint8_t priv[32];
         const char *why = NULL;
         bool ok = true;
         for (int i = 0; ok && i < nsig; i++)
-            ok = sign_key(i, priv, &why) == 0 && secp_ae_signer_commit(digests[i], priv, ae_commits[i], r0s[i]) == 0;
+            ok = sign_key(i, priv, &why) == 0 && secp_ae_signer_commit(digests[i], priv, ae_commits[i], ae_r0s[i]) == 0;
         hw_zeroize(priv, sizeof(priv));
         if (ok) {
-            proto_tlv_add(&resp, T_AE_R0, r0s, (uint16_t)(33 * nsig));
+            proto_tlv_add(&resp, T_AE_R0, ae_r0s, (uint16_t)(33 * nsig));
+            hw_zeroize(ae_r0s, sizeof(ae_r0s));
             respond(ST_OK, NULL);
             review_draw_result(disp, true, "Finishing with your computer...");
             ae_since = hw_millis();
@@ -1717,6 +1755,7 @@ static void finish_signing(flow_result_t res)
             state = H_AE_WAIT;
             return;
         }
+        hw_zeroize(ae_r0s, sizeof(ae_r0s));
         respond(ST_REFUSED, why ? why : "Signing failed");
         res = FLOW_REJECTED;
     } else if (res == FLOW_APPROVED && is_psbt) {

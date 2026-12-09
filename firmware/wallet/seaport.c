@@ -382,13 +382,16 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         return -1;
     }
     bool has_variable = false;
+    bool has_variable_offer = false;
     bool has_erc721_offer = false;
     bool has_suspicious_erc721_offer = false;
     for (uint8_t i = 0; i < o->n_offer; i++) {
         if (validate_item(o->chain_id, &o->offer[i], why) != 0)
             return -1;
-        if (memcmp(o->offer[i].start_amount, o->offer[i].end_amount, 32) != 0)
+        if (memcmp(o->offer[i].start_amount, o->offer[i].end_amount, 32) != 0) {
             has_variable = true;
+            has_variable_offer = true;
+        }
         if (o->offer[i].item_type == SEAPORT_ERC721) {
             has_erc721_offer = true;
             u256_t tid;
@@ -468,6 +471,10 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),
                  "DANGER: Your Seaport auction payout drops below 10%% (or to ZERO)! A buyer can take your asset(s) for almost nothing.");
+    } else if (has_variable_offer) {
+        in->risk = RISK_DANGER;
+        snprintf(in->warning, sizeof(in->warning),
+                 "DANGER: Your Seaport offered amount changes over time (variable offer)! A buyer can wait to take the maximum offered amount.");
     } else if (has_suspicious_erc721_offer) {
         in->risk = RISK_DANGER;
         snprintf(in->warning, sizeof(in->warning),

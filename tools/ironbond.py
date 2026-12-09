@@ -21,6 +21,7 @@ import hashlib
 import argparse
 import json
 import os
+import re
 import select
 import socket
 import struct
@@ -399,7 +400,7 @@ def _hl_digest(kind, mainnet, sig_chain, to, amount, token, agent, agent_name, t
         tstr = "HyperliquidTransaction:ApproveBuilderFee(string hyperliquidChain,string maxFeeRate,address builder,uint64 nonce)"
         vals = [keccak256(chain_s), keccak256(amount.encode()), _abi_addr(to), _abi_u256(time_ms)]
     elif kind == "acceptterms":
-        tstr = "HyperliquidTransaction:AcceptTerms(string hyperliquidChain,uint64 time)"
+        tstr = "Hyperliquid:AcceptTerms(string hyperliquidChain,uint64 time)"
         vals = [keccak256(chain_s), _abi_u256(time_ms)]
     else:
         raise ValueError(f"unknown Hyperliquid kind: {kind}")
@@ -1174,13 +1175,21 @@ def main():
             dev, MSG_SIGN_EVM_TX, tlv(T_PATH, args.path) + tlv(T_RAW, raw),
             v_offset=0, digest=keccak256(raw), pubkey=pub)
     elif args.cmd == "btc-xpub":
-        resp = dev.request(MSG_GET_XPUB, tlv(T_PATH, args.path))
+        m = re.fullmatch(r"m/(\d+)['h]/(\d+)['h]/(\d+)['h]", args.path)
+        if not m:
+            raise ValueError(f"unsupported account path: {args.path}")
+        purpose, coin, acct = (int(x) for x in m.groups())
+        kind = {(44, 3): "pkh", (84, 0): "wpkh", (84, 1): "wpkh", (86, 0): "tr", (86, 1): "tr"}.get((purpose, coin))
+        if kind is None:
+            raise ValueError(f"unsupported purpose/coin {purpose}'/{coin}' for btc-xpub")
+        canon_path = f"m/{purpose}'/{coin}'/{acct}'"
+        resp = dev.request(MSG_GET_XPUB, tlv(T_PATH, canon_path))
         out = result(resp)
         if out["status"] == "ok":
             fp = resp[T_FINGERPRINT].hex()
-            kind = "tr" if args.path.startswith("m/86") else "wpkh"
-            out.update(xpub=resp[T_XPUB].decode(), fingerprint=fp,
-                       descriptor=f"{kind}([{fp}/{args.path[2:].replace(chr(39), 'h')}]{resp[T_XPUB].decode()}/<0;1>/*)")
+            xpub = resp[T_XPUB].decode()
+            out.update(xpub=xpub, fingerprint=fp,
+                       descriptor=f"{kind}([{fp}/{purpose}h/{coin}h/{acct}h]{xpub}/<0;1>/*)")
     elif args.cmd == "sign-psbt":
         data = open(args.file, "rb").read()
         raw = data if data.startswith(b"psbt\xff") else base64.b64decode(data.strip())

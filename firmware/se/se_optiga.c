@@ -42,12 +42,14 @@ static const uint8_t md_open[] = {0x20, 0x05, TAG_CHANGE, 0x03, CONF_BINDING};
 static const uint8_t md_open_anchor[] = {0x20, 0x08, TAG_CHANGE, 0x03, CONF_BINDING, TAG_TYPE, 0x01, TYPE_TRUST_ANCHOR};
 
 // Final access-condition policy (works identically on OPTIGA Trust M V1 and V3):
-//   E140 Binding secret Read: Never (blocks plaintext I2C read after pairing; LcsO stays creation on dev boards).
+//   E140 Binding secret Read: Never (blocks plaintext I2C read after pairing; upgraded to
+//                       Change: Int(E0E8), Read: Never once Trust Anchor E0E8 is provisioned).
 //   E0E8 Trust Anchor   Change: Int(E0E8) AND Conf. Read/Execute: Conf. Type: Trust Anchor.
 //   E0F1 OPRF P-256 key Execute: Luc(E120) AND Conf. Change: Conf (wipe/re-provision only destroys d).
 //   E120 Attempt count  Change: Int(E0E8) AND Conf. Read: Conf.
 //   F1D0 Check tag      Change: Conf. Read: Conf.
 static const uint8_t md_binding[] = {0x20, 0x03, TAG_READ, 0x01, 0xFF};
+static const uint8_t md_binding_bound[] = {0x20, 0x08, TAG_CHANGE, 0x03, INT_ANCHOR, TAG_READ, 0x01, 0xFF};
 static const uint8_t md_anchor[] = {0x20, 0x16, TAG_CHANGE, 0x07, INT_ANCHOR, AC_AND, CONF_BINDING,
                                     TAG_READ, 0x03, CONF_BINDING, TAG_EXECUTE, 0x03, CONF_BINDING,
                                     TAG_TYPE, 0x01, TYPE_TRUST_ANCHOR};
@@ -57,7 +59,8 @@ static const uint8_t md_counter[] = {0x20, 0x0E, TAG_CHANGE, 0x07, INT_ANCHOR, A
                                      TAG_READ, 0x03, CONF_BINDING};
 static const uint8_t md_check[] = {0x20, 0x0A, TAG_CHANGE, 0x03, CONF_BINDING, TAG_READ, 0x03, CONF_BINDING};
 
-_Static_assert(sizeof(md_binding) == 2 + 0x03 && sizeof(md_anchor) == 2 + 0x16 && sizeof(md_key) == 2 + 0x0E &&
+_Static_assert(sizeof(md_binding) == 2 + 0x03 && sizeof(md_binding_bound) == 2 + 0x08 &&
+                   sizeof(md_anchor) == 2 + 0x16 && sizeof(md_key) == 2 + 0x0E &&
                    sizeof(md_counter) == 2 + 0x0E && sizeof(md_check) == 2 + 0x0A && sizeof(md_open) == 2 + 0x05 &&
                    sizeof(md_open_anchor) == 2 + 0x08,
                "metadata length bytes");
@@ -593,12 +596,24 @@ out:
     return rc;
 }
 
-static bool obj_is_creation(uint16_t oid)
+typedef enum {
+    OBJ_CREATION = 0,
+    OBJ_NON_CREATION = 1,
+    OBJ_IO_ERR = 2,
+} obj_lcs_t;
+
+static obj_lcs_t obj_lcs(uint16_t oid)
 {
     uint8_t md[64];
     uint16_t md_len = sizeof(md);
-    return UTIL(optiga_util_read_metadata(util, oid, md, &md_len)) == OPTIGA_LIB_SUCCESS &&
-           metadata_is_creation(md, md_len);
+    if (UTIL(optiga_util_read_metadata(util, oid, md, &md_len)) != OPTIGA_LIB_SUCCESS)
+        return OBJ_IO_ERR;
+    return metadata_is_creation(md, md_len) ? OBJ_CREATION : OBJ_NON_CREATION;
+}
+
+static bool obj_is_creation(uint16_t oid)
+{
+    return obj_lcs(oid) == OBJ_CREATION;
 }
 
 // Verify that E140 (Platform Binding Secret) has Read=Never (0xFF), migrating
@@ -651,8 +666,9 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
     }
     if (!anchor_ready) {
         snprintf(opt_diag, sizeof(opt_diag), "anc_ro");
-        if (!obj_is_creation(OPT_OID_ANCHOR)) {
-            rc = SE_BOUND;
+        obj_lcs_t alcs = obj_lcs(OPT_OID_ANCHOR);
+        if (alcs != OBJ_CREATION) {
+            rc = (alcs == OBJ_NON_CREATION) ? SE_BOUND : SE_ERROR;
             goto out;
         }
         snprintf(opt_diag, sizeof(opt_diag), "anc_cert");
@@ -672,6 +688,13 @@ se_rc_t opt_provision(const uint8_t proof[32], uint8_t max_attempts, const uint8
         snprintf(opt_diag, sizeof(opt_diag), "anc_md");
         // Reconcile anchor metadata in case an earlier setup was interrupted after writing cert.
         if (!write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
+            goto out;
+    }
+    // Now that Trust Anchor 0xE0E8 is installed, lock 0xE140 Change to Int(0xE0E8) alongside
+    // Read=Never while in creation state (blocks plaintext I2C PBS overwrite once LcsO=Operational).
+    if (obj_lcs(OPT_OID_BINDING) == OBJ_CREATION) {
+        snprintf(opt_diag, sizeof(opt_diag), "e140_chg");
+        if (!write_md(OPT_OID_BINDING, md_binding_bound, sizeof(md_binding_bound)))
             goto out;
     }
 
@@ -891,8 +914,9 @@ se_rc_t opt_rebind(const uint8_t old_reset_key[32], const uint8_t new_reset_key[
         rc = SE_BOUND;
         goto out;
     }
-    if (!obj_is_creation(OPT_OID_ANCHOR)) {
-        rc = SE_BOUND;
+    obj_lcs_t alcs = obj_lcs(OPT_OID_ANCHOR);
+    if (alcs != OBJ_CREATION) {
+        rc = (alcs == OBJ_NON_CREATION) ? SE_BOUND : SE_ERROR;
         goto out;
     }
     p256_derive_key(new_reset_key, sk);
@@ -913,13 +937,50 @@ out:
 
 se_bind_state_t opt_bind_state(void)
 {
-    uint8_t md[64];
-    uint16_t md_len = sizeof(md);
+    uint8_t pbs[OPTIGA_SHARED_SECRET_MAX_LENGTH];
+    int ps = se_secret_store_read("optiga_pbs", pbs, sizeof(pbs));
+    hw_zeroize(pbs, sizeof(pbs));
+    if (ps == SE_SECRET_ERROR)
+        return SE_BIND_UNKNOWN;
+
+    uint8_t md[64], bmd[64], cert[320];
+    uint16_t md_len = sizeof(md), bmd_len = sizeof(bmd), cert_len = sizeof(cert);
     if (!open_app())
         return SE_BIND_UNKNOWN;
     se_bind_state_t st = SE_BIND_UNKNOWN;
-    if (UTIL(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len)) == OPTIGA_LIB_SUCCESS)
-        st = metadata_is_creation(md, md_len) ? SE_BIND_FRESH : SE_BIND_BOUND;
+    if (ps == SE_SECRET_NOT_FOUND) {
+        // Factory-fresh unpaired chip: read metadata/anchor in plain mode so NEW SEED never deadlocks.
+        optiga_lib_status_t r_anc = UTIL_PLAIN(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len));
+        optiga_lib_status_t r_bnd = UTIL_PLAIN(optiga_util_read_metadata(util, OPT_OID_BINDING, bmd, &bmd_len));
+        if (r_anc == OPTIGA_LIB_SUCCESS && r_bnd == OPTIGA_LIB_SUCCESS) {
+            const uint8_t *rv = NULL;
+            uint8_t rlen = 0;
+            bool pbs_locked = metadata_find_tag(bmd, bmd_len, TAG_READ, &rv, &rlen) && rlen == 1 && rv[0] == 0xFFu;
+            if (!metadata_is_creation(md, md_len) || pbs_locked) {
+                st = SE_BIND_BOUND;
+            } else {
+                optiga_lib_status_t r_dat = UTIL_PLAIN(optiga_util_read_data(util, OPT_OID_ANCHOR, 0, cert, &cert_len));
+                if (r_dat == OPTIGA_LIB_SUCCESS)
+                    st = (cert_len == 0) ? SE_BIND_FRESH : SE_BIND_BOUND;
+                else if (r_dat & OPTIGA_DEVICE_ERROR)
+                    st = SE_BIND_FRESH;  // unwritten / empty trust anchor object
+            }
+        }
+    } else {
+        // Paired chip: read both metadata and anchor presence over the shielded connection.
+        if (UTIL(optiga_util_read_metadata(util, OPT_OID_ANCHOR, md, &md_len)) == OPTIGA_LIB_SUCCESS) {
+            if (!metadata_is_creation(md, md_len)) {
+                st = SE_BIND_BOUND;
+            } else {
+                optiga_lib_status_t r_dat = UTIL(optiga_util_read_data(util, OPT_OID_ANCHOR, 0, cert, &cert_len));
+                if (r_dat == OPTIGA_LIB_SUCCESS)
+                    st = (cert_len == 0) ? SE_BIND_FRESH : SE_BIND_BOUND;
+                else if (r_dat & OPTIGA_DEVICE_ERROR)
+                    st = SE_BIND_FRESH;
+            }
+        }
+    }
+    hw_zeroize(cert, sizeof(cert));
     close_app();
     return st;
 }

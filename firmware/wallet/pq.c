@@ -234,8 +234,10 @@ int pq_derive_keypair(const char *path, pq_alg_t *alg_out,
                       uint8_t key_hash[32], const char **why)
 {
     uint8_t raw_seed[SLH128S_SEED_BYTES];  // 48 bytes covers both ML-DSA (32) and SLH-DSA (48)
-    uint8_t local_pk[PQ_MAX_PK_BYTES];
-    uint8_t local_sk[PQ_MAX_SK_BYTES];
+    // Keep 6 KB temporary PQ keypair buffers in HW_SECRET_BSS (SRAM2, RDP1-blocked from SWD
+    // and auto-erased on reset) instead of the SRAM3 stack; also avoids ESP32 stack overflow.
+    static HW_SECRET_BSS uint8_t local_pk[PQ_MAX_PK_BYTES];
+    static HW_SECRET_BSS uint8_t local_sk[PQ_MAX_SK_BYTES];
     pq_alg_t alg = 0;
     uint32_t acct = 0, idx = 0;
     int rc = -1;

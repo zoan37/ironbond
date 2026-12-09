@@ -68,6 +68,7 @@ void signflow_start(hw_display_t *d, const intent_t *in, const char *why)
     refused_why = why;
     approval = 0;
     page = 0;
+    pages = 0;
     risk_copy = in ? (uint32_t)in->risk : (uint32_t)RISK_DANGER;
     risk_inv = ~risk_copy;
     hold_start = 0;
@@ -125,7 +126,7 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
             signflow_redraw();
             return FLOW_ACTIVE;
         }
-        if (fh((uint32_t)page) + 1 < fh((uint32_t)pages) || fh(stage) != ST_REVIEW)
+        if (pages <= 0 || fh((uint32_t)pages) == 0u || fh((uint32_t)page) + 1 < fh((uint32_t)pages) || fh(stage) != ST_REVIEW)
             return FLOW_ACTIVE;
         if (cur->risk == RISK_NONE && risk_copy == (uint32_t)RISK_NONE && risk_inv == ~(uint32_t)RISK_NONE)
             return approve();

@@ -422,6 +422,14 @@ out:
     return rc;
 }
 
+static __attribute__((noinline)) void ks_scrub_stack(void)
+{
+    // Overwrite residual stack frames (e.g. ChaCha20 partial-block tmp[64] in
+    // hash-pinned trezor-crypto) so decrypted plaintext does not linger in SRAM3.
+    uint8_t z[512];
+    hw_zeroize(z, sizeof(z));
+}
+
 ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
 {
     uint8_t blob[BLOB_LEN], k[32], payload[PAYLOAD_LEN], tag[16], pend[1], post_left[SE_COUNT];
@@ -451,6 +459,7 @@ ks_rc_t keystore_unlock(const char *pin, ks_secret_t *out, int *attempts_left)
     rfc7539_auth(&c, blob, HDR_LEN);
     chacha20poly1305_decrypt(&c, ct, pt, PAYLOAD_LEN);
     rfc7539_finish(&c, HDR_LEN, PAYLOAD_LEN, tag);
+    ks_scrub_stack();
     memcpy(payload, pt, PAYLOAD_LEN);
     hw_zeroize(ct, sizeof(ct));
     hw_zeroize(pt, sizeof(pt));

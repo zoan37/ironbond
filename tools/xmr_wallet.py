@@ -103,8 +103,8 @@ class XmrWallet:
         transfers, owned = self.outputs(all_accounts=True, skip_spent=False)
         if not transfers:
             return {"outputs": 0}
-        by_key = {o["P"]: o for o in owned}
-        missing = [t["pubkey"] for t in transfers if bytes.fromhex(t["pubkey"]) not in by_key]
+        by_key = {(o["tx_hash"], o["global"]): o for o in owned}
+        missing = [t["pubkey"] for t in transfers if (t["tx_hash"], t["global_index"]) not in by_key]
         if missing:
             raise RuntimeError(f"could not derive tx pubkey for {len(missing)} transfer(s); aborting key-image sync")
         r = cw.result(self.dev.request(MSG_XMR_KI_SYNC, cw.tlv(cw.T_PATH, self.path) + cw.tlv(cw.T_LEN, struct.pack("<Q", len(transfers)))))
@@ -112,7 +112,7 @@ class XmrWallet:
             raise RuntimeError(f"device: {r}")
         signed = []
         for t in transfers:  # in the wallet's global m_transfers order, as import_key_images expects
-            o = by_key[bytes.fromhex(t["pubkey"])]
+            o = by_key[(t["tx_hash"], t["global_index"])]
             resp = self.dev.request(MSG_XMR_KEY_IMAGE, cw.tlv(T_XMR_TXPUB, o["tx_pub"]) + cw.tlv(T_XMR_INDEX, struct.pack("<I", o["out_index"])) +
                                     cw.tlv(T_XMR_OUTKEY, o["P"]) + cw.tlv(T_XMR_SUB, struct.pack("<II", o["major"], o["minor"])))
             if cw.result(resp)["status"] != "ok":

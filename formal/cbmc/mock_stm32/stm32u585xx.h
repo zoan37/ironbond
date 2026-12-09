@@ -156,11 +156,13 @@ static uint8_t mock_usb_mmio[0x4000];
 #define USB_OTG_GRSTCTL_TXFNUM_Pos      6u
 #define USB_OTG_GRSTCTL_AHBIDL          (1u << 31)
 #define USB_OTG_GINTSTS_RXFLVL          (1u << 4)
+#define USB_OTG_GINTSTS_USBSUSP         (1u << 11)
 #define USB_OTG_GINTSTS_USBRST          (1u << 12)
 #define USB_OTG_GINTSTS_ENUMDNE         (1u << 13)
 #define USB_OTG_GINTSTS_IEPINT          (1u << 18)
 #define USB_OTG_GINTSTS_OEPINT          (1u << 19)
 #define USB_OTG_GINTMSK_RXFLVLM         (1u << 4)
+#define USB_OTG_GINTMSK_USBSUSPM        (1u << 11)
 #define USB_OTG_GINTMSK_USBRST          (1u << 12)
 #define USB_OTG_GINTMSK_ENUMDNEM        (1u << 13)
 #define USB_OTG_GINTMSK_IEPINT          (1u << 18)

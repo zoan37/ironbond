@@ -385,7 +385,7 @@ export class WalletConnectWallet {
         };
         try {
           seenIds.push(normId);
-          if (seenIds.length > 256) seenIds.splice(0, seenIds.length - 256);
+          if (seenIds.length > 4096) seenIds.splice(0, seenIds.length - 4096);
           s.seenIds = seenIds;
           await this.save();
           if (!isPlainObject(p.params) || !isPlainObject(p.params.request))
@@ -411,8 +411,10 @@ export class WalletConnectWallet {
           try {
             out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request.method, params: request.params, chainId: Number(chainId.split(':')[1]) });
           } catch (err) {
+            if (!this.sessions.has(topic)) return;
             return cacheAndReply(undefined, { code: -32603, message: err?.message || 'Internal request handler error' });
           }
+          if (!this.sessions.has(topic)) return;
           return cacheAndReply(out?.result, out?.error);
         } finally {
           this.inFlight.delete(seenKey);
@@ -485,10 +487,18 @@ export class WalletConnectWallet {
   }
 
   async disconnect(topic) {
-    if (!this.sessions.has(topic)) return;
-    await this.publish(topic, { id: payloadId(), jsonrpc: '2.0', method: 'wc_sessionDelete',
-      params: { code: 6000, message: 'Disconnected in Ironbond' } }, TAGS.wc_sessionDelete[0], TTL.day).catch(() => {});
+    const s = this.sessions.get(topic);
+    if (!s) return;
+    // Revoke local authorization immediately BEFORE awaiting any network relay call.
+    const symKey = s.symKey;
     await this.forget(topic);
+    if (symKey) {
+      const env = encodeEnvelope(symKey, {
+        id: payloadId(), jsonrpc: '2.0', method: 'wc_sessionDelete',
+        params: { code: 6000, message: 'Disconnected in Ironbond' },
+      });
+      await this.relay('irn_publish', { topic, message: env, ttl: TTL.day, tag: TAGS.wc_sessionDelete[0] }).catch(() => {});
+    }
   }
 
   async forget(topic) {

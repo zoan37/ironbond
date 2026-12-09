@@ -119,7 +119,7 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
 
     uint64_t until = p->kind == PERMIT2_SINGLE ? p->expiration : p->deadline;
     if (p->kind == PERMIT2_SINGLE && until == 0)
-        snprintf(t, sizeof(t), "Same block only");
+        snprintf(t, sizeof(t), "Block when submitted");
     else
         format_utc(until, t, sizeof(t));
     intent_add(in, p->kind == PERMIT2_SINGLE ? "Allowance expires" : "Permit valid until", t, 0);
@@ -128,9 +128,9 @@ int permit_intent(const permit_t *p, const uint8_t signer[20], intent_t *in, con
         intent_add(in, "Signature valid until", t, 0);
     }
 
-    // No clock on the device: "long-lived" is judged against the signature's own deadline.
+    // No clock on the device: "long-lived" checks both allowance expiry and sigDeadline.
     bool long_lived = (p->deadline > UINT64_MAX - YEAR_SECONDS) || (until > p->deadline + YEAR_SECONDS) ||
-                      (until > 4102444800ull);  // > 1 year, or past 2100
+                      (until > 4102444800ull) || (p->deadline > 4102444800ull);  // > 1 year, or past 2100
     in->risk = (unlimited || long_lived) ? RISK_DANGER : RISK_WARN;
     snprintf(in->warning, sizeof(in->warning),
              "%s signature, no transaction: the spender can take %s %s later, with no further prompt.",

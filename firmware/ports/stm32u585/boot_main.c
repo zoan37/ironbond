@@ -441,7 +441,10 @@ int main(void)
 #ifdef BOOT_REQUIRE_WRP
     // Production PCB check: require hardware write-protection (WRP1A, UNLOCK=0)
     // across bootloader pages 0..14 and automatic SRAM erase on reset (SRAM_RST=0, SRAM2_RST=0).
-    if (!boot_wrp_provisioned(FLASH->WRP1AR, FLASH->OPTR))
+    // Checked twice against Hamming-distant BOOT_WRP_OK sentinel against glitch bypass.
+    volatile uint32_t wrp_ok1 = boot_wrp_provisioned_checked(FLASH->WRP1AR, FLASH->OPTR);
+    volatile uint32_t wrp_ok2 = boot_wrp_provisioned_checked(FLASH->WRP1AR, FLASH->OPTR);
+    if (wrp_ok1 != BOOT_WRP_OK || wrp_ok2 != BOOT_WRP_OK)
         boot_halt("WRP or SRAM_RST not provisioned");
 #endif
 

@@ -120,6 +120,14 @@ int evm_parse_tx(const uint8_t *raw, size_t len, evm_tx_t *tx, const char **why)
         field_u256(&f[2], &tx->max_priority_fee) || field_u256(&f[3], &tx->max_fee) ||
         rlp_to_u64(&f[4], &tx->gas_limit) || field_u256(&f[6], &tx->value))
         return -1;
+    if (tx->gas_limit == 0) {
+        *why = "Gas limit cannot be zero";
+        return -1;
+    }
+    if (memcmp(tx->max_priority_fee.b, tx->max_fee.b, 32) > 0) {
+        *why = "Priority fee exceeds max fee";
+        return -1;
+    }
     if (f[5].is_list || (f[5].len != 0 && f[5].len != 20))
         return -1;
     tx->has_to = f[5].len == 20;

@@ -63,6 +63,33 @@ try {
   await new Promise((r) => setTimeout(r, 150));
   check((await call('eth_accounts')).r?.[0]?.toLowerCase() === ACCOUNT, 'second disconnected device tab does not break eth_accounts');
   check((await call('eth_getBalance', [ACCOUNT, 'latest'])).r === '0xde0b6b3a7640000', 'read-only call forwarded to the RPC');
+  // Verify the device tab populated and independently verified ALL 8 chain receive addresses.
+  let chainVals = null;
+  for (let i = 0; i < 60; i++) {
+    chainVals = await cdp.evaluate(h.dev, `({
+      eth: document.getElementById('addr-val')?.textContent,
+      btc: document.getElementById('btc-val')?.textContent,
+      btcTr: document.getElementById('btc-tr-val')?.textContent,
+      doge: document.getElementById('doge-val')?.textContent,
+      sol: document.getElementById('sol-val')?.textContent,
+      xmr: document.getElementById('xmr-val')?.textContent,
+      pqMldsa: document.getElementById('pq-mldsa-val')?.textContent,
+      pqSlh: document.getElementById('pq-slh-val')?.textContent,
+    })`);
+    if (chainVals?.pqSlh?.startsWith('ibpq1z')) break;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  check(
+    chainVals?.eth?.toLowerCase() === ACCOUNT &&
+    chainVals?.btc?.startsWith('bc1q') &&
+    chainVals?.btcTr?.startsWith('bc1p') &&
+    chainVals?.doge?.startsWith('D') &&
+    chainVals?.sol?.length >= 32 &&
+    chainVals?.xmr?.startsWith('4') && chainVals?.xmr?.length === 95 &&
+    chainVals?.pqMldsa?.startsWith('ibpq1p') &&
+    chainVals?.pqSlh?.startsWith('ibpq1z'),
+    `device tab shows all 8 verified receive addresses (ETH/BTC/Taproot/DOGE/SOL/XMR/ML-DSA/SLH-DSA)`,
+  );
   check((await call('eth_sign', [ACCOUNT, '0x' + '11'.repeat(32)])).code === 4200, 'eth_sign refused');
 
   const siwe = (domain) => `${domain} wants you to sign in with your Ethereum account:\n${acct.r[0]}\n\nSign in to the test dapp.\n\n` +

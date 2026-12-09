@@ -1,6 +1,10 @@
 // ironbond protocol codec (mirror of firmware/ui/include/proto.h). Pure, no I/O:
 // works in the extension (Web Serial / WebHID) and in Node tests (TCP to the simulator).
-export const MSG = { INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03, SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12, AE_REVEAL: 0x13, SIGN_MESSAGE: 0x14, SIGN_SEAPORT: 0x15, SIGN_EIP712: 0x16 };
+export const MSG = {
+  INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03,
+  SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12, AE_REVEAL: 0x13, SIGN_MESSAGE: 0x14, SIGN_SEAPORT: 0x15, SIGN_EIP712: 0x16,
+  PQ_GET_PUBKEY: 0x50, PQ_SHOW_ADDRESS: 0x51,
+};
 export const T = {
   PATH: 0x01, RAW: 0x02,
   HL_KIND: 0x10, HL_MAINNET: 0x11, HL_SIG_CHAIN: 0x12, HL_DEST: 0x13, HL_AMOUNT: 0x14,
@@ -10,6 +14,7 @@ export const T = {
   P_VALUE: 0x36, P_NONCE: 0x37, P_DEADLINE: 0x38, P_EXPIRATION: 0x39,
   R: 0x20, S: 0x21, V: 0x22, ADDRESS: 0x23, TEXT: 0x24, STATUS: 0x25, PUBKEY: 0x26,
   AE_COMMIT: 0x40, AE_DATA: 0x41, AE_R0: 0x42, MSG: 0x50,
+  LEN: 0x62, HASH: 0x63, PQ_ALG: 0x80,
 };
 export const STATUS = ['ok', 'rejected', 'refused', 'busy', 'bad request'];
 const VERSION = 1;
@@ -138,6 +143,16 @@ export function decodeResponse(payload) {
     const r0 = t.get(T.AE_R0);
     if (r0.length !== 33) throw new Error('malformed anti-exfil r0 TLV');
     out.r0 = r0;
+  }
+  if (t.has(T.HASH)) {
+    const h = t.get(T.HASH);
+    if (h.length !== 32) throw new Error('malformed hash TLV');
+    out.hash = h;
+  }
+  if (t.has(T.PQ_ALG)) {
+    const a = t.get(T.PQ_ALG);
+    if (a.length !== 1) throw new Error('malformed pq alg TLV');
+    out.pqAlg = a[0];
   }
   return out;
 }

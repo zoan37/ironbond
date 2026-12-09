@@ -25,15 +25,46 @@
   <div id="status">Not connected</div>
   <div id="warning" hidden></div>
   <section id="account">
-    <h2>Accounts <button id="addr-refresh" disabled style="margin-left:.5rem;font-size:13px;">Refresh</button></h2>
+    <h2>Receive addresses <button id="addr-refresh" disabled style="margin-left:.5rem;font-size:13px;">Refresh</button></h2>
     <div class="addr-label">Ethereum / HyperEVM / Hyperliquid (m/44'/60'/0'/0/0)</div>
     <div id="addr-val" class="addr-val">Connect and unlock your device to view addresses.</div>
     <button id="addr-copy" disabled>Copy ETH</button>
     <button id="addr-verify" disabled>Verify ETH on device</button>
+
     <div class="addr-label">Bitcoin Native SegWit (m/84'/0'/0'/0/0)</div>
     <div id="btc-val" class="addr-val">—</div>
     <button id="btc-copy" disabled>Copy BTC</button>
     <button id="btc-verify" disabled>Verify BTC on device</button>
+
+    <div class="addr-label">Bitcoin Taproot (m/86'/0'/0'/0/0)</div>
+    <div id="btc-tr-val" class="addr-val">—</div>
+    <button id="btc-tr-copy" disabled>Copy Taproot</button>
+    <button id="btc-tr-verify" disabled>Verify Taproot on device</button>
+
+    <div class="addr-label">Dogecoin (m/44'/3'/0'/0/0)</div>
+    <div id="doge-val" class="addr-val">—</div>
+    <button id="doge-copy" disabled>Copy DOGE</button>
+    <button id="doge-verify" disabled>Verify DOGE on device</button>
+
+    <div class="addr-label">Solana (m/44'/501'/0'/0')</div>
+    <div id="sol-val" class="addr-val">—</div>
+    <button id="sol-copy" disabled>Copy SOL</button>
+    <button id="sol-verify" disabled>Verify SOL on device</button>
+
+    <div class="addr-label">Monero (m/44'/128'/0')</div>
+    <div id="xmr-val" class="addr-val">—</div>
+    <button id="xmr-copy" disabled>Copy XMR</button>
+    <button id="xmr-verify" disabled>Verify XMR on device</button>
+
+    <div class="addr-label">Post-Quantum ML-DSA-65 (m/44'/9991'/1'/0'/0')</div>
+    <div id="pq-mldsa-val" class="addr-val">—</div>
+    <button id="pq-mldsa-copy" disabled>Copy ML-DSA</button>
+    <button id="pq-mldsa-verify" disabled>Verify ML-DSA on device</button>
+
+    <div class="addr-label">Post-Quantum SLH-DSA-128s (m/44'/9991'/2'/0'/0')</div>
+    <div id="pq-slh-val" class="addr-val">—</div>
+    <button id="pq-slh-copy" disabled>Copy SLH-DSA</button>
+    <button id="pq-slh-verify" disabled>Verify SLH-DSA on device</button>
   </section>
   <section id="sites">
     <h2>Connected websites</h2>

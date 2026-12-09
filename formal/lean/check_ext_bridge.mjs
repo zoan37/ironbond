@@ -190,12 +190,14 @@ for (const hasBinding of [false, true]) {
         assert.equal(accts.result[0], ADDRS[activeId]);
       } else {
         assert.deepEqual(accts, { result: [] });
-        if (hasBinding && boundId !== activeId) {
-          assert.ok(
-            pageEvents.some((e) => e.origin === origin && e.event === 'accountsChanged' && e.data.length === 0),
-            'wallet switch must emit accountsChanged([])',
-          );
-        }
+        // Plausible deniability: switching to a hidden 25th-word wallet MUST NOT emit
+        // an unsolicited accountsChanged event (otherwise a decoy site can tell it apart
+        // from a locked or unplugged device).
+        assert.equal(
+          pageEvents.filter((e) => e.origin === origin && e.event === 'accountsChanged').length,
+          0,
+          'eth_accounts mismatch must NOT emit accountsChanged oracle event',
+        );
       }
       checks++;
 
@@ -244,15 +246,16 @@ for (const hasBinding of [false, true]) {
       if (!specCanSwitch) assert.equal(sw.error.code, 4100);
       checks++;
 
-      // 6. Explicit wallet-switch re-approval guard on eth_requestAccounts
+      // 6. Hidden-wallet presence deniability on eth_requestAccounts:
+      // an already-bound site MUST receive immediate uniform 4100 (no modal prompt)
+      // when a different wallet is active, matching the locked/unplugged response.
       if (hasBinding && boundId !== activeId) {
         deviceCalls.length = 0;
-        approveOriginDecision = false;
         const rej = await sendPageRpc(origin, 'eth_requestAccounts');
-        assert.equal(rej.error?.code, 4001);
-        assert.ok(deviceCalls.some((c) => c.method === 'approveOrigin' && c.params[1] === true),
-          'wallet switch eth_requestAccounts must require explicit re-approval');
-        // Binding must remain the original wallet (not overwritten on reject)
+        assert.equal(rej.error?.code, 4100);
+        assert.ok(!deviceCalls.some((c) => c.method === 'approveOrigin'),
+          'already-bound origin must NOT open approveOrigin prompt on wallet mismatch (hidden-wallet oracle)');
+        // Binding must remain the original wallet
         activeDeviceAddr = ADDRS[boundId];
         const stillBound = await sendPageRpc(origin, 'eth_accounts');
         assert.deepEqual(stillBound, { result: [ADDRS[boundId]] });
@@ -306,7 +309,24 @@ for (const hasBinding of [false, true]) {
   checks++;
 }
 
-// 9. RAM-only deniability invariant: chrome.storage.local NEVER stores origin bindings
+// 9. Mid-flight revocation TOCTOU guard (Round 4): revoking an origin while eth_accounts
+// or personal_sign is awaiting the device MUST fail closed (never leak address or sign).
+{
+  const revOrigin = 'https://revoke-race.example';
+  attachPagePort(revOrigin);
+  activeDeviceAddr = ADDR_DECOY;
+  approveOriginDecision = true;
+  assert.deepEqual(await sendPageRpc(revOrigin, 'eth_requestAccounts'), { result: [ADDR_DECOY] });
+  const acctP = sendPageRpc(revOrigin, 'eth_accounts');
+  const signP = sendPageRpc(revOrigin, 'personal_sign', ['0x6869', ADDR_DECOY]);
+  await sendDeviceMgmt('site-revoke', { origin: revOrigin });
+  const [acctRes, signRes] = await Promise.all([acctP, signP]);
+  assert.deepEqual(acctRes, { result: [] }, 'revoked mid-flight eth_accounts must return []');
+  assert.equal(signRes.error?.code, 4100, 'revoked mid-flight personal_sign must fail closed with 4100');
+  checks++;
+}
+
+// 10. RAM-only deniability invariant: chrome.storage.local NEVER stores origin bindings
 assert.equal(localWrites.length, 0, `unexpected chrome.storage.local writes: ${localWrites}`);
 checks++;
 

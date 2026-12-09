@@ -635,14 +635,25 @@ def owned_outputs(daemon, transfers, view, spend_pub_for, tx_cache=None, skip_sp
             cache[tx_hash] = tx
         P = bytes.fromhex(t["pubkey"])
         keys = [o["target"].get("tagged_key", {}).get("key") or o["target"].get("key") for o in tx["vout"]]
-        index = keys.index(P.hex())
         main_Rs, extra_Rs = parse_extra_all(tx["extra"])
         sub = (t["subaddr_index"]["major"], t["subaddr_index"]["minor"])
-        cands = ([extra_Rs[index]] if index < len(extra_Rs) else []) + main_Rs
-        R = next((c for c in cands if c is not None and len(c) == 32 and onetime_pub(view, c, index, spend_pub_for(sub)) == P), None)
-        if R is None:
+        spend_pub = spend_pub_for(sub)
+        # Iterate ALL vout indices matching P.hex(): Monero consensus permits duplicate
+        # output public keys inside one tx, so checking only keys.index() would allow an
+        # unsolicited decoy copy at index 0 to break derivation for the owned copy at index > 0.
+        found = None
+        for idx, k in enumerate(keys):
+            if k != P.hex():
+                continue
+            cands = ([extra_Rs[idx]] if idx < len(extra_Rs) else []) + main_Rs
+            R = next((c for c in cands if c is not None and len(c) == 32 and onetime_pub(view, c, idx, spend_pub) == P), None)
+            if R is not None:
+                found = (idx, R)
+                break
+        if found is None:
             continue
-        out.append({"global": t["global_index"], "amount": t["amount"], "tx_pub": R, "out_index": index, "major": sub[0],
+        index, R = found
+        out.append({"tx_hash": tx_hash, "global": t["global_index"], "amount": t["amount"], "tx_pub": R, "out_index": index, "major": sub[0],
                     "minor": sub[1], "coinbase": "gen" in tx["vin"][0], "P": P, "spent": t.get("spent", False),
                     "unlocked": t.get("unlocked", True), "frozen": bool(t.get("frozen", False)),
                     "key_image": bytes.fromhex(t["key_image"]) if t.get("key_image") else None})

@@ -277,12 +277,19 @@ void security_draw_page(void)
     review_draw(disp, &in, "< >  X manage  OK lock");
 }
 
+static __attribute__((noinline)) void sec_scrub_stack(void)
+{
+    uint8_t z[512];
+    hw_zeroize(z, sizeof(z));
+}
+
 bool security_lock_now(void)
 {
     if (!stored_active && !keystore_exists())
         return false;
     host_cancel_pending("Device locked");
     clear_all_ram();
+    sec_scrub_stack();
     start_unlock();
     return true;
 }

@@ -3,6 +3,11 @@
 import assert from 'node:assert/strict';
 import { RpcError, fillTx, httpRpc } from '../src/rpc.js';
 import { Refused, codeWarning, genericTypedDataToRequest, permitTypedDataToRequest, seaportTypedDataToRequest, unsignedTx } from '../src/requests.js';
+import {
+  btcSegwitOf, btcTaprootOf, dogeAddressOf, ethChecksumAddressOf,
+  isValidSolAddress, isValidXmrAddress, pqAddressOf,
+} from '../src/addresses.js';
+import { mulG, serialize33 } from '../src/secp256k1.js';
 
 const ME = '0x9858EfFD232B4033E47d90003D41EC34EcaEda94';
 const TO = '0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045';
@@ -176,4 +181,33 @@ for (const badType of ['Permit', 'PermitSingle', 'OrderComponents', 'SafeTx', 'A
   }, ME), Refused);
 }
 ok('Generic EIP-712 accepts flat scalar schemas and refuses bytes/salt/3p-addr/uint08/>64b/hex/denylist');
+
+// Multi-chain receive address verification (Round 4: strict curve point + checksum checks)
+{
+  const g1 = serialize33(mulG(1n));
+  assert.equal(ethChecksumAddressOf(g1), '0x7E5F4552091A69125d5DfCb7b8C2659029395Bdf');
+  assert.equal(await btcSegwitOf(g1), 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4');
+  assert.ok((await dogeAddressOf(g1))?.startsWith('D'));
+  assert.ok(btcTaprootOf(g1.slice(1))?.startsWith('bc1p'));
+  // Off-curve / bad-prefix / out-of-field pubkeys MUST return null (never silently hashed!)
+  const offCurve = new Uint8Array(33);
+  offCurve[0] = 2;
+  offCurve[32] = 5;  // x = 5 has no square root for x^3 + 7 mod P
+  assert.equal(ethChecksumAddressOf(offCurve), null);
+  assert.equal(await btcSegwitOf(offCurve), null);
+  assert.equal(await dogeAddressOf(offCurve), null);
+  assert.equal(btcTaprootOf(offCurve.slice(1)), null);
+  const badPrefix = new Uint8Array(g1);
+  badPrefix[0] = 4;
+  assert.equal(await btcSegwitOf(badPrefix), null);
+  assert.equal(await dogeAddressOf(badPrefix), null);
+  // Solana & Monero & PQ checks
+  assert.equal(isValidSolAddress('11111111111111111111111111111111'), true);
+  assert.equal(isValidSolAddress('not-a-valid-sol-addr-0OIl'), false);
+  assert.equal(isValidXmrAddress('44jKQv6ZKMd5' + '1'.repeat(83)), false);  // bad checksum
+  assert.ok(pqAddressOf(1, new Uint8Array(32).fill(0x42))?.startsWith('ibpq1p'));
+  assert.ok(pqAddressOf(2, new Uint8Array(32).fill(0x42))?.startsWith('ibpq1z'));
+  assert.equal(pqAddressOf(3, new Uint8Array(32)), null);
+}
+ok('Multi-chain receive address verifiers accept valid keys/checksums and reject off-curve/malformed inputs');
 console.log(`PASS (${n})`);

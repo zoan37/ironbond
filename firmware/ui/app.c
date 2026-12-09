@@ -473,6 +473,7 @@ void app_tick(void)
 {
     if (selftest_rc != 0) {
         host_set_blocked(true);
+        (void)host_tick(0, 0);
         (void)buttons_poll();
         return;
     }
@@ -502,6 +503,7 @@ void app_tick(void)
     if (security_tick(pressed, held)) {
         sec_active = true;
         host_set_blocked(true);
+        (void)host_tick(0, 0);  // actively reject queued USB frames with ST_BUSY while locked
         return;
     }
     if (sec_active) {  // unlocked, PIN set, or cancelled: back to the app

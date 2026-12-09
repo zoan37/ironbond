@@ -223,6 +223,18 @@ static void ep1_out_arm(void)
     USB_OUTEP(1)->DOEPCTL |= USB_OTG_DOEPCTL_EPENA | USB_OTG_DOEPCTL_CNAK;
 }
 
+static void ep_in_abort(uint8_t ep)
+{
+    USB_INEP(ep)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
+    if (USB_INEP(ep)->DIEPCTL & USB_OTG_DIEPCTL_EPENA) {
+        USB_INEP(ep)->DIEPCTL |= USB_OTG_DIEPCTL_EPDIS;
+        for (uint32_t t = 0; t < USB_SPIN_LIMIT && !(USB_INEP(ep)->DIEPINT & USB_OTG_DIEPINT_EPDISD); t++) {
+        }
+        USB_INEP(ep)->DIEPINT = USB_OTG_DIEPINT_EPDISD;
+    }
+    fifo_flush_tx(ep);
+}
+
 static void configure_endpoints(uint8_t cfg)
 {
     usb_config_val = cfg;
@@ -231,8 +243,8 @@ static void configure_endpoints(uint8_t cfg)
     ep2_in_halted = 0;
     if (cfg == 1) {
         bool had_data = usb_configured || rx_head != rx_tail;
-        fifo_flush_tx(1);
-        fifo_flush_tx(2);
+        ep_in_abort(1u);
+        ep_in_abort(2u);
         // EP1 OUT: Bulk, 64 B, DATA0
         USB_OUTEP(1)->DOEPCTL = USB_OTG_DOEPCTL_SD0PID_SEVNFRM | (2u << USB_OTG_DOEPCTL_EPTYP_Pos) |
                                 USB_OTG_DOEPCTL_USBAEP | EP1_MPS;
@@ -257,10 +269,8 @@ static void configure_endpoints(uint8_t cfg)
         ep1_in_busy = false;
         ep1_out_armed = false;
         USB_OUTEP(1)->DOEPCTL |= USB_OTG_DOEPCTL_SNAK;
-        USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
-        USB_INEP(2)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
-        fifo_flush_tx(1);
-        fifo_flush_tx(2);
+        ep_in_abort(1u);
+        ep_in_abort(2u);
         rx_head = rx_tail = 0;
         hw_zeroize(rx_buf, sizeof(rx_buf));
         rx_overflow = 1;  // signal discontinuity so protocol parser resets
@@ -388,7 +398,7 @@ static void handle_setup(void)
                     } else {
                         ep1_in_halted = 0;
                         ep1_in_busy = false;
-                        fifo_flush_tx(1u);
+                        ep_in_abort(1u);
                         USB_INEP(1)->DIEPCTL = (USB_INEP(1)->DIEPCTL & ~USB_OTG_DIEPCTL_STALL) |
                                                USB_OTG_DIEPCTL_SD0PID_SEVNFRM;
                     }
@@ -401,7 +411,7 @@ static void handle_setup(void)
                         USB_INEP(2)->DIEPCTL |= USB_OTG_DIEPCTL_STALL;
                     } else {
                         ep2_in_halted = 0;
-                        fifo_flush_tx(2u);
+                        ep_in_abort(2u);
                         USB_INEP(2)->DIEPCTL = (USB_INEP(2)->DIEPCTL & ~USB_OTG_DIEPCTL_STALL) |
                                                USB_OTG_DIEPCTL_SD0PID_SEVNFRM;
                     }
@@ -550,6 +560,22 @@ static void handle_rxflvl(void)
 void OTG_FS_IRQHandler(void)
 {
     uint32_t gint = USB_OTG_FS->GINTSTS & USB_OTG_FS->GINTMSK;
+
+    if (gint & USB_OTG_GINTSTS_USBSUSP) {
+        // Cable unplug or host suspend: invalidate in-flight session epoch, abort any
+        // stuck IN TX packets, and scrub buffered RX bytes without breaking host resume.
+        bool was_active = usb_configured || rx_head != rx_tail || ep1_in_busy;
+        ep_in_abort(1u);
+        ep_in_abort(2u);
+        ep1_in_busy = false;
+        rx_head = rx_tail = 0;
+        hw_zeroize(rx_buf, sizeof(rx_buf));
+        if (was_active) {
+            usb_session++;
+            rx_overflow = 1;
+        }
+        USB_OTG_FS->GINTSTS = USB_OTG_GINTSTS_USBSUSP;
+    }
 
     if (gint & USB_OTG_GINTSTS_USBRST) {
         USB_DEV->DCTL &= ~USB_OTG_DCTL_RWUSIG;
@@ -713,8 +739,8 @@ void usb_cdc_init(void)
     USB_DEV->DOEPMSK = 0;
     USB_DEV->DAINTMSK = 0;
     USB_OTG_FS->GINTSTS = 0xFFFFFFFFu;
-    USB_OTG_FS->GINTMSK = USB_OTG_GINTMSK_USBRST | USB_OTG_GINTMSK_ENUMDNEM | USB_OTG_GINTMSK_RXFLVLM |
-                          USB_OTG_GINTMSK_IEPINT | USB_OTG_GINTMSK_OEPINT;
+    USB_OTG_FS->GINTMSK = USB_OTG_GINTMSK_USBSUSPM | USB_OTG_GINTMSK_USBRST | USB_OTG_GINTMSK_ENUMDNEM |
+                          USB_OTG_GINTMSK_RXFLVLM | USB_OTG_GINTMSK_IEPINT | USB_OTG_GINTMSK_OEPINT;
     USB_OTG_FS->GAHBCFG = USB_OTG_GAHBCFG_GINTMSK;
 
     NVIC_SetPriority(OTG_FS_IRQn, 5);
@@ -738,8 +764,18 @@ static bool ep1_send_packet(const uint8_t *data, uint16_t len, uint32_t expected
 {
     uint32_t start = hw_millis();
     while (ep1_in_busy) {
-        if (!usb_configured || ep1_in_halted || usb_session != expected_session || hw_millis() - start > 500u)
+        if (!usb_configured || ep1_in_halted || usb_session != expected_session)
             return false;
+        if (hw_millis() - start > 500u) {
+            // Host stopped polling EP1 IN: cleanly abort & flush so we don't wedge EP1
+            // or deliver a stale packet when the port is later reopened.
+            uint32_t pm = __get_PRIMASK();
+            __disable_irq();
+            ep_in_abort(1u);
+            ep1_in_busy = false;
+            __set_PRIMASK(pm);
+            return false;
+        }
     }
     uint32_t primask = __get_PRIMASK();
     __disable_irq();
@@ -757,14 +793,7 @@ static bool ep1_send_packet(const uint8_t *data, uint16_t len, uint32_t expected
         ok = fifo_write(1u, data, len);
         if (!ok) {
             ep1_in_busy = false;
-            USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_SNAK;
-            if (USB_INEP(1)->DIEPCTL & USB_OTG_DIEPCTL_EPENA) {
-                USB_INEP(1)->DIEPCTL |= USB_OTG_DIEPCTL_EPDIS;
-                for (uint32_t t = 0; t < 20000u && !(USB_INEP(1)->DIEPINT & USB_OTG_DIEPINT_EPDISD); t++) {
-                }
-                USB_INEP(1)->DIEPINT = USB_OTG_DIEPINT_EPDISD;
-            }
-            fifo_flush_tx(1u);
+            ep_in_abort(1u);
         }
     }
     __set_PRIMASK(primask);

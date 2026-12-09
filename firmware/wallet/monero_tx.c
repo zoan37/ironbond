@@ -400,6 +400,8 @@ int xmr_tx_build(xmr_tx_t *tx)
         memcpy(tx->extra + e, pid, 8);
         e += 8;
         hw_zeroize(d8, sizeof(d8));
+        hw_zeroize(h, sizeof(h));
+        hw_zeroize(pid, sizeof(pid));
     }
     tx->extra_len = e;
 

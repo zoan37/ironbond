@@ -450,7 +450,13 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         add_dest(in, "Agent", a->agent_address);
         in->has_agent = 1;
         eth_parse_address(a->agent_address, in->agent);
-        intent_add(in, "Agent name", a->agent_name[0] ? a->agent_name : "(unnamed)", 0);
+        if (a->agent_name[0]) {
+            char qname[sizeof(a->agent_name) + 4];
+            snprintf(qname, sizeof(qname), "\"%s\"", a->agent_name);
+            intent_add(in, "Agent name", qname, 2);
+        } else {
+            intent_add(in, "Agent name", "(unnamed)", 0);
+        }
         intent_add(in, "Request time", t, 0);
         in->risk = RISK_WARN;
         snprintf(in->warning, sizeof(in->warning),

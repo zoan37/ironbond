@@ -1917,7 +1917,7 @@ static void test_eip712_generic(void)
         if (!strcmp(in.fields[i].label, "proposal") && !strcmp(in.fields[i].value, "[string] \"Approve #42\"") &&
             in.fields[i].is_address == 2)
             saw_prop = true;
-        if (!strcmp(in.fields[i].label, "Domain name") && !strcmp(in.fields[i].value, "Snapshot"))
+        if (!strcmp(in.fields[i].label, "Domain name") && !strcmp(in.fields[i].value, "\"Snapshot\""))
             saw_dom = true;
     }
     CHECK(saw_delta && saw_choice && saw_prop && saw_dom,

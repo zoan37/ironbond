@@ -8,6 +8,8 @@
 
 #include "stm32u585xx.h"
 
+#define BOOT_WRP_OK 0x5A3C96C3u
+
 static inline bool boot_wrp_provisioned(uint32_t wrp, uint32_t optr)
 {
     uint32_t wrp_start = (wrp & FLASH_WRP1AR_WRP1A_PSTRT_Msk) >> FLASH_WRP1AR_WRP1A_PSTRT_Pos;
@@ -19,4 +21,9 @@ static inline bool boot_wrp_provisioned(uint32_t wrp, uint32_t optr)
         (optr & (FLASH_OPTR_SRAM_RST | FLASH_OPTR_SRAM2_RST | FLASH_OPTR_SWAP_BANK)) != 0u)
         return false;
     return true;
+}
+
+static inline uint32_t boot_wrp_provisioned_checked(uint32_t wrp, uint32_t optr)
+{
+    return boot_wrp_provisioned(wrp, optr) ? BOOT_WRP_OK : 0xA5C3693Cu;
 }

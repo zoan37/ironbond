@@ -6,22 +6,24 @@ import { codeWarning } from './requests.js';
 const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 999: 'HyperEVM', 8453: 'Base', 42161: 'Arbitrum', 11155111: 'Sepolia' };
 const originChains = new Map();       // approved origin -> chainId (isolated per website)
 const approvedOrigins = new Map();    // approved origin -> lowercase device address (prevents linking decoy & hidden wallets)
+const originAuthGen = new Map();      // approved origin -> monotonic revocation/auth generation
+let nextAuthGen = 1;
 // Keep site->address bindings in RAM-only chrome.storage.session (never written
 // to disk) so hidden 25th-word wallet addresses never leave a trace in the browser profile.
 const sessionStore = chrome.storage?.session;
 const stateReady = (async () => {
-  try {
-    await chrome.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
-    await sessionStore?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' });
-    // Scrub any legacy on-disk site/WalletConnect records left by older extension builds.
-    await chrome.storage?.local?.remove?.(['approvedOrigins', 'originChains', 'wc']);
-  } catch { /* ignore */ }
+  try { await chrome.storage?.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }); } catch { /* ignore */ }
+  try { await sessionStore?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' }); } catch { /* ignore */ }
+  // Scrub any legacy on-disk site/WalletConnect records left by older extension builds.
+  try { await chrome.storage?.local?.remove?.(['approvedOrigins', 'originChains', 'wc']); } catch { /* ignore */ }
   try {
     const s = await sessionStore?.get(['approvedOrigins', 'originChains']);
     if (s?.approvedOrigins && !Array.isArray(s.approvedOrigins) && typeof s.approvedOrigins === 'object') {
       for (const [o, addr] of Object.entries(s.approvedOrigins)) {
-        if (typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr))
+        if (typeof addr === 'string' && /^0x[0-9a-fA-F]{40}$/.test(addr)) {
           approvedOrigins.set(o, addr.toLowerCase());
+          originAuthGen.set(o, nextAuthGen++);
+        }
       }
     }
     for (const [o, cid] of Object.entries(s?.originChains ?? {})) {
@@ -80,23 +82,28 @@ async function checkAccount(id, address) {
 // cannot distinguish "locked/unplugged" from "unlocked on a hidden wallet".
 const WEB_WALLET_UNAVAILABLE = 'Ironbond wallet is not available; unlock or connect with eth_requestAccounts.';
 
-async function sendTransaction(tx, id, expectedAccount = null, source = null, isRelayed = false) {  // id fixed for the whole request, even if the dapp switches chains
+async function sendTransaction(tx, id, expectedAccount = null, source = null, isRelayed = false, authCheck = null) {  // id fixed for the whole request, even if the dapp switches chains
+  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
   const acct = await toDevice('address', []);
+  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
   if (acct.error) return isRelayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
   if (expectedAccount && acct.result.toLowerCase() !== expectedAccount.toLowerCase())
     return err(4100, isRelayed ? 'Connected device account does not match this WalletConnect session.'
       : WEB_WALLET_UNAVAILABLE);
   await checkAccount(id, acct.result);
+  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
   let full;
   try {
     full = await fillTx(rpc(id), tx, acct.result, id);
   } catch (e) {
     return err(e.code ?? -32603, e.message);
   }
+  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
   // bigint doesn't survive extension messaging; send decimal strings.
   const wire = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
   const signed = await toDevice('signTransaction', [wire, acct.result, source]);
   if (signed.error) return signed;
+  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
   try {
     return { result: await rpc(id)('eth_sendRawTransaction', [signed.result]) };
   } catch (e) {
@@ -238,6 +245,16 @@ async function handle({ method, params }, origin, relayed = null) {
       return err(4100, 'Origin not connected: call eth_requestAccounts first.');
     return null;
   };
+  const snapshotWebAuth = () => {
+    if (relayed) return { expected: relayed.address ?? null, stillValid: () => true };
+    const bound = origin ? approvedOrigins.get(origin) : null;
+    const gen = origin ? originAuthGen.get(origin) : null;
+    if (!bound || !gen) return null;
+    return {
+      expected: bound,
+      stillValid: () => approvedOrigins.get(origin) === bound && originAuthGen.get(origin) === gen,
+    };
+  };
   switch (method) {
     case 'eth_chainId':
       return { result: '0x' + chainId.toString(16) };
@@ -260,37 +277,43 @@ async function handle({ method, params }, origin, relayed = null) {
       return { result: null };
     }
     case 'eth_accounts': {
-      if (!relayed && (!origin || !approvedOrigins.has(origin))) return { result: [] };
+      const snap = snapshotWebAuth();
+      if (!snap) return { result: [] };
       const r = await toDevice('address', []);
-      // Return uniform [] on disconnected/locked/mismatched wallet so a decoy-connected site
-      // cannot distinguish "device unplugged/locked" from "user switched to hidden 25th-word wallet".
-      if (r.error) return { result: [] };
-      const bound = relayed ? relayed.address : approvedOrigins.get(origin);
-      if (bound && r.result.toLowerCase() !== bound.toLowerCase()) {
-        if (!relayed && origin) emitToOrigin(origin, 'accountsChanged', []);
-        return { result: [] };  // device switched wallet (e.g. decoy <-> 25th-word): never silently link accounts
-      }
+      // Return uniform [] on disconnected/locked/revoked/mismatched wallet with NO
+      // unsolicited accountsChanged event so a decoy-connected site cannot distinguish
+      // "device locked/unplugged" from "unlocked on a hidden 25th-word wallet".
+      if (r.error || !snap.stillValid()) return { result: [] };
+      if (snap.expected && r.result.toLowerCase() !== snap.expected.toLowerCase())
+        return { result: [] };
       await checkAccount(chainId, r.result);
+      if (!snap.stillValid()) return { result: [] };
       return { result: [r.result] };
     }
     case 'eth_requestAccounts': {
       const existing = !relayed ? approvedOrigins.get(origin) : null;
+      const existingGen = !relayed ? originAuthGen.get(origin) : null;
       const r1 = await toDevice('address', []);
-      if (r1.error) return r1;
+      if (r1.error) return relayed ? r1 : err(4100, WEB_WALLET_UNAVAILABLE);
       if (relayed?.address && r1.result.toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Connected device account does not match this WalletConnect session.');
-      const needsApproval = !relayed && (!existing || existing !== r1.result.toLowerCase());
-      if (needsApproval) {
-        const decision = await toDevice('approveOrigin', [origin, Boolean(existing), r1.result]);
+      // If a web origin is already bound to another wallet, fail immediately with the
+      // same uniform 4100 as locked/unplugged (never open a prompt that leaks hidden-wallet
+      // presence). To switch wallets on an already-connected site, disconnect it in device.html.
+      if (!relayed && existing) {
+        if (approvedOrigins.get(origin) !== existing || originAuthGen.get(origin) !== existingGen ||
+            existing !== r1.result.toLowerCase())
+          return err(4100, WEB_WALLET_UNAVAILABLE);
+      } else if (!relayed) {
+        const decision = await toDevice('approveOrigin', [origin, false, r1.result]);
         if (decision.error) return decision;
         if (!decision.result) return err(4001, 'User rejected the connection request.');
         // Re-verify active device address after approval to eliminate wallet-switch TOCTOU.
         const r2 = await toDevice('address', []);
         if (r2.error || r2.result.toLowerCase() !== r1.result.toLowerCase())
-          return err(4100, 'Ironbond account unavailable; connect with eth_requestAccounts.');
-      }
-      if (!relayed && origin) {
+          return err(4100, WEB_WALLET_UNAVAILABLE);
         approvedOrigins.set(origin, r1.result.toLowerCase());
+        originAuthGen.set(origin, nextAuthGen++);
         persistOriginState();
       }
       await checkAccount(chainId, r1.result);
@@ -298,38 +321,37 @@ async function handle({ method, params }, origin, relayed = null) {
     }
     case 'eth_signTypedData':  // Rabby's name for it over WalletConnect; v3/v4 JSON either way
     case 'eth_signTypedData_v4': {
-      const denied = ensureAuthorized();
-      if (denied) return denied;
+      const snap = snapshotWebAuth();
+      if (!snap) return err(4100, 'Origin not connected: call eth_requestAccounts first.');
       const acct = await toDevice('address', []);
-      if (acct.error) return relayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
-      const expected = relayed ? relayed.address : approvedOrigins.get(origin);
-      if (expected && acct.result.toLowerCase() !== expected.toLowerCase())
+      if (acct.error || !snap.stillValid()) return relayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
+      if (snap.expected && acct.result.toLowerCase() !== snap.expected.toLowerCase())
         return err(4100, relayed ? 'Connected device account does not match this WalletConnect session.'
           : WEB_WALLET_UNAVAILABLE);
       if (relayed?.address && String(params?.[0] ?? '').toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input
-      return toDevice('signTypedData', [params?.[0], params?.[1], chainId, expected ?? null, relayed?.peer ?? origin ?? null]);
+      if (!snap.stillValid()) return err(4100, WEB_WALLET_UNAVAILABLE);
+      return toDevice('signTypedData', [params?.[0], params?.[1], chainId, snap.expected, relayed?.peer ?? origin ?? null]);
     }
     case 'eth_sendTransaction': {
-      const denied = ensureAuthorized();
-      if (denied) return denied;
-      const expected = relayed ? relayed.address : approvedOrigins.get(origin);
-      return sendTransaction(params?.[0], chainId, expected ?? null, relayed?.peer ?? origin ?? null, Boolean(relayed));
+      const snap = snapshotWebAuth();
+      if (!snap) return err(4100, 'Origin not connected: call eth_requestAccounts first.');
+      return sendTransaction(params?.[0], chainId, snap.expected, relayed?.peer ?? origin ?? null, Boolean(relayed), snap.stillValid);
     }
     case 'personal_sign': {
-      const denied = ensureAuthorized();
-      if (denied) return denied;
+      const snap = snapshotWebAuth();
+      if (!snap) return err(4100, 'Origin not connected: call eth_requestAccounts first.');
       const acct = await toDevice('address', []);
-      if (acct.error) return relayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
-      const expected = relayed ? relayed.address : approvedOrigins.get(origin);
-      if (expected && acct.result.toLowerCase() !== expected.toLowerCase())
+      if (acct.error || !snap.stillValid()) return relayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
+      if (snap.expected && acct.result.toLowerCase() !== snap.expected.toLowerCase())
         return err(4100, relayed ? 'Connected device account does not match this WalletConnect session.'
           : WEB_WALLET_UNAVAILABLE);
       if (relayed?.address && String(params?.[1] ?? '').toLowerCase() !== relayed.address.toLowerCase())
         return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input
-      return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null, expected ?? null]);
+      if (!snap.stillValid()) return err(4100, WEB_WALLET_UNAVAILABLE);
+      return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null, snap.expected]);
     }
     case 'eth_sign':
       return err(4200, 'Ironbond never supports eth_sign: it signs a raw hash it can\'t show you.');
@@ -353,6 +375,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       await stateReady;
       if (msg.kind === 'site-revoke' && typeof msg.origin === 'string') {
         approvedOrigins.delete(msg.origin);
+        originAuthGen.delete(msg.origin);
         originChains.delete(msg.origin);
         await persistOriginState();
         emitToOrigin(msg.origin, 'accountsChanged', []);

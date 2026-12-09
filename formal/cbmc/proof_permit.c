@@ -219,7 +219,8 @@ int main(void)
         uint64_t until = (p.kind == PERMIT2_SINGLE) ? p.expiration : p.deadline;
         bool long_lived = (p.deadline > UINT64_MAX - YEAR_SECONDS) ||
                           (until > p.deadline + YEAR_SECONDS) ||
-                          (until > 4102444800ULL);
+                          (until > 4102444800ULL) ||
+                          (p.deadline > 4102444800ULL);
         if (unlim || long_lived)
             assert(in.risk == RISK_DANGER);
     } else {
@@ -247,7 +248,8 @@ int main(void)
     uint64_t sym_until = (p.kind == PERMIT2_SINGLE) ? p.expiration : p.deadline;
     bool sym_long = (p.deadline > UINT64_MAX - YEAR_SECONDS) ||
                     (sym_until > p.deadline + YEAR_SECONDS) ||
-                    (sym_until > 4102444800ULL);
+                    (sym_until > 4102444800ULL) ||
+                    (p.deadline > 4102444800ULL);
     uint64_t c_res = (rc != 0) ? 0ULL : ((uint64_t)in.risk + 1ULL);
     uint64_t lean_res = lean_spec_permit_accept(lean_kind, known_chain, known_token,
                                                 owner_matches, p2_bounds_ok, sym_unlim, sym_long);

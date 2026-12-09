@@ -469,6 +469,7 @@ static void scalar_from_u64(bignum256modm r, uint64_t v)
     for (int i = 0; i < 8; i++)
         b[i] = (uint8_t)(v >> (8 * i));
     expand256_modm(r, b, 32);
+    hw_zeroize(b, sizeof(b));
 }
 
 // C = mask*G + amount*H (constant time: the mask hides the amount)
@@ -484,6 +485,7 @@ void xmr_commit(const uint8_t mask[32], uint64_t amount, uint8_t out[32])
     ge25519_add(&C, &mG, &vH, 0);
     ge25519_pack(out, &C);
     hw_zeroize(m, sizeof(m));
+    hw_zeroize(v, sizeof(v));
 }
 
 // genCommitmentMask: Hs("commitment_mask" || amount_key)

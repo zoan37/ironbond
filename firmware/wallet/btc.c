@@ -524,10 +524,22 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         }
         if (rc < 0)
             goto bad;
-        // Change only if exactly one of our keys is claimed, the path is a normal one in the
-        // same account as the inputs, and the device gets the same script from it.
-        if (mine == 1 && !tap_mine && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) && path[0] == (84 | BIP32_HARDENED) &&
-            (path[1] & ~BIP32_HARDENED) == tx->coin && path[2] == tx->in[0].path[2] && path[4] < 1000 &&
+        // Change only if exactly one of our keys is claimed, the path is an internal change
+        // address (/1/i, i < 50 within standard recovery gap limits) in the same account and
+        // purpose as an input, and the device derives the exact output script from it.
+        // External (/0/i), cross-purpose (84'<->86'), or high-index (>=50) self-outputs are
+        // still displayed explicitly with their full address rather than silently aggregated.
+        bool purpose_matches = false;
+        uint32_t cand_purpose = mine == 1 ? path[0] : (tap_mine == 1 ? tpath[0] : 0u);
+        for (size_t k = 0; k < tx->nin; k++) {
+            if (tx->in[k].path[0] == cand_purpose) {
+                purpose_matches = true;
+                break;
+            }
+        }
+        if (mine == 1 && !tap_mine && purpose_matches && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
+            path[0] == (84 | BIP32_HARDENED) && (path[1] & ~BIP32_HARDENED) == tx->coin &&
+            path[2] == tx->in[0].path[2] && path[3] == 1u && path[4] < 50u &&
             is_p2wpkh(o->script, o->script_len)) {
             if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
                 memcmp(h160, o->script + 2, 20)) {
@@ -536,9 +548,10 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             }
             o->is_change = true;
             memcpy(o->path, path, sizeof(path));
-        } else if (mine == 1 && !tap_mine && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
+        } else if (mine == 1 && !tap_mine && purpose_matches && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
                    path[0] == (44 | BIP32_HARDENED) && (path[1] & ~BIP32_HARDENED) == tx->coin &&
-                   path[2] == tx->in[0].path[2] && path[4] < 1000 && is_p2pkh(o->script, o->script_len)) {
+                   path[2] == tx->in[0].path[2] && path[3] == 1u && path[4] < 50u &&
+                   is_p2pkh(o->script, o->script_len)) {
             if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
                 memcmp(h160, o->script + 3, 20)) {
                 *why = "A change output doesn't match the key it claims";
@@ -546,9 +559,10 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             }
             o->is_change = true;
             memcpy(o->path, path, sizeof(path));
-        } else if (tap_mine == 1 && !mine && wallet_btc_path_ok(tpath, WALLET_BTC_DEPTH) &&
+        } else if (tap_mine == 1 && !mine && purpose_matches && wallet_btc_path_ok(tpath, WALLET_BTC_DEPTH) &&
                    tpath[0] == (86 | BIP32_HARDENED) && (tpath[1] & ~BIP32_HARDENED) == tx->coin &&
-                   tpath[2] == tx->in[0].path[2] && tpath[4] < 1000 && is_p2tr(o->script, o->script_len)) {
+                   tpath[2] == tx->in[0].path[2] && tpath[3] == 1u && tpath[4] < 50u &&
+                   is_p2tr(o->script, o->script_len)) {
             uint8_t p[32], q[32];
             if (wallet_btc_taproot_keys(tpath, WALLET_BTC_DEPTH, p, q) || memcmp(p, xonly, 32) ||
                 memcmp(q, o->script + 2, 32)) {

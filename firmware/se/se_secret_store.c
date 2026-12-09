@@ -91,6 +91,12 @@ out:
     return rc;
 }
 
+static __attribute__((noinline)) void ss_scrub_stack(void)
+{
+    uint8_t z[512];
+    hw_zeroize(z, sizeof(z));
+}
+
 int se_secret_store_read(const char *name, uint8_t *pt, size_t len)
 {
     if (!name || !pt || len == 0 || len > SE_SECRET_STORE_MAX_LEN)
@@ -153,6 +159,7 @@ out:
     hw_zeroize(tmp, sizeof(tmp));
     hw_zeroize(tag, sizeof(tag));
     hw_zeroize(&c, sizeof(c));
+    ss_scrub_stack();
     int final_rc = rc;
     if (final_rc == SE_SECRET_OK && (tag_ok1 != 1 || tag_ok2 != 1)) {
         hw_zeroize(pt, len);
