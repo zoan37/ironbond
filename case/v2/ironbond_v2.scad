@@ -54,9 +54,9 @@ lcd_x0 = (pcb_w - lcd_w) / 2;     // 13.85 mm
 lcd_aa_w = 30.60;                 // ST7789V 2.0" active area width
 lcd_aa_h = 40.80;                 // ST7789V 2.0" active area height
 lcd_aa_cx = pcb_w / 2;            // 32.0 mm
-lcd_aa_cy = lcd_y0 + 30.5;        // 83.96 mm nominal active area center
+lcd_aa_cy = lcd_hdr_y + 27.0;     // 83.0 mm (photo-verified ~26.9mm above header row!)
 lcd_win_w = 34.0;                 // +1.7mm extra margin per side around active area
-lcd_win_h = 44.4;                 // +1.8mm extra margin top & bottom around active area
+lcd_win_h = 45.4;                 // +2.3mm extra margin top & bottom around active area
 lcd_spacer = 3.0;                 // Foam pad / 2.54-3.0mm header spacer under LCD PCB
 lcd_module_t = 4.55;              // Worst-case LCD PCB (1.6) + foam tape (0.5) + IPS glass (2.45)
 
@@ -106,15 +106,15 @@ usbc_cut_h = 8.6;                 // Rounded-rect (r=2.2mm), clears interior flo
 usbc_cut_r = 2.2;
 
 // Screw, gusseted boss & captive M2.5 hex nut pocket geometry
-// Standard M2.5 x 20mm (or 22mm) pan-head (DIN 7985) screw from back -> full engagement in steel M2.5 nut!
+// Standard M2.5 x 20mm pan-head (DIN 7985, head <=2.0mm) screw from back -> full engagement in steel M2.5 nut!
 boss_od = 8.4;                    // Matches 4.2mm keepout radius on Carrier PCB; fused solid into corner walls!
 screw_clear_d = 2.9;              // Generous M2.5 clearance hole through back & front bosses
-screw_head_d = 5.6;               // Counterbore for M2.5 pan-head (Ø5.0mm) or socket-cap (Ø4.5mm)
+screw_head_d = 5.6;               // Flush counterbore for DIN 7985 M2.5 pan-head (Ø5.0mm, height <=2.0mm)
 screw_head_depth = 2.2;           // Flush counterbore; >13.6mm solid boss + wall gussets above it!
-nut_af = 5.25;                    // M2.5 DIN 934 hex nut AF=5.0mm (+0.25mm SLA/MJF fit; anti-rotation!)
-nut_h = 2.35;                     // M2.5 nut height=2.0mm (+0.35mm axial fit)
-nut_z0 = z_split + 2.2;           // 19.6mm (2.2mm solid clamping shelf below nut; screw tip reaches 22.2mm!)
-screw_bore_top = z_split + 7.0;   // 24.4mm (stops 3.8mm below front bezel exterior -> accepts 20mm or 22mm screws!)
+nut_af = 5.40;                    // M2.5 DIN 934 hex nut AF=5.0mm (+0.40mm SLA/MJF fit; AC=5.77mm locks rotation!)
+nut_h = 2.40;                     // M2.5 nut height=2.0mm (+0.40mm axial fit)
+nut_z0 = z_split + 2.2;           // 19.6mm (2.2mm solid clamping shelf below nut; 20mm screw tip reaches 22.2mm!)
+screw_bore_top = z_split + 8.0;   // 25.4mm (2.8mm solid roof above; 3.2mm headroom for 20mm screw!)
 
 // Interlocking lip between front and back shells (both lip & outer skirt = 1.40mm >= 1.2mm DFM min!)
 lip_h = 1.6;
@@ -125,9 +125,9 @@ lip_tol = 0.20;
 cap_d = 6.6;                      // Comfortable visible button diameter
 cap_hole_d = cap_d + 0.8;         // 7.4 mm front bezel hole (0.40mm radial clearance -> zero SLA/MJF binding!)
 cap_flange_d = 9.4;               // Internal retention flange (cannot fall out; 2.6mm gap between caps!)
-cap_flange_t = 1.60;              // Thick flange (>= 1.2mm DFM min!)
-cap_play = 0.15;                  // Crisp 0.15mm axial clearance (eliminates 0.80mm rattle!)
-cap_stem_collar_d = 5.6;          // Underside stem boss bridging down to 5.0mm tactile switch stem
+cap_flange_t = 1.50;              // Thick flange (>= 1.2mm DFM min!)
+cap_play = 0.25;                  // Crisp 0.25mm axial clearance (no rattle, survives ±0.2mm print tolerance!)
+cap_stem_collar_d = 6.4;          // Thick 1.275mm collar wall ((6.4 - 3.85)/2) >= 1.2mm DFM min!
 cap_stem_pocket_d = 3.85;         // Centers cleanly over Ø3.5mm switch actuator stem
 cap_stem_pocket_h = 0.50;         // Shallow centering recess
 cap_protrude = 1.10;              // Sticks 1.1mm proud of front bezel for crisp thumb feel
@@ -157,16 +157,20 @@ module inner_cavity_2d(inset = 0) {
         rrect2d(inner_w - 2 * inset, inner_h - 2 * inset, max(0.5, pcb_r + pcb_gap - inset));
 }
 
-// 2D gusseted corner pier fusing each Ø8.4mm corner boss solidly into BOTH adjacent side walls!
+// 2D gusseted corner pier fusing each Ø8.4mm corner boss solidly into BOTH adjacent side walls,
+// with a squared inward face so the side-entry M2.5 nut slot keeps uniform >=1.5mm walls (no feather-edge!).
 module corner_pier_2d(h) {
     sx = (h[0] < pcb_w / 2) ? -1 : 1;
     sy = (h[1] < pcb_h / 2) ? -1 : 1;
+    inward = -sx;
     wx = (sx < 0) ? (-pcb_gap - wall / 2) : (pcb_w + pcb_gap + wall / 2);
     wy = (sy < 0) ? (-pcb_gap - wall / 2) : (pcb_h + pcb_gap + wall / 2);
+    u_w = nut_af + 3.2;  // 8.60mm -> >=1.60mm uniform wall on both sides of 5.40mm nut slot!
     intersection() {
         outer_shell_2d(0.4);
         hull() {
             translate([h[0], h[1]]) circle(d = boss_od);
+            translate([h[0] + (inward > 0 ? 0 : -4.2), h[1] - u_w / 2]) square([4.2, u_w]);
             translate([wx, h[1]]) circle(d = boss_od * 0.85);
             translate([h[0], wy]) circle(d = boss_od * 0.85);
             translate([wx, wy]) circle(r = 1.5);
@@ -261,15 +265,12 @@ module back_shell_final() {
 module front_shell() {
     difference() {
         union() {
-            // Outer front shell body (hollowed interior + alignment lip groove)
+            // Outer front shell body (hollowed interior)
             difference() {
                 beveled_slab(z_split, total_z, bev_bot = 0, bev_top = bevel);
                 translate([0, 0, z_split - 0.5])
                     linear_extrude(front_cav + 0.5)
                         inner_cavity_2d(0);
-                translate([0, 0, z_split - 0.2])
-                    linear_extrude(lip_h + 0.4)
-                        outer_shell_2d(wall - lip_t - lip_tol);
             }
 
             // 4x Gusseted corner piers extending down from roof to clamp PCB at z_split (17.4mm)
@@ -279,6 +280,16 @@ module front_shell() {
                         corner_pier_2d(h);
             }
         }
+
+        // Recessed perimeter groove ring cut AFTER unioning corner piers so piers NEVER block the back lip!
+        // Clears lip [outer_shell(1.6)..inner_cavity(0)] by +0.20mm radially & +0.20mm axially all around,
+        // while corner piers inside inner_cavity(0.20) (X>= -0.4mm) still clamp the PCB cleanly at Z=17.4mm!
+        translate([0, 0, z_split - 0.2])
+            linear_extrude(lip_h + 0.4)
+                difference() {
+                    outer_shell_2d(wall - lip_t - lip_tol);
+                    inner_cavity_2d(lip_tol);
+                }
 
         // Oversized zero-calipers display window with crisp 45° outward bevel
         translate([lcd_aa_cx - lcd_win_w / 2, lcd_aa_cy - lcd_win_h / 2, total_z - roof_t - 1])
@@ -306,7 +317,7 @@ module front_shell() {
             // Side-entry captive hex nut slot opening horizontally inward toward pcb_w/2
             inward = (h[0] < pcb_w / 2) ? 1 : -1;
             translate([h[0], h[1], nut_z0]) {
-                // Hexagonal anti-rotation pocket (flats parallel to Y so slot entry matches AF!)
+                // Hexagonal anti-rotation pocket (flats parallel to X so slot entry matches AF!)
                 cylinder(d = nut_af / cos(30), h = nut_h, $fn = 6);
                 // Side-entry channel (width = nut_af) sliding nut cleanly into pocket from cavity interior
                 translate([inward > 0 ? 0 : -8.5, -nut_af / 2, 0])
@@ -338,15 +349,20 @@ module front_shell() {
 // =============================================================================
 // Local origin Z=0 is bottom rim of stem-centering collar (0.5mm below switch stem top).
 module one_button_cap() {
+    bevel_h = (cap_flange_d - cap_stem_collar_d) / 2;  // 1.50mm -> 45° support-free SLA overhang!
+    z_flange_bot = cap_z_stem_top + cap_collar_h;      // 2.35mm
     difference() {
         union() {
-            // Underside stem collar resting squarely on 5.0mm switch stem
-            cylinder(d = cap_stem_collar_d, h = cap_z_stem_top + cap_collar_h + 0.2);
-            // Thick 1.60mm internal retention flange (0.15mm axial play below roof!)
-            translate([0, 0, cap_z_stem_top + cap_collar_h])
+            // Thick-walled (1.275mm) underside stem collar resting squarely on 5.0mm switch stem
+            cylinder(d = cap_stem_collar_d, h = z_flange_bot - bevel_h + 0.05);
+            // Smooth 45° conical transition from Ø6.4mm collar -> Ø9.4mm flange (100% support-free in SLA & MJF!)
+            translate([0, 0, z_flange_bot - bevel_h])
+                cylinder(d1 = cap_stem_collar_d, d2 = cap_flange_d, h = bevel_h + 0.05);
+            // Thick 1.50mm internal retention flange (0.25mm axial play below roof!)
+            translate([0, 0, z_flange_bot])
                 cylinder(d = cap_flange_d, h = cap_flange_t);
             // Main plunger shaft + subtly chamfered top face
-            translate([0, 0, cap_z_stem_top + cap_collar_h])
+            translate([0, 0, z_flange_bot])
                 cylinder(d = cap_d, h = cap_shaft_top - cap_collar_h - 0.5);
             translate([0, 0, cap_print_total_h - 0.5])
                 cylinder(d1 = cap_d, d2 = cap_d - 0.9, h = 0.5);
@@ -370,13 +386,13 @@ module button_caps_print_plate() {
         for (i = [0 : 3]) {
             translate([i * pitch, 0, 0])
                 one_button_cap();
-            // Short snip-off gate tab from sprue runner to each cap collar
-            translate([i * pitch - 0.8, -6.2, 0])
-                cube([1.6, 4.0, 1.3]);
+            // Low snip-off gate tab from sprue runner to each Ø6.4mm cap collar (ample flush-cutter clearance!)
+            translate([i * pitch - 0.8, -6.5, 0])
+                cube([1.6, 4.0, 0.85]);
         }
         // Continuous sacrificial sprue runner -> exports as 1 single closed manifold STL shell!
-        translate([-1.5, -7.8, 0])
-            cube([3 * pitch + 3.0, 2.0, 1.4]);
+        translate([-1.5, -8.2, 0])
+            cube([3 * pitch + 3.0, 2.0, 1.2]);
     }
 }
 

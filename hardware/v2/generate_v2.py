@@ -244,7 +244,7 @@ def build_board() -> Board:
     for i, (num, net, lbl) in enumerate(lcd_pins):
         px = cx + (i - 3.5) * 2.54  # 23.11 .. 40.89
         b.pads.append(Pad("J_LCD", num, px, LCD_HDR_Y, net, 1.0, 1.65, 1.65, "rect" if num == "1" else "circle"))
-        b.silk_texts.append(SilkText("F.SilkS", lbl, px, LCD_HDR_Y + 2.7, 0.9, 90.0))
+        b.silk_texts.append(SilkText("F.SilkS", lbl, px, LCD_HDR_Y + 3.0, 1.0, 90.0))
 
     # --- FRONT: 4x Tactile Switches (Hilitchi / Adafruit 367 6x6x5.0mm THT, 4-in-a-row, 12mm pitch) ---
     # Pins 1,2 (top, y+2.25) -> GND; Pins 3,4 (bottom, y-2.25) -> GPIO (active-low with internal pull-ups).
@@ -273,8 +273,9 @@ def build_board() -> Board:
     weact_x0 = cx - WEACT_W / 2.0  # 21.61
     b.boxes.append(FootprintBox("U_MCU", "B", weact_x0, 0.0, weact_x0 + WEACT_W, WEACT_H, "WeAct STM32U585"))
     b.add_rect_silk("B.SilkS", weact_x0, 0.2, weact_x0 + WEACT_W, WEACT_H)
-    b.silk_texts.append(SilkText("B.SilkS", "WEACT STM32U585", cx, 25.0, 1.05))
-    b.silk_texts.append(SilkText("B.SilkS", "15-PIN HEADERS", cx, 21.8, 0.95))
+    b.silk_texts.append(SilkText("B.SilkS", "WEACT", cx, 26.8, 1.05))
+    b.silk_texts.append(SilkText("B.SilkS", "STM32U585", cx, 23.8, 1.0))
+    b.silk_texts.append(SilkText("B.SilkS", "15-PIN", cx, 20.8, 1.0))
     b.silk_texts.append(SilkText("B.SilkS", "USB-C", cx, 3.2, 1.0))
 
     # Looking at the BACK (component side UP, USB-C at bottom):
@@ -313,9 +314,9 @@ def build_board() -> Board:
     b.boxes.append(FootprintBox("U_TR01", "B", tr_x0, tr_y0, tr_x0 + TR01_LEN, tr_y0 + TR01_WID, "TROPIC01 Click (Full)"))
     b.add_rect_silk("B.SilkS", tr_x0, tr_y0, tr_x0 + TR01_LEN, tr_y0 + TR01_WID)
     b.silk_texts.append(SilkText("B.SilkS", "TROPIC01 CLICK", cx + 6.0, tr_y0 + 15.0, 1.1))
-    b.silk_texts.append(SilkText("B.SilkS", "SE #1 - FULL BOARD", cx + 6.0, tr_y0 + 11.8, 0.95))
-    b.silk_texts.append(SilkText("B.SilkS", "PWR", tr_x0 + 2.2, tr_y0 + 12.7, 0.95, 90.0))
-    b.silk_texts.append(SilkText("B.SilkS", "SNAP", tr_x0 + TR01_LEN - 2.6, tr_y0 + 12.7, 0.95, 90.0))
+    b.silk_texts.append(SilkText("B.SilkS", "SE #1 - FULL", cx + 6.0, tr_y0 + 11.8, 1.0))
+    b.silk_texts.append(SilkText("B.SilkS", "PWR", tr_x0 + 2.2, tr_y0 + 12.7, 1.0, 90.0))
+    b.silk_texts.append(SilkText("B.SilkS", "SNAP", tr_x0 + TR01_LEN - 2.6, tr_y0 + 12.7, 1.0, 90.0))
 
     tr_h1_y = tr_y0 + (TR01_WID - TR01_ROW_PITCH) / 2.0  # 61.50 + 1.27 = 62.77 (bottom mikroBUS row)
     tr_h2_y = tr_h1_y + TR01_ROW_PITCH                   # 85.63 (top mikroBUS row)
@@ -336,7 +337,7 @@ def build_board() -> Board:
         px = tr_pin8_x + (7 - idx) * 2.54  # idx=0 (Pin1) -> 32.125; idx=7 (Pin8) -> 14.345
         b.pads.append(Pad("U_TR01_H1", num, px, tr_h1_y, net, 1.0, 1.65, 1.65, "rect" if num == "8" else "circle"))
         if lbl != "NC":
-            b.silk_texts.append(SilkText("B.SilkS", lbl, px, tr_h1_y + 3.0, 0.9, 90.0))
+            b.silk_texts.append(SilkText("B.SilkS", lbl, px, tr_h1_y + 3.2, 1.0, 90.0))
 
     # Top row (H2): Back-view LEFT->RIGHT = Pin 1..8 (Front-view X = 32.125 down to 14.345)
     tr_h2_pins = [
@@ -353,13 +354,13 @@ def build_board() -> Board:
         px = tr_pin8_x + (7 - idx) * 2.54
         b.pads.append(Pad("U_TR01_H2", num, px, tr_h2_y, net, 1.0, 1.65, 1.65, "rect" if num == "8" else "circle"))
         if lbl != "NC":
-            b.silk_texts.append(SilkText("B.SilkS", lbl, px, tr_h2_y - 3.0, 0.9, 90.0))
+            b.silk_texts.append(SilkText("B.SilkS", lbl, px, tr_h2_y - 3.2, 1.0, 90.0))
 
     # --- BACK: Adafruit OPTIGA Trust M (4351, Back-view RIGHT / Front-view LEFT, 5-pin header) ---
     b.boxes.append(FootprintBox("U_OPTG", "B", OPTG_X0, ADA_Y0, OPTG_X0 + ADA_W, ADA_Y0 + ADA_H, "OPTIGA Trust M"))
     b.add_rect_silk("B.SilkS", OPTG_X0, ADA_Y0, OPTG_X0 + ADA_W, ADA_Y0 + ADA_H)
-    b.silk_texts.append(SilkText("B.SilkS", "OPTIGA TRUST M", OPTG_X0 + ADA_W / 2.0, ADA_Y0 + 13.0, 1.0))
-    b.silk_texts.append(SilkText("B.SilkS", "SE #2 - 0X30",   OPTG_X0 + ADA_W / 2.0, ADA_Y0 + 10.2, 0.9))
+    b.silk_texts.append(SilkText("B.SilkS", "OPTIGA TRUST M", OPTG_X0 + ADA_W / 2.0, ADA_Y0 + 13.4, 1.0))
+    b.silk_texts.append(SilkText("B.SilkS", "SE #2 - 0X30",   OPTG_X0 + ADA_W / 2.0, ADA_Y0 + 10.4, 1.0))
 
     optg_pins = [
         ("1", 7.62,  "+3V3",       "VCC"),
@@ -372,13 +373,13 @@ def build_board() -> Board:
         px = OPTG_X0 + (ADA_W - xloc)  # 22.38, 19.84, 17.30, 14.76, 12.22
         py = ADA_Y0 + 2.54             # 94.04
         b.pads.append(Pad("U_OPTG", num, px, py, net, 1.0, 1.65, 1.65, "rect" if num == "1" else "circle"))
-        b.silk_texts.append(SilkText("B.SilkS", lbl, px, py + 3.0, 0.9, 90.0))
+        b.silk_texts.append(SilkText("B.SilkS", lbl, px, py + 3.2, 1.0, 90.0))
 
     # --- BACK: Adafruit ATECC608B (4314, Back-view LEFT / Front-view RIGHT, 4-pin header) ---
     b.boxes.append(FootprintBox("U_ATECC", "B", ATECC_X0, ADA_Y0, ATECC_X0 + ADA_W, ADA_Y0 + ADA_H, "ATECC608B"))
     b.add_rect_silk("B.SilkS", ATECC_X0, ADA_Y0, ATECC_X0 + ADA_W, ADA_Y0 + ADA_H)
-    b.silk_texts.append(SilkText("B.SilkS", "ATECC608B",    ATECC_X0 + ADA_W / 2.0, ADA_Y0 + 13.0, 1.0))
-    b.silk_texts.append(SilkText("B.SilkS", "SE #3 - 0X60", ATECC_X0 + ADA_W / 2.0, ADA_Y0 + 10.2, 0.9))
+    b.silk_texts.append(SilkText("B.SilkS", "ATECC608B",    ATECC_X0 + ADA_W / 2.0, ADA_Y0 + 13.4, 1.0))
+    b.silk_texts.append(SilkText("B.SilkS", "SE #3 - 0X60", ATECC_X0 + ADA_W / 2.0, ADA_Y0 + 10.4, 1.0))
 
     atecc_pins = [
         ("1", 8.89,  "+3V3",    "VCC"),
@@ -390,25 +391,25 @@ def build_board() -> Board:
         px = ATECC_X0 + (ADA_W - xloc)  # 50.51, 47.97, 45.43, 42.89
         py = ADA_Y0 + 2.54              # 94.04
         b.pads.append(Pad("U_ATECC", num, px, py, net, 1.0, 1.65, 1.65, "rect" if num == "1" else "circle"))
-        b.silk_texts.append(SilkText("B.SilkS", lbl, px, py + 3.0, 0.9, 90.0))
+        b.silk_texts.append(SilkText("B.SilkS", lbl, px, py + 3.2, 1.0, 90.0))
 
     # --- BACK: 3-pin Debug UART Header (J_UART: 1=TX/PA9, 2=RX/PA10, 3=GND) ---
     uart_x = 9.00
     for idx, (num, net, lbl) in enumerate([("1", "UART_TX", "TX"), ("2", "UART_RX", "RX"), ("3", "GND", "GND")]):
         py = 14.10 + idx * 2.54
         b.pads.append(Pad("J_UART", num, uart_x, py, net, 1.0, 1.65, 1.65, "rect" if num == "1" else "circle"))
-        b.silk_texts.append(SilkText("B.SilkS", lbl, uart_x - 3.8, py, 0.95))
-    b.silk_texts.append(SilkText("B.SilkS", "UART", uart_x, 11.2, 0.95))
+        b.silk_texts.append(SilkText("B.SilkS", lbl, uart_x - 3.8, py, 1.0))
+    b.silk_texts.append(SilkText("B.SilkS", "UART", uart_x, 11.0, 1.0))
 
     # --- BACK: 2x 0805 Decoupling Capacitors (recommend 10uF on C1 near LCD/TROPIC + 100nF on C2 near SEs) ---
     # Both GND vias are offset cleanly OUTSIDE pads (zero via-in-pad!).
     b.pads.append(Pad("C1", "1", 49.0, 56.0, "+3V3", 0.0, 1.3, 1.1, "rect", "B.Cu"))
     b.pads.append(Pad("C1", "2", 49.0, 58.0, "GND",  0.0, 1.3, 1.1, "rect", "B.Cu"))
-    b.silk_texts.append(SilkText("B.SilkS", "C1 10U", 49.0, 53.8, 0.9))
+    b.silk_texts.append(SilkText("B.SilkS", "C1 10U", 49.0, 53.6, 1.0))
 
     b.pads.append(Pad("C2", "1", 32.0, 94.0, "+3V3", 0.0, 1.3, 1.1, "rect", "B.Cu"))
     b.pads.append(Pad("C2", "2", 32.0, 96.0, "GND",  0.0, 1.3, 1.1, "rect", "B.Cu"))
-    b.silk_texts.append(SilkText("B.SilkS", "C2 100N", 32.0, 100.8, 0.9))
+    b.silk_texts.append(SilkText("B.SilkS", "C2 100N", 32.0, 100.8, 1.0))
 
     # =========================================================================
     # 4. EXPLICIT PLANAR ROUTING (F.Cu = vertical corridors, B.Cu = horizontal)
@@ -419,14 +420,14 @@ def build_board() -> Board:
 
     # --- A. LCD SPI1 + Control Signals (6 nets, U_MCU_P1 @ X=39.62 -> J_LCD.3..8) ---
     # Open gap between SW2 & SW3 (X=30.6..32.4) carries SCL, SDA, RST on F.Cu.
-    # Open center of SW3 (X=36.6..38.4) carries DC, CS, BL on F.Cu.
+    # Open center of SW3 (X=36.0..37.6) carries DC, CS, BL on F.Cu (keeps LCD_BL >1.0mm clear of WeAct P1 hand-solder pads!).
     lcd_routes = [
         ("LCD_SCL", "10", "3", 30.60, 52.00),
         ("LCD_SDA", "8",  "4", 31.50, 52.80),
         ("LCD_RST", "6",  "5", 32.40, 53.60),
-        ("LCD_DC",  "7",  "6", 36.60, 53.60),
-        ("LCD_CS",  "11", "7", 37.50, 52.80),
-        ("LCD_BL",  "4",  "8", 38.40, 52.00),
+        ("LCD_DC",  "7",  "6", 36.00, 53.60),
+        ("LCD_CS",  "11", "7", 36.80, 52.80),
+        ("LCD_BL",  "4",  "8", 37.60, 52.00),
     ]
     for net, p1n, lcdn, lx, hy in lcd_routes:
         x0, y0 = P("U_MCU_P1", p1n)
@@ -847,13 +848,45 @@ def run_drc(b: Board) -> Tuple[List[str], Dict[str, float]]:
             if not (has_seg or has_pad):
                 errors.append(f"ORPHAN VIA ({lyr}): via({v.net}) @ ({v.x:.2f},{v.y:.2f})")
 
-    # 10. Silkscreen font completeness & minimum height check (>= 0.85mm)
+    # 10. Silkscreen font completeness, JLCPCB >= 1.00mm text height, and 0 stroke-over-mask-opening check
     for st in b.silk_texts:
-        if st.size < 0.85:
-            errors.append(f"SMALL SILK TEXT {st.size:.2f}mm: '{st.text}'")
+        if st.size < 1.00:
+            errors.append(f"SMALL SILK TEXT {st.size:.2f}mm (< 1.00mm): '{st.text}'")
         for ch in st.text.upper():
             if ch != " " and ch not in GERBER_FONT:
                 errors.append(f"MISSING SILK GLYPH '{ch}' in '{st.text}'")
+        # Check every rendered text stroke against same-side pad mask openings
+        mirror = (st.layer == "B.SilkS")
+        txt = st.text.upper()
+        sc = st.size / 6.0
+        adv = 5.4 * sc
+        total_w = len(txt) * adv - 1.4 * sc
+        rad = math.radians(st.angle)
+        ca, sa = math.cos(rad), math.sin(rad)
+        for idx, ch in enumerate(txt):
+            strokes = GERBER_FONT.get(ch)
+            if not strokes:
+                continue
+            x_off = -total_w / 2.0 + idx * adv
+            for poly in strokes:
+                pts_r = []
+                for gx, gy in poly:
+                    lx = x_off + gx * sc
+                    ly = (gy - 3.0) * sc
+                    rx_l = lx * ca - ly * sa
+                    ry_l = lx * sa + ly * ca
+                    if mirror:
+                        rx_l = -rx_l
+                    pts_r.append((st.x + rx_l, st.y + ry_l))
+                for k in range(len(pts_r) - 1):
+                    a1, a2 = pts_r[k], pts_r[k + 1]
+                    for pad in b.pads:
+                        if pad.layers != "ALL" and ((st.layer == "F.SilkS" and pad.layers != "F.Cu") or (st.layer == "B.SilkS" and pad.layers != "B.Cu")):
+                            continue
+                        d = seg_point_dist(pad.x, pad.y, a1[0], a1[1], a2[0], a2[1]) - (max(pad.size_x, pad.size_y) / 2.0 + MASK_EXP / 2.0 + 0.08)
+                        if d < 0.0:
+                            errors.append(f"SILK-TEXT OVER PAD ({st.layer}): '{st.text}' hits {pad.ref}.{pad.num} ({d:.3f}mm)")
+                            break
 
     return errors, stats
 
@@ -943,11 +976,13 @@ def export_kicad_pcb(b: Board, out_dir: Path):
     for p in b.pads:
         by_ref.setdefault(p.ref, []).append(p)
 
+    back_refs = {"U_MCU_P1", "U_MCU_P2", "U_TR01_H1", "U_TR01_H2", "U_OPTG", "U_ATECC", "J_UART", "C1", "C2"}
     for ref, plist in by_ref.items():
         fx, fy = plist[0].x, plist[0].y
-        fp_layer = "B.Cu" if all(p.layers == "B.Cu" for p in plist) else "F.Cu"
+        fp_layer = "B.Cu" if (ref in back_refs or all(p.layers == "B.Cu" for p in plist)) else "F.Cu"
+        fab_layer = "B.Fab" if fp_layer == "B.Cu" else "F.Fab"
         lines.append(f'  (footprint "Ironbond:{ref}" (layer "{fp_layer}") (uuid "{kicad_uuid(f"fp-{ref}")}") (at {fx:.3f} {ky(fy):.3f})')
-        lines.append(f'    (property "Reference" "{ref}" (at 0 -2) (layer "F.Fab") (uuid "{kicad_uuid(f"ref-{ref}")}") (effects (font (size 0.8 0.8) (thickness 0.12))))')
+        lines.append(f'    (property "Reference" "{ref}" (at 0 -2) (layer "{fab_layer}") (uuid "{kicad_uuid(f"ref-{ref}")}") (effects (font (size 0.8 0.8) (thickness 0.12))))')
         for p in plist:
             dx = p.x - fx
             dy = ky(p.y) - ky(fy)
@@ -982,6 +1017,18 @@ def export_kicad_pcb(b: Board, out_dir: Path):
     for idx, v in enumerate(b.vias):
         nid = net_id[v.net]
         lines.append(f'  (via (at {v.x:.3f} {ky(v.y):.3f}) (size {v.dia:.2f}) (drill {v.drill:.2f}) (layers "F.Cu" "B.Cu") (net {nid}) (uuid "{kicad_uuid(f"via-{idx}")}"))')
+
+    # Keepout rule areas around MH1..MH4 (4.2mm radius) so KiCad GND zone refills preserve corner-boss clearance!
+    for h in b.holes:
+        lines.append(f'  (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid "{kicad_uuid(f"ko-{h.ref}")}")')
+        lines.append('    (hatch edge 0.5)')
+        lines.append('    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints allowed))')
+        lines.append('    (polygon (pts')
+        for k in range(24):
+            a = 2.0 * math.pi * k / 24.0
+            lines.append(f'      (xy {h.x + h.keepout_r * math.cos(a):.2f} {ky(h.y + h.keepout_r * math.sin(a)):.2f})')
+        lines.append('    ))')
+        lines.append('  )')
 
     # Optional GND Copper Zones on BOTH layers in KiCad (explicit 0.80mm GND mesh already handles return current!)
     gnd_id = net_id["GND"]
@@ -1147,7 +1194,7 @@ def export_gerbers(b: Board, gdir: Path):
         write_gerber_layer(gdir / filename, f"{layer} Mask", ap_defs, ops)
 
     def make_silk(layer: str, filename: str):
-        ap_defs = {10: "C,0.1500"}
+        ap_defs = {10: "C,0.1600"}
         ops = ["D10*"]
         for sl in b.silk_lines:
             if sl.layer != layer:

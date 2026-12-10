@@ -15,9 +15,9 @@
 <polyline points="440.2,1081.4 350.0,1081.4" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
 <polyline points="440.2,1132.2 359.0,1132.2" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
 <polyline points="440.2,1183.0 368.0,1183.0" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
-<polyline points="440.2,1157.6 410.0,1157.6" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
-<polyline points="440.2,1056.0 419.0,1056.0" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
-<polyline points="440.2,1233.8 428.0,1233.8" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+<polyline points="440.2,1157.6 404.0,1157.6" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+<polyline points="440.2,1056.0 412.0,1056.0" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
+<polyline points="440.2,1233.8 420.0,1233.8" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
 <polyline points="287.8,1233.8 201.0,1233.8" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
 <polyline points="201.0,716.0 238.2,716.0 238.2,696.3" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
 <polyline points="287.8,1259.2 192.0,1259.2" fill="none" stroke="#2ea043" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.45"/>
@@ -57,9 +57,9 @@
 <polyline points="350.0,1081.4 350.0,804.0 325.9,804.0 325.9,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
 <polyline points="359.0,1132.2 359.0,796.0 351.3,796.0 351.3,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
 <polyline points="368.0,1183.0 368.0,788.0 376.7,788.0 376.7,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
-<polyline points="410.0,1157.6 410.0,788.0 402.1,788.0 402.1,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
-<polyline points="419.0,1056.0 419.0,796.0 427.5,796.0 427.5,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
-<polyline points="428.0,1233.8 428.0,804.0 452.9,804.0 452.9,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+<polyline points="404.0,1157.6 404.0,788.0 402.1,788.0 402.1,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+<polyline points="412.0,1056.0 412.0,796.0 427.5,796.0 427.5,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
+<polyline points="420.0,1233.8 420.0,804.0 452.9,804.0 452.9,764.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
 <polyline points="201.0,1233.8 201.0,716.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
 <polyline points="192.0,1259.2 192.0,724.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
 <polyline points="183.0,1284.6 183.0,732.0" fill="none" stroke="#ff5555" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" opacity="0.92"/>
@@ -83,12 +83,12 @@
 <circle cx="359.0" cy="1132.2" r="1.5" fill="#0f1218"/>
 <circle cx="368.0" cy="1183.0" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
 <circle cx="368.0" cy="1183.0" r="1.5" fill="#0f1218"/>
-<circle cx="410.0" cy="1157.6" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
-<circle cx="410.0" cy="1157.6" r="1.5" fill="#0f1218"/>
-<circle cx="419.0" cy="1056.0" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
-<circle cx="419.0" cy="1056.0" r="1.5" fill="#0f1218"/>
-<circle cx="428.0" cy="1233.8" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
-<circle cx="428.0" cy="1233.8" r="1.5" fill="#0f1218"/>
+<circle cx="404.0" cy="1157.6" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
+<circle cx="404.0" cy="1157.6" r="1.5" fill="#0f1218"/>
+<circle cx="412.0" cy="1056.0" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
+<circle cx="412.0" cy="1056.0" r="1.5" fill="#0f1218"/>
+<circle cx="420.0" cy="1233.8" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
+<circle cx="420.0" cy="1233.8" r="1.5" fill="#0f1218"/>
 <circle cx="201.0" cy="1233.8" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
 <circle cx="201.0" cy="1233.8" r="1.5" fill="#0f1218"/>
 <circle cx="201.0" cy="716.0" r="3.2" fill="#d2a8ff" stroke="#111" stroke-width="0.6"/>
@@ -315,14 +315,14 @@
 <circle cx="639.0" cy="89.0" r="14.0" fill="#0f1218" stroke="#f85149" stroke-width="1.5"/>
 <text x="364.0" y="227.4" fill="#e6edf3" font-family="monospace" font-size="13.5" text-anchor="middle">IRONBOND v2.1</text>
 <text x="364.0" y="262.4" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle">2.0" ST7789V (FRONT)</text>
-<text x="275.1" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 275.1 737.0)">GND</text>
-<text x="300.5" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 300.5 737.0)">VCC</text>
-<text x="325.9" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 325.9 737.0)">SCL</text>
-<text x="351.3" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 351.3 737.0)">SDA</text>
-<text x="376.7" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 376.7 737.0)">RST</text>
-<text x="402.1" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 402.1 737.0)">DC</text>
-<text x="427.5" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 427.5 737.0)">CS</text>
-<text x="452.9" y="737.0" fill="#e6edf3" font-family="monospace" font-size="8.1" text-anchor="middle" transform="rotate(-90 452.9 737.0)">BL</text>
+<text x="275.1" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 275.1 734.0)">GND</text>
+<text x="300.5" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 300.5 734.0)">VCC</text>
+<text x="325.9" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 325.9 734.0)">SCL</text>
+<text x="351.3" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 351.3 734.0)">SDA</text>
+<text x="376.7" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 376.7 734.0)">RST</text>
+<text x="402.1" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 402.1 734.0)">DC</text>
+<text x="427.5" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 427.5 734.0)">CS</text>
+<text x="452.9" y="734.0" fill="#e6edf3" font-family="monospace" font-size="9.0" text-anchor="middle" transform="rotate(-90 452.9 734.0)">BL</text>
 <text x="184.0" y="936.0" fill="#e6edf3" font-family="monospace" font-size="9.9" text-anchor="middle">&lt;</text>
 <text x="304.0" y="936.0" fill="#e6edf3" font-family="monospace" font-size="9.9" text-anchor="middle">&gt;</text>
 <text x="424.0" y="936.0" fill="#e6edf3" font-family="monospace" font-size="9.9" text-anchor="middle">X</text>

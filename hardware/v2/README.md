@@ -6,13 +6,13 @@ A forgiving, zero-jumper hardware build (`71.2 × 135.2 × 28.2 mm` outer case, 
 
 - **100% firmware-binary compatible** with Ironbond v1 (`firmware/ports/stm32u585/hw_stm32.c`): signed `v0.2.8+` images run unmodified with zero pin changes.
 - **100% standard `2.54 mm` headers everywhere:** WeAct STM32U585, **full unsnapped** Mikroe Secure TROPIC Click (`MIKROE-6559`, standard `2×8` mikroBUS), Adafruit OPTIGA Trust M (`4351`), Adafruit ATECC608B (`4314`), and AITRIP 2.0" ST7789V LCD all use standard `0.1"` headers — photo-verified against [`docs/ironbond-v1-breadboard.jpg`](../../docs/ironbond-v1-breadboard.jpg).
-- **Zero-calipers mechanical margins:** deep `8.6 mm` front cavity + oversized `34.0 × 44.4 mm` display window (no LCD M2 holes needed), deep `12.8 mm` back cavity (clears unclipped `2.54 mm` pins and even a straight SWD header), huge `16.0 × 8.6 mm` rounded-rect USB-C cutout, `3.0 mm` walls (`1.40 mm` lip & skirt), gusseted corner piers, **captive M2.5 steel hex nut pockets** (works identically in translucent 8001 SLA resin and PA12-MJF nylon — zero tapping!), and **sprue-linked anti-rattle button caps**.
+- **Zero-calipers mechanical margins:** deep `8.6 mm` front cavity + oversized `34.0 × 45.4 mm` display window (photo-centered at `27.0 mm` above the header row, no LCD M2 holes needed), deep `12.8 mm` back cavity (clears unclipped `2.54 mm` pins), huge `16.0 × 8.6 mm` rounded-rect USB-C cutout, `3.0 mm` walls (`1.40 mm` lip & skirt), gusseted corner piers, **captive M2.5 steel hex nut pockets** (works identically in translucent 8001 SLA resin and PA12-MJF nylon — zero tapping!), and **sprue-linked support-free anti-rattle button caps**.
 
 ## Files
 
 | Path | Purpose |
 |---|---|
-| [`generate_v2.py`](generate_v2.py) | Parametric PCB layout, KiCad exporter, RS-274X Gerber/Excellon generator, and strict automated DRC (`0` errors, `0.270 mm` min Cu clearance, `0.600 mm` min Matte Black soldermask dam, `4.2 mm` corner-boss keepout, Dijkstra GND return-length check). |
+| [`generate_v2.py`](generate_v2.py) | Parametric PCB layout, KiCad exporter, RS-274X Gerber/Excellon generator, and strict automated DRC (`0` errors, `0.275 mm` min Cu clearance, `0.790 mm` actual Matte Black soldermask dam, `4.52 mm` corner-boss keepout, `>= 1.0 mm` silkscreen with `0` pad overlaps, Dijkstra GND return-length check). |
 | [`ironbond-v2.kicad_pro`](ironbond-v2.kicad_pro), [`.kicad_sch`](ironbond-v2.kicad_sch), [`.kicad_pcb`](ironbond-v2.kicad_pcb) | KiCad 8/9/10 project & PCB (`generate_v2.py` is the netlist source of truth; `.kicad_sch` is a net/pin-list reference). |
 | [`gerbers/ironbond-v2-jlcpcb.zip`](gerbers/ironbond-v2-jlcpcb.zip) | Ready-to-upload JLCPCB Gerber + Excellon drill bundle (2-layer, `64 × 128 mm`). |
 | [`preview-front.png`](preview-front.png) / [`preview-back.png`](preview-back.png) | High-resolution front & back copper/silkscreen renders (print the `.svg` files at 100% scale to test-fit your boards on paper). |
@@ -42,19 +42,20 @@ A forgiving, zero-jumper hardware build (`71.2 × 135.2 × 28.2 mm` outer case, 
 - **PCB (JLCPCB, ~$5 for 5 pcs + shipping):**
   - Upload [`gerbers/ironbond-v2-jlcpcb.zip`](gerbers/ironbond-v2-jlcpcb.zip)
   - 2 Layers · `64 × 128 mm` · `1.6 mm` FR4 · **Matte Black** soldermask · White silkscreen · Lead-Free HASL (or ENIG)
-  - *Notes:* All copper clearances are `>= 0.270 mm` and all Matte Black soldermask dams are `>= 0.600 mm` (more than 2× JLCPCB's `0.254 mm` minimum). Wide `0.80 mm` explicit GND return backbones are included directly in the Gerber ZIP.
+  - *Notes:* All copper clearances are `>= 0.275 mm` and actual Matte Black soldermask dams are `>= 0.790 mm` (more than 3× JLCPCB's `0.254 mm` minimum). Wide `0.80 mm` explicit GND return backbones are included directly in the Gerber ZIP.
 - **Enclosure (JLC3DP, ~$10–$18 total + shipping):**
   - `ironbond-v2-front-shell.stl` + `ironbond-v2-back-shell.stl`: **8001 Translucent Resin** (clear/frosted inspectable look) or **PA12-MJF Black** (matte everyday carry)
-  - `ironbond-v2-button-caps.stl`: **Black Resin** or **PA12-MJF Black** *(all 4 caps are joined by a snip-off sprue runner so JLC3DP prints them as 1 single part)*
+  - `ironbond-v2-button-caps.stl`: **Black Resin** or **PA12-MJF Black** *(all 4 caps are joined by a snip-off sprue runner so JLC3DP prints them as 1 single part, with 45° self-supporting underside bevels)*
 - **Fasteners (Amazon / DigiKey, ~$8):**
-  - `4×` `M2.5 × 20 mm` (or `22 mm`) **pan-head** (`DIN 7985`, head `Ø5.0 mm`, height `<= 2.0 mm`) or socket-cap screws
+  - `4×` **`M2.5 × 20 mm` pan-head** (`DIN 7985`, head `Ø5.0 mm`, height `<= 2.0 mm`) screws — sits flush inside the `Ø5.6 × 2.2 mm` back counterbore with `3.2 mm` spare tip headroom inside the front bore (avoid `DIN 912` tall `2.5 mm` socket-cap heads if you want completely flush screws).
   - `4×` standard **`M2.5` steel hex nuts** (`DIN 934`, `5.0 mm` across flats, `2.0 mm` thick) — slide directly into the 4 captive side-entry slots in the front shell!
 
 ## Assembly Order (Zero Soldering Traps!)
 
-1. **Pre-flash WeAct first (recommended):** Before soldering WeAct onto the carrier PCB, hold a temporary 4-pin header/pogo jig on WeAct's SWD pads and flash `ironbond-boot` + signed `v0.2.9+` firmware (or leave a straight 4-pin SWD header soldered pointing **outward** toward the back shell — the `12.8 mm` back cavity clears even a full straight SWD header, though never use a right-angle SWD header as it would collide with `TROPIC01`).
+1. **Pre-flash WeAct first (recommended):** Before soldering WeAct onto the carrier PCB, hold a temporary 4-pin header/pogo jig on WeAct's SWD pads and flash `ironbond-boot` + signed `v0.2.9+` firmware. Do **not** solder a right-angle SWD header (it would collide with `TROPIC01`), and keep the SWD pads unpopulated for clean back-shell clearance.
 2. **Front switches & LCD header first:**
-   - Solder the `4×` `6 × 6 × 5.0 mm` tactile switches (`SW1..SW4`, `< > X OK`) on the **Front** (solder on Back, clip leads completely flush, and put a small strip of Kapton tape over the clipped `SW2`/`SW3` leads on the Back where the top end of WeAct overhangs).
+   - Solder the `4×` `6 × 6 × 5.0 mm` tactile switches (`SW1..SW4`, `< > X OK`) on the **Front** (solder on Back, **clip leads completely flush**).
+   - **Mandatory Kapton insulation:** Place a strip of **Kapton tape** over the clipped `SW2`/`SW3` leads on the Back *and* over WeAct's unpopulated pins `16–20` on the underside of WeAct (specifically `P2.18 5V` sits directly over `SW2.1 GND`!).
    - Solder the `1×8` straight male LCD header onto `J_LCD` on the **Front** (clip flush on Back).
 3. **Back modules next (before mounting the LCD!):**
    - Solder **WeAct STM32U585** onto the **Back** using **2× 15-pin** `2.54 mm` headers (`Pins 1..15` from the USB-C end; `Pins 16..20` stay unpopulated so they never touch `SW1..SW4`). Mount **components facing OUT** toward the back shell, USB-C flush with the bottom edge, verifying **`5V` (Back-left) and `B12` (Back-right)** match the silkscreen.

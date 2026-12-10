@@ -161,10 +161,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     <div class="section">
       <div class="sec-label"><span>Hardware Stackup</span></div>
       <div class="legend">
-        <div class="legend-row"><span class="dot" style="background:#1b2330;border:1px solid #48566d"></span><strong>Carrier PCB</strong><code>54×116 mm</code></div>
+        <div class="legend-row"><span class="dot" style="background:#1b2330;border:1px solid #48566d"></span><strong>Carrier PCB</strong><code>64×128 mm</code></div>
         <div class="legend-row"><span class="dot" style="background:#2563eb"></span><strong>2.0" ST7789V</strong><code>SPI1 · Front</code></div>
         <div class="legend-row"><span class="dot" style="background:#1e1e24;border:1px solid #9ca3af"></span><strong>STM32U585</strong><code>WeAct · Back</code></div>
-        <div class="legend-row"><span class="dot" style="background:#16a34a"></span><strong>TROPIC01 Snap</strong><code>SPI2 · SE #1</code></div>
+        <div class="legend-row"><span class="dot" style="background:#16a34a"></span><strong>TROPIC01 Click</strong><code>SPI2 · SE #1</code></div>
         <div class="legend-row"><span class="dot" style="background:#a855f7"></span><strong>OPTIGA Trust M</strong><code>I2C 0x30 · SE #2</code></div>
         <div class="legend-row"><span class="dot" style="background:#f59e0b"></span><strong>ATECC608B</strong><code>I2C 0x60 · SE #3</code></div>
       </div>
@@ -197,6 +197,8 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   controls.autoRotateSpeed = 0.75;
   controls.addEventListener('start', () => {
     controls.autoRotate = false;
+    camTargetPos = null;
+    camTargetLook = null;
     document.getElementById('auto-rot').checked = false;
   });
 
@@ -634,37 +636,66 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     return m;
   }
 
-  // --- Back Shell: floor + perimeter walls (with USB-C notch) + 4 rear M2.5 screws ---
+  // --- Back Shell: floor + perimeter walls (with real 16.0 x 8.6mm USB-C cutout!) + 4 recessed M2.5 screws ---
   const backFloorShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
-  mountHoles.forEach(([hx, hy]) => backFloorShape.holes.push(circlePath(px(hx), py(hy), 1.4)));
-  const backFloorGeo = new THREE.ExtrudeGeometry(backFloorShape, { depth: FLOOR_T, bevelEnabled: true, bevelThickness: 0.8, bevelSize: 0.8, bevelSegments: 2 });
+  mountHoles.forEach(([hx, hy]) => backFloorShape.holes.push(circlePath(px(hx), py(hy), 2.8)));
+  const backFloorGeo = new THREE.ExtrudeGeometry(backFloorShape, { depth: FLOOR_T, bevelEnabled: false });
   addShellMesh(gBackShell, backFloorGeo, Z_BACK_EXT);
 
-  const backWallShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
-  backWallShape.holes.push(roundedRectPath(0, 0, OUTER_W - 2 * WALL, OUTER_H - 2 * WALL, 3.4));
-  const backWallGeo = new THREE.ExtrudeGeometry(backWallShape, { depth: BACK_CAV + PCB_T, bevelEnabled: false });
-  addShellMesh(gBackShell, backWallGeo, Z_BACK_EXT + FLOOR_T);
+  // Split back perimeter wall around USB-C opening (Z = -10.765 .. -2.165 in midplane coords)
+  const usbcZ0 = Z_BACK_EXT + 5.835;   // +2.835mm above floor_t
+  const usbcZ1 = Z_BACK_EXT + 14.435;  // 8.60mm tall USB-C opening
+  const backWallFull = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
+  backWallFull.holes.push(roundedRectPath(0, 0, OUTER_W - 2 * WALL, OUTER_H - 2 * WALL, 4.6));
+  addShellMesh(gBackShell, new THREE.ExtrudeGeometry(backWallFull, { depth: usbcZ0 - (Z_BACK_EXT + FLOOR_T), bevelEnabled: false }), Z_BACK_EXT + FLOOR_T);
+  addShellMesh(gBackShell, new THREE.ExtrudeGeometry(backWallFull, { depth: Z_PCB_TOP - usbcZ1, bevelEnabled: false }), usbcZ1);
 
-  // 4x M2.5 stainless screws visible on the back
+  // C-shaped middle wall band with open 16.0mm USB-C slot centered on bottom edge (-OUTER_H/2)
+  const usbcBand = new THREE.Shape();
+  const ow2 = OUTER_W / 2, oh2 = OUTER_H / 2, iw2 = ow2 - WALL, ih2 = oh2 - WALL, uw2 = 8.0;
+  usbcBand.moveTo(uw2, -oh2);
+  usbcBand.lineTo(ow2 - OUTER_R, -oh2);
+  usbcBand.quadraticCurveTo(ow2, -oh2, ow2, -oh2 + OUTER_R);
+  usbcBand.lineTo(ow2, oh2 - OUTER_R);
+  usbcBand.quadraticCurveTo(ow2, oh2, ow2 - OUTER_R, oh2);
+  usbcBand.lineTo(-ow2 + OUTER_R, oh2);
+  usbcBand.quadraticCurveTo(-ow2, oh2, -ow2, oh2 - OUTER_R);
+  usbcBand.lineTo(-ow2, -oh2 + OUTER_R);
+  usbcBand.quadraticCurveTo(-ow2, -oh2, -ow2 + OUTER_R, -oh2);
+  usbcBand.lineTo(-uw2, -oh2);
+  usbcBand.lineTo(-uw2, -ih2);
+  usbcBand.lineTo(-iw2 + 4.6, -ih2);
+  usbcBand.quadraticCurveTo(-iw2, -ih2, -iw2, -ih2 + 4.6);
+  usbcBand.lineTo(-iw2, ih2 - 4.6);
+  usbcBand.quadraticCurveTo(-iw2, ih2, -iw2 + 4.6, ih2);
+  usbcBand.lineTo(iw2 - 4.6, ih2);
+  usbcBand.quadraticCurveTo(iw2, ih2, iw2, ih2 - 4.6);
+  usbcBand.lineTo(iw2, -ih2 + 4.6);
+  usbcBand.quadraticCurveTo(iw2, -ih2, iw2 - 4.6, -ih2);
+  usbcBand.lineTo(uw2, -ih2);
+  usbcBand.closePath();
+  addShellMesh(gBackShell, new THREE.ExtrudeGeometry(usbcBand, { depth: usbcZ1 - usbcZ0, bevelEnabled: false }), usbcZ0);
+
+  // 4x M2.5 stainless pan-head screws seated flush inside rear counterbores
   mountHoles.forEach(([hx, hy]) => {
-    const scr = new THREE.Mesh(new THREE.CylinderGeometry(2.3, 2.3, 1.2, 20), matSteel);
+    const scr = new THREE.Mesh(new THREE.CylinderGeometry(2.5, 2.5, 1.6, 20), matSteel);
     scr.rotation.x = Math.PI / 2;
-    scr.position.set(px(hx), py(hy), Z_BACK_EXT + 0.2);
+    scr.position.set(px(hx), py(hy), Z_BACK_EXT + 1.0);
     gBackShell.add(scr);
   });
 
-  // --- Front Shell: side walls + front bezel with display cutout & 4 button holes ---
+  // --- Front Shell: side walls + exact-dimension front bezel (no bevel hole shrinking!) ---
   const frontWallShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
-  frontWallShape.holes.push(roundedRectPath(0, 0, OUTER_W - 2 * WALL, OUTER_H - 2 * WALL, 3.4));
+  frontWallShape.holes.push(roundedRectPath(0, 0, OUTER_W - 2 * WALL, OUTER_H - 2 * WALL, 4.6));
   const frontWallGeo = new THREE.ExtrudeGeometry(frontWallShape, { depth: FRONT_CAV, bevelEnabled: false });
   addShellMesh(gFrontShell, frontWallGeo, Z_PCB_TOP);
 
   const frontFaceShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
-  // Oversized 2.0" display window cutout
-  frontFaceShape.holes.push(roundedRectPath(0, py(lcdY0 + 30.5), 34.0, 44.4, 1.4));
-  // 4 button cap cutouts (7.4mm holes for 6.6mm caps)
+  // Oversized 2.0" display window cutout (34.0 x 45.4mm, centered at Y=83.0mm)
+  frontFaceShape.holes.push(roundedRectPath(0, py(56.0 + 27.0), 34.0, 45.4, 1.4));
+  // 4 button cap cutouts (exact Ø7.4mm holes for Ø6.6mm caps)
   btnXY.forEach(([bx, by]) => frontFaceShape.holes.push(circlePath(px(bx), py(by), 3.7)));
-  const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, { depth: ROOF_T, bevelEnabled: true, bevelThickness: 0.9, bevelSize: 0.9, bevelSegments: 2 });
+  const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, { depth: ROOF_T, bevelEnabled: false });
   addShellMesh(gFrontShell, frontFaceGeo, Z_PCB_TOP + FRONT_CAV);
 
   // Front bezel engraved label overlay (< > X OK directly below the 4-in-a-row buttons + IRONBOND v2)
@@ -672,7 +703,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   lblCanvas.width = 640; lblCanvas.height = 1280;
   const lctx = lblCanvas.getContext('2d');
   lctx.clearRect(0, 0, 640, 1280);
-  lctx.fillStyle = 'rgba(226, 238, 252, 0.72)';
+  lctx.fillStyle = 'rgba(226, 238, 252, 0.78)';
   lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
   lctx.font = 'bold 42px "Space Grotesk", sans-serif';
   lctx.fillText('IRONBOND', 320, 1280 - 230);
@@ -688,7 +719,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     new THREE.PlaneGeometry(PCB_W, PCB_H),
     new THREE.MeshBasicMaterial({ map: lblTex, transparent: true, depthWrite: false })
   );
-  lblPlane.position.z = Z_FRONT_EXT + 0.86;
+  lblPlane.position.z = Z_FRONT_EXT + 0.05;
   gFrontShell.add(lblPlane);
 
   // =========================================================================
