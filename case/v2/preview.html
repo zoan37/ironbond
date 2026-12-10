@@ -483,7 +483,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   const RED = 0xef4444, GRN = 0x22c55e, PWR = 0xf59e0b;
   // LCD SPI1 bus from P1 (39.62)
   [[30.60, 24.26, 52.0, 28.19], [31.50, 19.18, 52.8, 30.73], [32.40, 14.10, 53.6, 33.27],
-   [36.60, 16.64, 53.6, 35.81], [37.50, 26.80, 52.8, 38.35], [38.40,  9.02, 52.0, 40.89]].forEach(([lx, y0, hy, x1]) => {
+   [36.00, 16.64, 53.6, 35.81], [36.80, 26.80, 52.8, 38.35], [37.60,  9.02, 52.0, 40.89]].forEach(([lx, y0, hy, x1]) => {
     addTrace([[39.62, y0], [lx, y0]], 'B', GRN);
     addTrace([[lx, y0], [lx, hy], [x1, hy], [x1, 56.00]], 'F', RED);
   });
@@ -526,7 +526,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     new THREE.PlaneGeometry(30.6, 40.8),
     new THREE.MeshBasicMaterial({ map: scrTex })
   );
-  lcdScreen.position.set(0, py(lcdY0 + 30.5), Z_PCB_TOP + 3.0 + 1.6 + 2.98);
+  lcdScreen.position.set(0, py(56.0 + 27.0), Z_PCB_TOP + 3.0 + 1.6 + 2.98);
   gFrontMods.add(lcdScreen);
 
   // 4x 6x6mm tactile switches (Hilitchi kit) in roomy 12mm-pitch 4-in-a-row under < > X OK!
@@ -542,10 +542,10 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     swStem.position.set(px(bx), py(by), Z_PCB_TOP + 3.4 + 0.8);
     gFrontMods.add(swStem);
 
-    // Anti-rattle captive button cap (9.4mm flange + 6.6mm shaft)
+    // Anti-rattle captive button cap (9.4mm flange, 0.25mm play below roof, 6.6mm shaft)
     const capGrp = new THREE.Group();
-    const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.7, 4.7, 1.6, 24), matCap);
-    fl.rotation.x = Math.PI / 2; fl.position.z = 2.65;
+    const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.7, 4.7, 1.5, 24), matCap);
+    fl.rotation.x = Math.PI / 2; fl.position.z = 2.60;
     const sh = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.3, 6.9, 24), matCap);
     sh.rotation.x = Math.PI / 2; sh.position.z = 3.45;
     capGrp.add(fl, sh);

@@ -521,8 +521,8 @@ def build_board() -> Board:
     c1_vcc = P("C1", "1")
     c2_vcc = P("C2", "1")
 
-    # Main +3V3 trunk on B.Cu @ X=56.0 (clears MH2 @ 59.5,4.5 by > 6mm and SW4 @ 53.25 by > 1.5mm!)
-    b.route("+3V3", "B.Cu", [p1_3, (53.0, p1_3[1]), (56.0, 10.0), (56.0, 88.0)])
+    # Main +3V3 trunk on B.Cu @ X=56.0 (clears entire squared MH2 corner pier [55.3..64, 0..8.8] by >1.5mm!)
+    b.route("+3V3", "B.Cu", [p1_3, (52.5, p1_3[1]), (52.5, 10.5), (56.0, 13.0), (56.0, 88.0)])
     # Feed LCD VCC + C1.1 on B.Cu at Y=50.5 (above SW1..SW4 @ 46.25, below J_LCD @ 56.00)
     b.route("+3V3", "B.Cu", [(56.0, 50.5), (lcd_vcc[0], 50.5), lcd_vcc])
     b.route("+3V3", "B.Cu", [(56.0, 56.0), c1_vcc])
@@ -548,9 +548,9 @@ def build_board() -> Board:
     b.route("GND", "F.Cu", [p1_2, (43.5, p1_2[1]), (43.5, 46.25)])
     b.via("GND", 43.5, 46.25)
 
-    # 2. Right F.Cu GND spine (X=58.2, jogging in to 52.5 below Y=11 to keep >5.5mm clear of MH2!),
+    # 2. Right F.Cu GND spine (X=58.2, jogging around entire squared MH2 pier [55.3..64, 0..8.8] with >1.5mm margin!),
     #    Top F.Cu GND bus (Y=98.2), and Left F.Cu GND spine (X=5.8) with explicit junction vertices!
-    b.route("GND", "F.Cu", [(43.5, p1_2[1]), (52.5, p1_2[1]), (58.2, 10.5), (58.2, 46.25), (58.2, 59.5), (58.2, 98.2),
+    b.route("GND", "F.Cu", [(43.5, p1_2[1]), (52.5, p1_2[1]), (52.5, 11.2), (58.2, 14.5), (58.2, 46.25), (58.2, 59.5), (58.2, 98.2),
                             (atc_gnd[0], 98.2), (32.0, 98.2), (opt_gnd[0], 98.2),
                             (5.8, 98.2), (5.8, tr_gnd2[1]), (5.8, tr_gnd1[1]), (5.8, 46.25), (5.8, ju_gnd[1]), ju_gnd])
     b.route("GND", "F.Cu", [(atc_gnd[0], 98.2), atc_gnd])
@@ -1018,15 +1018,16 @@ def export_kicad_pcb(b: Board, out_dir: Path):
         nid = net_id[v.net]
         lines.append(f'  (via (at {v.x:.3f} {ky(v.y):.3f}) (size {v.dia:.2f}) (drill {v.drill:.2f}) (layers "F.Cu" "B.Cu") (net {nid}) (uuid "{kicad_uuid(f"via-{idx}")}"))')
 
-    # Keepout rule areas around MH1..MH4 (4.2mm radius) so KiCad GND zone refills preserve corner-boss clearance!
+    # Keepout rule areas around MH1..MH4 (circumscribed >= 4.20mm radius) so KiCad GND zone refills preserve corner-boss clearance!
     for h in b.holes:
+        r_poly = h.keepout_r / math.cos(math.pi / 24.0)
         lines.append(f'  (zone (net 0) (net_name "") (layers "F.Cu" "B.Cu") (uuid "{kicad_uuid(f"ko-{h.ref}")}")')
         lines.append('    (hatch edge 0.5)')
         lines.append('    (keepout (tracks not_allowed) (vias not_allowed) (pads not_allowed) (copperpour not_allowed) (footprints allowed))')
         lines.append('    (polygon (pts')
         for k in range(24):
             a = 2.0 * math.pi * k / 24.0
-            lines.append(f'      (xy {h.x + h.keepout_r * math.cos(a):.2f} {ky(h.y + h.keepout_r * math.sin(a)):.2f})')
+            lines.append(f'      (xy {h.x + r_poly * math.cos(a):.2f} {ky(h.y + r_poly * math.sin(a)):.2f})')
         lines.append('    ))')
         lines.append('  )')
 

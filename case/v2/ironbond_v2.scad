@@ -310,7 +310,7 @@ module front_shell() {
 
         // 4x M2.5 through-bores + inward-opening captive M2.5 hex nut pockets (zero tapping!)
         for (h = mount_holes) {
-            // Clearance bore stopping cleanly 3.8mm below front bezel exterior
+            // Clearance bore stopping cleanly 2.8mm below front bezel exterior (3.2mm headroom for M2.5x20!)
             translate([h[0], h[1], z_split - 0.5])
                 cylinder(d = screw_clear_d, h = (screw_bore_top - z_split) + 0.5);
 
