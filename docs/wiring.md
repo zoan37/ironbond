@@ -12,7 +12,7 @@ check 3V3 and GND aren't shorted.
 | Secure Tropic Click (TROPIC01) | SPI | mikroBUS pins SCK, MISO (SDO), MOSI (SDI), CS, 3V3, GND. Set the board's power jumper to 3.3 V if it has one. |
 | OPTIGA Trust M (Adafruit 4351) | I2C, address **0x30** | STEMMA QT cable: red 3V3, black GND, blue SDA, yellow SCL. Board has pull-ups. |
 | ATECC608 (Adafruit 4314) | I2C, address **0x60** | Same I2C bus as the OPTIGA (daisy-chain the STEMMA QT ports, or both cables to the same rows). |
-| 4 buttons (6 mm) | GPIO | Each button between its GPIO and GND (internal pull-ups). Diagonal legs on a 6 mm button are always connected; straddle the breadboard channel. |
+| 4 buttons (6 mm) | GPIO | Each button between its GPIO and GND (internal pull-ups). On standard 6×6 mm tactile switches, legs across the wider `6.5 mm` side are internally paired and legs `4.5 mm` apart close when pressed; straddle the breadboard channel across the `6.5 mm` span. |
 
 ## ESP32-S3 dev board (now)
 

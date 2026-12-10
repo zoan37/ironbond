@@ -15,15 +15,15 @@ openscad -D 'part="caps"'  -o "$OUT/ironbond-v2-button-caps.stl" "$SCAD"
 
 echo "Rendering preview PNGs..."
 openscad --imgsize=1200,1200 --colorscheme="Tomorrow Night" \
-  --camera=27,58,10,55,0,32,260 \
+  --camera=32,64,14,55,0,32,295 \
   -D 'part="assembly"' -o "$OUT/preview-front-iso.png" "$SCAD"
 
 openscad --imgsize=1200,1200 --colorscheme="Tomorrow Night" \
-  --camera=27,58,10,125,0,212,300 \
+  --camera=32,64,14,125,0,212,330 \
   -D 'part="assembly"' -o "$OUT/preview-back-iso.png" "$SCAD"
 
 openscad --imgsize=1400,1100 --colorscheme="Tomorrow Night" \
-  --camera=27,58,14,62,0,38,310 \
+  --camera=32,64,16,62,0,38,345 \
   -D 'part="exploded"' -o "$OUT/preview-exploded.png" "$SCAD"
 
 ls -lh "$OUT"

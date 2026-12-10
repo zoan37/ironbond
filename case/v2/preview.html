@@ -89,9 +89,9 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
       <div class="sub">STM32U585 · TROPIC01 · OPTIGA Trust M · ATECC608B · 2.0" ST7789V</div>
     </div>
     <div class="hud-dims">
-      <strong>59.2 × 121.2 × 21.2 mm</strong><br>
-      Carrier PCB: 54 × 116 × 1.6 mm<br>
-      DRC: 0 errors · 22/22 nets
+      <strong>71.2 × 135.2 × 28.2 mm</strong><br>
+      Carrier PCB: 64 × 128 × 1.6 mm<br>
+      DRC: 0 errors · 20/20 nets
     </div>
     <div class="hint">drag: orbit · scroll: zoom · right-drag: pan</div>
     <div class="cam-bar" id="cam-bar">
@@ -220,18 +220,18 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   // =========================================================================
   // EXACT MECHANICAL CONSTANTS (mm, centered at X=0, Y=0, Z=0 = PCB midplane)
   // =========================================================================
-  const PCB_W = 54.0, PCB_H = 116.0, PCB_T = 1.6;
+  const PCB_W = 64.0, PCB_H = 128.0, PCB_T = 1.6;
   const CX = PCB_W / 2, CY = PCB_H / 2;
   const px = x => x - CX;
   const py = y => y - CY;
 
-  const OUTER_W = 59.2, OUTER_H = 121.2, OUTER_R = 5.4;
-  const WALL = 2.2, FLOOR_T = 2.2, ROOF_T = 1.8;
-  const BACK_CAV = 8.8, FRONT_CAV = 6.8;
+  const OUTER_W = 71.2, OUTER_H = 135.2, OUTER_R = 7.0;
+  const WALL = 3.0, FLOOR_T = 3.0, ROOF_T = 2.2;
+  const BACK_CAV = 12.8, FRONT_CAV = 8.6;
   const Z_PCB_BOT = -PCB_T / 2;          // -0.8
   const Z_PCB_TOP =  PCB_T / 2;          // +0.8
-  const Z_BACK_EXT = Z_PCB_BOT - BACK_CAV - FLOOR_T;  // -11.8
-  const Z_FRONT_EXT = Z_PCB_TOP + FRONT_CAV + ROOF_T; // +9.4
+  const Z_BACK_EXT = Z_PCB_BOT - BACK_CAV - FLOOR_T;  // -16.6
+  const Z_FRONT_EXT = Z_PCB_TOP + FRONT_CAV + ROOF_T; // +11.6
 
   // Device root: portrait upright (Y = vertical height, Z = front/back)
   const root = new THREE.Group();
@@ -431,11 +431,11 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   drawScreen();
 
   // =========================================================================
-  // 2. CARRIER PCB (54 x 116 x 1.6 mm) + REAL ROUTED TRACES + PADS
+  // 2. CARRIER PCB (64 x 128 x 1.6 mm) + REAL ROUTED TRACES + PADS
   // =========================================================================
-  const pcbShape = roundedRectShape(PCB_W, PCB_H, 3.0);
-  const mountHoles = [[3.5, 3.5], [50.5, 3.5], [3.5, 112.5], [50.5, 112.5]];
-  mountHoles.forEach(([hx, hy]) => pcbShape.holes.push(circlePath(px(hx), py(hy), 1.35)));
+  const pcbShape = roundedRectShape(PCB_W, PCB_H, 4.0);
+  const mountHoles = [[4.5, 4.5], [59.5, 4.5], [4.5, 123.5], [59.5, 123.5]];
+  mountHoles.forEach(([hx, hy]) => pcbShape.holes.push(circlePath(px(hx), py(hy), 1.4)));
   const pcbGeo = new THREE.ExtrudeGeometry(pcbShape, { depth: PCB_T, bevelEnabled: false });
   pcbGeo.translate(0, 0, -PCB_T / 2);
   gPcb.add(new THREE.Mesh(pcbGeo, matPcb));
@@ -463,77 +463,72 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
 
   // WeAct 2x15 header pads (Pins 1..15 leave Y=39..52mm clear for 4-in-a-row switches!)
   for (let i = 0; i < 15; i++) {
-    addPad(19.38, 1.40 + i * 2.54);
-    addPad(34.62, 1.40 + i * 2.54);
+    addPad(24.38, 1.40 + i * 2.54);
+    addPad(39.62, 1.40 + i * 2.54);
   }
   // LCD 1x8 header pads
-  for (let i = 0; i < 8; i++) addPad(27.0 + (i - 3.5) * 2.54, 54.80);
-  // TROPIC01 1x8 1.5mm pads
-  for (let i = 0; i < 8; i++) addPad(27.0 + (3.5 - i) * 1.50, 63.00, 1.15);
+  for (let i = 0; i < 8; i++) addPad(32.0 + (i - 3.5) * 2.54, 56.00);
+  // FULL UNSNAPPED TROPIC01 Click 2x8 2.54mm mikroBUS pads
+  for (let i = 0; i < 8; i++) {
+    addPad(14.345 + i * 2.54, 62.77);
+    addPad(14.345 + i * 2.54, 85.63);
+  }
   // OPTIGA 5-pin & ATECC 4-pin pads
-  [7.62, 10.16, 12.70, 15.24, 17.78].forEach(xl => addPad(0.80 + (25.4 - xl), 86.54));
-  [8.89, 11.43, 13.97, 16.51].forEach(xl => addPad(27.80 + (25.4 - xl), 86.54));
+  [7.62, 10.16, 12.70, 15.24, 17.78].forEach(xl => addPad(4.60 + (25.4 - xl), 94.04));
+  [8.89, 11.43, 13.97, 16.51].forEach(xl => addPad(34.00 + (25.4 - xl), 94.04));
 
-  // Key representative copper traces matching un-mirrored generate_v2.py (P1 @ X=34.62, P2 @ X=19.38)
+  // Key representative copper traces matching generate_v2.py (P1 @ X=39.62, P2 @ X=24.38)
   const RED = 0xef4444, GRN = 0x22c55e, PWR = 0xf59e0b;
-  // LCD SPI1 bus from P1 (34.62) threading cleanly through SW2 & SW3 centers
-  [[21.25, 24.26, 52.8, 23.19], [22.00, 19.18, 52.0, 25.73], [22.75, 14.10, 51.2, 28.27],
-   [31.25, 16.64, 52.8, 30.81], [32.00, 26.80, 52.0, 33.35], [32.75,  9.02, 51.2, 35.89]].forEach(([lx, y0, hy, x1]) => {
-    addTrace([[34.62, y0], [lx, y0]], 'B', GRN);
-    addTrace([[lx, y0], [lx, hy], [x1, hy], [x1, 54.80]], 'F', RED);
+  // LCD SPI1 bus from P1 (39.62)
+  [[30.60, 24.26, 52.0, 28.19], [31.50, 19.18, 52.8, 30.73], [32.40, 14.10, 53.6, 33.27],
+   [36.60, 16.64, 53.6, 35.81], [37.50, 26.80, 52.8, 38.35], [38.40,  9.02, 52.0, 40.89]].forEach(([lx, y0, hy, x1]) => {
+    addTrace([[39.62, y0], [lx, y0]], 'B', GRN);
+    addTrace([[lx, y0], [lx, hy], [x1, hy], [x1, 56.00]], 'F', RED);
   });
-  // TROPIC01 SPI2 bus from P2 (19.38) up SW1 center then clearing H_LCD1 to TROPIC01
-  [[12.90, 16.10, 9.02, 48.0, 50.0, 60.5, 24.75], [12.10, 15.30, 6.48, 48.6, 50.6, 59.5, 26.25],
-   [11.30, 14.50, 3.94, 49.2, 51.2, 58.5, 27.75], [10.50, 13.70, 1.40, 49.8, 51.8, 57.5, 29.25]].forEach(([rx, rxt, y0, yj0, yj1, by, x1]) => {
-    addTrace([[19.38, y0], [rx, y0]], 'B', GRN);
-    addTrace([[rx, y0], [rx, yj0], [rxt, yj1], [rxt, by]], 'F', RED);
-    addTrace([[rxt, by], [x1, by], [x1, 63.0]], 'B', GRN);
+  // TROPIC01 SPI2 bus from P2 (24.38) up SW1 center to MIKROE-6559 bottom mikroBUS header
+  [[15.70, 9.02, 60.8, 19.425], [14.80, 6.48, 60.0, 21.965],
+   [13.90, 3.94, 59.2, 24.505], [13.00, 1.40, 58.4, 27.045]].forEach(([rx, y0, by, x1]) => {
+    addTrace([[24.38, y0], [rx, y0]], 'B', GRN);
+    addTrace([[rx, y0], [rx, by]], 'F', RED);
+    addTrace([[rx, by], [x1, by], [x1, 62.77]], 'B', GRN);
   });
-  // I2C1 bus from P2 (19.38) up left of SW1 to OPTIGA + ATECC
-  addTrace([[19.38, 36.96], [7.15, 36.96]], 'B', GRN);
-  addTrace([[7.15, 36.96], [7.15, 80.6], [36.69, 80.6]], 'F', RED);
-  addTrace([[10.96, 80.6], [10.96, 86.54]], 'B', GRN);
-  addTrace([[36.69, 80.6], [36.69, 86.54]], 'B', GRN);
-  addTrace([[19.38, 34.42], [6.45, 34.42]], 'B', GRN);
-  addTrace([[6.45, 34.42], [6.45, 81.8], [39.23, 81.8]], 'F', RED);
-  addTrace([[13.50, 81.8], [13.50, 86.54]], 'B', GRN);
-  addTrace([[39.23, 81.8], [39.23, 86.54]], 'B', GRN);
-  // +3V3 amber power trunk from P1.3 (34.62) up right side @ 46.90
-  addTrace([[34.62, 6.48], [46.90, 6.48], [46.90, 78.5], [18.58, 78.5], [18.58, 86.54]], 'B', PWR, 0.50);
-  addTrace([[44.31, 78.5], [44.31, 86.54]], 'B', PWR, 0.50);
-  addTrace([[46.90, 50.4], [20.65, 50.4], [20.65, 54.8]], 'B', PWR, 0.50);
-  addTrace([[20.65, 54.8], [20.65, 61.3], [23.25, 61.3], [23.25, 63.0]], 'F', PWR, 0.50);
+  // I2C1 bus from P2 (24.38) up left of SW1 to OPTIGA + ATECC
+  addTrace([[24.38, 36.96], [9.10, 36.96]], 'B', GRN);
+  addTrace([[9.10, 36.96], [9.10, 89.4], [42.89, 89.4]], 'F', RED);
+  addTrace([[14.76, 89.4], [14.76, 94.04]], 'B', GRN);
+  addTrace([[42.89, 89.4], [42.89, 94.04]], 'B', GRN);
+  addTrace([[24.38, 34.42], [8.20, 34.42]], 'B', GRN);
+  addTrace([[8.20, 34.42], [8.20, 90.5], [45.43, 90.5]], 'F', RED);
+  addTrace([[17.30, 90.5], [17.30, 94.04]], 'B', GRN);
+  addTrace([[45.43, 90.5], [45.43, 94.04]], 'B', GRN);
+  // +3V3 amber power trunk from P1.3 (39.62) up right side @ 56.0
+  addTrace([[39.62, 6.48], [53.0, 6.48], [56.0, 10.0], [56.0, 88.0], [22.38, 88.0], [22.38, 94.04]], 'B', PWR, 0.60);
+  addTrace([[50.51, 88.0], [50.51, 94.04]], 'B', PWR, 0.60);
+  addTrace([[56.0, 50.5], [25.65, 50.5], [25.65, 56.0]], 'B', PWR, 0.60);
+  addTrace([[25.65, 56.0], [25.65, 60.5], [16.885, 60.5], [16.885, 62.77]], 'F', PWR, 0.60);
 
   // =========================================================================
   // 3. FRONT MODULES: 2.0" ST7789V LCD + 4x TACTILE SWITCHES
   // =========================================================================
-  const lcdY0 = 54.80 - 2.54; // 52.26
+  const lcdY0 = 56.00 - 2.54; // 53.46
   const lcdPcb = new THREE.Mesh(new THREE.BoxGeometry(36.3, 61.7, 1.6), matBluePcb);
-  lcdPcb.position.set(0, py(lcdY0 + 61.7 / 2), Z_PCB_TOP + 2.5 + 0.8);
+  lcdPcb.position.set(0, py(lcdY0 + 61.7 / 2), Z_PCB_TOP + 3.0 + 0.8);
   gFrontMods.add(lcdPcb);
 
-  // 4x brass M2 standoffs under LCD
-  [[-15.5, -28.2], [15.5, -28.2], [-15.5, 28.2], [15.5, 28.2]].forEach(([dx, dy]) => {
-    const sp = new THREE.Mesh(new THREE.CylinderGeometry(1.8, 1.8, 2.5, 12), matGold);
-    sp.rotation.x = Math.PI / 2;
-    sp.position.set(dx, py(lcdY0 + 61.7 / 2 + dy), Z_PCB_TOP + 1.25);
-    gFrontMods.add(sp);
-  });
-
   // Black LCD bezel glass + active illuminated IPS display
-  const lcdGlass = new THREE.Mesh(new THREE.BoxGeometry(35.3, 51.8, 2.45), new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.12, metalness: 0.2 }));
-  lcdGlass.position.set(0, py(lcdY0 + 6.0 + 51.8 / 2), Z_PCB_TOP + 2.5 + 1.6 + 1.225);
+  const lcdGlass = new THREE.Mesh(new THREE.BoxGeometry(35.3, 51.8, 2.95), new THREE.MeshStandardMaterial({ color: 0x090b10, roughness: 0.12, metalness: 0.2 }));
+  lcdGlass.position.set(0, py(lcdY0 + 6.0 + 51.8 / 2), Z_PCB_TOP + 3.0 + 1.6 + 1.475);
   gFrontMods.add(lcdGlass);
 
   const lcdScreen = new THREE.Mesh(
     new THREE.PlaneGeometry(30.6, 40.8),
     new THREE.MeshBasicMaterial({ map: scrTex })
   );
-  lcdScreen.position.set(0, py(lcdY0 + 30.5), Z_PCB_TOP + 2.5 + 1.6 + 2.48);
+  lcdScreen.position.set(0, py(lcdY0 + 30.5), Z_PCB_TOP + 3.0 + 1.6 + 2.98);
   gFrontMods.add(lcdScreen);
 
-  // 4x 6x6mm tactile switches (Hilitchi kit) in one-handed 4-in-a-row directly under < > X OK!
-  const btnXY = [[12.0, 44.0], [22.0, 44.0], [32.0, 44.0], [42.0, 44.0]];
+  // 4x 6x6mm tactile switches (Hilitchi kit) in roomy 12mm-pitch 4-in-a-row under < > X OK!
+  const btnXY = [[14.0, 44.0], [26.0, 44.0], [38.0, 44.0], [50.0, 44.0]];
   const capMeshes = [];
   btnXY.forEach(([bx, by]) => {
     const swBody = new THREE.Mesh(new THREE.BoxGeometry(6.0, 6.0, 3.4), new THREE.MeshStandardMaterial({ color: 0x262b33, roughness: 0.5 }));
@@ -545,12 +540,12 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
     swStem.position.set(px(bx), py(by), Z_PCB_TOP + 3.4 + 0.8);
     gFrontMods.add(swStem);
 
-    // Captive button cap (8.0mm flange + 6.0mm shaft)
+    // Anti-rattle captive button cap (9.4mm flange + 6.6mm shaft)
     const capGrp = new THREE.Group();
-    const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.0, 4.0, 1.0, 24), matCap);
-    fl.rotation.x = Math.PI / 2; fl.position.z = 0.5;
-    const sh = new THREE.Mesh(new THREE.CylinderGeometry(2.8, 3.0, 4.5, 24), matCap);
-    sh.rotation.x = Math.PI / 2; sh.position.z = 2.25;
+    const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.7, 4.7, 1.6, 24), matCap);
+    fl.rotation.x = Math.PI / 2; fl.position.z = 2.65;
+    const sh = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.3, 6.9, 24), matCap);
+    sh.rotation.x = Math.PI / 2; sh.position.z = 3.45;
     capGrp.add(fl, sh);
     capGrp.position.set(px(bx), py(by), Z_PCB_TOP + 5.0);
     capGrp.userData.baseZ = Z_PCB_TOP + 5.0;
@@ -559,7 +554,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   });
 
   // =========================================================================
-  // 4. BACK MODULES: WeAct STM32U585 + TROPIC01 Click Snap + OPTIGA + ATECC
+  // 4. BACK MODULES: WeAct STM32U585 + FULL TROPIC01 Click + OPTIGA + ATECC
   // =========================================================================
   // --- WeAct STM32U585CIU6 CoreBoard ---
   const weactZ = Z_PCB_BOT - 2.54 - 0.75;
@@ -593,41 +588,38 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   pwrLed.position.set(-4.5, py(39.0), weactZ - 0.75 - 0.25);
   gBackMods.add(pwrLed);
 
-  // --- Mikroe TROPIC01 Click Snap (SE #1, green PCB, centered above WeAct) ---
-  const trZ = Z_PCB_BOT - 1.4 - 0.8;
-  const trPcb = new THREE.Mesh(new THREE.BoxGeometry(17.02, 13.72, 1.6), matGreenPcb);
-  trPcb.position.set(0, py(61.0 + 13.72 / 2), trZ);
+  // --- FULL UNSNAPPED Mikroe Secure TROPIC Click (SE #1, green PCB, 42.93 x 25.40 mm) ---
+  const trZ = Z_PCB_BOT - 2.54 - 0.8;
+  const trPcb = new THREE.Mesh(new THREE.BoxGeometry(42.93, 25.40, 1.59), matGreenPcb);
+  trPcb.position.set(0, py(61.50 + 25.40 / 2), trZ);
   gBackMods.add(trPcb);
   const trChip = new THREE.Mesh(new THREE.BoxGeometry(4.2, 4.2, 0.8), matIc);
-  trChip.position.set(0, py(69.2), trZ - 0.8 - 0.4);
+  trChip.position.set(px(45.0), py(61.50 + 12.7), trZ - 0.8 - 0.4);
   gBackMods.add(trChip);
 
-  // --- Adafruit OPTIGA Trust M (4351, SE #2, left half in Front view) ---
+  // --- Adafruit OPTIGA Trust M (4351, SE #2) & ATECC608B (4314, SE #3) ---
   function addAdafruitSE(x0, accentCol) {
     const z = Z_PCB_BOT - 2.54 - 0.8;
     const brd = new THREE.Mesh(new THREE.BoxGeometry(25.4, 17.78, 1.6), matAdaPcb);
-    brd.position.set(px(x0 + 12.7), py(84.0 + 8.89), z);
+    brd.position.set(px(x0 + 12.7), py(91.50 + 8.89), z);
     gBackMods.add(brd);
-    // Chip + colored status dot so you can instantly identify each SE!
     const ic = new THREE.Mesh(new THREE.BoxGeometry(4.5, 4.5, 0.9), matIc);
-    ic.position.set(px(x0 + 12.7), py(84.0 + 10.5), z - 0.8 - 0.45);
+    ic.position.set(px(x0 + 12.7), py(91.50 + 10.5), z - 0.8 - 0.45);
     gBackMods.add(ic);
     const badge = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.4, 0.2), new THREE.MeshBasicMaterial({ color: accentCol }));
-    badge.position.set(px(x0 + 12.7), py(84.0 + 15.0), z - 0.8 - 0.1);
+    badge.position.set(px(x0 + 12.7), py(91.50 + 15.0), z - 0.8 - 0.1);
     gBackMods.add(badge);
-    // Dual STEMMA QT ports on sides
     [-10.2, 10.2].forEach(dx => {
       const q = new THREE.Mesh(new THREE.BoxGeometry(4.2, 6.0, 2.9), new THREE.MeshStandardMaterial({ color: 0xe2e8f0, roughness: 0.4 }));
-      q.position.set(px(x0 + 12.7 + dx), py(84.0 + 8.89), z - 0.8 - 1.45);
+      q.position.set(px(x0 + 12.7 + dx), py(91.50 + 8.89), z - 0.8 - 1.45);
       gBackMods.add(q);
     });
-    // Green Adafruit power LED
     const led = new THREE.Mesh(new THREE.BoxGeometry(1.2, 0.8, 0.5), new THREE.MeshBasicMaterial({ color: 0x22c55e }));
-    led.position.set(px(x0 + 19.0), py(84.0 + 13.5), z - 0.8 - 0.25);
+    led.position.set(px(x0 + 19.0), py(91.50 + 13.5), z - 0.8 - 0.25);
     gBackMods.add(led);
   }
-  addAdafruitSE(0.80, 0xa855f7);   // OPTIGA Trust M (purple badge)
-  addAdafruitSE(27.80, 0xf59e0b);  // ATECC608B (amber badge)
+  addAdafruitSE(4.60, 0xa855f7);   // OPTIGA Trust M (purple badge)
+  addAdafruitSE(34.00, 0xf59e0b);  // ATECC608B (amber badge)
 
   // =========================================================================
   // 5. ENCLOSURE SHELLS (FRONT BEZEL + BACK SHELL + 4x M2.5 SCREWS)
@@ -668,29 +660,29 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   addShellMesh(gFrontShell, frontWallGeo, Z_PCB_TOP);
 
   const frontFaceShape = roundedRectShape(OUTER_W, OUTER_H, OUTER_R);
-  // 2.0" display window cutout
-  frontFaceShape.holes.push(roundedRectPath(0, py(lcdY0 + 30.5), 32.2, 42.4, 1.2));
-  // 4 button cap cutouts (6.5mm holes for 6.0mm caps)
-  btnXY.forEach(([bx, by]) => frontFaceShape.holes.push(circlePath(px(bx), py(by), 3.25)));
-  const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, { depth: ROOF_T, bevelEnabled: true, bevelThickness: 0.8, bevelSize: 0.8, bevelSegments: 2 });
+  // Oversized 2.0" display window cutout
+  frontFaceShape.holes.push(roundedRectPath(0, py(lcdY0 + 30.5), 34.0, 44.4, 1.4));
+  // 4 button cap cutouts (7.4mm holes for 6.6mm caps)
+  btnXY.forEach(([bx, by]) => frontFaceShape.holes.push(circlePath(px(bx), py(by), 3.7)));
+  const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, { depth: ROOF_T, bevelEnabled: true, bevelThickness: 0.9, bevelSize: 0.9, bevelSegments: 2 });
   addShellMesh(gFrontShell, frontFaceGeo, Z_PCB_TOP + FRONT_CAV);
 
   // Front bezel engraved label overlay (< > X OK directly below the 4-in-a-row buttons + IRONBOND v2)
   const lblCanvas = document.createElement('canvas');
-  lblCanvas.width = 540; lblCanvas.height = 1160;
+  lblCanvas.width = 640; lblCanvas.height = 1280;
   const lctx = lblCanvas.getContext('2d');
-  lctx.clearRect(0, 0, 540, 1160);
+  lctx.clearRect(0, 0, 640, 1280);
   lctx.fillStyle = 'rgba(226, 238, 252, 0.72)';
   lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
-  lctx.font = 'bold 38px "Space Grotesk", sans-serif';
-  lctx.fillText('IRONBOND', 270, 1160 - 220);
-  lctx.font = '600 22px monospace';
-  lctx.fillText('v2', 270, 1160 - 165);
-  lctx.font = 'bold 28px monospace';
-  lctx.fillText('<',  120, 1160 - 378);
-  lctx.fillText('>',  220, 1160 - 378);
-  lctx.fillText('X',  320, 1160 - 378);
-  lctx.fillText('OK', 420, 1160 - 378);
+  lctx.font = 'bold 42px "Space Grotesk", sans-serif';
+  lctx.fillText('IRONBOND', 320, 1280 - 230);
+  lctx.font = '600 24px monospace';
+  lctx.fillText('v2', 320, 1280 - 165);
+  lctx.font = 'bold 30px monospace';
+  lctx.fillText('<',  140, 1280 - 372);
+  lctx.fillText('>',  260, 1280 - 372);
+  lctx.fillText('X',  380, 1280 - 372);
+  lctx.fillText('OK', 500, 1280 - 372);
   const lblTex = new THREE.CanvasTexture(lblCanvas);
   const lblPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(PCB_W, PCB_H),
