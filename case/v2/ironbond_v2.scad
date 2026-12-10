@@ -325,21 +325,10 @@ module front_shell() {
             }
         }
 
-        // Clean engraved button legends + IRONBOND wordmark
-        for (i = [0 : 3]) {
-            p = btn_xy[i];
-            translate([p[0], p[1] - 6.8, total_z - 0.5])
-                linear_extrude(0.7)
-                    text(btn_labels[i], size = 3.1, font = "DejaVu Sans:style=Bold",
-                         halign = "center", valign = "center");
-        }
-        translate([pcb_w / 2, 23.0, total_z - 0.5])
+        // Clean minimal engraved IRONBOND wordmark centered in the palm grip area
+        translate([pcb_w / 2, 20.5, total_z - 0.5])
             linear_extrude(0.7)
-                text("IRONBOND", size = 4.2, font = "DejaVu Sans:style=Bold",
-                     halign = "center", valign = "center");
-        translate([pcb_w / 2, 16.5, total_z - 0.5])
-            linear_extrude(0.7)
-                text("v2", size = 2.6, font = "DejaVu Sans",
+                text("IRONBOND", size = 4.4, font = "DejaVu Sans:style=Bold",
                      halign = "center", valign = "center");
     }
 }

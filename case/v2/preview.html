@@ -698,22 +698,15 @@ input[type=range] { width: 100%; accent-color: var(--accent); cursor: pointer; }
   const frontFaceGeo = new THREE.ExtrudeGeometry(frontFaceShape, { depth: ROOF_T, bevelEnabled: false });
   addShellMesh(gFrontShell, frontFaceGeo, Z_PCB_TOP + FRONT_CAV);
 
-  // Front bezel engraved label overlay (< > X OK directly below the 4-in-a-row buttons + IRONBOND v2)
+  // Minimal engraved IRONBOND wordmark centered in the palm grip area
   const lblCanvas = document.createElement('canvas');
   lblCanvas.width = 640; lblCanvas.height = 1280;
   const lctx = lblCanvas.getContext('2d');
   lctx.clearRect(0, 0, 640, 1280);
   lctx.fillStyle = 'rgba(226, 238, 252, 0.78)';
   lctx.textAlign = 'center'; lctx.textBaseline = 'middle';
-  lctx.font = 'bold 42px "Space Grotesk", sans-serif';
-  lctx.fillText('IRONBOND', 320, 1280 - 230);
-  lctx.font = '600 24px monospace';
-  lctx.fillText('v2', 320, 1280 - 165);
-  lctx.font = 'bold 30px monospace';
-  lctx.fillText('<',  140, 1280 - 372);
-  lctx.fillText('>',  260, 1280 - 372);
-  lctx.fillText('X',  380, 1280 - 372);
-  lctx.fillText('OK', 500, 1280 - 372);
+  lctx.font = 'bold 44px "Space Grotesk", sans-serif';
+  lctx.fillText('IRONBOND', 320, 1280 - 205);
   const lblTex = new THREE.CanvasTexture(lblCanvas);
   const lblPlane = new THREE.Mesh(
     new THREE.PlaneGeometry(PCB_W, PCB_H),
