@@ -8,75 +8,85 @@ import {
 import { hashTypedData, personalDigest } from './eip712.js';
 import { keccak256 } from './keccak.js';
 import { Client, MSG, T, concat, tlv } from './proto.js';
+import { renderPasskeyQrElement } from './qr.js';
 import { DEFAULT_PATH, Refused, genericTypedDataToRequest, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, seaportTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
 import { WalletConnectWallet } from './walletconnect.js';
 
 const statusEl = document.getElementById('status');
 const logEl = document.getElementById('log');
 const addrRefreshBtn = document.getElementById('addr-refresh');
+const qrModal = document.getElementById('qr-modal');
+const qrTitleEl = document.getElementById('qr-title');
+const qrPathEl = document.getElementById('qr-path');
+const qrCardEl = document.getElementById('qr-card');
+const qrAddrEl = document.getElementById('qr-addr');
+const qrNoteEl = document.getElementById('qr-note');
+const qrCopyBtn = document.getElementById('qr-copy');
+const qrVerifyBtn = document.getElementById('qr-verify');
+const qrCloseBtn = document.getElementById('qr-close');
 
 const CHAIN_ACCOUNTS = [
   {
-    id: 'eth', label: 'ETH', path: DEFAULT_PATH,
+    id: 'eth', label: 'ETH', title: 'Ethereum / HyperEVM / Hyperliquid', path: DEFAULT_PATH,
     getMsg: MSG.GET_ADDRESS, showMsg: MSG.SHOW_ADDRESS,
-    valId: 'addr-val', copyId: 'addr-copy', verifyId: 'addr-verify',
+    valId: 'addr-val', copyId: 'addr-copy', qrId: 'addr-qr', verifyId: 'addr-verify',
     verify: async (r) => {
       const want = r.pubkey?.length === 33 ? ethChecksumAddressOf(r.pubkey) : null;
       return want && r.address === want ? want : null;
     },
   },
   {
-    id: 'btc', label: 'BTC', path: "m/84'/0'/0'/0/0",
+    id: 'btc', label: 'BTC', title: 'Bitcoin Native SegWit', path: "m/84'/0'/0'/0/0",
     getMsg: MSG.GET_ADDRESS, showMsg: MSG.SHOW_ADDRESS,
-    valId: 'btc-val', copyId: 'btc-copy', verifyId: 'btc-verify',
+    valId: 'btc-val', copyId: 'btc-copy', qrId: 'btc-qr', verifyId: 'btc-verify',
     verify: async (r) => {
       const want = r.pubkey?.length === 33 ? await btcSegwitOf(r.pubkey) : null;
       return want && r.address === want ? want : null;
     },
   },
   {
-    id: 'btc_tr', label: 'BTC Taproot', path: "m/86'/0'/0'/0/0",
+    id: 'btc_tr', label: 'BTC Taproot', title: 'Bitcoin Taproot', path: "m/86'/0'/0'/0/0",
     getMsg: MSG.GET_ADDRESS, showMsg: MSG.SHOW_ADDRESS,
-    valId: 'btc-tr-val', copyId: 'btc-tr-copy', verifyId: 'btc-tr-verify',
+    valId: 'btc-tr-val', copyId: 'btc-tr-copy', qrId: 'btc-tr-qr', verifyId: 'btc-tr-verify',
     verify: async (r) => {
       const want = r.pubkey?.length === 32 ? btcTaprootOf(r.pubkey) : null;
       return want && r.address === want ? want : null;
     },
   },
   {
-    id: 'doge', label: 'DOGE', path: "m/44'/3'/0'/0/0",
+    id: 'doge', label: 'DOGE', title: 'Dogecoin', path: "m/44'/3'/0'/0/0",
     getMsg: MSG.GET_ADDRESS, showMsg: MSG.SHOW_ADDRESS,
-    valId: 'doge-val', copyId: 'doge-copy', verifyId: 'doge-verify',
+    valId: 'doge-val', copyId: 'doge-copy', qrId: 'doge-qr', verifyId: 'doge-verify',
     verify: async (r) => {
       const want = r.pubkey?.length === 33 ? await dogeAddressOf(r.pubkey) : null;
       return want && r.address === want ? want : null;
     },
   },
   {
-    id: 'sol', label: 'SOL', path: "m/44'/501'/0'/0'",
+    id: 'sol', label: 'SOL', title: 'Solana', path: "m/44'/501'/0'/0'",
     getMsg: MSG.GET_ADDRESS, showMsg: MSG.SHOW_ADDRESS,
-    valId: 'sol-val', copyId: 'sol-copy', verifyId: 'sol-verify',
+    valId: 'sol-val', copyId: 'sol-copy', qrId: 'sol-qr', verifyId: 'sol-verify',
     verify: async (r) => (r.address && isValidSolAddress(r.address) ? r.address : null),
   },
   {
-    id: 'xmr', label: 'XMR', path: "m/44'/128'/0'",
+    id: 'xmr', label: 'XMR', title: 'Monero', path: "m/44'/128'/0'",
     getMsg: MSG.GET_ADDRESS, showMsg: MSG.SHOW_ADDRESS,
-    valId: 'xmr-val', copyId: 'xmr-copy', verifyId: 'xmr-verify',
+    valId: 'xmr-val', copyId: 'xmr-copy', qrId: 'xmr-qr', verifyId: 'xmr-verify',
     verify: async (r) => (r.address && isValidXmrAddress(r.address) ? r.address : null),
   },
   {
-    id: 'pq_mldsa', label: 'PQ ML-DSA-65', path: "m/44'/9991'/1'/0'/0'",
+    id: 'pq_mldsa', label: 'PQ ML-DSA-65', title: 'Post-Quantum ML-DSA-65', path: "m/44'/9991'/1'/0'/0'",
     getMsg: MSG.PQ_GET_PUBKEY, showMsg: MSG.PQ_SHOW_ADDRESS,
-    valId: 'pq-mldsa-val', copyId: 'pq-mldsa-copy', verifyId: 'pq-mldsa-verify',
+    valId: 'pq-mldsa-val', copyId: 'pq-mldsa-copy', qrId: 'pq-mldsa-qr', verifyId: 'pq-mldsa-verify',
     verify: async (r) => {
       const want = r.pqAlg === 1 && r.hash?.length === 32 ? pqAddressOf(1, r.hash) : null;
       return want && r.address === want ? want : null;
     },
   },
   {
-    id: 'pq_slh', label: 'PQ SLH-DSA-128s', path: "m/44'/9991'/2'/0'/0'",
+    id: 'pq_slh', label: 'PQ SLH-DSA-128s', title: 'Post-Quantum SLH-DSA-128s', path: "m/44'/9991'/2'/0'/0'",
     getMsg: MSG.PQ_GET_PUBKEY, showMsg: MSG.PQ_SHOW_ADDRESS,
-    valId: 'pq-slh-val', copyId: 'pq-slh-copy', verifyId: 'pq-slh-verify',
+    valId: 'pq-slh-val', copyId: 'pq-slh-copy', qrId: 'pq-slh-qr', verifyId: 'pq-slh-verify',
     verify: async (r) => {
       const want = r.pqAlg === 2 && r.hash?.length === 32 ? pqAddressOf(2, r.hash) : null;
       return want && r.address === want ? want : null;
@@ -84,6 +94,8 @@ const CHAIN_ACCOUNTS = [
   },
 ];
 const currentAddrs = Object.fromEntries(CHAIN_ACCOUNTS.map((c) => [c.id, '']));
+let activeQrChain = null;
+let qrDialogGen = 0;
 let client = null;
 let connGen = 0;
 let activeClose = null;
@@ -92,32 +104,76 @@ let bgPort = null;
 
 const log = (line) => { logEl.textContent = `${new Date().toLocaleTimeString()}  ${line}\n` + logEl.textContent; };
 
+function closeQrModal() {
+  qrDialogGen++;
+  activeQrChain = null;
+  if (qrCardEl) qrCardEl.replaceChildren();
+  if (qrAddrEl) qrAddrEl.textContent = '';
+  if (qrTitleEl) qrTitleEl.textContent = '';
+  if (qrPathEl) qrPathEl.textContent = '';
+  if (qrNoteEl) {
+    qrNoteEl.textContent = 'Verify this address on your Ironbond screen before sending funds.';
+    qrNoteEl.classList.remove('verified');
+  }
+  if (qrModal?.open) qrModal.close();
+}
+
+function openQrModal(chain, { verified = false } = {}) {
+  const addr = currentAddrs[chain.id];
+  if (!addr || !qrModal) return;
+  qrDialogGen++;
+  activeQrChain = chain;
+  qrTitleEl.textContent = chain.title;
+  qrPathEl.textContent = chain.path;
+  qrCardEl.replaceChildren(renderPasskeyQrElement(document, addr, {
+    pxSize: 264,
+    ariaLabel: `${chain.label} receive address QR code`,
+  }));
+  qrAddrEl.textContent = addr;
+  qrNoteEl.textContent = verified
+    ? 'Verified on your Ironbond screen.'
+    : 'Verify this address on your Ironbond screen before sending funds.';
+  qrNoteEl.classList.toggle('verified', verified);
+  qrCopyBtn.disabled = false;
+  qrVerifyBtn.disabled = !client;
+  if (!qrModal.open) qrModal.showModal();
+}
+
 function setChainUi(chain, addr, note) {
   currentAddrs[chain.id] = addr || '';
   const valEl = document.getElementById(chain.valId);
   const copyBtn = document.getElementById(chain.copyId);
+  const qrBtn = document.getElementById(chain.qrId);
   const verifyBtn = document.getElementById(chain.verifyId);
   if (valEl) valEl.textContent = addr || note || (chain.id === 'eth' ? 'Connect and unlock your device to view addresses.' : '—');
   if (copyBtn) copyBtn.disabled = !addr;
+  if (qrBtn) qrBtn.disabled = !addr;
   if (verifyBtn) verifyBtn.disabled = !client;
+  if (activeQrChain?.id === chain.id) {
+    if (!addr || qrAddrEl.textContent !== addr) closeQrModal();
+  }
 }
 
 function setAddressUi(note) {
+  closeQrModal();
   if (addrRefreshBtn) addrRefreshBtn.disabled = !client;
   for (const chain of CHAIN_ACCOUNTS) setChainUi(chain, '', chain.id === 'eth' ? note : '—');
 }
 
 async function refreshAddress() {
-  if (!client) { setAddressUi('Connect and unlock your device to view addresses.'); return; }
+  const myClient = client;
+  const myGen = connGen;
+  if (!myClient) { setAddressUi('Connect and unlock your device to view addresses.'); return; }
   if (addrRefreshBtn) addrRefreshBtn.disabled = true;
   return withClient(async () => {
-    if (!client) { setAddressUi('Connect and unlock your device to view addresses.'); return; }
+    if (client !== myClient || connGen !== myGen) return;
     setAddressUi('Reading addresses from device...');
     try {
       for (const chain of CHAIN_ACCOUNTS) {
-        if (!client) break;
+        if (client !== myClient || connGen !== myGen) break;
         try {
-          const res = await client.request(chain.getMsg, tlv(T.PATH, chain.path));
+          const res = await myClient.request(chain.getMsg, tlv(T.PATH, chain.path));
+          if (client !== myClient || connGen !== myGen) return;
           if (res.status !== 'ok') {
             if (chain.id === 'eth') {
               setAddressUi(`Device ${res.status} — unlock on device, then click Refresh.`);
@@ -127,6 +183,7 @@ async function refreshAddress() {
             continue;
           }
           const verified = await chain.verify(res);
+          if (client !== myClient || connGen !== myGen) return;
           if (!verified) {
             setChainUi(chain, '', `STOP: ${chain.label} public key or checksum mismatch!`);
             log(`STOP: ${chain.label} address failed independent verification`);
@@ -134,6 +191,7 @@ async function refreshAddress() {
           }
           setChainUi(chain, verified);
         } catch (e) {
+          if (client !== myClient || connGen !== myGen) return;
           if (chain.id === 'eth') {
             setAddressUi('Could not read address — unlock device and click Refresh.');
             log(`address read: ${e?.message || e}`);
@@ -144,61 +202,111 @@ async function refreshAddress() {
         }
       }
     } finally {
-      if (addrRefreshBtn) addrRefreshBtn.disabled = !client;
+      if (addrRefreshBtn && connGen === myGen) addrRefreshBtn.disabled = !client;
+    }
+  });
+}
+
+async function copyChainAddress(chain) {
+  const val = currentAddrs[chain.id];
+  if (!val) return;
+  try {
+    await navigator.clipboard.writeText(val);
+    log(`${chain.label} address copied to clipboard`);
+  } catch (e) {
+    log(`copy failed: ${e?.message || e}`);
+  }
+}
+
+async function verifyChainAddress(chain) {
+  const myClient = client;
+  const myConnGen = connGen;
+  if (!myClient) return;
+  const modalActive = activeQrChain?.id === chain.id && !!qrModal?.open;
+  const myDialogGen = qrDialogGen;
+  const displayedAddr = modalActive ? qrAddrEl.textContent : currentAddrs[chain.id];
+  if (modalActive) {
+    if (qrNoteEl) {
+      qrNoteEl.textContent = 'Confirm on your Ironbond screen...';
+      qrNoteEl.classList.remove('verified');
+    }
+    if (qrVerifyBtn) qrVerifyBtn.disabled = true;
+  }
+  log(`Compare ${chain.label} address on device screen and press OK...`);
+  return withClient(async () => {
+    if (client !== myClient || connGen !== myConnGen) {
+      if (modalActive && qrDialogGen === myDialogGen) closeQrModal();
+      return;
+    }
+    try {
+      const pre = await myClient.request(chain.getMsg, tlv(T.PATH, chain.path));
+      if (client !== myClient || connGen !== myConnGen) return;
+      if (pre.status !== 'ok') {
+        setChainUi(chain, '', `${chain.label} verify ${pre.status} — unlock device first.`);
+        log(`verify ${chain.label}: ${pre.status}`);
+        return;
+      }
+      const expected = await chain.verify(pre);
+      if (client !== myClient || connGen !== myConnGen) return;
+      if (!expected) {
+        setChainUi(chain, '', `STOP: ${chain.label} public key or checksum mismatch!`);
+        log(`STOP: ${chain.label} address failed independent verification`);
+        return;
+      }
+      if (modalActive && displayedAddr && expected !== displayedAddr) {
+        // Active wallet changed since QR opened: close modal immediately so user never scans a stale QR!
+        setChainUi(chain, expected);
+        log(`STOP: ${chain.label} address changed since QR was opened — re-open QR to inspect the new address`);
+        return;
+      }
+      const shown = await myClient.request(chain.showMsg, tlv(T.PATH, chain.path));
+      if (client !== myClient || connGen !== myConnGen) return;
+      if (shown.status !== 'ok') {
+        setChainUi(chain, '', `${chain.label} verify ${shown.status} — re-check device before copying.`);
+        log(`verify ${chain.label}: ${shown.status}`);
+        return;
+      }
+      if (!shown.address || shown.address !== expected || (modalActive && displayedAddr && shown.address !== displayedAddr)) {
+        setChainUi(chain, '', `STOP: verified ${chain.label} address mismatch!`);
+        log(`STOP: verified ${chain.label} address does not match displayed address`);
+        return;
+      }
+      setChainUi(chain, expected);
+      if (modalActive && qrDialogGen === myDialogGen && activeQrChain?.id === chain.id && qrAddrEl.textContent === expected) {
+        qrNoteEl.textContent = 'Verified on your Ironbond screen.';
+        qrNoteEl.classList.add('verified');
+      }
+      log(`${chain.label} address verified on device`);
+    } catch (e) {
+      if (client === myClient && connGen === myConnGen) {
+        setChainUi(chain, '', `${chain.label} verify failed — re-check device before using.`);
+      }
+      log(`verify ${chain.label} failed: ${e?.message || e}`);
+    } finally {
+      if (qrDialogGen === myDialogGen && activeQrChain?.id === chain.id && qrVerifyBtn) {
+        qrVerifyBtn.disabled = !client;
+      }
     }
   });
 }
 
 if (addrRefreshBtn) addrRefreshBtn.onclick = () => refreshAddress();
+if (qrCloseBtn) qrCloseBtn.onclick = () => closeQrModal();
+if (qrCopyBtn) qrCopyBtn.onclick = () => { if (activeQrChain) copyChainAddress(activeQrChain); };
+if (qrVerifyBtn) qrVerifyBtn.onclick = () => { if (activeQrChain) verifyChainAddress(activeQrChain); };
+if (qrModal) {
+  qrModal.addEventListener('close', () => closeQrModal());
+  qrModal.addEventListener('click', (ev) => {
+    if (ev.target === qrModal) closeQrModal();
+  });
+}
 for (const chain of CHAIN_ACCOUNTS) {
   const copyBtn = document.getElementById(chain.copyId);
-  if (copyBtn) copyBtn.onclick = async () => {
-    const val = currentAddrs[chain.id];
-    if (!val) return;
-    try {
-      await navigator.clipboard.writeText(val);
-      log(`${chain.label} address copied to clipboard`);
-    } catch (e) {
-      log(`copy failed: ${e?.message || e}`);
-    }
-  };
+  if (copyBtn) copyBtn.onclick = () => copyChainAddress(chain);
+  const qrBtn = document.getElementById(chain.qrId);
+  if (qrBtn) qrBtn.onclick = () => openQrModal(chain);
   const verifyBtn = document.getElementById(chain.verifyId);
-  if (verifyBtn) verifyBtn.onclick = async () => {
-    if (!client) return;
-    log(`Compare ${chain.label} address on device screen and press OK...`);
-    return withClient(async () => {
-      if (!client) return;
-      try {
-        const pre = await client.request(chain.getMsg, tlv(T.PATH, chain.path));
-        if (pre.status !== 'ok') {
-          setChainUi(chain, '', `${chain.label} verify ${pre.status} — unlock device first.`);
-          log(`verify ${chain.label}: ${pre.status}`);
-          return;
-        }
-        const expected = await chain.verify(pre);
-        if (!expected) {
-          setChainUi(chain, '', `STOP: ${chain.label} public key or checksum mismatch!`);
-          log(`STOP: ${chain.label} address failed independent verification`);
-          return;
-        }
-        const shown = await client.request(chain.showMsg, tlv(T.PATH, chain.path));
-        if (shown.status !== 'ok') {
-          setChainUi(chain, '', `${chain.label} verify ${shown.status} — re-check device before copying.`);
-          log(`verify ${chain.label}: ${shown.status}`);
-          return;
-        }
-        if (!shown.address || shown.address !== expected) {
-          setChainUi(chain, '', `STOP: verified ${chain.label} address mismatch!`);
-          log(`STOP: verified ${chain.label} address does not match verified address`);
-          return;
-        }
-        setChainUi(chain, expected);
-        log(`${chain.label} address verified on device`);
-      } catch (e) {
-        log(`verify ${chain.label} failed: ${e?.message || e}`);
-      }
-    });
-  };
+  if (verifyBtn) verifyBtn.onclick = () => verifyChainAddress(chain);
 }
 
 function notifyBgStatus(connected) {
@@ -215,6 +323,10 @@ async function closeActive() {
 
 function open(port) {
   const gen = ++connGen;
+  client = null;
+  statusEl.textContent = 'Connecting...';
+  setAddressUi('Connecting to device...');
+  notifyBgStatus(false);
   const run = async () => {
     await closeActive();
     if (connGen !== gen) return;
@@ -292,6 +404,10 @@ document.getElementById('connect').onclick = async () => {
 // verified (anti-exfil), but a simulator holds a public test seed: never fund it.
 function openSim(url) {
   const gen = ++connGen;
+  client = null;
+  statusEl.textContent = 'Connecting to simulator...';
+  setAddressUi('Connecting to simulator...');
+  notifyBgStatus(false);
   const run = async () => {
     await closeActive();
     if (connGen !== gen) return;

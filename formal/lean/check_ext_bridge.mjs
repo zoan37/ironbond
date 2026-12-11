@@ -10,11 +10,20 @@
 //   - wallet_switchEthereumChain matches `leanSpecExtCanSwitchChain`
 //   - 25th-word decoy <-> hidden wallet switch never silently links accounts or writes to chrome.storage.local
 import assert from 'node:assert/strict';
+import { keccak256 } from '../../extension/src/keccak.js';
 import {
   leanSpecExtAccountsExposed,
   leanSpecExtCanSign,
   leanSpecExtCanSwitchChain,
 } from './lean_spec_gen.mjs';
+
+function hexHash(hex) {
+  const s = hex.startsWith('0x') ? hex.slice(2) : hex;
+  const b = new Uint8Array(s.length / 2);
+  for (let i = 0; i < b.length; i++) b[i] = parseInt(s.slice(i * 2, i * 2 + 2), 16);
+  const h = keccak256(b);
+  return '0x' + [...h].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
 
 const ADDR_DECOY = '0x1111111111111111111111111111111111111111';
 const ADDR_HIDDEN = '0x2222222222222222222222222222222222222222';
@@ -31,7 +40,7 @@ globalThis.fetch = async (_url, init) => {
     case 'eth_maxPriorityFeePerGas': result = '0x3b9aca00'; break;
     case 'eth_gasPrice': result = '0x3b9aca00'; break;
     case 'eth_getBlockByNumber': result = { baseFeePerGas: '0x3b9aca00' }; break;
-    case 'eth_sendRawTransaction': result = '0x' + 'aa'.repeat(32); break;
+    case 'eth_sendRawTransaction': result = hexHash(body.params[0]); break;
     default: result = '0x0';
   }
   return {

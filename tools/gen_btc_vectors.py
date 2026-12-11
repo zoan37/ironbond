@@ -103,8 +103,8 @@ def build(ins, outs, locktime=0, coin=0):
     return ps
 
 
-def build_tr(ins, outs, sighash=None):
-    """Taproot inputs (WITNESS_UTXO only) and optional P2WPKH ones (full prev tx)."""
+def build_tr(ins, outs, sighash=None, tr_full_prevtx=False):
+    """Taproot inputs (WITNESS_UTXO only unless tr_full_prevtx) and optional P2WPKH ones (full prev tx)."""
     from embit.script import p2tr as _p2tr
     prevs, vin = [], []
     for p, amt in ins:
@@ -117,6 +117,8 @@ def build_tr(ins, outs, sighash=None):
     for i, (p, _) in enumerate(ins):
         ps.inputs[i].witness_utxo = prevs[i].vout[1]
         if p.startswith("m/86"):
+            if tr_full_prevtx:
+                ps.inputs[i].non_witness_utxo = prevs[i]
             ps.inputs[i].taproot_bip32_derivations[pub(p)] = ([], DerivationPath(FP, path(p)))
             ps.inputs[i].taproot_internal_key = pub(p)
             if sighash is not None:
@@ -177,8 +179,12 @@ add("fee_more_than_sent", build([("m/84h/0h/0h/0/0", 1_000_000)],
 from embit.script import p2tr as P2TR
 add("taproot_send", build_tr([("m/86h/0h/0h/0/0", 800_000)],
                              [(EXT, 300_000, None), (P2TR(pub("m/86h/0h/0h/1/0")), 499_000, "m/86h/0h/0h/1/0")]), "OK")
+add("taproot_and_segwit_inputs_witness_only", build_tr([("m/86h/0h/0h/0/1", 400_000), ("m/84h/0h/0h/0/3", 600_000)],
+                                          [(LEGACY, 250_000, None), (P2TR(pub("m/86h/0h/0h/1/1")), 748_000, "m/86h/0h/0h/1/1")]),
+    "REFUSE", "Mixed SegWit/Taproot")
 add("taproot_and_segwit_inputs", build_tr([("m/86h/0h/0h/0/1", 400_000), ("m/84h/0h/0h/0/3", 600_000)],
-                                          [(LEGACY, 250_000, None), (P2TR(pub("m/86h/0h/0h/1/1")), 748_000, "m/86h/0h/0h/1/1")]), "OK")
+                                          [(LEGACY, 250_000, None), (P2TR(pub("m/86h/0h/0h/1/1")), 748_000, "m/86h/0h/0h/1/1")],
+                                          tr_full_prevtx=True), "OK")
 add("taproot_sighash_all", build_tr([("m/86h/0h/0h/0/2", 500_000)], [(EXT, 499_000, None)], sighash=1), "OK")
 
 # Dogecoin: legacy P2PKH (BIP44 m/44'/3'/...), full previous transactions.

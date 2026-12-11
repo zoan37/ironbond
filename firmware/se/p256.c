@@ -428,8 +428,8 @@ void p256_derive_key(const uint8_t seed[32], uint8_t sk[32])
     static const char domain[] = "ironbond/p256-key/v1";
     uint8_t buf[32], ctr = 0;
     u256 k, d;
+    SHA256_CTX h;
     for (;;) {
-        SHA256_CTX h;
         sha256_Init(&h);
         sha256_Update(&h, (const uint8_t *)domain, sizeof(domain) - 1);
         sha256_Update(&h, seed, 32);
@@ -443,6 +443,7 @@ void p256_derive_key(const uint8_t seed[32], uint8_t sk[32])
         }
         ctr++;
     }
+    hw_zeroize(&h, sizeof(h));
     hw_zeroize(buf, sizeof(buf));
     hw_zeroize(k, sizeof(k));
     hw_zeroize(d, sizeof(d));

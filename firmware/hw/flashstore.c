@@ -458,5 +458,5 @@ int fs_erase(const char *name)
         return -1;
     if (!f.found || (f.last.flags & FLAG_DELETED))
         return 0;
-    return put(name, FLAG_DELETED, NULL, 0);
+    return compact(name, f.nlen, FLAG_DELETED, NULL, 0);
 }

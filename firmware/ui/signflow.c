@@ -149,8 +149,9 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
         }
         uint32_t hs1 = hold_start;
         uint32_t hs2 = ~hold_start_inv;
-        // Reject uninitialized or glitched hold_start (both start timestamps must agree within 50 ms).
-        if ((uint32_t)(hs2 - hs1) > 50u && (uint32_t)(hs1 - hs2) > 50u) {
+        // Reject uninitialized sentinel (0, ~0 -> hs2 - hs1 == UINT32_MAX > 50) or glitched hold_start.
+        // t2 is always sampled immediately after t1, so genuine values satisfy 0 <= (hs2 - hs1) <= 50 ms.
+        if ((uint32_t)(hs2 - hs1) > 50u) {
             hold_start = 0;
             hold_start_inv = 0;
             stage = ST_REVIEW;

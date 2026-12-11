@@ -90,7 +90,7 @@ function hlTypedData(kind, m) {
   }[kind];
   return JSON.stringify({
     domain: { name: 'HyperliquidSignTransaction', version: '1', chainId: 0x66eee, verifyingContract: '0x0000000000000000000000000000000000000000' },
-    types: { [types[0]]: types[1].map(([name, type]) => ({ name, type })), EIP712Domain: [] },
+    types: { [types[0]]: types[1].map(([name, type]) => ({ name, type })) },
     primaryType: types[0],
     message: { hyperliquidChain: 'Mainnet', ...m },
   });

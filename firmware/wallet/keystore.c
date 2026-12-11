@@ -497,11 +497,11 @@ out:
     hw_zeroize(payload, sizeof(payload));
     hw_zeroize(&c, sizeof(c));
     ks_rc_t final_rc = rc;
-    if (final_rc == KS_OK && (tag_ok1 != 1 || tag_ok2 != 1 || not_pend1 != 1 || not_pend2 != 1)) {
-        hw_zeroize(out, sizeof(*out));
+    if (final_rc == KS_OK && (tag_ok1 != 1 || tag_ok2 != 1 || not_pend1 != 1 || not_pend2 != 1))
         final_rc = KS_ERROR;
-    }
-    if (final_rc == KS_OK && tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1) {
+    if (final_rc != KS_OK) {
+        hw_zeroize(out, sizeof(*out));
+    } else if (tag_ok1 == 1 && tag_ok2 == 1 && not_pend1 == 1 && not_pend2 == 1) {
         ks_unlock_auth = KS_AUTH_OK;
         ks_unlock_auth_inv = KS_AUTH_INV;
     }

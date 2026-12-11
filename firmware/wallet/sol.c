@@ -206,8 +206,8 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
 
     // Pass 2: decode. Token accounts created in this transaction prove their owner.
     intent_init(in, "SOLANA", 0x9945FF, "Send");
-    uint64_t cu_limit = 0, cu_price = 0, rent = 0, sol_total = 0;  // sol_total: SOL leaving (for the fee guard)
-    int transfers = 0, non_budget = 0, created = 0;
+    uint64_t cu_limit = 0, cu_price = 0, rent = 0, sol_total = 0, default_cu = 0;  // sol_total: SOL leaving (for the fee guard)
+    int transfers = 0, created = 0;
     const char *created_sym[SOL_MAX_TRANSFERS];
     const uint8_t *created_owner[SOL_MAX_TRANSFERS];
     bool have_limit = false, have_price = false, unverified = false, hinted_owner = false;
@@ -220,19 +220,21 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         if (!memcmp(pid, COMPUTE_BUDGET, 32) && x->dlen == 5 && x->data[0] == 2 && !have_limit) {
             cu_limit = le(x->data + 1, 4);  // SetComputeUnitLimit
             have_limit = true;
+            default_cu += 3000ULL;
             continue;
         }
         if (!memcmp(pid, COMPUTE_BUDGET, 32) && x->dlen == 9 && x->data[0] == 3 && !have_price) {
             cu_price = le(x->data + 1, 8);  // SetComputeUnitPrice, micro-lamports per unit
             have_price = true;
+            default_cu += 3000ULL;
             continue;
         }
-        non_budget++;
         if (in->nfields + 3 > INTENT_MAX_FIELDS || transfers == SOL_MAX_TRANSFERS) {
             *why = "Too many transfers to show in full";
             return -1;
         }
         if (!memcmp(pid, SYSTEM_PROGRAM, 32) && x->dlen == 12 && le(x->data, 4) == 2 && x->nacc == 2) {
+            default_cu += 3000ULL;  // System Program builtin default = 3,000 CU
             // SystemInstruction::Transfer { lamports }: [from (signer, writable), to (writable)]
             if (x->acc[0] != 0) {
                 *why = "A transfer is not from this wallet";
@@ -257,6 +259,7 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             }
             transfers++;
         } else if (!memcmp(pid, ATA_PROGRAM, 32) && (x->dlen == 0 || (x->dlen == 1 && x->data[0] <= 1)) && x->nacc == 6) {
+            default_cu += 200000ULL;
             // Create / CreateIdempotent: [payer, ata, owner, mint, system, token program]
             const uint8_t *tp = KEY(x->acc[5]), *owner = KEY(x->acc[2]), *mint = KEY(x->acc[3]);
             const sol_token_t *ctok = NULL;
@@ -278,14 +281,16 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
             }
             created_sym[created] = ctok->symbol;
             created_owner[created] = owner;
-            if (__builtin_add_overflow(rent, 2039280ULL, &rent) ||
-                __builtin_add_overflow(sol_total, 2039280ULL, &sol_total)) {
+            // Do NOT add conditional CreateIdempotent rent to sol_total (relative-fee denominator):
+            // if the ATA already exists, CreateIdempotent charges 0 rent.
+            if (__builtin_add_overflow(rent, 2039280ULL, &rent)) {
                 *why = "Transfer total overflows";
                 return -1;
             }
             created++;
         } else if ((!memcmp(pid, TOKEN_PROGRAM, 32) || !memcmp(pid, TOKEN_2022_PROGRAM, 32)) && x->dlen == 10 &&
                    x->data[0] == 12 && x->nacc == 4) {
+            default_cu += 200000ULL;
             // TransferChecked { amount, decimals }: [source, mint, destination, owner (signer)]
             const uint8_t *mint = KEY(x->acc[1]), *dest = KEY(x->acc[2]);
             const sol_token_t *tok = NULL;
@@ -363,9 +368,9 @@ int sol_message_intent(const uint8_t *msg, size_t len, const uint8_t signer[32],
         intent_add(in, label, amt, 0);  // rent paid by this wallet (refundable if closed)
     }
     // Fee: 5000 lamports per signature, plus priority: units x price (micro-lamports).
-    // Include 3,000 CU per ComputeBudget builtin instruction (Solana runtime default).
+    // Default CU: 3,000 per builtin (System/ComputeBudget), 200,000 per SPL/ATA instruction.
     if (!have_limit)
-        cu_limit = 200000ULL * (uint64_t)non_budget + 3000ULL * (uint64_t)(ninstr - non_budget);
+        cu_limit = default_cu > 1400000ULL ? 1400000u : (uint32_t)default_cu;
     if (cu_limit > 1400000)
         cu_limit = 1400000;
     // units x price can overflow 64 bits for an absurd price; wrapping would make the

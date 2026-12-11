@@ -367,20 +367,29 @@ int wallet_selftest(char *msg, size_t cap)
         static const uint8_t expect_ml_sk_sha[32] = {
             0x62, 0xd3, 0x2c, 0x82, 0xbf, 0xb6, 0xa8, 0x2d, 0xd8, 0xf6, 0x57, 0xc3, 0x43, 0x6b, 0x52, 0xcd,
             0xc3, 0x10, 0x1f, 0xc9, 0x3d, 0xf8, 0x13, 0xd1, 0x5c, 0x3a, 0xe6, 0xfd, 0x35, 0x50, 0x8a, 0xd8};
+        // Independently verified FIPS 204 ML-DSA-65 deterministic signature SHA-256 (msg="kat", ctx="ib", rnd=0).
+        static const uint8_t expect_ml_sig_sha[32] = {
+            0x32, 0xcc, 0xdf, 0x36, 0xe2, 0x44, 0x55, 0x25, 0x70, 0xee, 0xf9, 0x69, 0xfa, 0x11, 0x77, 0xdb,
+            0x0c, 0x10, 0x22, 0x47, 0x61, 0x75, 0x0b, 0x80, 0xa2, 0x75, 0x94, 0x5c, 0x5b, 0xbc, 0x6a, 0x80};
         static const uint8_t zeros32[32] = {0};
         static uint8_t pk[PQ_MLDSA65_PK_BYTES], sk[PQ_MLDSA65_SK_BYTES], sig[PQ_MLDSA65_SIG_BYTES];
-        uint8_t h_pk[32], h_sk[32];
+        uint8_t h_pk[32], h_sk[32], h_sig[32];
 
         if (pq_mldsa65_keygen(ml_seed, pk, sk) != 0) {
             fail = "ml-dsa-65 keygen";
         } else {
             sha256_Raw(pk, sizeof(pk), h_pk);
             sha256_Raw(sk, sizeof(sk), h_sk);
-            if (memcmp(h_pk, expect_ml_pk_sha, 32) != 0 || memcmp(h_sk, expect_ml_sk_sha, 32) != 0)
+            if (memcmp(h_pk, expect_ml_pk_sha, 32) != 0 || memcmp(h_sk, expect_ml_sk_sha, 32) != 0) {
                 fail = "ml-dsa-65 kat";
-            else if (pq_mldsa65_sign(sig, (const uint8_t *)"kat", 3, (const uint8_t *)"ib", 2, sk, zeros32) != 0 ||
-                     !pq_mldsa65_verify(sig, (const uint8_t *)"kat", 3, (const uint8_t *)"ib", 2, pk))
-                fail = "ml-dsa-65 sign/verify";
+            } else if (pq_mldsa65_sign(sig, (const uint8_t *)"kat", 3, (const uint8_t *)"ib", 2, sk, zeros32) != 0) {
+                fail = "ml-dsa-65 sign";
+            } else {
+                sha256_Raw(sig, sizeof(sig), h_sig);
+                if (memcmp(h_sig, expect_ml_sig_sha, 32) != 0 ||
+                    !pq_mldsa65_verify(sig, (const uint8_t *)"kat", 3, (const uint8_t *)"ib", 2, pk))
+                    fail = "ml-dsa-65 sign/verify";
+            }
         }
         hw_zeroize(pk, sizeof(pk));
         hw_zeroize(sk, sizeof(sk));

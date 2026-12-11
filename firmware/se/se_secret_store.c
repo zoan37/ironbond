@@ -44,6 +44,12 @@ static int derive_record_key(const char *name, size_t name_len, uint8_t key[32])
     return rc == 0 ? 0 : -1;
 }
 
+static __attribute__((noinline)) void ss_scrub_stack(void)
+{
+    uint8_t z[512];
+    hw_zeroize(z, sizeof(z));
+}
+
 int se_secret_store_write(const char *name, const uint8_t *pt, size_t len)
 {
     if (!name || !pt || len == 0 || len > SE_SECRET_STORE_MAX_LEN)
@@ -88,13 +94,8 @@ out:
     hw_zeroize(rec, sizeof(rec));
     hw_zeroize(aad, sizeof(aad));
     hw_zeroize(&c, sizeof(c));
+    ss_scrub_stack();
     return rc;
-}
-
-static __attribute__((noinline)) void ss_scrub_stack(void)
-{
-    uint8_t z[512];
-    hw_zeroize(z, sizeof(z));
 }
 
 int se_secret_store_read(const char *name, uint8_t *pt, size_t len)

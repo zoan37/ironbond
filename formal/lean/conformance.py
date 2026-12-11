@@ -191,7 +191,9 @@ def main():
         c_bin = OracleProc([str(c_oracle_path)])
 
         rng = random.Random(args.seed)
-        results = [("VerifiedCBridge.lean (35 AST proofs + C/JS spec sync)", 37)]
+        bridge_text = (LEAN_DIR / "VerifiedCBridge.lean").read_text()
+        n_ast = len(re.findall(r"^theorem\s+ast_\w+_sound\b", bridge_text, re.MULTILINE))
+        results = [(f"VerifiedCBridge.lean ({n_ast} AST proofs + C/JS spec sync)", n_ast + 2)]
         node_bin = shutil.which("node")
         if node_bin:
             r_ext = subprocess.run(

@@ -109,7 +109,7 @@ const domainSchemaMatches = (td, fields) => {
   for (const k of Object.keys(d)) {
     if (d[k] !== undefined && !allowed.has(k)) return false;
   }
-  const decl = td.types?.EIP712Domain?.length
+  const decl = td.types && Object.hasOwn(td.types, 'EIP712Domain')
     ? td.types.EIP712Domain
     : DOMAIN_FIELDS.filter(([n]) => d[n] !== undefined).map(([name, type]) => ({ name, type }));
   return sameSchema(decl, fields);
@@ -408,7 +408,7 @@ export function genericTypedDataToRequest(typed, account, path = DEFAULT_PATH) {
   const presentDom = GEN_DOM_SPEC.filter(([k]) => d[k] !== undefined);
   if (!presentDom.length || d.name === undefined)
     throw new Refused('EIP-712 domain name is required.');
-  if (types.EIP712Domain?.length && !sameSchema(types.EIP712Domain, presentDom.map(([k, t]) => [k, t])))
+  if (Object.hasOwn(types, 'EIP712Domain') && !sameSchema(types.EIP712Domain, presentDom.map(([k, t]) => [k, t])))
     throw new Refused('Unsupported EIP-712 domain schema.');
 
   if (typeof d.name !== 'string' || !d.name.length || d.name.length > 64 || !GEN_PRINTABLE_RE.test(d.name))
@@ -529,10 +529,26 @@ export function messageBytes(message) {
   if (/^0x([0-9a-fA-F]{2})*$/.test(m)) return Uint8Array.from(m.slice(2).match(/../g) || [], (b) => parseInt(b, 16));
   return new TextEncoder().encode(m);
 }
-const siweHost = (s) => {
-  const noScheme = s.replace(/^[a-z][a-z0-9+.-]*:\/\//i, '');
-  return noScheme.split(/[/?#]/)[0].replace(/^.*@/, '').toLowerCase();
-};
+function parseOrigin(raw, allowBareHost = false) {
+  if (typeof raw !== 'string' || !raw.length) return null;
+  const hasScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw);
+  if (!hasScheme && !allowBareHost) return null;
+  try {
+    const u = new URL(hasScheme ? raw : `https://${raw}`);
+    if (u.username || u.password || (!hasScheme && (u.pathname !== '/' || u.search || u.hash))) return null;
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    const defPort = u.protocol === 'https:' ? '443' : '80';
+    return {
+      schemeExplicit: hasScheme,
+      protocol: u.protocol,
+      hostname: u.hostname.toLowerCase(),
+      port: u.port || defPort,
+      explicitPort: u.port || '',
+    };
+  } catch {
+    return null;
+  }
+}
 // origin: the page asking (e.g. "https://app.example.com"). A sign-in message for another
 // site is refused here: that's the phishing case the device can't see on its own.
 // relayedBy: set for requests from an app connected over WalletConnect (Rabby).
@@ -543,9 +559,19 @@ export function personalSignToRequest(message, origin, path = DEFAULT_PATH, rela
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
   const first = text.split('\n', 1)[0];
   if (first.endsWith(SIWE_TAIL) && !relayedBy) {
-    const domain = siweHost(first.slice(0, -SIWE_TAIL.length));
-    if (!origin || domain !== siweHost(origin))
-      throw new Refused(`This sign-in message is for ${domain}, but the page asking is ${origin}. Possible phishing.`);
+    const rawDomain = first.slice(0, -SIWE_TAIL.length);
+    const dom = parseOrigin(rawDomain, true);
+    const org = parseOrigin(origin, false);
+    const isLocal = org && (org.hostname === 'localhost' || org.hostname === '127.0.0.1');
+    const portMatches = dom && org && (
+      dom.schemeExplicit ? dom.port === org.port
+        : (dom.explicitPort ? dom.explicitPort === org.port : org.explicitPort === '')
+    );
+    const schemeMatches = dom && org && (
+      dom.schemeExplicit ? dom.protocol === org.protocol : (org.protocol === 'https:' || isLocal)
+    );
+    if (!dom || !org || dom.hostname !== org.hostname || !portMatches || !schemeMatches)
+      throw new Refused(`This sign-in message is for ${rawDomain}, but the page asking is ${origin}. Possible phishing.`);
   }
   return { type: MSG.SIGN_MESSAGE, payload: concat(tlv(T.PATH, path), tlv(T.MSG, bytes)), bytes };
 }

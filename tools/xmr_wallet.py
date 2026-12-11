@@ -54,25 +54,43 @@ class XmrWallet:
     def device_address(self):
         return cw.result(self.dev.request(cw.MSG_GET_ADDRESS, cw.tlv(cw.T_PATH, self.path)))["address"]
 
-    def filename(self):
-        return f"ironbond-{self.device_address()[:12]}"
+    def filename(self, addr=None):
+        addr = addr or self.device_address()
+        return f"ironbond-{addr[:12]}"
+
+    def _verify_wallet_address(self, expected_addr):
+        got = self.w("get_address", {"account_index": 0})["address"]
+        if got != expected_addr:
+            raise RuntimeError(f"view-only wallet address mismatch: wallet has {got}, device has {expected_addr}")
 
     def init(self, restore_height=0):
         addr = self.device_address()
+        fname = self.filename(addr)
         try:
-            self.w("open_wallet", {"filename": self.filename(), "password": ""})
+            self.w("open_wallet", {"filename": fname, "password": ""})
+            self._verify_wallet_address(addr)
             return f"opened existing view-only wallet for {addr}"
         except RuntimeError:
             pass
         resp = self.dev.request(MSG_XMR_WATCH_KEY, cw.tlv(cw.T_PATH, self.path))
-        if cw.result(resp)["status"] != "ok":
-            raise RuntimeError(f"device: {cw.result(resp)}")
-        self.w("generate_from_keys", {"filename": self.filename(), "address": addr, "viewkey": resp[T_XMR_VIEW].hex(),
+        res = cw.result(resp)
+        if res["status"] != "ok":
+            raise RuntimeError(f"device: {res}")
+        if res.get("address") and res["address"] != addr:
+            raise RuntimeError(f"device watch-key address mismatch: {res['address']} != {addr}")
+        view_sec = resp[T_XMR_VIEW]
+        addr_view_pub = xt.b58decode_monero(addr)[33:65]
+        if xt.mulG(int.from_bytes(view_sec, "little")) != addr_view_pub:
+            raise RuntimeError("device returned view key that does not match primary address")
+        self.w("generate_from_keys", {"filename": fname, "address": addr, "viewkey": view_sec.hex(),
                                       "password": "", "restore_height": restore_height})
+        self._verify_wallet_address(addr)
         return f"created view-only wallet for {addr}"
 
     def open(self):
-        self.w("open_wallet", {"filename": self.filename(), "password": ""})
+        addr = self.device_address()
+        self.w("open_wallet", {"filename": self.filename(addr), "password": ""})
+        self._verify_wallet_address(addr)
 
     def outputs(self, all_accounts=False, skip_spent=False):
         view = bytes.fromhex(self.w("query_key", {"key_type": "view_key"})["key"])
@@ -86,12 +104,7 @@ class XmrWallet:
         params = {"transfer_type": "all", "verbose": True}
         if all_accounts:
             params["all_accounts"] = True
-        try:
-            transfers = self.w("incoming_transfers", params).get("transfers", [])
-        except RuntimeError:
-            if not all_accounts:
-                raise
-            transfers = self.w("incoming_transfers", {"transfer_type": "all", "verbose": True}).get("transfers", [])
+        transfers = self.w("incoming_transfers", params).get("transfers", [])
         return transfers, xt.owned_outputs(self.daemon, transfers, view, spend_pub,
                                            tx_cache=self._tx_cache, skip_spent=skip_spent)
 
@@ -173,10 +186,10 @@ def main():
         dec = Decimal(a.amount)
         if not dec.is_finite() or dec <= 0:
             raise ValueError(f"invalid XMR amount: {a.amount!r}")
-        piconero = dec * Decimal(10**12)
-        if piconero != int(piconero):
-            raise ValueError(f"XMR amount has more than 12 decimal places: {a.amount!r}")
-        amount = int(piconero)
+        num, den = dec.as_integer_ratio()
+        amount, rem = divmod(num * 10**12, den)
+        if rem != 0 or amount <= 0 or amount >= 2**64:
+            raise ValueError(f"XMR amount invalid or has more than 12 decimal places: {a.amount!r}")
         print("Review and approve on the device...")
         txid, fee = w.send(a.address, amount)
         print(f"sent {xmr(amount)} (fee {xmr(fee)}): {txid}")

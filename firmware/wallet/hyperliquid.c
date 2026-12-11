@@ -560,6 +560,9 @@ int hl_intent(const hl_action_t *a, intent_t *in, const char **why)
         break;
     }
     }
+    snprintf(s, sizeof(s), "%llu (ms: %llu)", (unsigned long long)a->signature_chain_id,
+             (unsigned long long)a->time_or_nonce);
+    intent_add(in, "Sig chain / nonce", s, 0);
     if (a->mainnet &&
         (a->kind == HL_WITHDRAW || a->kind == HL_USD_SEND || a->kind == HL_SPOT_SEND || a->kind == HL_SEND_ASSET) &&
         eth_parse_address(a->destination, who) == 0) {

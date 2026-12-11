@@ -435,11 +435,31 @@ int xmr_base58_decode(const char *s, uint8_t *out, size_t cap, size_t *len)
     return 0;
 }
 
+static bool xmr_valid_prime_order_point(const uint8_t bytes[32])
+{
+    static const uint8_t ID[32] = {1};  // Ed25519 identity point (0, 1)
+    ge25519 ALIGN(16) P, Q, R;
+    bignum256modm inv8;
+    uint8_t re[32], qpack[32], rpack[32];
+    if (!ge25519_unpack_vartime(&P, bytes))
+        return false;
+    ge25519_pack(re, &P);
+    if (memcmp(re, bytes, 32) != 0)
+        return false;  // non-canonical encoding
+    ge25519_mul8(&Q, &P);
+    ge25519_pack(qpack, &Q);
+    if (memcmp(qpack, ID, 32) == 0)
+        return false;  // small-order / identity point
+    expand256_modm(inv8, INV_EIGHT, 32);
+    ge25519_scalarmult(&R, &Q, inv8);
+    ge25519_pack(rpack, &R);
+    return memcmp(rpack, bytes, 32) == 0;  // zero torsion iff [8^-1]([8]P) == P
+}
+
 int xmr_address_decode(const char *s, xmr_addr_t *a)
 {
     uint8_t raw[80], h[32];
     size_t n;
-    ge25519 ALIGN(16) P;
     memset(a, 0, sizeof(*a));
     if (xmr_base58_decode(s, raw, sizeof(raw), &n) || (n != 69 && n != 77))
         return -1;
@@ -458,7 +478,7 @@ int xmr_address_decode(const char *s, xmr_addr_t *a)
     memcpy(a->view, raw + 33, 32);
     if (a->kind == XMR_ADDR_INTEGRATED)
         memcpy(a->payment_id, raw + 65, 8);
-    if (!ge25519_unpack_vartime(&P, a->spend) || !ge25519_unpack_vartime(&P, a->view))
+    if (!xmr_valid_prime_order_point(a->spend) || !xmr_valid_prime_order_point(a->view))
         return -1;
     return 0;
 }

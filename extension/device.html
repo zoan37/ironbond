@@ -15,6 +15,34 @@
     #wc input { font: 13px ui-monospace, monospace; width: 100%; box-sizing: border-box; padding: .4rem; background: #1b1b1b; color: #eee; border: 1px solid #444; }
     #site-proposal, #wc-proposal { margin: .75rem 0; padding: .75rem; border: 1px solid #50e6c8; }
     .site-row, .wc-session { margin: .3rem 0; }
+    #qr-modal {
+      background: #171a21; color: #f1f5f9; border: 1px solid #2c3442;
+      border-radius: 20px; padding: 1.5rem; max-width: 22rem; width: calc(100% - 2rem);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, .65); text-align: center;
+    }
+    #qr-modal::backdrop { background: rgba(6, 9, 14, .76); backdrop-filter: blur(6px); }
+    #qr-title { margin: 0 0 .2rem; font-size: 17px; font-weight: 600; color: #f8fafc; }
+    #qr-path { font: 12px ui-monospace, monospace; color: #8c9bb0; margin-bottom: 1rem; }
+    #qr-card {
+      display: inline-flex; align-items: center; justify-content: center;
+      background: #fff; border-radius: 22px; padding: 8px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, .38);
+    }
+    #qr-card svg { display: block; border-radius: 16px; }
+    #qr-addr {
+      font: 13px ui-monospace, monospace; color: #f0aa00; word-break: break-all;
+      background: #0f1218; border: 1px solid #272e3b; border-radius: 10px;
+      padding: .65rem .75rem; margin: 1rem 0 .65rem; user-select: all;
+    }
+    #qr-note { font-size: 12px; color: #94a3b8; margin: 0 0 1rem; }
+    #qr-note.verified { color: #50e6c8; font-weight: 500; }
+    .qr-actions { display: flex; gap: .5rem; justify-content: center; flex-wrap: wrap; }
+    .qr-actions button {
+      border-radius: 10px; border: 1px solid #334155; background: #1e2430;
+      color: #f1f5f9; cursor: pointer; font-size: 13.5px; padding: .5rem .85rem;
+    }
+    .qr-actions button:hover:not(:disabled) { background: #283142; border-color: #50e6c8; }
+    .qr-actions button:disabled { opacity: .45; cursor: default; }
   </style>
 </head>
 <body>
@@ -29,43 +57,63 @@
     <div class="addr-label">Ethereum / HyperEVM / Hyperliquid (m/44'/60'/0'/0/0)</div>
     <div id="addr-val" class="addr-val">Connect and unlock your device to view addresses.</div>
     <button id="addr-copy" disabled>Copy ETH</button>
+    <button id="addr-qr" disabled>QR</button>
     <button id="addr-verify" disabled>Verify ETH on device</button>
 
     <div class="addr-label">Bitcoin Native SegWit (m/84'/0'/0'/0/0)</div>
     <div id="btc-val" class="addr-val">—</div>
     <button id="btc-copy" disabled>Copy BTC</button>
+    <button id="btc-qr" disabled>QR</button>
     <button id="btc-verify" disabled>Verify BTC on device</button>
 
     <div class="addr-label">Bitcoin Taproot (m/86'/0'/0'/0/0)</div>
     <div id="btc-tr-val" class="addr-val">—</div>
     <button id="btc-tr-copy" disabled>Copy Taproot</button>
+    <button id="btc-tr-qr" disabled>QR</button>
     <button id="btc-tr-verify" disabled>Verify Taproot on device</button>
 
     <div class="addr-label">Dogecoin (m/44'/3'/0'/0/0)</div>
     <div id="doge-val" class="addr-val">—</div>
     <button id="doge-copy" disabled>Copy DOGE</button>
+    <button id="doge-qr" disabled>QR</button>
     <button id="doge-verify" disabled>Verify DOGE on device</button>
 
     <div class="addr-label">Solana (m/44'/501'/0'/0')</div>
     <div id="sol-val" class="addr-val">—</div>
     <button id="sol-copy" disabled>Copy SOL</button>
+    <button id="sol-qr" disabled>QR</button>
     <button id="sol-verify" disabled>Verify SOL on device</button>
 
     <div class="addr-label">Monero (m/44'/128'/0')</div>
     <div id="xmr-val" class="addr-val">—</div>
     <button id="xmr-copy" disabled>Copy XMR</button>
+    <button id="xmr-qr" disabled>QR</button>
     <button id="xmr-verify" disabled>Verify XMR on device</button>
 
     <div class="addr-label">Post-Quantum ML-DSA-65 (m/44'/9991'/1'/0'/0')</div>
     <div id="pq-mldsa-val" class="addr-val">—</div>
     <button id="pq-mldsa-copy" disabled>Copy ML-DSA</button>
+    <button id="pq-mldsa-qr" disabled>QR</button>
     <button id="pq-mldsa-verify" disabled>Verify ML-DSA on device</button>
 
     <div class="addr-label">Post-Quantum SLH-DSA-128s (m/44'/9991'/2'/0'/0')</div>
     <div id="pq-slh-val" class="addr-val">—</div>
     <button id="pq-slh-copy" disabled>Copy SLH-DSA</button>
+    <button id="pq-slh-qr" disabled>QR</button>
     <button id="pq-slh-verify" disabled>Verify SLH-DSA on device</button>
   </section>
+  <dialog id="qr-modal" aria-labelledby="qr-title">
+    <h3 id="qr-title"></h3>
+    <div id="qr-path"></div>
+    <div id="qr-card"></div>
+    <div id="qr-addr"></div>
+    <p id="qr-note">Verify this address on your Ironbond screen before sending funds.</p>
+    <div class="qr-actions">
+      <button id="qr-copy" type="button">Copy address</button>
+      <button id="qr-verify" type="button">Verify on device</button>
+      <button id="qr-close" type="button">Close</button>
+    </div>
+  </dialog>
   <section id="sites">
     <h2>Connected websites</h2>
     <div id="site-proposal" hidden></div>

@@ -49,7 +49,13 @@ static void raise_to(intent_t *in, risk_t r, const char *msg, const char *fee_te
 // Place `fee` in the exact same ARM EABI register pair (r2:r3) as fee_guard()
 // so the first call reads r2:r3 directly while the second reads the callee-saved
 // copy — defeating even a single prologue `mov rX, r2` register-save skip!
-__attribute__((noinline)) static uint32_t fee_under_limit(const fee_limits_t *lim, uint32_t pad, uint64_t fee)
+#if defined(__GNUC__) && !defined(__clang__)
+#define FEE_NOIPA __attribute__((noinline, noipa))
+#else
+#define FEE_NOIPA __attribute__((noinline))
+#endif
+
+FEE_NOIPA static uint32_t fee_under_limit(const fee_limits_t *lim, uint32_t pad, uint64_t fee)
 {
     (void)pad;
     if (!lim || (lim->refuse && fee > lim->refuse))

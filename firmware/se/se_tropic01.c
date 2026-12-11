@@ -437,13 +437,23 @@ se_rc_t tr01_attempts_left(lt_handle_t *h, uint8_t *left)
 
 se_rc_t tr01_wipe(lt_handle_t *h)
 {
-    // Erasing the ciphertexts is enough: without them no slot output helps.
-    // Always attempt both slots (no short-circuit) so a single slot error cannot leave a sibling intact.
+    // Erase both R-memory ciphertext slots AND scrub all hardware Mac-and-Destroy slots
+    // with random bytes so previously read R-memory cannot be decrypted post-wipe.
+    // Never short-circuit so every slot is attempted even if one fails.
     if (open_session(h, false) != LT_OK)
         return SE_ERROR;
     lt_ret_t r0 = lt_r_mem_data_erase(h, TR01_RMEM_SLOT);
     lt_ret_t r1 = lt_r_mem_data_erase(h, TR01_RMEM_SLOT + 1);
-    se_rc_t rc = (r0 == LT_OK && r1 == LT_OK) ? SE_OK : SE_ERROR;
+    bool md_ok = true;
+    uint8_t rnd[32], ignore[32];
+    for (uint8_t i = 0; i < TR01_MAX_ATTEMPTS; i++) {
+        hw_rng_fill(rnd, sizeof(rnd));
+        if (lt_mac_and_destroy(h, (lt_mac_and_destroy_slot_t)i, rnd, ignore) != LT_OK)
+            md_ok = false;
+    }
+    hw_zeroize(rnd, sizeof(rnd));
+    hw_zeroize(ignore, sizeof(ignore));
+    se_rc_t rc = (r0 == LT_OK && r1 == LT_OK && md_ok) ? SE_OK : SE_ERROR;
     close_session(h);
     return rc;
 }

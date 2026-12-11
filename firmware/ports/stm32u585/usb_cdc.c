@@ -260,6 +260,7 @@ static void configure_endpoints(uint8_t cfg)
         ep1_in_busy = false;
         ep1_out_armed = false;
         rx_head = rx_tail = 0;
+        hw_zeroize(rx_buf, sizeof(rx_buf));
         if (had_data)
             rx_overflow = 1;  // discard queued bytes & signal discontinuity on reconfiguration
         usb_configured = true;
@@ -808,11 +809,11 @@ int usb_cdc_write_session(const uint8_t *buf, size_t len, uint32_t expected_sess
     while (sent < len) {
         uint16_t chunk = (uint16_t)(len - sent > EP1_MPS ? EP1_MPS : len - sent);
         if (!ep1_send_packet(buf + sent, chunk, expected_session))
-            return usb_session != expected_session ? -1 : (int)sent;
+            return -1;
         sent += chunk;
     }
     if (len > 0 && (len % EP1_MPS) == 0) {
-        if (!ep1_send_packet(NULL, 0, expected_session) && usb_session != expected_session)
+        if (!ep1_send_packet(NULL, 0, expected_session))
             return -1;
     }
     return (int)sent;

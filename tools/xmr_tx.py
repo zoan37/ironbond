@@ -342,15 +342,15 @@ def pick_decoys(daemon, real_index, count=15, rng=random.SystemRandom()):
     dist = daemon.rpc("get_output_distribution", {"amounts": [0], "cumulative": True, "binary": False})["distributions"][0]
     cum = dist["distribution"]
     height = dist["start_height"] + len(cum)
-    # only outputs old enough to be spent
-    usable_blocks = len(cum) - SPENDABLE_AGE
+    # only outputs old enough to be spent (matching wallet2: cum[len(cum) - SPENDABLE_AGE])
+    usable_blocks = len(cum) - (SPENDABLE_AGE - 1)
     if usable_blocks < 1:
         raise RuntimeError("chain too short for decoys")
     num_outs = cum[usable_blocks - 1]
     if num_outs < count + 1:
         raise RuntimeError("not enough outputs on chain for a ring")
-    blocks = min(usable_blocks, 365 * 720)
-    outs_in_span = num_outs - (cum[usable_blocks - blocks - 1] if usable_blocks - blocks - 1 >= 0 else 0)
+    blocks = min(len(cum), 365 * 720)
+    outs_in_span = cum[-1] - (cum[len(cum) - blocks - 1] if len(cum) - blocks - 1 >= 0 else 0)
     avg_time = BLOCK_TIME * blocks / max(outs_in_span, 1)
     picked = set()
     tries = 0
@@ -744,5 +744,6 @@ def plan_transfer(daemon, available, pay, change_sub=(0, 0), fee_per_byte=None, 
         if chosen_sum >= want + fee:
             change = chosen_sum - want - fee
             dests = [(a, amt, None) for a, amt in pay] + [(None, change, change_sub)]
+            random.SystemRandom().shuffle(dests)  # randomize output position so change isn't always last
             return srcs, dests, fee
     raise RuntimeError(f"not enough unlocked funds: have {sum(o['amount'] for o in pool) / 1e12} XMR")

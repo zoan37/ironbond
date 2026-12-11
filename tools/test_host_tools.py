@@ -3,6 +3,7 @@
 Runs with Python stdlib only (extracts pure helpers from xmr_tx.py when PyNaCl isn't installed)."""
 import ast
 import pathlib
+import random
 import socket
 import struct
 import sys
@@ -33,7 +34,7 @@ def _load_xmr_pure():
             if (isinstance(n, ast.FunctionDef) and n.name in want)
             or (isinstance(n, ast.Assign) and any(getattr(t, "id", None) == "B58" for t in n.targets))
         ]
-        ns = {}
+        ns = {"random": random}
         exec(compile(ast.Module(body=body, type_ignores=[]), "tools/xmr_tx.py", "exec"), ns)
 
         class _Mod:

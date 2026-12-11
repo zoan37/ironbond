@@ -447,10 +447,8 @@ int seaport_intent(const seaport_order_t *o, const uint8_t signer[20], intent_t 
     }
 
     char t[40];
-    if (has_variable) {
-        format_utc(o->start_time, t, sizeof(t));
-        intent_add(in, "Auction starts", t, 0);
-    }
+    format_utc(o->start_time, t, sizeof(t));
+    intent_add(in, has_variable ? "Auction starts" : "Order starts", t, 0);
     format_utc(o->end_time, t, sizeof(t));
     intent_add(in, "Order expires", t, 0);
     intent_add(in, "Order type", order_type_str(o->order_type), 0);

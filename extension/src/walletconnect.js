@@ -333,6 +333,16 @@ export class WalletConnectWallet {
     const reply = (result, error) => this.publish(topic, error ? { id: p.id, jsonrpc: '2.0', error } : { id: p.id, jsonrpc: '2.0', result },
       replyTag, TTL.short).catch((e) => this.log(`WalletConnect: reply failed (${e.message})`));
     if (p.method === 'wc_sessionRequest') {
+      const s0 = this.sessions.get(topic);
+      if (!s0) return reply(undefined, { code: 6100, message: 'Unknown session' });
+      const now0 = Date.now() / 1000;
+      if (!(s0.expiry > now0)) {
+        await reply(undefined, { code: 6100, message: 'Session expired' });
+        return this.forget(topic);
+      }
+      const rawDl0 = p.params?.request?.expiryTimestamp ?? p.params?.expiryTimestamp;
+      if (typeof rawDl0 === 'number' && Number.isFinite(rawDl0) && rawDl0 > 0 && rawDl0 < now0)
+        return reply(undefined, { code: 8000, message: 'Request expired' });
       const cached = this.replyCache.get(seenKey);
       if (cached) return reply(cached.result, cached.error);
       if (this.inFlight.has(seenKey)) return;
@@ -506,8 +516,9 @@ export class WalletConnectWallet {
     this.keys.delete(topic);
     const prefix = `${topic}:`;
     for (const k of [...this.replyCache.keys()]) if (k.startsWith(prefix)) this.replyCache.delete(k);
-    if (this.subs.has(topic)) await this.relay('irn_unsubscribe', { topic, id: this.subs.get(topic) }).catch(() => {});
+    const subId = this.subs.get(topic);
     this.subs.delete(topic);
-    await this.save();
+    await this.save();  // persist revocation immediately before awaiting network unsubscribe
+    if (subId !== undefined) await this.relay('irn_unsubscribe', { topic, id: subId }).catch(() => {});
   }
 }

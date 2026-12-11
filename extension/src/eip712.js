@@ -63,7 +63,7 @@ export function hashStruct(types, name, value) {
 export function hashTypedData(typed) {
   const td = typeof typed === 'string' ? JSON.parse(typed) : typed;
   const types = { ...td.types };
-  if (!types.EIP712Domain?.length)
+  if (!Object.hasOwn(types, 'EIP712Domain'))
     types.EIP712Domain = DOMAIN_FIELDS.filter(([n]) => td.domain?.[n] !== undefined).map(([name, type]) => ({ name, type }));
   return keccak256(cat(Uint8Array.of(0x19, 0x01), hashStruct(types, 'EIP712Domain', td.domain || {}),
     hashStruct(types, td.primaryType, td.message)));

@@ -303,6 +303,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         goto bad;
 
     tx->coin = 0xffffffff;
+    bool has_v0_input = false, has_witness_only_prevout = false;
     for (size_t i = 0; i < tx->nin; i++) {
         btc_input_t *in = &tx->in[i];
         const uint8_t *nwu = NULL, *wu = NULL;
@@ -405,6 +406,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             }
         } else if (wu && is_p2tr(ws, ws_len)) {
             in->amount = wu_amount, script = ws, script_len = ws_len;
+            has_witness_only_prevout = true;
         } else {
             *why = "An input is missing its previous transaction (needed to verify the amount)";
             return -1;
@@ -436,6 +438,7 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
                 return -1;
             }
             memcpy(in->pkh, h160, 20);
+            has_v0_input = true;
         } else if (is_p2tr(script, script_len) && tap_mine == 1) {
             uint8_t p[32], q[32];
             memcpy(in->path, tap_path, sizeof(tap_path));
@@ -495,6 +498,14 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             return -1;
         }
     }
+    // Mixed SegWit v0 (P2WPKH) + Taproot (P2TR) transactions MUST provide full previous
+    // transactions (NON_WITNESS_UTXO) for Taproot inputs: BIP143 commits only to its own
+    // input amount, so an unauthenticated Taproot WITNESS_UTXO could misstate the fee
+    // while still yielding a usable P2WPKH signature.
+    if (has_v0_input && has_witness_only_prevout) {
+        *why = "Mixed SegWit/Taproot PSBT requires full previous transactions for every input";
+        return -1;
+    }
     if (tx->coin != BTC_COIN_DOGE) {
         for (size_t i = 0; i < tx->nout; i++) {
             if (tx->out[i].amount > BTC_MAX_MONEY) {
@@ -529,18 +540,19 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         // purpose as an input, and the device derives the exact output script from it.
         // External (/0/i), cross-purpose (84'<->86'), or high-index (>=50) self-outputs are
         // still displayed explicitly with their full address rather than silently aggregated.
-        bool purpose_matches = false;
-        uint32_t cand_purpose = mine == 1 ? path[0] : (tap_mine == 1 ? tpath[0] : 0u);
-        for (size_t k = 0; k < tx->nin; k++) {
-            if (tx->in[k].path[0] == cand_purpose) {
-                purpose_matches = true;
-                break;
+        bool account_matches = false;
+        const uint32_t *cand_path = (mine == 1 && !tap_mine) ? path : (tap_mine == 1 && !mine ? tpath : NULL);
+        if (cand_path) {
+            for (size_t k = 0; k < tx->nin; k++) {
+                if (memcmp(tx->in[k].path, cand_path, 3 * sizeof(uint32_t)) == 0) {
+                    account_matches = true;
+                    break;
+                }
             }
         }
-        if (mine == 1 && !tap_mine && purpose_matches && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
+        if (mine == 1 && !tap_mine && account_matches && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
             path[0] == (84 | BIP32_HARDENED) && (path[1] & ~BIP32_HARDENED) == tx->coin &&
-            path[2] == tx->in[0].path[2] && path[3] == 1u && path[4] < 50u &&
-            is_p2wpkh(o->script, o->script_len)) {
+            path[3] == 1u && path[4] < 50u && is_p2wpkh(o->script, o->script_len)) {
             if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
                 memcmp(h160, o->script + 2, 20)) {
                 *why = "A change output doesn't match the key it claims";
@@ -548,10 +560,9 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             }
             o->is_change = true;
             memcpy(o->path, path, sizeof(path));
-        } else if (mine == 1 && !tap_mine && purpose_matches && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
+        } else if (mine == 1 && !tap_mine && account_matches && wallet_btc_path_ok(path, WALLET_BTC_DEPTH) &&
                    path[0] == (44 | BIP32_HARDENED) && (path[1] & ~BIP32_HARDENED) == tx->coin &&
-                   path[2] == tx->in[0].path[2] && path[3] == 1u && path[4] < 50u &&
-                   is_p2pkh(o->script, o->script_len)) {
+                   path[3] == 1u && path[4] < 50u && is_p2pkh(o->script, o->script_len)) {
             if (wallet_btc_pubkey(path, WALLET_BTC_DEPTH, dpub, h160) || memcmp(dpub, pub, 33) ||
                 memcmp(h160, o->script + 3, 20)) {
                 *why = "A change output doesn't match the key it claims";
@@ -559,10 +570,9 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
             }
             o->is_change = true;
             memcpy(o->path, path, sizeof(path));
-        } else if (tap_mine == 1 && !mine && purpose_matches && wallet_btc_path_ok(tpath, WALLET_BTC_DEPTH) &&
+        } else if (tap_mine == 1 && !mine && account_matches && wallet_btc_path_ok(tpath, WALLET_BTC_DEPTH) &&
                    tpath[0] == (86 | BIP32_HARDENED) && (tpath[1] & ~BIP32_HARDENED) == tx->coin &&
-                   tpath[2] == tx->in[0].path[2] && tpath[3] == 1u && tpath[4] < 50u &&
-                   is_p2tr(o->script, o->script_len)) {
+                   tpath[3] == 1u && tpath[4] < 50u && is_p2tr(o->script, o->script_len)) {
             uint8_t p[32], q[32];
             if (wallet_btc_taproot_keys(tpath, WALLET_BTC_DEPTH, p, q) || memcmp(p, xonly, 32) ||
                 memcmp(q, o->script + 2, 32)) {

@@ -1,5 +1,6 @@
 // Routes page requests. Chain and account state live here; anything that needs
 // the device goes to the device tab, which owns the Web Serial connection.
+import { keccak256 } from './keccak.js';
 import { READ_ONLY, RPC_URLS, RpcError, fillTx, httpRpc } from './rpc.js';
 import { codeWarning } from './requests.js';
 
@@ -104,8 +105,15 @@ async function sendTransaction(tx, id, expectedAccount = null, source = null, is
   const signed = await toDevice('signTransaction', [wire, acct.result, source]);
   if (signed.error) return signed;
   if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
+  const rawHex = typeof signed.result === 'string' && /^0x([0-9a-fA-F]{2})+$/.test(signed.result) ? signed.result : null;
+  if (!rawHex) return err(-32603, 'Signed transaction payload was malformed.');
+  const rawBytes = Uint8Array.from(rawHex.slice(2).match(/../g), (b) => parseInt(b, 16));
+  const expectedTxHash = '0x' + Array.from(keccak256(rawBytes), (b) => b.toString(16).padStart(2, '0')).join('');
   try {
-    return { result: await rpc(id)('eth_sendRawTransaction', [signed.result]) };
+    const gotHash = await rpc(id)('eth_sendRawTransaction', [rawHex]);
+    if (typeof gotHash !== 'string' || gotHash.toLowerCase() !== expectedTxHash)
+      return err(-32603, `Signed, but RPC returned unexpected transaction hash (${String(gotHash)}).`);
+    return { result: expectedTxHash };
   } catch (e) {
     return err(e instanceof RpcError ? e.code : -32603, `Signed, but broadcasting failed: ${e.message}`);
   }
@@ -317,6 +325,8 @@ async function handle({ method, params }, origin, relayed = null) {
         persistOriginState();
       }
       await checkAccount(chainId, r1.result);
+      if (!relayed && approvedOrigins.get(origin) !== r1.result.toLowerCase())
+        return err(4100, WEB_WALLET_UNAVAILABLE);
       return { result: [r1.result] };
     }
     case 'eth_signTypedData':  // Rabby's name for it over WalletConnect; v3/v4 JSON either way
@@ -332,7 +342,9 @@ async function handle({ method, params }, origin, relayed = null) {
         return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input
       if (!snap.stillValid()) return err(4100, WEB_WALLET_UNAVAILABLE);
-      return toDevice('signTypedData', [params?.[0], params?.[1], chainId, snap.expected, relayed?.peer ?? origin ?? null]);
+      const signed = await toDevice('signTypedData', [params?.[0], params?.[1], chainId, snap.expected, relayed?.peer ?? origin ?? null]);
+      if (!snap.stillValid()) return err(4100, WEB_WALLET_UNAVAILABLE);
+      return signed;
     }
     case 'eth_sendTransaction': {
       const snap = snapshotWebAuth();
@@ -351,7 +363,9 @@ async function handle({ method, params }, origin, relayed = null) {
         return err(4100, 'Requested signer does not match this WalletConnect session.');
       await checkAccount(chainId, acct.result);  // always check the device's own address, never dapp input
       if (!snap.stillValid()) return err(4100, WEB_WALLET_UNAVAILABLE);
-      return toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null, snap.expected]);
+      const signed = await toDevice('personalSign', [params?.[0], params?.[1], origin, relayed?.peer ?? null, snap.expected]);
+      if (!snap.stillValid()) return err(4100, WEB_WALLET_UNAVAILABLE);
+      return signed;
     }
     case 'eth_sign':
       return err(4200, 'Ironbond never supports eth_sign: it signs a raw hash it can\'t show you.');

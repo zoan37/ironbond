@@ -90,10 +90,13 @@ se_rc_t se_random(int idx, uint8_t *out, size_t len)
     return SE_ERROR;  // simulated SE is not an independent hardware RNG
 }
 
+// Return 0 = valid record loaded, 1 = absent (HW_STORAGE_NOT_FOUND), -1 = I/O or format error.
 static int load(int idx, record_t *r)
 {
     memset(r, 0, sizeof(*r));
     int n = hw_storage_read(keys[idx], (uint8_t *)r, sizeof(*r));
+    if (n == HW_STORAGE_NOT_FOUND)
+        return 1;
     if ((n != (int)sizeof(*r) && n != RECORD_V1_LEN) || memcmp(r->magic, "CSSE", 4))
         return -1;
     if (n == RECORD_V1_LEN) {  // v1: the byte after the counter was padding; the secret was always there
@@ -126,7 +129,10 @@ se_rc_t se_check_reset(int idx, const uint8_t reset_key[32])
     if (!uses_reset_key[idx])
         return SE_OK;
     se_rc_t rc = SE_OK;
-    if (load(idx, &r) == 0 && !key_ok(&r, reset_key))
+    int lr = load(idx, &r);
+    if (lr < 0)
+        rc = SE_ERROR;
+    else if (lr == 0 && !key_ok(&r, reset_key))
         rc = SE_BOUND;
     hw_zeroize(&r, sizeof(r));
     return rc;
@@ -138,9 +144,16 @@ se_rc_t se_provision(int idx, const uint8_t proof[32], uint8_t max_attempts, con
     record_t r;
     if (idx < 0 || idx >= SE_COUNT || !max_attempts)
         return SE_ERROR;
-    if (uses_reset_key[idx] && load(idx, &r) == 0 && !key_ok(&r, reset_key)) {
-        hw_zeroize(&r, sizeof(r));
-        return SE_BOUND;
+    if (uses_reset_key[idx]) {
+        int lr = load(idx, &r);
+        if (lr < 0) {
+            hw_zeroize(&r, sizeof(r));
+            return SE_ERROR;
+        }
+        if (lr == 0 && !key_ok(&r, reset_key)) {
+            hw_zeroize(&r, sizeof(r));
+            return SE_BOUND;
+        }
     }
     memset(&r, 0, sizeof(r));
     memcpy(r.magic, "CSSE", 4);

@@ -27,9 +27,10 @@ export class RpcError extends Error {
 export function httpRpc(url, fetchFn = fetch) {
   let id = 0;
   return async (method, params = []) => {
+    const reqId = ++id;
     const res = await fetchFn(url, {
       method: 'POST', headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: ++id, method, params }),
+      body: JSON.stringify({ jsonrpc: '2.0', id: reqId, method, params }),
     });
     if (res && res.ok === false)
       throw new RpcError({ code: -32603, message: `RPC HTTP error ${res.status ?? ''}`.trim() });
@@ -39,7 +40,13 @@ export function httpRpc(url, fetchFn = fetch) {
     }
     if (!body || typeof body !== 'object' || Array.isArray(body))
       throw new RpcError({ code: -32603, message: 'RPC returned malformed response.' });
+    if (body.jsonrpc !== undefined && body.jsonrpc !== '2.0')
+      throw new RpcError({ code: -32603, message: 'RPC returned invalid JSON-RPC version.' });
+    if (body.id !== undefined && body.id !== reqId)
+      throw new RpcError({ code: -32603, message: 'RPC returned mismatched request id.' });
     if (body.error) throw new RpcError(body.error);
+    if (!Object.hasOwn(body, 'result'))
+      throw new RpcError({ code: -32603, message: 'RPC response missing result.' });
     return body.result;
   };
 }
@@ -89,6 +96,12 @@ export async function fillTx(rpc, tx, from, chainId) {
     throw new RpcError({ code: 4200, message: 'Access lists are not supported.' });
   if (tx.chainId !== undefined && parseQty(tx.chainId, 'chainId', 64) !== BigInt(chainId))
     throw new RpcError({ code: 4901, message: 'Transaction is for a different chain.' });
+  if (tx.maxFeePerBlobGas !== undefined || tx.blobVersionedHashes !== undefined || tx.blobs !== undefined)
+    throw new RpcError({ code: 4200, message: 'EIP-4844 blob transactions are not supported.' });
+  if (tx.data !== undefined && tx.input !== undefined) {
+    if (typeof tx.data !== 'string' || typeof tx.input !== 'string' || tx.data.toLowerCase() !== tx.input.toLowerCase())
+      throw new RpcError({ code: -32602, message: 'Conflicting data and input fields.' });
+  }
   const data = tx.data ?? tx.input ?? '0x';
   if (typeof data !== 'string' || !/^0x([0-9a-fA-F]{2})*$/.test(data))
     throw new RpcError({ code: -32602, message: 'Malformed transaction data.' });
@@ -97,6 +110,8 @@ export async function fillTx(rpc, tx, from, chainId) {
   out.nonce = tx.nonce !== undefined
     ? parseQty(tx.nonce, 'nonce', 64)
     : parseQty(await rpc('eth_getTransactionCount', [from, 'pending']), 'nonce', 64);
+  if (tx.gas !== undefined && tx.gasLimit !== undefined && parseQty(tx.gas, 'gas', 64) !== parseQty(tx.gasLimit, 'gasLimit', 64))
+    throw new RpcError({ code: -32602, message: 'Conflicting gas and gasLimit fields.' });
   if (tx.gas !== undefined || tx.gasLimit !== undefined) {
     out.gas = parseQty(tx.gas ?? tx.gasLimit, 'gas', 64);
   } else {
@@ -104,10 +119,10 @@ export async function fillTx(rpc, tx, from, chainId) {
     out.gas = est + est / 5n;  // 20% headroom; unused gas is not charged
     if (out.gas >= (1n << 64n)) throw new RpcError({ code: -32602, message: 'Invalid gas.' });
   }
+  if (tx.gasPrice !== undefined)
+    throw new RpcError({ code: 4200, message: 'Legacy gasPrice transactions are not supported; supply EIP-1559 fees or omit gasPrice.' });
   const hasMax = tx.maxFeePerGas !== undefined;
   const hasTip = tx.maxPriorityFeePerGas !== undefined;
-  if (!hasMax && !hasTip && tx.gasPrice !== undefined)
-    throw new RpcError({ code: 4200, message: 'Legacy gasPrice transactions are not supported; supply EIP-1559 fees or omit gasPrice.' });
   if (hasMax && hasTip) {
     out.maxFeePerGas = parseQty(tx.maxFeePerGas, 'maxFeePerGas', 256);
     out.maxPriorityFeePerGas = parseQty(tx.maxPriorityFeePerGas, 'maxPriorityFeePerGas', 256);

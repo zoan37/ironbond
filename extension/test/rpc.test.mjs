@@ -2,7 +2,8 @@
 //   node extension/test/rpc.test.mjs
 import assert from 'node:assert/strict';
 import { RpcError, fillTx, httpRpc } from '../src/rpc.js';
-import { Refused, codeWarning, genericTypedDataToRequest, permitTypedDataToRequest, seaportTypedDataToRequest, unsignedTx } from '../src/requests.js';
+import { Refused, codeWarning, genericTypedDataToRequest, permitTypedDataToRequest, personalSignToRequest, seaportTypedDataToRequest, unsignedTx } from '../src/requests.js';
+import { hashTypedData } from '../src/eip712.js';
 import {
   btcSegwitOf, btcTaprootOf, dogeAddressOf, ethChecksumAddressOf,
   isValidSolAddress, isValidXmrAddress, pqAddressOf,
@@ -39,6 +40,11 @@ for (const [bad, why] of [
   [{ from: ME, to: TO, accessList: [{ address: TO, storageKeys: [] }] }, 'access list'],
   [{ from: ME, to: TO, chainId: '0x2105' }, 'chain mismatch'],
   [{ from: ME, to: TO, maxFeePerGas: '0x1', maxPriorityFeePerGas: '0x2' }, 'tip above max fee'],
+  [{ from: ME, to: TO, data: '0xaa', input: '0xbb' }, 'conflicting data and input'],
+  [{ from: ME, to: TO, gas: '0x5208', gasLimit: '0x6000' }, 'conflicting gas and gasLimit'],
+  [{ from: ME, to: TO, gasPrice: '0x3b9aca00' }, 'legacy gasPrice'],
+  [{ from: ME, to: TO, maxFeePerGas: '0x10', maxPriorityFeePerGas: '0x1', maxFeePerBlobGas: '0x1' }, 'EIP-4844 maxFeePerBlobGas'],
+  [{ from: ME, to: TO, maxFeePerGas: '0x10', maxPriorityFeePerGas: '0x1', blobVersionedHashes: ['0x' + '01'.repeat(32)] }, 'EIP-4844 blobVersionedHashes'],
 ]) {
   await assert.rejects(fillTx(fake, bad, ME, 1), RpcError);
   ok(`refused: ${why}`);
@@ -210,4 +216,36 @@ ok('Generic EIP-712 accepts flat scalar schemas and refuses bytes/salt/3p-addr/u
   assert.equal(pqAddressOf(3, new Uint8Array(32)), null);
 }
 ok('Multi-chain receive address verifiers accept valid keys/checksums and reject off-curve/malformed inputs');
+
+// Round 5 regressions: EIP712Domain: [] preserved (not overwritten), SIWE scheme+port checked
+{
+  const tdEmptyDomain = {
+    types: { EIP712Domain: [], Ping: [{ name: 'n', type: 'uint256' }] },
+    primaryType: 'Ping',
+    domain: { name: 'IgnoredWhenDomainTypeEmpty' },
+    message: { n: '1' },
+  };
+  const h1 = hashTypedData(tdEmptyDomain);
+  const h2 = hashTypedData({ ...tdEmptyDomain, domain: { name: 'DifferentName' } });
+  assert.deepEqual(h1, h2, 'explicit empty EIP712Domain must not synthesize domain fields');
+
+  const siweMsg = [
+    'app.example.com wants you to sign in with your Ethereum account:',
+    ME,
+    '',
+    'Sign in to Example',
+    '',
+    'URI: https://app.example.com/login',
+    'Version: 1',
+    'Chain ID: 1',
+    'Nonce: 12345678',
+    'Issued At: 2026-12-11T00:00:00Z',
+  ].join('\n');
+  const siweHex = '0x' + Buffer.from(siweMsg, 'utf8').toString('hex');
+  assert.throws(() => personalSignToRequest(siweHex, 'http://app.example.com'), Refused, 'http vs https scheme mismatch must refuse');
+  assert.throws(() => personalSignToRequest(siweHex, 'https://app.example.com:8443'), Refused, 'port mismatch must refuse');
+  const reqOk = personalSignToRequest(siweHex, 'https://app.example.com');
+  assert.ok(reqOk && reqOk.payload.length > 0);
+}
+ok('Round 5 regressions: empty EIP712Domain preserved and SIWE enforces scheme/host/port');
 console.log(`PASS (${n})`);

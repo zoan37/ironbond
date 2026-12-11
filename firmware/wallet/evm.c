@@ -186,7 +186,10 @@ static int add_fee(intent_t *in, const evm_tx_t *tx, const evm_chain_t *ch)
     char s[sizeof(in->fields[0].value)];
     if (u256_mul_u64(&fee, &tx->max_fee, tx->gas_limit) || fmt_amount(&fee, 18, ch->native, s, sizeof(s)) != 0)
         return -1;
-    intent_add(in, "Max network fee", s, 0);
+    bool op_stack = (tx->chain_id == 10u || tx->chain_id == 8453u);
+    intent_add(in, op_stack ? "Max execution fee" : "Max network fee", s, 0);
+    if (op_stack)
+        intent_add(in, "L1 data fee", "Extra (OP Stack; total unavailable offline)", 0);
     return 0;
 }
 
