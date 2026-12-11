@@ -1,0 +1,16 @@
+{
+  "board": {
+    "design_settings": {
+      "rules": {
+        "min_clearance": 0.11,
+        "min_track_width": 0.14,
+        "min_via_diameter": 0.42,
+        "min_via_annular_width": 0.11
+      }
+    }
+  },
+  "meta": {
+    "filename": "ironbond-v3.kicad_pro",
+    "version": 1
+  }
+}
