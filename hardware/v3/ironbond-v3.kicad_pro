@@ -4,8 +4,8 @@
       "rules": {
         "min_clearance": 0.11,
         "min_track_width": 0.14,
-        "min_via_diameter": 0.42,
-        "min_via_annular_width": 0.11
+        "min_via_diameter": 0.45,
+        "min_via_annular_width": 0.125
       }
     }
   },

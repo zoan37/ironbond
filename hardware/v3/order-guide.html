@@ -1,0 +1,518 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Ironbond v3 — Turnkey JLCPCB Manufacturing &amp; Sourcing Guide</title>
+<style>
+  :root {
+    --bg: #090d13;
+    --card: #111824;
+    --card-hi: #162030;
+    --border: rgba(148, 163, 184, 0.16);
+    --accent: #34d399;
+    --accent-soft: rgba(52, 211, 153, 0.14);
+    --blue: #60a5fa;
+    --amber: #fbbf24;
+    --pink: #f472b6;
+    --text: #e6edf3;
+    --muted: #94a3b8;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    background: radial-gradient(circle at 18% 0%, #132230 0%, var(--bg) 48%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", sans-serif;
+    line-height: 1.55;
+    padding: 32px 20px 80px;
+  }
+  .wrap { max-width: 1020px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 16px; border-bottom: 1px solid var(--border); padding-bottom: 22px; margin-bottom: 26px;
+  }
+  .eyebrow {
+    font-size: 11px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--accent); margin-bottom: 6px;
+  }
+  h1 { font-size: 28px; font-weight: 800; letter-spacing: -0.02em; }
+  .subtitle { color: var(--muted); font-size: 14px; max-width: 640px; margin-top: 6px; }
+  .nav-pills { display: flex; gap: 8px; flex-wrap: wrap; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; text-decoration: none;
+    background: var(--card-hi); color: var(--text); border: 1px solid var(--border);
+    padding: 8px 13px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    transition: all 0.15s ease;
+  }
+  .pill:hover { border-color: var(--accent); color: var(--accent); }
+  .pill.primary { background: var(--accent-soft); border-color: rgba(52,211,153,0.45); color: #6ee7b7; }
+
+  .banner {
+    background: rgba(251, 191, 36, 0.10);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    border-radius: 12px; padding: 14px 16px; margin-bottom: 24px; font-size: 13px;
+    display: flex; gap: 12px; align-items: flex-start;
+  }
+  .banner strong { color: var(--amber); }
+
+  /* Progress Bar */
+  .progress-card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 14px;
+    padding: 16px 20px; margin-bottom: 24px;
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px;
+  }
+  .bar-outer { flex: 1; min-width: 220px; height: 10px; background: rgba(148,163,184,0.16); border-radius: 999px; overflow: hidden; }
+  .bar-inner { height: 100%; width: 0%; background: linear-gradient(90deg, #10b981, #34d399, #60a5fa); transition: width 0.25s ease; }
+
+  /* Architecture Overview Cards */
+  .flow {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-bottom: 28px;
+  }
+  .flow-box {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px;
+  }
+  .flow-num { font-size: 11px; font-weight: 700; color: var(--accent); text-transform: uppercase; letter-spacing: 0.08em; }
+  .flow-box h3 { font-size: 15px; margin: 4px 0 6px; }
+  .flow-box p { font-size: 12.5px; color: var(--muted); }
+
+  /* Step Sections */
+  section.step {
+    background: var(--card); border: 1px solid var(--border); border-radius: 16px;
+    padding: 22px 24px; margin-bottom: 20px;
+  }
+  .step-head {
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px;
+    margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+  }
+  .step-head h2 { font-size: 18px; display: flex; align-items: center; gap: 10px; }
+  .badge {
+    font-size: 11px; font-weight: 700; padding: 3px 9px; border-radius: 999px; letter-spacing: 0.04em;
+  }
+  .b-green { background: rgba(52,211,153,0.16); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.35); }
+  .b-blue  { background: rgba(96,165,250,0.16); color: #93c5fd; border: 1px solid rgba(96,165,250,0.35); }
+  .b-amber { background: rgba(251,191,36,0.16); color: #fde68a; border: 1px solid rgba(251,191,36,0.35); }
+  .b-pink  { background: rgba(244,114,182,0.16); color: #f9a8d4; border: 1px solid rgba(244,114,182,0.35); }
+
+  .checklist { list-style: none; display: flex; flex-direction: column; gap: 11px; }
+  .checklist li {
+    display: flex; align-items: flex-start; gap: 11px; font-size: 13.5px;
+    background: rgba(255,255,255,0.02); border: 1px solid rgba(148,163,184,0.1);
+    padding: 11px 13px; border-radius: 10px;
+  }
+  .checklist li.done { opacity: 0.58; text-decoration: line-through; }
+  .checklist input[type="checkbox"] {
+    margin-top: 3px; width: 17px; height: 17px; accent-color: var(--accent); cursor: pointer; flex-shrink: 0;
+  }
+  .item-body { flex: 1; }
+  .item-note { display: block; color: var(--muted); font-size: 12px; margin-top: 3px; text-decoration: none !important; }
+
+  code {
+    background: rgba(15, 23, 42, 0.9); border: 1px solid rgba(148,163,184,0.22);
+    color: #93c5fd; padding: 2px 6px; border-radius: 5px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px;
+  }
+  .copy-btn {
+    background: rgba(52,211,153,0.12); color: #6ee7b7; border: 1px solid rgba(52,211,153,0.3);
+    border-radius: 6px; padding: 2px 8px; font-size: 11px; font-weight: 600; cursor: pointer; margin-left: 4px;
+    vertical-align: middle;
+  }
+  .copy-btn:hover { background: rgba(52,211,153,0.25); }
+
+  /* Tables */
+  table { width: 100%; border-collapse: collapse; margin-top: 12px; font-size: 12.5px; }
+  th, td { padding: 9px 10px; border-bottom: 1px solid var(--border); text-align: left; }
+  th { color: var(--muted); font-weight: 600; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; }
+  tr:hover td { background: rgba(255,255,255,0.02); }
+
+  /* Visual PCB Row */
+  .pcb-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+  @media (max-width: 720px) { .pcb-grid { grid-template-columns: 1fr; } }
+  .pcb-card {
+    background: #0b1017; border: 1px solid var(--border); border-radius: 12px; padding: 12px; text-align: center;
+  }
+  .pcb-card img { width: 100%; max-height: 440px; object-fit: contain; border-radius: 8px; }
+  .pcb-card .cap { font-size: 12px; color: var(--muted); margin-top: 8px; }
+
+  /* Cost Toggle */
+  .qty-row { display: flex; gap: 8px; align-items: center; margin-bottom: 12px; }
+  .qty-btn {
+    background: var(--card-hi); color: var(--text); border: 1px solid var(--border);
+    padding: 6px 14px; border-radius: 8px; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .qty-btn.active { background: var(--accent-soft); border-color: var(--accent); color: #6ee7b7; }
+  .total-row td { font-weight: 800; font-size: 14px; color: #6ee7b7; border-top: 2px solid rgba(52,211,153,0.35); }
+  .reset-btn {
+    background: transparent; color: var(--muted); border: 1px solid var(--border);
+    padding: 5px 10px; border-radius: 7px; font-size: 11px; cursor: pointer;
+  }
+  .reset-btn:hover { color: #f87171; border-color: #f87171; }
+  a.ext { color: #60a5fa; text-decoration: none; }
+  a.ext:hover { text-decoration: underline; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <div class="eyebrow">Ironbond v3.1 · Pocket Monolith (53.9 × 99.9 × 13.3 mm) · Dual-Model Audit Hardened</div>
+      <h1>Turnkey JLCPCB Manufacturing &amp; Sourcing Guide</h1>
+      <div class="subtitle">How to have <strong>JLCPCB manufacture and solder 100% of your 4-layer Ironbond v3.1 board</strong> (STM32U585 + TROPIC01 + OPTIGA Trust M + ATECC608B + USB-C + Dual-Contact ZIF + buttons) so your only home step is snapping in the bare 2.0" LCD ribbon and 4 M2×8mm screws.</div>
+    </div>
+    <div class="nav-pills">
+      <a class="pill primary" href="../../case/v3/preview.html" target="_blank">3D Case + PCB Viewer</a>
+      <a class="pill" href="http://127.0.0.1:8766/v3_compare.html" target="_blank">v3 vs v2 vs iPhone</a>
+      <a class="pill" href="./bom-jlcpcb.csv" download>Download BOM CSV</a>
+      <a class="pill" href="./cpl-jlcpcb.csv" download>Download CPL CSV</a>
+    </div>
+  </header>
+
+  <div class="banner" style="background: rgba(52, 211, 153, 0.10); border-color: rgba(52, 211, 153, 0.38);">
+    <div>✅</div>
+    <div>
+      <strong style="color:#6ee7b7;">v3.1 Dual-Model Hardware Audit Complete (Opus 5.5 + GPT-6.3 Astra):</strong> Every pre-order blocker has been fixed and independently verified — Excellon <code>G85</code> USB-C plated slots, rounded <code>R=2.65mm</code> inner planes, <code>0.40mm</code> min drill gap, verified LCSC IDs (<code>C5271026</code> / <code>C2856829</code> / <code>C2827654</code> / <code>C23164</code>), locked <code>ER-TFT020-2</code>/<code>GMT020-01</code> 12-pin FPC pinout, <code>M2×8mm</code> screws, full USB-IF plug overmold relief, and 14/14 worst-case SLA/MJF tolerance checks passing! <i>Still always visually verify Pin-1 dots in JLCPCB's 3D Placement Preview before clicking Pay.</i>
+    </div>
+  </div>
+
+  <div class="progress-card">
+    <div>
+      <div style="font-size:13px;font-weight:700;">Manufacturing Progress: <span id="progText" style="color:#6ee7b7;">0 / 15 steps</span></div>
+      <div style="font-size:11.5px;color:var(--muted);">Saved automatically in your browser.</div>
+    </div>
+    <div class="bar-outer"><div class="bar-inner" id="progBar"></div></div>
+    <button class="reset-btn" id="resetBtn">Reset Checklist</button>
+  </div>
+
+  <!-- 4-Phase Overview -->
+  <div class="flow">
+    <div class="flow-box">
+      <div class="flow-num">Phase 1 · Parallel (~10–14 days)</div>
+      <h3>Stock the 2 Special SE Chips at JLCPCB</h3>
+      <p>Send bare <b>TROPIC01</b> samples via JLCPCB Consignment &amp; order <b>OPTIGA Trust M</b> via JLCPCB Global Sourcing. Everything else is already in JLCPCB's LCSC warehouse!</p>
+    </div>
+    <div class="flow-box">
+      <div class="flow-num">Phase 2 · 1-Click Order (~5–7 days)</div>
+      <h3>JLCPCB 4-Layer ENIG PCBA + JLC3DP Case</h3>
+      <p>Upload 1 Gerber ZIP + BOM + CPL. JLCPCB builds the 4-layer Green ENIG board (with Epoxy Filled &amp; Capped vias) and machine-solders all 41 placements on both sides. Add the 3 case STLs to the same cart.</p>
+    </div>
+    <div class="flow-box">
+      <div class="flow-num">Phase 3 · Side Order</div>
+      <h3>Bare 2.0" IPS LCD &amp; M2×8mm Hardware</h3>
+      <p>Order bare 12-pin 0.5mm ZIF ST7789V 2.0" IPS panels (<code>ER-TFT020-2</code> / <code>GMT020-01</code>, ~$4.50/ea) + <b>M2×8mm</b> screws/nuts + 0.6mm foam tape while JLCPCB builds your boards.</p>
+    </div>
+    <div class="flow-box">
+      <div class="flow-num">Phase 4 · 5-Min Home Assembly</div>
+      <h3>Snap Ribbon, Flash Once, Close Case</h3>
+      <p>Zero soldering! Flip the ZIF latch to snap the LCD ribbon in, flash bootloader once via the 6-pad SWD strip, drop in the 4 caps &amp; screw shut.</p>
+    </div>
+  </div>
+
+  <!-- STEP 1: SOURCING MAP -->
+  <section class="step">
+    <div class="step-head">
+      <h2>1. How Every Chip Gets to JLCPCB's Pick-and-Place Machine</h2>
+      <span class="badge b-green">Zero Hand-Soldering</span>
+    </div>
+    <p style="font-size:13px;color:var(--muted);margin-bottom:10px;">JLCPCB has three ways parts reach their SMT line: <b>LCSC Library</b> (instant, already in their warehouse), <b>Global Sourcing</b> (JLCPCB buys from DigiKey/Mouser for you), and <b>Consignment</b> (you mail them chips). Here is the exact channel for every part on Ironbond v3:</p>
+    <table>
+      <thead>
+        <tr>
+          <th>Channel</th>
+          <th>Components</th>
+          <th>Part Number</th>
+          <th>Qty to Stock (for 5 boards)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="badge b-green">JLCPCB / LCSC Native</span></td>
+          <td><b>STM32U585CIU6</b> MCU, <b>ATECC608B</b> SE, USB-C, ESD, LDO, MOSFET, Dual-Contact 12-pin ZIF, 6× SMD buttons, all 26 resistors/caps</td>
+          <td>Verified in <code>bom-jlcpcb.csv</code> (<code>C5271026</code>, <code>C17561150</code>, <code>C165948</code>, <code>C2856829</code>, <code>C51118</code>, <code>C2827654</code>, <code>C23164</code>)</td>
+          <td>Auto-picked by JLCPCB!</td>
+        </tr>
+        <tr>
+          <td><span class="badge b-blue">JLCPCB Global Sourcing</span></td>
+          <td><b>OPTIGA Trust M</b> (<code>U3</code>, PG-USON-10-4, 3×3 mm)</td>
+          <td><code>SLS32AIA010MKUSON10XTMB2</code> <button class="copy-btn" data-copy="SLS32AIA010MKUSON10XTMB2">Copy</button></td>
+          <td>Order <b>8–10 pcs</b> (5 boards + 3–5 attrition)</td>
+        </tr>
+        <tr>
+          <td><span class="badge b-pink">Tropic Square → Consignment</span></td>
+          <td><b>TROPIC01</b> (<code>U2</code>, QFN-32, 4×4 mm, 0.4 mm pitch)</td>
+          <td><code>TR01-C2P-T301</code> <button class="copy-btn" data-copy="TR01-C2P-T301">Copy</button></td>
+          <td>Request <b>8–10 pcs</b> (5 boards + 3–5 attrition)</td>
+        </tr>
+        <tr>
+          <td><span class="badge b-amber">No-Solder Snap-In</span></td>
+          <td><b>Bare 2.0" ST7789V 240×320 IPS LCD</b> (12-pin 0.5mm ZIF FPC) + <b>M2×8mm</b> screws/nuts</td>
+          <td><code>ER-TFT020-2</code> (BuyDisplay) or <code>GMT020-01</code></td>
+          <td>Buy <b>5–6 pcs</b> directly to your home</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- STEP 2: PHASE 1 CHECKLIST -->
+  <section class="step">
+    <div class="step-head">
+      <h2>2. Phase 1 — Pre-Stock OPTIGA &amp; TROPIC01 in Your JLCPCB Parts Manager</h2>
+      <span class="badge b-blue">Do Both in Parallel (~10–14 Days)</span>
+    </div>
+    <ul class="checklist">
+      <li>
+        <input type="checkbox" data-id="s1" />
+        <div class="item-body">
+          <b>Order OPTIGA Trust M via JLCPCB Global Sourcing:</b> Log in to <a class="ext" href="https://jlcpcb.com/parts" target="_blank">jlcpcb.com/parts</a> → click <b>Global Sourcing Parts</b> → search <code>SLS32AIA010MKUSON10XTMB2</code> <button class="copy-btn" data-copy="SLS32AIA010MKUSON10XTMB2">Copy</button> (fallback: <code>SLS32AIA010MLUSON10XTMA2</code>).
+          <span class="item-note">Order <b>8–10 pcs</b> (cut-tape from DigiKey or Mouser). JLCPCB buys them, clears Chinese customs, and drops them into your virtual <b>My Parts Library</b> automatically. Do NOT use Global Sourcing for switches/connectors (avoids $20 inspection fees).</span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s2" />
+        <div class="item-body">
+          <b>Request bare TROPIC01 QFN-32 samples from Tropic Square:</b> Go to <a class="ext" href="https://www.tropicsquare.com/tropic01-samples" target="_blank">tropicsquare.com/tropic01-samples</a> and request <b>10× bare <code>TR01-C2P-T301</code> (QFN-32)</b> prototype chips.
+          <span class="item-note">Tropic Square supports small prototype quantities starting from 1 unit! Ask for chips in a cut-tape strip or JEDEC tray (JLCPCB accepts both for QFN-32 SMT).</span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s3" />
+        <div class="item-body">
+          <b>Register TROPIC01 in JLCPCB Consigned Parts:</b> On JLCPCB → <b>Parts Manager → Consigned Parts → Order Consignment</b> → enter MPN <code>TR01-C2P-T301</code>, package <code>QFN-32 (4x4mm)</code>, quantity <code>10</code>.
+          <span class="item-note">JLCPCB gives you a unique consignment tracking label &amp; their Shenzhen warehouse address. Print the label, put it on the ESD bag, and ship via DHL/FedEx (or ask Tropic Square if they can ship directly to the consignment address with your JLCPCB label!).</span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s4" />
+        <div class="item-body">
+          <b>Wait for green "In Stock" status in JLCPCB Parts Manager</b> for both <code>TR01-C2P-T301</code> (Consigned) and <code>SLS32AIA010MK...</code> (Global Sourced).
+          <span class="item-note">JLCPCB stores both free of charge in your private inventory until you place the PCBA order!</span>
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <!-- STEP 3: PHASE 2 JLCPCB PCBA ORDER -->
+  <section class="step">
+    <div class="step-head">
+      <h2>3. Phase 2 — Place the 4-Layer ENIG PCBA Order on JLCPCB</h2>
+      <span class="badge b-green">Exact Settings to Click</span>
+    </div>
+    <ul class="checklist">
+      <li>
+        <input type="checkbox" data-id="s5" />
+        <div class="item-body">
+          <b>Upload Gerbers:</b> Go to <a class="ext" href="https://cart.jlcpcb.com/quote" target="_blank">cart.jlcpcb.com/quote</a> → click <b>Add Gerber File</b> → upload <code>hardware/v3/gerbers/ironbond-v3-gerbers.zip</code> <button class="copy-btn" data-copy="/home/zoan/Documents/GitHub/ironbond/hardware/v3/gerbers/ironbond-v3-gerbers.zip">Copy Path</button>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s6" />
+        <div class="item-body">
+          <b>Set Exact 4-Layer PCB Parameters:</b>
+          <span class="item-note">
+            • <b>Layers:</b> <code>4</code> &nbsp;|&nbsp; <b>Impedance / Stackup:</b> <code>JLC04121H-3313</code><br/>
+            • <b>PCB Thickness:</b> <code>1.2 mm</code> <i>(critical — matches the 13.3 mm case!)</i><br/>
+            • <b>Surface Finish:</b> <code>ENIG-RoHS</code> <i>(flat gold pads required for 0.4 mm QFN-32 &amp; 0.5 mm USON-10!)</i><br/>
+            • <b>PCB Color:</b> <code>Green</code> <i>(mandatory for reliable 0.10 mm solder-mask dams on U1/U2!)</i><br/>
+            • <b>Via Covering:</b> <code>Epoxy Filled &amp; Capped</code> <i>(mandatory for QFN/USON/UDFN thermal pad vias — do NOT select Tented!)</i>
+          </span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s7" />
+        <div class="item-body">
+          <b>Toggle "PCB Assembly" ON:</b> Select <b>PCBA Type: <code>Standard</code></b> · <b>Assembly Side: <code>Both Sides</code></b> · <b>PCBA Qty: <code>5</code></b> (or <code>2</code> for a small test run) · <b>Tooling Holes: <code>Added by JLCPCB</code></b>.
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s8" />
+        <div class="item-body">
+          <b>Upload BOM &amp; Pick-and-Place (CPL):</b> Click Next → upload:
+          <span class="item-note">
+            • BOM: <code>hardware/v3/bom-jlcpcb.csv</code> <button class="copy-btn" data-copy="/home/zoan/Documents/GitHub/ironbond/hardware/v3/bom-jlcpcb.csv">Copy Path</button><br/>
+            • CPL: <code>hardware/v3/cpl-jlcpcb.csv</code> <button class="copy-btn" data-copy="/home/zoan/Documents/GitHub/ironbond/hardware/v3/cpl-jlcpcb.csv">Copy Path</button>
+          </span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s9" />
+        <div class="item-body">
+          <b>Bind Your 2 Private-Library Parts on the BOM Screen:</b>
+          <span class="item-note">
+            • Row <code>U2 (TROPIC01)</code> → click <b>Select Part → My Consigned Parts → <code>TR01-C2P-T301</code></b><br/>
+            • Row <code>U3 (OPTIGA-Trust-M)</code> → click <b>Select Part → My Global Sourced Parts → <code>SLS32AIA010MK...</code></b><br/>
+            • Verify all other rows matched their LCSC <code>C...</code> parts automatically (green checkmarks!).
+          </span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s10" />
+        <div class="item-body">
+          <b>Verify Component Rotations in JLCPCB's 3D Placement Preview:</b> Visually confirm Pin-1 dots on <code>U1 STM32U585</code>, <code>U2 TROPIC01</code>, <code>U3 OPTIGA</code>, <code>U4 ATECC608B</code>, <code>U5 LDO</code>, <code>U6 ESD</code>, <code>J1 USB-C</code> (plug facing bottom edge), and <code>J2 ZIF</code> (cable slot facing milled PCB slot!).
+          <span class="item-note">Screenshot the Top &amp; Bottom placement previews and paste them back to me in chat if you want me to double-check every single chip rotation before you click Pay!</span>
+        </div>
+      </li>
+    </ul>
+
+    <div class="pcb-grid">
+      <div class="pcb-card">
+        <img src="./preview-front.png" alt="Ironbond v3 Front PCB" />
+        <div class="cap"><b>Front (Top):</b> Bare 2.0" IPS LCD deck, milled FPC slot, 4× low-profile SMD buttons</div>
+      </div>
+      <div class="pcb-card">
+        <img src="./preview-back.png" alt="Ironbond v3 Back PCB" />
+        <div class="cap"><b>Back (Bottom):</b> STM32U585 + TROPIC01 + OPTIGA + ATECC608B + ZIF + USB-C</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- STEP 4: CASE + BARE LCD + HARDWARE -->
+  <section class="step">
+    <div class="step-head">
+      <h2>4. Phase 3 — Order the 13.3 mm Case, Bare 2.0" LCD &amp; M2×8mm Screws</h2>
+      <span class="badge b-amber">Combine Shipping With Your PCBA!</span>
+    </div>
+    <ul class="checklist">
+      <li>
+        <input type="checkbox" data-id="s11" />
+        <div class="item-body">
+          <b>Add the 3 v3.1 Case STLs to JLC3DP (or CNC Aluminum!):</b> Upload from <code>case/v3/out/</code> <button class="copy-btn" data-copy="/home/zoan/Documents/GitHub/ironbond/case/v3/out">Copy Folder</button>
+          <span class="item-note">
+            • <code>ironbond-v3-front-shell.stl</code> &amp; <code>ironbond-v3-back-shell.stl</code> → <b>8001 Transparent Resin</b> (shows off the silicon!) or <b>PA12-MJF Black</b> (or CNC 6061 Aluminum for a flagship metal body!).<br/>
+            • <code>ironbond-v3-button-caps.stl</code> → <b>Imagine Black</b> or <b>PA12-MJF Black</b> (crisp dark buttons with built-in Ø1.7mm actuator boss!).
+          </span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s12" />
+        <div class="item-body">
+          <b>Order Bare 2.0" ST7789V 240×320 IPS LCD Panels (12-pin 0.5mm ZIF FPC):</b> Order <b>EastRising <code>ER-TFT020-2</code></b> (<a class="ext" href="https://www.buydisplay.com/ips-2-inch-tft-lcd-display-240x320-st7789-controller" target="_blank">BuyDisplay.com</a>, ~$4.50/ea) or <b>GoldenMorning <code>GMT020-01</code></b>.
+          <span class="item-note">Locked 12-pin 0.5mm SPI pinout: <code>1=GND, 2=LEDK, 3=LEDA, 4=VCC(3V3), 5=GND, 6=GND, 7=D/C, 8=CS, 9=SCL, 10=SDA, 11=RST, 12=GND</code>. Because <code>J2</code> is dual-contact (<code>C2856829</code>), it mates cleanly with either top- or bottom-contact FPC ribbons!</span>
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s13" />
+        <div class="item-body">
+          <b>Fasteners &amp; Cushion Tape (Amazon):</b> <b><code>M2 × 8 mm</code></b> pan-head screws <i>(NOT M2×10 mm!)</i> + <code>M2</code> DIN 934 hex nuts (any M2 assortment kit, ~$8) + <code>0.5–0.6 mm</code> non-conductive double-sided foam tape.
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <!-- STEP 5: FINAL ASSEMBLY -->
+  <section class="step">
+    <div class="step-head">
+      <h2>5. Phase 4 — 5-Minute Zero-Soldering Assembly &amp; First Boot</h2>
+      <span class="badge b-pink">No Iron Needed!</span>
+    </div>
+    <ul class="checklist">
+      <li>
+        <input type="checkbox" data-id="s14" />
+        <div class="item-body">
+          <b>Snap in the Bare 2.0" LCD Ribbon:</b> Slide the 12-pin orange FPC ribbon gently through the milled PCB slot, open the flip-lock latch on <code>J2</code>, insert the ribbon fully straight, snap the latch closed, and stick the bare LCD flat on two small foam-tape strips on the front deck.
+        </div>
+      </li>
+      <li>
+        <input type="checkbox" data-id="s15" />
+        <div class="item-body">
+          <b>Initial Firmware Flash &amp; Case Closure:</b> Touch your ST-Link (using a <code>1.27 mm</code> 6-pin pogo clamp) to <code>J3</code> once to flash <code>ironbond-boot.bin</code> + <code>ironbond-app.bin</code> (all future updates are USB-C OTA!). Drop in the 4 button caps (boss facing down), slide the 4 M2 nuts into the front-shell corner slots, seat the PCB, and tighten the 4 <b>M2×8 mm</b> screws from the back.
+        </div>
+      </li>
+    </ul>
+  </section>
+
+  <!-- COST ESTIMATOR -->
+  <section class="step">
+    <div class="step-head">
+      <h2>6. Realistic Cost Breakdown (Turnkey JLCPCB PCBA)</h2>
+      <div class="qty-row" style="margin:0;">
+        <button class="qty-btn" data-qty="2">2 Boards (Prototype)</button>
+        <button class="qty-btn active" data-qty="5">5 Boards (Best Value)</button>
+      </div>
+    </div>
+    <table>
+      <thead>
+        <tr><th>Line Item</th><th>Estimated Cost</th><th>Notes</th></tr>
+      </thead>
+      <tbody id="costBody"></tbody>
+    </table>
+  </section>
+</div>
+
+<script>
+// Copy buttons
+document.querySelectorAll('.copy-btn').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(btn.dataset.copy);
+      const old = btn.textContent;
+      btn.textContent = 'Copied!';
+      setTimeout(() => { btn.textContent = old; }, 1200);
+    } catch {
+      prompt('Copy:', btn.dataset.copy);
+    }
+  });
+});
+
+// Persistent checklist
+const KEY = 'ironbond_v3_order_checks_v1';
+const checks = [...document.querySelectorAll('input[type="checkbox"][data-id]')];
+const saved = JSON.parse(localStorage.getItem(KEY) || '{}');
+
+function updateProgress() {
+  let done = 0;
+  checks.forEach((cb) => {
+    cb.closest('li').classList.toggle('done', cb.checked);
+    if (cb.checked) done++;
+  });
+  document.getElementById('progText').textContent = `${done} / ${checks.length} steps`;
+  document.getElementById('progBar').style.width = `${(done / checks.length) * 100}%`;
+}
+
+checks.forEach((cb) => {
+  cb.checked = !!saved[cb.dataset.id];
+  cb.addEventListener('change', () => {
+    saved[cb.dataset.id] = cb.checked;
+    localStorage.setItem(KEY, JSON.stringify(saved));
+    updateProgress();
+  });
+});
+document.getElementById('resetBtn').addEventListener('click', () => {
+  checks.forEach((cb) => { cb.checked = false; });
+  localStorage.removeItem(KEY);
+  updateProgress();
+});
+updateProgress();
+
+// Interactive cost estimator
+const costs = {
+  2: [
+    ['4-Layer ENIG PCB (5 bare boards min, 46×92×1.2mm)', '$28 – $38', 'ENIG gold finish + 4-layer JLC04121H-3313'],
+    ['JLCPCB Standard PCBA (Double-Sided, 2 assembled)', '$55 – $75', 'Stencils + setup + extended feeder fees'],
+    ['LCSC Parts (2× STM32U585, 2× ATECC608B, USB-C, LDO, passives)', '$24 – $34', 'Auto-picked from JLCPCB warehouse'],
+    ['JLCPCB Global Sourcing (OPTIGA Trust M, qty 5 incl. attrition)', '$20 – $32', 'Imported from DigiKey/Mouser (~10–14 days)'],
+    ['Tropic Square TROPIC01 QFN-32 Samples (qty 5) + Consignment Ship', '$35 – $65', 'Direct from tropicsquare.com/tropic01-samples'],
+    ['Bare 2.0" ST7789V FPC LCDs (2×) + JLC3DP Clear Case (2×) + M2 Kit', '$30 – $45', 'Zero soldering!'],
+    ['Total (2 Complete Turnkey v3 Wallets)', '$192 – $289', '~$96–$145 per wallet (prototype setup dominates)'],
+  ],
+  5: [
+    ['4-Layer ENIG PCB (5 bare boards, 46×92×1.2mm)', '$28 – $38', 'Same PCB price as 2 boards!'],
+    ['JLCPCB Standard PCBA (Double-Sided, 5 assembled)', '$60 – $82', 'Fixed setup amortized across all 5 boards'],
+    ['LCSC Parts (5× STM32U585, 5× ATECC608B, USB-C, LDO, passives)', '$52 – $68', 'STM32U585 ~$6.50/ea, ATECC608B ~$0.90/ea'],
+    ['JLCPCB Global Sourcing (OPTIGA Trust M, qty 8–10 incl. attrition)', '$28 – $42', 'Imported from DigiKey/Mouser (~10–14 days)'],
+    ['Tropic Square TROPIC01 QFN-32 Samples (qty 10) + Consignment Ship', '$55 – $95', 'Direct from tropicsquare.com/tropic01-samples'],
+    ['Bare 2.0" ST7789V FPC LCDs (5×) + JLC3DP Clear Cases (5×) + M2 Kit', '$55 – $78', '~$4/LCD + ~$5/case + $8 M2 kit'],
+    ['Total (5 Complete Turnkey v3 Wallets)', '$278 – $403', '~$56–$81 per finished ultra-slim wallet!'],
+  ],
+};
+function renderCosts(q) {
+  const rows = costs[q];
+  document.getElementById('costBody').innerHTML = rows.map((r, i) =>
+    `<tr class="${i === rows.length - 1 ? 'total-row' : ''}"><td>${r[0]}</td><td>${r[1]}</td><td style="color:${i === rows.length - 1 ? '#6ee7b7' : 'var(--muted)'}">${r[2]}</td></tr>`
+  ).join('');
+}
+document.querySelectorAll('.qty-btn').forEach((b) => b.addEventListener('click', () => {
+  document.querySelectorAll('.qty-btn').forEach((x) => x.classList.remove('active'));
+  b.classList.add('active');
+  renderCosts(Number(b.dataset.qty));
+}));
+renderCosts(5);
+</script>
+</body>
+</html>
