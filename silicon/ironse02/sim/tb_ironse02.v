@@ -75,7 +75,7 @@ module tb_ironse02;
         .spi_sck(spi_sck), .spi_mosi(spi_mosi), .spi_miso(spi_miso), .spi_cs_n(spi_cs_n),
         .cmd_valid(spi_cmd_valid), .cmd_code(spi_cmd_code), .cmd_len(spi_cmd_len), .cmd_arg(spi_cmd_arg),
         .cmd_ready(v_cmd_ready & use_spi),
-        .resp_valid(v_resp_valid & use_spi), .resp_status(v_resp_status), .resp_len(v_resp_len), .resp_data(v_resp_data)
+        .resp_valid(v_resp_valid & use_spi), .resp_status(v_resp_status), .resp_len(v_resp_len), .resp_data(v_resp_data), .resp_ready()
     );
 
     ironse02_vault_lockstep #(.PRODUCTION_MODE(1'b0)) u_vault (

@@ -83,10 +83,63 @@ module ironse02_sha256 (
     wire [31:0] maj  = (a & b) ^ (a & c) ^ (b & c);
     wire [31:0] s0_w = rotr32(W[1], 5'd7) ^ rotr32(W[1], 5'd18) ^ (W[1] >> 3);
     wire [31:0] s1_w = rotr32(W[14], 5'd17) ^ rotr32(W[14], 5'd19) ^ (W[14] >> 10);
-    wire [31:0] w_next = W[0] + s0_w + W[9] + s1_w;
-    wire [31:0] wt     = W[0];
-    wire [31:0] temp1  = h + S1 + ch + k_rom(round) + wt;
-    wire [31:0] temp2  = S0 + maj;
+    wire [31:0] wt   = W[0];
+    wire [31:0] k_v  = k_rom(round);
+
+    // Carry-Save Adder (CSA) 3:2 compression trees + 5-stage Kogge-Stone parallel-prefix
+    // 32-bit adder: collapses 6 chained 32-bit ripple adders into O(log2 32) = 5 logic levels
+    // so 20-25 MHz closes easily even at GF180MCU 3.0V / 125C slow-slow corner!
+    function [31:0] csa_s;
+        input [31:0] x, y, z;
+        begin csa_s = x ^ y ^ z; end
+    endfunction
+    function [31:0] csa_c;
+        input [31:0] x, y, z;
+        begin csa_c = ((x & y) | (x & z) | (y & z)) << 1; end
+    endfunction
+    function [31:0] add32_ks;
+        input [31:0] x, y;
+        reg [31:0] p0, g0, p1, g1, p2, g2, p3, g3, p4, g4, g5;
+        begin
+            p0 = x ^ y;
+            g0 = x & y;
+            g1 = g0 | (p0 & {g0[30:0], 1'b0});
+            p1 = p0 & {p0[30:0], 1'b0};
+            g2 = g1 | (p1 & {g1[29:0], 2'b0});
+            p2 = p1 & {p1[29:0], 2'b0};
+            g3 = g2 | (p2 & {g2[27:0], 4'b0});
+            p3 = p2 & {p2[27:0], 4'b0};
+            g4 = g3 | (p3 & {g3[23:0], 8'b0});
+            p4 = p3 & {p3[23:0], 8'b0};
+            g5 = g4 | (p4 & {g4[15:0], 16'b0});
+            add32_ks = p0 ^ {g5[30:0], 1'b0};
+        end
+    endfunction
+
+    // temp1 = h + S1 + ch + k_v + wt (reduced to 2 CSA vectors: t1_s3 + t1_c3)
+    wire [31:0] t1_s1 = csa_s(h, S1, ch);          wire [31:0] t1_c1 = csa_c(h, S1, ch);
+    wire [31:0] t1_s2 = csa_s(t1_s1, t1_c1, k_v);  wire [31:0] t1_c2 = csa_c(t1_s1, t1_c1, k_v);
+    wire [31:0] t1_s3 = csa_s(t1_s2, t1_c2, wt);   wire [31:0] t1_c3 = csa_c(t1_s2, t1_c2, wt);
+
+    // e_next = d + temp1 (1 CSA + 1 Kogge-Stone adder)
+    wire [31:0] en_s   = csa_s(t1_s3, t1_c3, d);   wire [31:0] en_c   = csa_c(t1_s3, t1_c3, d);
+    wire [31:0] e_next = add32_ks(en_s, en_c);
+
+    // a_next = temp1 + S0 + maj (2 CSAs + 1 Kogge-Stone adder)
+    wire [31:0] an_s1  = csa_s(t1_s3, t1_c3, S0);  wire [31:0] an_c1  = csa_c(t1_s3, t1_c3, S0);
+    wire [31:0] an_s2  = csa_s(an_s1, an_c1, maj); wire [31:0] an_c2  = csa_c(an_s1, an_c1, maj);
+    wire [31:0] a_next = add32_ks(an_s2, an_c2);
+
+    // w_next = W[0] + s0_w + W[9] + s1_w (2 CSAs + 1 Kogge-Stone adder)
+    wire [31:0] wn_s1  = csa_s(W[0], s0_w, W[9]);  wire [31:0] wn_c1  = csa_c(W[0], s0_w, W[9]);
+    wire [31:0] wn_s2  = csa_s(wn_s1, wn_c1, s1_w);wire [31:0] wn_c2  = csa_c(wn_s1, wn_c1, s1_w);
+    wire [31:0] w_next = add32_ks(wn_s2, wn_c2);
+
+    // S_FINAL only does a single 2-operand 32-bit addition (not chained!), so compact + saves ~4,000 cells
+    wire [31:0] fh0 = h0 + a; wire [31:0] fh1 = h1 + b;
+    wire [31:0] fh2 = h2 + c; wire [31:0] fh3 = h3 + d;
+    wire [31:0] fh4 = h4 + e; wire [31:0] fh5 = h5 + f;
+    wire [31:0] fh6 = h6 + g; wire [31:0] fh7 = h7 + h;
 
     integer i;
     always @(posedge clk) begin
@@ -146,11 +199,11 @@ module ironse02_sha256 (
                     h <= g;
                     g <= f;
                     f <= e;
-                    e <= d + temp1;
+                    e <= e_next;
                     d <= c;
                     c <= b;
                     b <= a;
-                    a <= temp1 + temp2;
+                    a <= a_next;
                     for (i = 0; i < 15; i = i + 1) W[i] <= W[i+1];
                     W[15] <= w_next;
                     if (round == 6'd63) begin
@@ -161,10 +214,9 @@ module ironse02_sha256 (
                 end
 
                 S_FINAL: begin
-                    h0 <= h0 + a; h1 <= h1 + b; h2 <= h2 + c; h3 <= h3 + d;
-                    h4 <= h4 + e; h5 <= h5 + f; h6 <= h6 + g; h7 <= h7 + h;
-                    digest <= {h0 + a, h1 + b, h2 + c, h3 + d,
-                               h4 + e, h5 + f, h6 + g, h7 + h};
+                    h0 <= fh0; h1 <= fh1; h2 <= fh2; h3 <= fh3;
+                    h4 <= fh4; h5 <= fh5; h6 <= fh6; h7 <= fh7;
+                    digest <= {fh0, fh1, fh2, fh3, fh4, fh5, fh6, fh7};
                     done  <= 1'b1;
                     state <= S_IDLE;
                 end

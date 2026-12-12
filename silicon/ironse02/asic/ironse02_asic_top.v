@@ -77,7 +77,8 @@ module ironse02_asic_top (
         .resp_valid  (resp_valid),
         .resp_status (resp_status),
         .resp_len    (resp_len),
-        .resp_data   (resp_data)
+        .resp_data   (resp_data),
+        .resp_ready  ()
     );
 
     wire lockstep_fault;

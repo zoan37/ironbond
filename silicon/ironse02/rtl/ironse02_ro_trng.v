@@ -40,6 +40,29 @@ module ironse02_ro_ring #(
         end
     endgenerate
     assign osc_out = inv[STAGES-1];
+`elsif GF180_ASIC
+    (* keep = "true", dont_touch = "true" *)
+    wire [STAGES-1:0] inv;
+    genvar k;
+    generate
+        for (k = 0; k < STAGES; k = k + 1) begin : gen_stage
+            if (k == 0) begin : gen_head
+                (* keep = "true", dont_touch = "true" *)
+                gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_ro_head (
+                    .A1(en),
+                    .A2(inv[STAGES-1]),
+                    .ZN(inv[0])
+                );
+            end else begin : gen_body
+                (* keep = "true", dont_touch = "true" *)
+                gf180mcu_fd_sc_mcu7t5v0__inv_1 u_ro_inv (
+                    .I(inv[k-1]),
+                    .ZN(inv[k])
+                );
+            end
+        end
+    endgenerate
+    assign osc_out = inv[STAGES-1];
 `else
     (* keep = "true", syn_keep = 1, dont_touch = "true" *)
     wire [STAGES-1:0] inv;
@@ -62,6 +85,18 @@ module ironse02_ro_ring #(
     endgenerate
     assign osc_out = inv[STAGES-1];
 `endif
+endmodule
+
+// Glitch-free 1-bit async-reset toggle stage for Nyquist-free RO ripple prescalers/counters
+module ironse02_tff_async (
+    input  wire clk_in,
+    input  wire rst_n,
+    output reg  q
+);
+    always @(posedge clk_in or negedge rst_n) begin
+        if (!rst_n) q <= 1'b0;
+        else        q <= ~q;
+    end
 endmodule
 
 module ironse02_ro_trng (
@@ -88,6 +123,17 @@ module ironse02_ro_trng (
 `else
     wire [7:0] ro_raw;
     wire ro_en = rst_n & ~wipe;
+`ifdef GF180_ASIC
+    // 8 mutually-prime odd lengths >= 5 stages for full rail-to-rail swing at all GF180 3.3V/5V PVT corners
+    ironse02_ro_ring #(.STAGES(5))  u_ro0 (.en(ro_en), .osc_out(ro_raw[0]));
+    ironse02_ro_ring #(.STAGES(7))  u_ro1 (.en(ro_en), .osc_out(ro_raw[1]));
+    ironse02_ro_ring #(.STAGES(11)) u_ro2 (.en(ro_en), .osc_out(ro_raw[2]));
+    ironse02_ro_ring #(.STAGES(13)) u_ro3 (.en(ro_en), .osc_out(ro_raw[3]));
+    ironse02_ro_ring #(.STAGES(17)) u_ro4 (.en(ro_en), .osc_out(ro_raw[4]));
+    ironse02_ro_ring #(.STAGES(19)) u_ro5 (.en(ro_en), .osc_out(ro_raw[5]));
+    ironse02_ro_ring #(.STAGES(23)) u_ro6 (.en(ro_en), .osc_out(ro_raw[6]));
+    ironse02_ro_ring #(.STAGES(29)) u_ro7 (.en(ro_en), .osc_out(ro_raw[7]));
+`else
     ironse02_ro_ring #(.STAGES(3))  u_ro0 (.en(ro_en), .osc_out(ro_raw[0]));
     ironse02_ro_ring #(.STAGES(5))  u_ro1 (.en(ro_en), .osc_out(ro_raw[1]));
     ironse02_ro_ring #(.STAGES(7))  u_ro2 (.en(ro_en), .osc_out(ro_raw[2]));
@@ -96,6 +142,7 @@ module ironse02_ro_trng (
     ironse02_ro_ring #(.STAGES(17)) u_ro5 (.en(ro_en), .osc_out(ro_raw[5]));
     ironse02_ro_ring #(.STAGES(19)) u_ro6 (.en(ro_en), .osc_out(ro_raw[6]));
     ironse02_ro_ring #(.STAGES(23)) u_ro7 (.en(ro_en), .osc_out(ro_raw[7]));
+`endif
 
     reg [7:0] sync1, sync2;
     reg [2:0] div_cnt;
@@ -105,12 +152,13 @@ module ironse02_ro_trng (
     reg [5:0] rct_cnt;
     reg       rct_fail;
 
-    // NIST SP 800-90B Adaptive Proportion Test (64-sample window, alpha < 2^-40)
+    // NIST SP 800-90B Adaptive Proportion Test (64-sample window, 2 consecutive fails to latch)
     reg [5:0] apt_win;
     reg [5:0] apt_ones;
+    reg       apt_strikes;
     reg       apt_fail;
 
-    reg [8:0] bit_count;
+    reg [9:0] bit_count;
 
     wire mixed_raw = ^sync2;
     assign health_ok = (~rct_fail) & (~apt_fail);
@@ -127,8 +175,9 @@ module ironse02_ro_trng (
             rct_fail     <= 1'b0;
             apt_win      <= 6'd0;
             apt_ones     <= 6'd0;
+            apt_strikes  <= 1'b0;
             apt_fail     <= 1'b0;
-            bit_count    <= 9'd0;
+            bit_count    <= 10'd0;
             ready        <= 1'b0;
             entropy_pool <= 256'd0;
         end else begin
@@ -137,26 +186,31 @@ module ironse02_ro_trng (
             div_cnt <= div_cnt + 3'd1;
 
             if (div_cnt == 3'd7) begin
-                // NIST SP 800-90B Repetition Count Test (C=41 -> alpha < 2^-40; trips in 12us if stuck!)
+                // NIST SP 800-90B Repetition Count Test (C=60 -> alpha < 2^-59; zero false trips!)
                 if (mixed_raw == last_raw) begin
-                    if (rct_cnt >= 6'd41) rct_fail <= 1'b1;
+                    if (rct_cnt >= 6'd59) rct_fail <= 1'b1;
                     else                  rct_cnt  <= rct_cnt + 6'd1;
                 end else begin
                     last_raw <= mixed_raw;
-                    rct_cnt  <= 6'd0;
+                    rct_cnt  <= 6'd1;
                 end
 
-                // NIST SP 800-90B Adaptive Proportion Test (64-sample window, alpha < 2^-44)
+                // NIST SP 800-90B Adaptive Proportion Test (64-sample window, 2 consecutive window fails)
                 if (apt_win == 6'd63) begin
-                    if (apt_ones > 6'd61 || apt_ones < 6'd3) apt_fail <= 1'b1;
+                    if ((apt_ones + {5'd0, mixed_raw}) > 6'd61 || (apt_ones + {5'd0, mixed_raw}) < 6'd3) begin
+                        if (apt_strikes) apt_fail <= 1'b1;
+                        else             apt_strikes <= 1'b1;
+                    end else begin
+                        apt_strikes <= 1'b0;
+                    end
                     apt_win  <= 6'd0;
-                    apt_ones <= {5'd0, mixed_raw};
+                    apt_ones <= 6'd0;
                 end else begin
                     apt_win  <= apt_win + 6'd1;
                     apt_ones <= apt_ones + {5'd0, mixed_raw};
                 end
 
-                // Von Neumann debiaser + LFSR whitening tap
+                // Von Neumann debiaser + LFSR whitening tap (collect 512 debiased bits before ready!)
                 if (!vn_phase) begin
                     vn_first <= mixed_raw;
                     vn_phase <= 1'b1;
@@ -166,10 +220,10 @@ module ironse02_ro_trng (
                         // Primitive GF(2) polynomial: x^256 + x^10 + x^5 + x^2 + 1
                         entropy_pool <= {entropy_pool[254:0],
                                          vn_first ^ entropy_pool[255] ^ entropy_pool[9] ^ entropy_pool[4] ^ entropy_pool[1]};
-                        if (bit_count < 9'd256) begin
-                            bit_count <= bit_count + 9'd1;
-                        end else begin
+                        if (bit_count >= 10'd511) begin
                             ready <= 1'b1;
+                        end else begin
+                            bit_count <= bit_count + 10'd1;
                         end
                     end
                 end

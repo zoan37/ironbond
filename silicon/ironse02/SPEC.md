@@ -53,7 +53,7 @@ Every sensitive command (`0x20..0x28`) **must** travel inside `CMD_ENC_WRAP` (`0
 - Both transports latch completed CRC-8 commands immutably under backpressure and cancel queued TX output on `wipe`.
 
 ### 6. Full 256-Bit PUF+PIN+Epoch-Authenticated NVM Seal & Restore
-- `INNER_NVM_EXPORT` (`0x24`) + `INNER_NVM_EXPORT_META` (`0x26`): encrypts **all 256 bits** of `master_secret` with unique per-epoch keystream `HMAC(puf_key, "SE02NVMS" || epoch)` and authenticates the 46-byte record `("SE02NVMA" || 0x00000000 || epoch || attempts_left || (ct ^ {pin_bind[64b], 192'd0}))` under `K_PUF`, where `pin_bind = HMAC(pin_hash, "SE02NVMP")[0..7]`.
+- `INNER_NVM_EXPORT` (`0x24`) + `INNER_NVM_EXPORT_META` (`0x26`): encrypts **all 256 bits** of `master_secret` with unique per-epoch, PIN-bound keystream `HMAC(puf_key, "SE02NVMS" || epoch || 0x00*7 || pin_bind)` (24 bytes) and authenticates the 46-byte record `("SE02NVMA" || 0x00000000 || epoch || attempts_left || (ct ^ {pin_bind[64b], 192'd0}))` under `K_PUF`, where `pin_bind = HMAC(pin_hash, "SE02NVMP")[0..7]`.
 - `INNER_WIPE` (`0x23`, requires unlocked vault) advances `nvm_min_epoch` past `nvm_epoch`, blocking replay of pre-wipe blobs (`ST_REPLAY`).
 - `INNER_NVM_IMPORT` (`0x25`) -> `INNER_NVM_IMPORT_PIN` (`0x28`) -> `INNER_NVM_IMPORT_COMMIT` (`0x27`): enforces `blob_epoch >= nvm_min_epoch`, verifies the PUF+PIN+epoch+attempts MAC, decrypts all 256 bits of `master_secret`, rebuilds `blob_att` LIFO slots, and **always restores LOCKED (`prov=1, unlk=0`)**, requiring `INNER_RELEASE` before any derivation.
 

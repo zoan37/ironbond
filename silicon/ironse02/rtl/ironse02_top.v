@@ -119,7 +119,8 @@ module ironse02_top (
         .resp_valid  (v_resp_valid),
         .resp_status (v_resp_status),
         .resp_len    (v_resp_len),
-        .resp_data   (v_resp_data)
+        .resp_data   (v_resp_data),
+        .resp_ready  ()
     );
 `else
     assign spi_miso = 1'b0;

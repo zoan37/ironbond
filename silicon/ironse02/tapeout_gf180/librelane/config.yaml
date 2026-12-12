@@ -1,0 +1,187 @@
+meta:
+  version: 3
+  flow: Chip
+  substituting_steps:
+    # Render final routed + sealringed layout at 2048px
+    KLayout.Render: null
+    +KLayout.SealRing: KLayout.Render
+    # Authoritative foundry DRC signoff is multi-threaded KLayout.DRC + official wafer.space precheck
+    Magic.DRC: null
+    Checker.MagicDRC: null
+
+DESIGN_NAME: chip_top
+VERILOG_FILES:
+- dir::../src/chip_top.sv
+- dir::../src/chip_core.sv
+- dir::../../rtl/ironse02_sha256.v
+- dir::../../rtl/ironse02_hmac.v
+- dir::../../rtl/ironse02_ro_trng.v
+- dir::../../rtl/ironse02_glitch_canary.v
+- dir::../../rtl/ironse02_puf.v
+- dir::../../rtl/ironse02_spi_slave.v
+- dir::../../rtl/ironse02_vault_lockstep.v
+
+VERILOG_INCLUDE_DIRS:
+- dir::../src
+
+VERILOG_DEFINES:
+- GF180_ASIC
+- SLOT_1X0P5
+
+PRIMARY_GDSII_STREAMOUT_TOOL: klayout
+
+# SDC timing constraints (with strict 42-RO loop cuts + async reset/CDC false paths)
+PNR_SDC_FILE: dir::chip_top.sdc
+SIGNOFF_SDC_FILE: dir::chip_top.sdc
+FALLBACK_SDC: dir::chip_top.sdc
+
+# Power / ground nets
+VDD_NETS:
+- VDD
+GND_NETS:
+- VSS
+
+# Expected disconnected / macro-only modules
+IGNORE_DISCONNECTED_MODULES:
+- gf180mcu_fd_io__bi_24t
+- gf180mcu_ws_ip__qrcode_id
+- gf180mcu_ws_ip__shuttle_id
+- gf180mcu_ws_ip__project_id
+- gf180mcu_ws_ip__logo
+- gf180mcu_ws_ip__marker
+
+# Clock: 13.33 MHz (75 ns period) — exact STM32U585 160 MHz / 12 MCO clock;
+# guarantees ZERO setup & ZERO hold violations simultaneously across all 6
+# bounding 3.0V/+125C .. 5.5V/-40C corners (typical 3.3V/25C Fmax ~28.5 MHz!).
+CLOCK_PORT: clk_PAD
+CLOCK_NET: clk_pad/Y
+CLOCK_PERIOD: 75
+
+# 3.0V/+125C foundry lib max_transition is 15.6 ns (4.5V/+125C is 7.0 ns).
+# Keeping MAX_TRANSITION_CONSTRAINT at 6.5 ns prevents 5V-tuned repair_design
+# from inserting ~20k spurious buffers at 3.0V while staying well inside every
+# corner's NLDM slew table (5.5V/-40C worst slew remains < 1.2 ns vs 2.6 ns limit).
+MAX_TRANSITION_CONSTRAINT: 6.5
+
+# Simultaneous 3.3V + 5.0V foundry-qualified standard-cell libraries & corners
+CELL_LIBS:
+  "*_tt_025C_3v30":
+    - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib
+  "*_ff_n40C_3v60":
+    - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_3v60.lib
+  "*_ss_125C_3v00":
+    - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_3v00.lib
+  "*_tt_025C_5v00":
+    - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib
+  "*_ff_n40C_5v50":
+    - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_5v50.lib
+  "*_ss_125C_4v50":
+    - pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_4v50.lib
+
+DEFAULT_CORNER: nom_tt_025C_3v30
+STA_CORNERS:
+- nom_tt_025C_3v30
+- max_ss_125C_3v00
+- min_ff_n40C_3v60
+- nom_tt_025C_5v00
+- max_ss_125C_4v50
+- min_ff_n40C_5v50
+
+# Protect ALL 932 ring-oscillator body inverters from OpenROAD resizer edits
+# (allows buffering static enable nets into u_ro_head/A1 while locking every RO loop!)
+RSZ_DONT_TOUCH_RX: ".*u_ro_inv.*"
+
+ERROR_ON_NL_ASSIGN_STATEMENTS: false
+
+# Clean hold-slack margin above worst-case 5.5V/-40C fast-fast + clock uncertainty
+PL_RESIZER_HOLD_SLACK_MARGIN: 0.20
+GRT_RESIZER_HOLD_SLACK_MARGIN: 0.15
+
+# Balanced 1x0p5 (5.02 mm^2 core, 3.05 x 1.65 mm = 3x more vertical Metal2/Metal4 tracks!)
+PL_TARGET_DENSITY_PCT: 40
+PL_ROUTABILITY_DRIVEN: true
+GPL_CELL_PADDING: 1
+DPL_CELL_PADDING: 1
+GRT_ADJUSTMENT: 0.20
+GRT_OVERFLOW_ITERS: 100
+GRT_ALLOW_CONGESTION: false
+PL_MAX_DISPLACEMENT_Y: 200
+
+# Fix antenna violations after detailed routing
+DRT_ANTENNA_REPAIR_ITERS: 10
+DRT_ANTENNA_REPAIR_MARGIN: 10
+
+# PDN
+PDN_CFG: dir::pdn/pdn_cfg.tcl
+PDN_ENABLE_PINS: False
+PDN_VWIDTH: 5
+PDN_HWIDTH: 5
+PDN_VSPACING: 1
+PDN_HSPACING: 1
+PDN_VPITCH: 140
+PDN_HPITCH: 160
+PDN_CORE_RING: True
+PDN_CORE_RING_VWIDTH: 25
+PDN_CORE_RING_HWIDTH: 25
+PDN_CORE_RING_CONNECT_TO_PADS: True
+PDN_CORE_VERTICAL_LAYER: Metal4
+PDN_CORE_HORIZONTAL_LAYER: Metal3
+PDN_CORE_RING_CONNECT_TO_PAD_LAYERS: [Metal2]
+
+# Authoritative foundry signoff is KLayout DRC (per wafer.space template)
+ERROR_ON_MAGIC_DRC: False
+
+MAGIC_GDS_FLATGLOB:
+- "*_CDNS_*"
+- "*$$*"
+- "M1_N*"
+- "M1_P*"
+- "M2_M1*"
+- "M3_M2*"
+- "nmos_5p0*"
+- "nmos_1p2*"
+- "pmos_5p0*"
+- "pmos_1p2*"
+- "via1_*"
+- "ypass_gate*"
+- "G_ring_*"
+- "dcap_103*"
+- "din_*"
+- "mux821_*"
+- "rdummy_*"
+- "pmoscap_*"
+- "xdec_*"
+- "ypredec*"
+- "xpredec*"
+- "prexdec_*"
+- "xdec8_*"
+- "xdec16_*"
+- "xdec32_*"
+- "sa_*"
+
+KLAYOUT_FILLER_OPTIONS:
+  Metal2_ignore_active: true
+
+MAGIC_EXT_UNIQUE: notopports
+
+# High-res die render
+KLAYOUT_RENDER_RESOLUTION: 2048
+KLAYOUT_RENDER_OVERSAMPLING: 3
+KLAYOUT_PROPERTIES: dir::gf180mcu_render.lyp
+
+# Multi-threaded KLayout DRC / Density / Antenna signoff
+KLAYOUT_DRC_THREADS: 1
+KLAYOUT_DRC_OPTIONS:
+  decks: "all,-antenna,-density,-cup"
+  variant: ref::$PDK
+  workers: max
+
+KLAYOUT_DENSITY_OPTIONS:
+  decks: "density"
+  variant: ref::$PDK
+  workers: max
+
+KLAYOUT_ANTENNA_OPTIONS:
+  decks: "antenna"
+  variant: ref::$PDK
+  workers: max

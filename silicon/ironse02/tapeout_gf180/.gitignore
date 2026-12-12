@@ -1,0 +1,6 @@
+librelane/runs/
+final/
+gf180mcu/
+*.vcd
+*.fst
+*.gds.gz
