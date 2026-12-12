@@ -25,10 +25,14 @@ An open-source **post-quantum hardware wallet** that never blind-signs. Built on
 - **Triple-SE PIN keystore (`IBKS`):** seed encrypted under ChaCha20-Poly1305 keyed by
   chained PIN proofs across TROPIC01 + OPTIGA Trust M + ATECC608 + STM32U585 SAES DHUK
   (already quantum-resistant symmetric crypto).
+- **Custom open-silicon secure element ([`silicon/ironse02/`](silicon/ironse02/README.md)):**
+  **`IronSE-02`** — our own zero-CPU, zero-firmware, post-quantum symmetric Verilog secure element
+  running on a physical **Tang Nano 20K FPGA**, formally verified with **SymbiYosys + Z3**, and
+  synthesized to **44,908 SkyWater 130nm standard cells** (`0.384 mm²`).
 
 **Security Model & Operational Rules:** [`SECURITY.md`](SECURITY.md) *(seed randomness, non-leakage guarantees, 25th word, SRAM/debugger & RDP 1 vs 2 rules)*  
 **Live showcase & architecture write-up:** [`zoan.space/ironbond/`](https://zoan.space/ironbond/)  
-**Docs:** [`SECURITY.md`](SECURITY.md) · [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/anti-exfil.md`](docs/anti-exfil.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
+**Docs:** [`SECURITY.md`](SECURITY.md) · [`silicon/ironse02/`](silicon/ironse02/README.md) · [`IronSE-02 SPEC`](silicon/ironse02/SPEC.md) · [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/anti-exfil.md`](docs/anti-exfil.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
 
 ## Hardware status (verified live on STM32U585 silicon — Dec 2026)
 
@@ -53,6 +57,17 @@ Every major hardware subsystem is live and verified on a physical **WeAct STM32U
 - **Authenticated device erase:** Unlocked-only `ERASE DEVICE` flow on the `SECURITY` screen (PIN re-auth with dual-latch glitch hardening + 3-second `RISK_DANGER` hold) erases flash seed, base policy books, SE secrets, and RAM while preserving SE pairing and SWD-safe binding.
 
 > **Read [`SECURITY.md`](SECURITY.md) before putting real funds on a breadboard:** Always unplug the SWD/DAPLink debugger before generating a real seed or unlocking a funded unit (at reversible `RDP Level 1`, Flash is blocked over SWD, but an attached debugger can still inspect live `SRAM1` while unlocked). One-way fuses (`RDP Level 2`, TROPIC01 `SH0` burn, OPTIGA `LcsO = Operational`) are intentionally deferred until moving to a dedicated soldered PCB.
+
+## Custom Open-Silicon Secure Element (`IronSE-02`)
+
+Most commercial secure elements embed a programmable CPU + firmware/OS and use classical elliptic curves on the host bus. Alongside Ironbond's commercial triple-SE architecture, [`silicon/ironse02/`](silicon/ironse02/README.md) (evolving from [`silicon/ironse/`](silicon/ironse/)) implements **`IronSE-02` (Rev 2.1)** — a **zero-CPU, zero-firmware, 100% post-quantum symmetric** Verilog secure element built exclusively for hardware wallets:
+
+- **Protocol & vault ([`SPEC.md`](silicon/ironse02/SPEC.md)):** Mutual-auth `HMAC-SHA256` session + Encrypt-then-MAC AEAD (`CMD_ENC_WRAP`, zero ECC on the wire), 10-slot LIFO MAC-and-Destroy PIN counter, full 256-bit PUF+PIN+epoch-authenticated external NVM persistence, and selectable UART / SPI Mode-0 hardware transports.
+- **Physical & side-channel hardening:** Dual-rail lockstep FSM (`state_m == ~state_s`, even-parity codebook with zero Hamming-distance-1 state pairs) triggering **1-cycle (37 ns) hardware zeroization** into absorbing `S_TAMPER`, first-order Boolean-masked secret shares scrubbed by an 8-RO TRNG (SP 800-90B RCT/APT), 16-pair differential Silicon PUF, and an all-digital RO voltage/clock glitch canary + 8-bit analog tamper bus.
+- **Verification & silicon synthesis:**
+  - **Physical FPGA:** Built and tested live on a **Sipeed Tang Nano 20K** (`GW2AR-LV18QN88C8/I7`) with 100% open tooling (`yosys` + `nextpnr-himbaechel`).
+  - **Formal RTL proofs ([`formal/ironse02_vault.sby`](silicon/ironse02/formal/ironse02_vault.sby)):** **SymbiYosys + Z3** unbounded *k*-induction (`prove` PASS) + **`btormc`** reachability covers (`cover` PASS), plus **31/31** adversarial RTL simulation tests ([`sim/tb_ironse02.v`](silicon/ironse02/sim/tb_ironse02.v)) and multi-engine security audit (Claude Opus + Codex Astra + Verilator `-Wall`).
+  - **SkyWater 130nm ASIC ([`asic/sky130_synth_report.txt`](silicon/ironse02/asic/sky130_synth_report.txt)):** Synthesized to **44,908** `sky130_fd_sc_hd` standard cells (`0.384 mm²` cell area, `~0.80 × 0.80 mm` core @ 60% density).
 
 ## Quick try (simulator + PQ CLI)
 
@@ -114,6 +129,11 @@ tools/
   gen_font.py      PSF console font -> C table (Terminus, OFL)
   ppm2png.py       simulator screenshots -> PNG
 extension/         Chrome extension skeleton (EIP-1193/6963 provider, Web Serial device tab)
+silicon/
+  ironse02/        IronSE-02 Rev 2.1: zero-CPU, zero-firmware PQ secure element (RTL, Z3 proofs, Sky130 ASIC, FPGA)
+  ironse/          IronSE-01 initial FPGA prototype
+hardware/          KiCad PCBs (v2 carrier + v3.2 4-layer SMT monolith)
+case/              OpenSCAD enclosures (v2 SLA resin + v3.2 pocket monolith)
 docs/plan.md       the plan
 docs/key-storage.md  PIN + three secure elements: unlock KDF, counters, flash format
 docs/secure-elements.md  SE library vetting and the three chip drivers' PIN schemes
