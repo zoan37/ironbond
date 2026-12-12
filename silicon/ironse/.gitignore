@@ -1,0 +1,6 @@
+build/
+formal/ironse_vault_prove/
+*.vcd
+*.fs
+*.json
+*.log

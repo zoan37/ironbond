@@ -1,8 +1,10 @@
 # Anti-exfil signing
 
-> **Status (2026-10-15): implemented** for every EVM, Hyperliquid and permit signature.
+> **Status (2026-12): implemented** for all secp256k1 ECDSA signing flows — EVM transactions,
+> Hyperliquid actions, EIP-2612 / Permit2 permits, `personal_sign` / SIWE messages,
+> OpenSea Seaport 1.6, safe generic EIP-712, and multi-input Bitcoin SegWit & Dogecoin PSBTs.
 > Device: `firmware/wallet/secp.c` (`secp_ae_*`), `firmware/ui/host.c`. Host:
-> `extension/src/antiexfil.js`, `secp256k1.js`, `keccak.js`, `eip712.js`.
+> `extension/src/antiexfil.js`, `secp256k1.js`, `keccak.js`, `eip712.js`, `tools/ironbond.py`.
 
 ## The attack it stops
 
@@ -74,10 +76,17 @@ the signature. Nothing is signed until `host_data` arrives.
 - **Tamper tests:** each vector is also checked with a modified host_data, s, high-s twin,
   v, digest or R0. All of them must be rejected.
 
-## Not covered (yet)
+## Coverage
 
-- BTC/DOGE (PSBT) and SOL/XMR when they arrive: Schnorr/Ed25519 need their own variants.
-- `personal_sign` (not supported at all yet).
-- The other exfiltration paths: a malicious device can still show you the wrong thing,
-  or leak through timing or refusals. Those are the jobs of clear signing, reproducible
-  builds and signed firmware.
+- **Covered (ECDSA / secp256k1):**
+  - **EVM transactions** (EIP-1559, ERC-20, generic ERC-721 transfers)
+  - **Hyperliquid** clear-signed actions
+  - **Permits** (EIP-2612 and Permit2)
+  - **Messages** (`personal_sign` / EIP-191 and SIWE)
+  - **OpenSea Seaport 1.6** and safe generic scalar-only **EIP-712**
+  - **Bitcoin SegWit (`P2WPKH`) and Dogecoin (`P2PKH`) PSBTs** — one commitment/reveal per input (verified end-to-end against Bitcoin Core regtest in `tools/btc_regtest_test.py`)
+- **Not covered (different signature schemes):**
+  - **Bitcoin Taproot (BIP340 Schnorr):** refused when anti-exfil is requested, since there is no vetted Schnorr sign-to-contract standard yet.
+  - **Solana (Ed25519)** and **Monero (CLSAG):** deterministic/ring schemes without a deployed ECDSA-style sign-to-contract equivalent.
+  - **Post-quantum (ML-DSA-65 / SLH-DSA-128s):** FIPS 204 hedged signing and FIPS 205 hash-based signatures do not use `ecdsa_s2c`.
+- **Other exfiltration paths:** a malicious device can still show you the wrong intent or leak small amounts of data through timing or refusals. Those are addressed by clear signing, reproducible builds (`tools/repro_build.sh`), and hybrid 2-of-3 signed firmware (`docs/firmware-updates.md`).

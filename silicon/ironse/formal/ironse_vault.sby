@@ -1,0 +1,16 @@
+[tasks]
+prove
+
+[options]
+prove: mode prove
+prove: depth 6
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -DFORMAL ironse_vault.v
+prep -top ironse_vault
+
+[files]
+../rtl/ironse_vault.v

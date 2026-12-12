@@ -28,7 +28,7 @@ An open-source **post-quantum hardware wallet** that never blind-signs. Built on
 
 **Security Model & Operational Rules:** [`SECURITY.md`](SECURITY.md) *(seed randomness, non-leakage guarantees, 25th word, SRAM/debugger & RDP 1 vs 2 rules)*  
 **Live showcase & architecture write-up:** [`zoan.space/ironbond/`](https://zoan.space/ironbond/)  
-**Docs:** [`SECURITY.md`](SECURITY.md) · [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
+**Docs:** [`SECURITY.md`](SECURITY.md) · [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/anti-exfil.md`](docs/anti-exfil.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
 
 ## Hardware status (verified live on STM32U585 silicon — Dec 2026)
 
