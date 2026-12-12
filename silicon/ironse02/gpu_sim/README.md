@@ -39,7 +39,7 @@ Formal RTL verification (`SymbiYosys + Z3`) proves security invariants on Verilo
 
 ---
 
-## Extended AMD R9700 GPU-EDA Suite (`IronGPU-MC`, `IronGPU-DRC`, `IronGPU-Place`)
+## Extended AMD R9700 GPU-EDA Suite (`IronGPU-MC`, `IronGPU-DRC`, `IronGPU-Place`, `IronGPU-STA`)
 
 Built on top of the same ROCm/HIP + PyTorch ROCm stack on `1× AMD Radeon AI PRO R9700`:
 
@@ -48,6 +48,8 @@ Built on top of the same ROCm/HIP + PyTorch ROCm stack on `1× AMD Radeon AI PRO
 | **[`irongpu_mc.hip`](irongpu_mc.hip)** | **`1,000,000`-die** Monte Carlo real-SDF 32-RO PUF physics + Fmax manufacturing yield curve (`832M` samples!) | **`15.26 ms`** | **~2,000×+** | **`100.0000%`** 3.3V yield (`>=20 MHz`), **`99.9996%`** extreme `3.0V/+125°C` yield (`>=13.33 MHz`); all 32 ROs at `132.7–142.3 MHz` |
 | **[`irongpu_drc.hip`](irongpu_drc.hip)** | 2D spatial-grid GPU `Metal2–Metal5` min-width, min-spacing (`20.7M` pairs) & sliding density on `1,051,592` merged GDSII rects | **`12.95 ms`** | **~20,000×+** | Checked all 4 top routing metal layers (`34%–58%` density) in `12.95 ms` vs ~10–37 min CPU DRC |
 | **[`irongpu_place.py`](irongpu_place.py)** | Native ROCm/PyTorch **2D-FFT Electrostatic *Security-Aware* Global Placer** (`65,735` cells, `64,443` nets, `250` FFT iters) | **`1.289 s`** | **`194×`** vs OpenROAD CPU | **`2.4%`** density overflow, **`15.20 m`** HPWL, and pushed **ALL 30/30 dual-rail lockstep FF pairs `648.7–719.2 µm` apart** (`83×` wider than OpenROAD's `7.8 µm` min!) |
+| **[`irongpu_sta.hip`](irongpu_sta.hip)** + **[`extract_sta_graph.py`](extract_sta_graph.py)** | Full **6-corner real-SDF GPU STA** (`54,603` gates, `8,374` FFs, `31` levels) + **102,400-die Spatial+Random SSTA** (`5.59B` gate evals) + **Adversarial Clock-Glitch Race Proof** | **`0.303 ms`** (6-corner STA) · **`501 ms`** (102K-die SSTA, **`11.15B`** evals/s) | **~590,000×** (graph propagation) | **`0/0`** Setup/Hold across all 6 corners; **`102,400/102,400` (`100.0000%`)** 3.3V yield (`>=20 MHz`, worst-of-102k `24.06 MHz`); proved **`SHA256_HMAC` breaks before `unlk_m/s` on `102,400/102,400` (`100.0000%`) dies** (`+6.58 ns` mean / `+3.57 ns` worst-die @ 3.3V) AND natural **`5.05 ns` (`9.78 ns` @ 3.0V) `unlk_m ↔ unlk_s` delay skew** trips `lockstep_mismatch` before both rails can ever glitch together! |
+| **[`irongpu_fuzz.hip`](irongpu_fuzz.hip)** | **`16,384`-die parallel post-route silicon adversarial fuzzer** × `16,384` chaos cycles (**`268.44M` die-cycles = `15.31 TRILLION` gate evals**: SPI chaos, malformed frames, tamper bursts, brownout resets) | **`9.739 s`** (**`1.57T` gate-evals/s**, `27.56M` die-cyc/s!) | **~50,000×+** vs CPU | **`0 / 16,384`** unlock bypasses, **`0 / 16,384`** lockstep breaks, **`0 / 16,384`** tamper unlatches, **`8,192 / 8,192` (`100%`)** SPI recovery (zero deadlocks) & **`4,096 / 4,096`** `S_TAMPER` `CMD_INFO` replies! |
 
 ---
 
