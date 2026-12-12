@@ -94,11 +94,8 @@ static void prove_usb_session_equivalence(void)
     ep1_in_busy = false;
     USB_INEP(1)->DIEPCTL = 0u;
     int wr = usb_cdc_write_session(payload, sizeof(payload), expected_session);
-    if (!configured || cur_session != expected_session) {
+    if (!configured || halted != 0u || cur_session != expected_session) {
         assert(wr == -1);
-        assert((USB_INEP(1)->DIEPCTL & USB_OTG_DIEPCTL_EPENA) == 0u);
-    } else if (halted != 0u) {
-        assert(wr == 0);
         assert((USB_INEP(1)->DIEPCTL & USB_OTG_DIEPCTL_EPENA) == 0u);
     } else {
         assert(wr == (int)sizeof(payload));
