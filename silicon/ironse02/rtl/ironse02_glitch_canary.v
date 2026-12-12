@@ -33,12 +33,16 @@ module ironse02_glitch_canary #(
         .osc_out (ro_sig)
     );
 
+    localparam [11:0] WIN_LIMIT = WINDOW_CLKS - 1;
+    localparam [11:0] MIN_LIM   = MIN_EDGES;
+    localparam [11:0] MAX_LIM   = MAX_EDGES;
+
     reg sync1, sync2, prev;
     reg [11:0] win_cnt;
     reg [11:0] edge_cnt;
     reg        warmed;
 
-    always @(posedge clk or negedge rst_n) begin
+    always @(posedge clk) begin
         if (!rst_n) begin
             sync1        <= 1'b0;
             sync2        <= 1'b0;
@@ -52,9 +56,9 @@ module ironse02_glitch_canary #(
             sync2 <= sync1;
             prev  <= sync2;
 
-            if (win_cnt >= WINDOW_CLKS - 1) begin
+            if (win_cnt >= WIN_LIMIT) begin
                 if (warmed) begin
-                    if (edge_cnt < MIN_EDGES || edge_cnt > MAX_EDGES)
+                    if (edge_cnt < MIN_LIM || edge_cnt > MAX_LIM)
                         canary_alarm <= 1'b1;
                 end else begin
                     warmed <= 1'b1;

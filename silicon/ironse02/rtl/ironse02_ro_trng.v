@@ -4,6 +4,7 @@
 // Repetition Count Test (RCT) and Adaptive Proportion Test (APT, 64-bit window).
 `timescale 1ns/1ps
 
+/* verilator lint_off DECLFILENAME */
 module ironse02_ro_ring #(
     parameter integer STAGES = 5
 ) (
@@ -162,8 +163,9 @@ module ironse02_ro_trng (
                 end else begin
                     vn_phase <= 1'b0;
                     if (vn_first != mixed_raw) begin
+                        // Primitive GF(2) polynomial: x^256 + x^10 + x^5 + x^2 + 1
                         entropy_pool <= {entropy_pool[254:0],
-                                         vn_first ^ entropy_pool[255] ^ entropy_pool[191] ^ entropy_pool[63]};
+                                         vn_first ^ entropy_pool[255] ^ entropy_pool[9] ^ entropy_pool[4] ^ entropy_pool[1]};
                         if (bit_count < 9'd256) begin
                             bit_count <= bit_count + 9'd1;
                         end else begin

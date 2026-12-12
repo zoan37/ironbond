@@ -1,56 +1,61 @@
-# IronSE-02 — Tier-2-Architected Open-Silicon Hardware Wallet Secure Element
+# IronSE-02 (Rev 2.1) — Tier-2-Architected Open-Silicon Hardware Wallet Secure Element
 
-`IronSE-02` evolves `IronSE-01` from a single-die prototype into a **Tier-2-architected, zero-CPU, formally proved secure element** designed exclusively for hardware wallets. Every digital defense runs live today on a **Sipeed Tang Nano 20K FPGA** and synthesizes to **SkyWater 130nm (`sky130_fd_sc_hd`)** standard cells, while exposing clean hardware hooks for foundry-specific analog tamper sensors and non-volatile memory.
+`IronSE-02` evolves `IronSE-01` from a single-die prototype into a **Tier-2-architected, zero-CPU, formally proved secure element** designed exclusively for hardware wallets. Every digital defense runs live today on a **Sipeed Tang Nano 20K FPGA** and synthesizes to **SkyWater 130nm (`sky130_fd_sc_hd`)** standard cells, while exposing clean hardware ports for foundry-specific analog tamper sensors and per-device OTP eFuses.
 
 ## Why Dedicated Hardware-Wallet Silicon?
 
-Commercial secure elements (`OPTIGA`, `ST33`, `EdgeLock`, `TROPIC01`) include a general-purpose CPU and firmware/OS so they can sell across IoT, SIM, and payment markets. A split-architecture hardware wallet only needs a tiny, timeless security primitive: **rate-limited PIN gating + TRNG + PUF + encrypted host channel**. `IronSE-02` implements only that primitive in pure hardwired Verilog gates:
+Commercial secure elements include a general-purpose CPU and firmware/OS so they can sell across IoT, SIM, and payment markets. A split-architecture hardware wallet only needs a tiny, timeless security primitive: **rate-limited PIN gating + TRNG + PUF + encrypted host channel**. `IronSE-02` implements only that primitive in pure hardwired Verilog gates:
 
 - **Zero CPU / Zero Firmware:** No instruction pointer, no RAM stack, no code execution, no ROP surface.
-- **Post-Quantum Symmetric Core:** All bus encryption, session KDF, and MAC-and-Destroy slot logic rely purely on **256-bit symmetric cryptography (SHA-256 / HMAC-SHA256 / SHA256-CTR)** — immune to Shor's algorithm from day 1.
-- **Unbounded Formal Proof:** Core vault lockstep, zeroization, and session-gating invariants are mathematically proved over *all reachable states* using **SymbiYosys + Z3** *k*-induction.
+- **Post-Quantum Symmetric Core:** All bus encryption, session KDF, RNG conditioning, NVM sealing, and MAC-and-Destroy slot logic rely purely on **256-bit symmetric cryptography (FIPS 180-4 SHA-256 / RFC 2104 HMAC-SHA256)** — immune to Shor's algorithm from day 1.
+- **Unbounded Formal Proof:** Core vault dual-rail lockstep, even-parity state codebook, 1-cycle total zeroization, protocol authorization, and reachability covers are mathematically proved using **SymbiYosys + Z3**.
 
 ---
 
-## Six Architectural Upgrades Over `IronSE-01`
+## Wire-Exact Protocol Specification (Rev 2.1)
 
-### 1. Post-Quantum Encrypted & Replay-Proof Host Session (`ironse02_aead`)
-Every sensitive command (`PROVISION`, `RELEASE`, `HMAC_DERIVE`, `WIPE`, `NVM_EXPORT`, `NVM_IMPORT`) **must** travel over an authenticated, encrypted session — plaintext requests are refused fail-closed with `ST_NO_SESSION`:
+### 1. Mutual-Auth Post-Quantum Encrypted & Replay-Proof Host Session
+Every sensitive command (`0x20..0x28`) **must** travel inside `CMD_ENC_WRAP` (`0x10`) — plaintext requests are refused fail-closed with `ST_NO_SESSION` (`0x06`):
 
-1. **Handshake (`CMD_SESSION_INIT`):**
-   - Host sends `host_nonce` (256-bit random).
-   - `IronSE-02` draws `dev_nonce` (256-bit) from its live 8-RO TRNG.
-   - Derives `session_key = HMAC-SHA256(pair_key, "IBSE02-SESS" || host_nonce || dev_nonce)`.
-   - Returns `dev_nonce` + `auth_tag = HMAC-SHA256(session_key, "IBSE02-ACK" || host_nonce || dev_nonce)` and resets monotonic sequence counters `rx_seq = 1`, `tx_seq = 1`.
-2. **Encrypt-then-MAC AEAD (`CMD_ENC_WRAP`):**
-   - Frame carries `{seq_u32, inner_opcode, ciphertext[32B], mac_tag[32B]}`.
-   - Hardware checks `seq_u32 == rx_seq` (strict anti-replay), recomputes `HMAC-SHA256(session_key, "IBSE02-C2D" || seq_u32 || inner_opcode || ciphertext)` in constant time, and **rejects tampered frames before decrypting** (`ST_BAD_MAC`).
-   - Decrypts `plaintext = ciphertext ^ SHA256(session_key || "IBSE02-CTR" || seq_u32)`.
-   - Response is symmetrically encrypted & MAC'd under `"IBSE02-D2C"` with `tx_seq`.
+1. **Mutual-Auth Handshake (`CMD_SESSION_INIT`, opcode `0x03`, `len = 32`):**
+   - Host sends `host_nonce[16B] || host_auth[16B]` where `host_auth = HMAC-SHA256(pair_key, "SE02INIT" || host_nonce)[0..15]`.
+   - Hardware verifies `host_auth` first (`ST_BAD_MAC` on failure — unauthenticated bus peers cannot disrupt an active session).
+   - Hardware **clears prior PIN unlock (`unlk = 0`)** on every new/replacement session, draws `dev_nonce[16B]` from its live 8-RO TRNG, and derives `session_key = HMAC-SHA256(pair_key, "SE02SESS" || host_nonce || dev_nonce)`.
+   - Returns `dev_nonce[16B] || auth_tag[16B]` where `auth_tag = HMAC-SHA256(session_key, "SE02_ACK" || host_nonce || dev_nonce)[0..15]`, and resets monotonic sequence counters `rx_seq = 1`, `tx_seq = 1`.
+   - Production ASIC builds (`PRODUCTION_MODE = 1`) take `otp_pair_key` and `otp_dev_root_key` from foundry eFuse/OTP ports; FPGA dev builds (`PRODUCTION_MODE = 0`) report `production_mode = 0` in `CMD_INFO`.
+2. **Encrypt-then-MAC AEAD (`CMD_ENC_WRAP`, opcode `0x10`, `len = 53`):**
+   - Request frame: `{seq_u32 (4B), inner_opcode (1B), ciphertext (32B), mac_tag (16B)}`.
+   - Hardware checks `seq_u32 == rx_seq` (strict anti-replay), recomputes `HMAC-SHA256(session_key, "SE02_MAC" || 0x01 || seq_u32 || inner_opcode || ciphertext)[0..15]`, and **rejects tampered frames before decrypting** (`ST_BAD_MAC`) without advancing `rx_seq` or burning a PIN slot.
+   - Decrypts `plaintext = ciphertext ^ HMAC-SHA256(session_key, "SE02_CTR" || 0x01 || seq_u32)`.
+   - Response frame (`53B`) uses direction byte `0x02` and `tx_seq` under `"SE02_CTR"` and `"SE02_MAC"`.
+   - Sessions automatically expire (`sess = 0`, `unlk = 0`) before 32-bit counter wraparound (`>= 0xFFFFFFFE`).
 
-### 2. Dual-Rail Lockstep Vault (`ironse02_vault_lockstep`)
-- Runs **two physically mirrored, bit-inverted state machines** (`state_m` and `state_s = ~state_m`, using Hamming-distant 6-bit state encodings) and **complementary attempt counters** (`att_m` and `att_s = ~att_m`).
-- Every clock edge verifies `(state_m == ~state_s) && (att_m == ~att_s)` plus valid Hamming state membership.
-- **Any 1-bit flip** in either copy — from a laser pulse, EM fault, or voltage glitch — immediately asserts `lockstep_fault`, transitions both rails into absorbing `S_TAMPER`, and **zeroizes all secret shares in 1 clock cycle (37 ns @ 27 MHz)**.
+### 2. Dual-Rail Lockstep Vault + Even-Parity Codebook (`ironse02_vault_lockstep`)
+- Runs bit-inverted dual-rail shadow registers for `state_m/~state_s`, `att_m/~att_s`, `cur_inner_op/~cur_op_s`, and flags (`prov`, `unlk`, `sess`).
+- All 25 valid 6-bit FSM states have **even parity** (minimum Hamming distance >= 2 between every state pair, zero distance-1 pairs).
+- **Any 1-bit flip** in any dual-rail register — or any glitch/analog tamper trigger — asserts `fault_trip`, enters absorbing `S_TAMPER`, and **zeroizes all secret shares, all 10 LIFO slots, working buffers, PUF state, and queued transport output in 1 clock cycle (37 ns @ 27 MHz)**.
 
-### 3. First-Order Boolean Masking + Random Cycle Jitter (DPA Resistance)
-- Both `master_secret` and all **10 physical MAC-and-Destroy slot registers** are stored as **Boolean-masked share pairs** (`share_a`, `share_b` where `secret = share_a ^ share_b`), continuously refreshed with fresh mask entropy from the live RO-TRNG.
-- `ironse02_sha256` injects **TRNG-controlled random idle cycles** (`0..7` cycles per block) to break power-trace horizontal alignment against side-channel oscilloscopes (ChipWhisperer).
-- On tamper or 10th failed PIN, **both** `share_a` and `share_b` are simultaneously overwritten with `0` in a single clock cycle.
+### 3. Boolean Masking + Conditioned RO-TRNG + Random Cycle Jitter
+- `master_secret` is derived via `HMAC(puf_key, trng_pool)`, stored as Boolean share pairs `master_a ^ master_b`, and continuously scrubbed on idle cycles.
+- Boot gates secret capture (`vault_mask`, `puf_key`) on both `puf_raw_ready` AND healthy `trng_ready && trng_health_ok`.
+- `CMD_RANDOM` returns HMAC-conditioned 256-bit entropy (`HMAC(puf_key, "SE02_RNG" || m128)`) — never exposing the raw internal `trng_pool`.
+- `die_id` is derived under a separate domain `"SE02_DID"` keyed by `puf_key` so `CMD_INFO` leaks zero bits of `puf_key`.
+- `ironse02_ro_trng` uses 8 prime-length ring oscillators (3..23 stages), Von Neumann debiasing, primitive GF(2) LFSR polynomial `x^256 + x^10 + x^5 + x^2 + 1`, and NIST SP 800-90B RCT (`C=41`) + APT (`3..61`).
+- `ironse02_sha256` injects TRNG-seeded random cycle jitter (`0..7` cycles/block).
 
 ### 4. All-Digital RO Glitch Canary + Tier-2 Analog Tamper Bus (`ironse02_glitch_canary`)
-- A dedicated free-running ring oscillator is counted against a fixed system-clock window (`WINDOW_CYCLES`).
-- Under normal voltage and clock, the RO count stays strictly inside `[MIN_COUNT, MAX_COUNT]`. A **voltage brownout glitch** slows the RO below `MIN_COUNT`; a **clock-glitch overclock** cuts the window so counts fall outside bounds — tripping `canary_alarm` in pure digital CMOS!
-- Aggregates an 8-bit `tamper_analog[7:0]` port (active top-metal mesh, optical/laser sensors, voltage/temp detectors for Tier-2 foundry integration) plus live fault-demo button `S2` on FPGA.
+- Counts edges of a dedicated 11-stage free-running RO inside a fixed `WINDOW_CLKS` window; voltage brownouts or clock glitches push counts outside `[MIN_EDGES, MAX_EDGES]` and latch `canary_alarm`.
+- Aggregates an 8-bit `tamper_analog[7:0]` bus (for foundry active mesh, optical/laser, voltage, and temperature detectors) plus live fault-demo button `S2` on FPGA.
 
-### 5. Dual Hardware Transport: SPI Mode-0 Slave + USB UART
-- **`ironse02_spi_slave`:** Full-duplex hardware SPI Mode-0 slave (`SCK`, `MOSI`, `MISO`, `CS_N`) broken out to Tang Nano 20K 3.3 V header pins — ready for 5-wire direct hookup to Ironbond's STM32U585 `SPI2` bus.
-- **`ironse02_uart`:** 115200 8N1 framed UART over USB (`/dev/ttyUSB1`) for instant live testing and demos.
-- A deterministic arbiter grants bus access one command at a time without interrupting active crypto operations.
+### 5. Selectable Hardware Transport: USB-UART or SPI Mode-0 Slave
+- **FPGA build:** selects `ironse02_uart` (115200 8N1 over USB `/dev/ttyUSB1`) by default, or `ironse02_spi_slave` (hardware SPI Mode-0 on 3.3 V header pins 25–28) when compiled with `-DUSE_SPI_HOST`.
+- **ASIC build (`ironse02_asic_top`):** instantiates `ironse02_spi_slave`.
+- Both transports latch completed CRC-8 commands immutably under backpressure and cancel queued TX output on `wipe`.
 
-### 6. PUF-Wrapped Non-Volatile Persistence (`CMD_NVM_EXPORT` / `CMD_NVM_IMPORT`)
-- Clean `nvm_if` boundary for Tier-2 on-chip ReRAM/Flash/OTP.
-- On Tier-1 SRAM FPGAs, `CMD_NVM_EXPORT` emits a **Silicon-PUF-keyed AEAD blob** (`master_secret` + `attempts_left` + monotonic `epoch`), and `CMD_NVM_IMPORT` verifies the PUF MAC and restores the vault across power cycles while refusing blobs from any other silicon die!
+### 6. Full 256-Bit PUF+PIN+Epoch-Authenticated NVM Seal & Restore
+- `INNER_NVM_EXPORT` (`0x24`) + `INNER_NVM_EXPORT_META` (`0x26`): encrypts **all 256 bits** of `master_secret` with unique per-epoch keystream `HMAC(puf_key, "SE02NVMS" || epoch)` and authenticates the 46-byte record `("SE02NVMA" || 0x00000000 || epoch || attempts_left || (ct ^ {pin_bind[64b], 192'd0}))` under `K_PUF`, where `pin_bind = HMAC(pin_hash, "SE02NVMP")[0..7]`.
+- `INNER_WIPE` (`0x23`, requires unlocked vault) advances `nvm_min_epoch` past `nvm_epoch`, blocking replay of pre-wipe blobs (`ST_REPLAY`).
+- `INNER_NVM_IMPORT` (`0x25`) -> `INNER_NVM_IMPORT_PIN` (`0x28`) -> `INNER_NVM_IMPORT_COMMIT` (`0x27`): enforces `blob_epoch >= nvm_min_epoch`, verifies the PUF+PIN+epoch+attempts MAC, decrypts all 256 bits of `master_secret`, rebuilds `blob_att` LIFO slots, and **always restores LOCKED (`prov=1, unlk=0`)**, requiring `INNER_RELEASE` before any derivation.
 
 ---
 
@@ -58,13 +63,16 @@ Every sensitive command (`PROVISION`, `RELEASE`, `HMAC_DERIVE`, `WIPE`, `NVM_EXP
 
 | Opcode | Name | Session Required | Description |
 |---|---|---|---|
-| `0x01` | `CMD_INFO` | No | Returns `IRONSE02` magic, 64-bit PUF `die_id`, health/tamper/lockstep/session flags, `attempts_left` |
-| `0x02` | `CMD_RANDOM` | No | Returns 32 bytes from live 8-RO TRNG (refused if SP 800-90B RCT fails or tampered) |
-| `0x03` | `CMD_SESSION_INIT` | No | Establishes PQ-symmetric session (`host_nonce` → `dev_nonce` + `auth_tag`) |
-| `0x10` | `CMD_ENC_WRAP` | **Yes** | Authenticated Encrypt-then-MAC envelope carrying any inner vault command (`0x20..0x25`) |
-| `0x20` | `INNER_PROVISION` | **Encrypted** | Arms 10 Boolean-masked MAC-and-Destroy slots with PIN hash + TRNG secret |
-| `0x21` | `INNER_RELEASE` | **Encrypted** | Spend-before-check PIN verification; refills 10/10 on match, burns 1 slot on miss (wipes on 10th) |
-| `0x22` | `INNER_HMAC_DERIVE` | **Encrypted** | Constant-time hardware `HMAC-SHA256(master_secret, label)` (unlocked only) |
-| `0x23` | `INNER_WIPE` | **Encrypted** | Cleanly zeroizes all secret shares & slots |
-| `0x24` | `INNER_NVM_EXPORT` | **Encrypted** | Exports PUF-bound AEAD vault blob for power-cycle persistence |
-| `0x25` | `INNER_NVM_IMPORT` | **Encrypted** | Verifies PUF MAC & restores vault blob onto the same silicon die |
+| `0x01` | `CMD_INFO` | No | Returns `IRONSE02` magic, domain-separated 64-bit `die_id`, status flags, `attempts_left`, `nvm_epoch`, `hw_rev=3`, `production_mode` |
+| `0x02` | `CMD_RANDOM` | No | Returns 32 bytes of HMAC-conditioned 8-RO TRNG entropy |
+| `0x03` | `CMD_SESSION_INIT` | No (Host Auth) | Mutual-auth PQ session (`host_nonce[16] \|\| host_auth[16]` -> `dev_nonce[16] \|\| auth_tag[16]`); clears prior PIN unlock |
+| `0x10` | `CMD_ENC_WRAP` | **Yes** | 53-byte Encrypt-then-MAC AEAD envelope carrying inner vault opcodes (`0x20..0x28`) |
+| `0x20` | `INNER_PROVISION` | **Encrypted** | Arms 10 masked LIFO slots with KDF-derived `master_secret` (refused if already provisioned) |
+| `0x21` | `INNER_RELEASE` | **Encrypted** | Spend-before-check PIN verification; refills 10/10 on match, burns 1 slot on miss, wipes all state on 10th |
+| `0x22` | `INNER_HMAC_DERIVE` | **Encrypted** | Hardware `HMAC-SHA256(master_secret, label)` (unlocked + active session only) |
+| `0x23` | `INNER_WIPE` | **Encrypted** | Zeroizes all secrets, slots, buffers & bumps `nvm_min_epoch` (unlocked only if provisioned) |
+| `0x24` | `INNER_NVM_EXPORT` | **Encrypted** | Seals full 256-bit `master_secret` and returns 32B ciphertext |
+| `0x26` | `INNER_NVM_EXPORT_META` | **Encrypted** | Returns `{nvm_tag[16B], nvm_epoch[1B], attempts_left[1B]}` |
+| `0x25` | `INNER_NVM_IMPORT` | **Encrypted** | Stages 32B NVM ciphertext (unprovisioned vault only) |
+| `0x28` | `INNER_NVM_IMPORT_PIN` | **Encrypted** | Stages candidate PIN hash & computes `pin_bind` |
+| `0x27` | `INNER_NVM_IMPORT_COMMIT` | **Encrypted** | Verifies epoch + PUF+PIN MAC, restores full 256-bit `master_secret` & slots in **LOCKED** state |

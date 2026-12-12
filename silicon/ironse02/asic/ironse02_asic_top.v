@@ -3,20 +3,22 @@
 `timescale 1ns/1ps
 
 module ironse02_asic_top (
-    input  wire       clk,
-    input  wire       rst_n,
-    input  wire       spi_sck,
-    input  wire       spi_mosi,
-    output wire       spi_miso,
-    input  wire       spi_cs_n,
-    input  wire [7:0] tamper_analog, // Foundry active mesh, optical/laser, voltage, clock, temp sensors
-    output wire       trng_health_ok,
-    output wire       session_active,
-    output wire       provisioned,
-    output wire       unlocked,
-    output wire       locked,
-    output wire       tamper_alarm,
-    output wire [3:0] attempts_left
+    input  wire         clk,
+    input  wire         rst_n,
+    input  wire         spi_sck,
+    input  wire         spi_mosi,
+    output wire         spi_miso,
+    input  wire         spi_cs_n,
+    input  wire [7:0]   tamper_analog,    // Foundry active mesh, optical/laser, voltage, clock, temp sensors
+    input  wire [255:0] otp_pair_key,     // Foundry eFuse/OTP per-device pairing key (PRODUCTION_MODE=1)
+    input  wire [255:0] otp_dev_root_key, // Foundry eFuse/OTP per-device root secret mixed with PUF
+    output wire         trng_health_ok,
+    output wire         session_active,
+    output wire         provisioned,
+    output wire         unlocked,
+    output wire         locked,
+    output wire         tamper_alarm,
+    output wire [3:0]   attempts_left
 );
     wire canary_alarm, tamper_any;
     ironse02_glitch_canary u_canary (
@@ -34,6 +36,7 @@ module ironse02_asic_top (
     ironse02_puf u_puf (
         .clk     (clk),
         .rst_n   (rst_n),
+        .wipe    (tamper_alarm),
         .ready   (puf_raw_ready),
         .raw_puf (puf_raw_bits)
     );
@@ -61,6 +64,7 @@ module ironse02_asic_top (
     ironse02_spi_slave u_spi (
         .clk         (clk),
         .rst_n       (rst_n),
+        .wipe        (tamper_alarm),
         .spi_sck     (spi_sck),
         .spi_mosi    (spi_mosi),
         .spi_miso    (spi_miso),
@@ -77,7 +81,9 @@ module ironse02_asic_top (
     );
 
     wire lockstep_fault;
-    ironse02_vault_lockstep u_vault (
+    ironse02_vault_lockstep #(
+        .PRODUCTION_MODE(1'b1)
+    ) u_vault (
         .clk                (clk),
         .rst_n              (rst_n),
         .tamper_any         (tamper_any),
@@ -86,6 +92,8 @@ module ironse02_asic_top (
         .trng_ready         (trng_ready),
         .trng_health_ok     (trng_health_ok),
         .trng_pool          (trng_pool),
+        .otp_pair_key       (otp_pair_key),
+        .otp_dev_root_key   (otp_dev_root_key),
         .cmd_valid          (cmd_valid),
         .cmd_code           (cmd_code),
         .cmd_len            (cmd_len),

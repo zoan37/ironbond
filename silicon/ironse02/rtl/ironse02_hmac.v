@@ -10,7 +10,7 @@ module ironse02_hmac (
     input  wire [255:0] key_a,       // Boolean share A (held steady while busy)
     input  wire [255:0] key_b,       // Boolean share B (held steady while busy)
     input  wire [439:0] msg,         // Up to 55 bytes, MSB-aligned (held steady while busy)
-    input  wire [5:0]   msg_len,     // Exact message length in bytes (8,9,13,24,32,40,46)
+    input  wire [5:0]   msg_len,     // Exact message length in bytes (8,9,13,24,32,40,42,46)
     input  wire [2:0]   jitter_bits, // Live TRNG jitter seed
     output wire [255:0] mac,
     output reg          done,

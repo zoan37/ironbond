@@ -5,13 +5,14 @@
 module ironse02_puf (
     input  wire        clk,
     input  wire        rst_n,
+    input  wire        wipe,
     output reg         ready,
     output reg  [15:0] raw_puf
 );
 `ifdef SIMULATION
     reg [3:0] boot_cnt;
     always @(posedge clk) begin
-        if (!rst_n) begin
+        if (!rst_n || wipe) begin
             boot_cnt <= 4'd0; ready <= 1'b0; raw_puf <= 16'd0;
         end else if (!ready) begin
             if (boot_cnt == 4'd8) begin raw_puf <= 16'hA5C3; ready <= 1'b1; end
@@ -21,13 +22,13 @@ module ironse02_puf (
 `elsif FORMAL
     (* anyseq *) wire [15:0] sym_puf;
     always @(posedge clk) begin
-        if (!rst_n) begin ready <= 1'b0; raw_puf <= 16'd0; end
+        if (!rst_n || wipe) begin ready <= 1'b0; raw_puf <= 16'd0; end
         else if (!ready) begin raw_puf <= sym_puf; ready <= 1'b1; end
     end
 `else
     wire [15:0] ro_a, ro_b;
     reg  [3:0]  pair_idx;
-    wire        measure_en = rst_n & ~ready;
+    wire        measure_en = rst_n & ~wipe & ~ready;
 
     genvar p;
     generate
@@ -45,7 +46,7 @@ module ironse02_puf (
     reg [7:0] win_cnt, cnt_a, cnt_b;
 
     always @(posedge clk) begin
-        if (!rst_n) begin
+        if (!rst_n || wipe) begin
             pair_idx <= 4'd0; win_cnt <= 8'd0;
             sa1 <= 1'b0; sa2 <= 1'b0; sa_prev <= 1'b0;
             sb1 <= 1'b0; sb2 <= 1'b0; sb_prev <= 1'b0;

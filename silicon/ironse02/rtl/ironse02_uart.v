@@ -8,6 +8,7 @@ module ironse02_uart #(
 ) (
     input  wire         clk,
     input  wire         rst_n,
+    input  wire         wipe,
     input  wire         rx,
     output reg          tx,
 
@@ -22,6 +23,8 @@ module ironse02_uart #(
     input  wire [5:0]   resp_len,
     input  wire [447:0] resp_data
 );
+    localparam [8:0] HALF_BIT = CLKS_PER_BIT >> 1;
+    localparam [8:0] FULL_BIT = CLKS_PER_BIT - 1;
     function [7:0] crc8_step;
         input [7:0] crc;
         input [7:0] data;
@@ -53,14 +56,14 @@ module ironse02_uart #(
             rx_s1 <= rx; rx_s2 <= rx_s1;
             rx_valid <= 1'b0;
             case (rx_st)
-                2'd0: if (!rx_s2) begin rx_cnt <= (CLKS_PER_BIT >> 1); rx_st <= 2'd1; end
+                2'd0: if (!rx_s2) begin rx_cnt <= HALF_BIT; rx_st <= 2'd1; end
                 2'd1: if (rx_cnt == 9'd0) begin
-                          if (!rx_s2) begin rx_cnt <= CLKS_PER_BIT - 1; rx_bit <= 3'd0; rx_st <= 2'd2; end
+                          if (!rx_s2) begin rx_cnt <= FULL_BIT; rx_bit <= 3'd0; rx_st <= 2'd2; end
                           else rx_st <= 2'd0;
                       end else rx_cnt <= rx_cnt - 9'd1;
                 2'd2: if (rx_cnt == 9'd0) begin
                           rx_sh[rx_bit] <= rx_s2;
-                          rx_cnt <= CLKS_PER_BIT - 1;
+                          rx_cnt <= FULL_BIT;
                           if (rx_bit == 3'd7) rx_st <= 2'd3;
                           else rx_bit <= rx_bit + 3'd1;
                       end else rx_cnt <= rx_cnt - 9'd1;
@@ -86,10 +89,10 @@ module ironse02_uart #(
             tx <= 1'b1;
             if (tx_go) begin
                 tx_busy <= 1'b1; tx_sh <= {1'b1, tx_data_in, 1'b0};
-                tx <= 1'b0; tx_cnt <= CLKS_PER_BIT - 1; tx_bit <= 4'd0;
+                tx <= 1'b0; tx_cnt <= FULL_BIT; tx_bit <= 4'd0;
             end
         end else if (tx_cnt == 9'd0) begin
-            tx_cnt <= CLKS_PER_BIT - 1;
+            tx_cnt <= FULL_BIT;
             if (tx_bit == 4'd9) begin tx <= 1'b1; tx_busy <= 1'b0; end
             else begin tx_bit <= tx_bit + 4'd1; tx_sh <= {1'b1, tx_sh[9:1]}; tx <= tx_sh[1]; end
         end else begin
@@ -97,7 +100,7 @@ module ironse02_uart #(
         end
     end
 
-    // Shift-register RX frame parser + MSB left-aligner (zero barrel muxes!)
+    // Shift-register RX frame parser (frozen while cmd_pending=1 so outputs stay immutable with zero duplicate 448b reg!)
     localparam [2:0] P_SYNC1 = 3'd0, P_SYNC2 = 3'd1, P_OP = 3'd2, P_LEN = 3'd3, P_PAY = 3'd4, P_CRC = 3'd5, P_ALIGN = 3'd6;
     reg [2:0]   p_st;
     reg [5:0]   p_rem, p_len, align_rem;
@@ -140,7 +143,7 @@ module ironse02_uart #(
                     p_buf     <= {p_buf[439:0], 8'd0};
                     align_rem <= align_rem - 6'd1;
                 end
-            end else if (rx_valid) begin
+            end else if (rx_valid && !cmd_pending && !cmd_valid) begin
                 case (p_st)
                     P_SYNC1: if (rx_byte == 8'hA5) p_st <= P_SYNC2;
                     P_SYNC2: p_st <= (rx_byte == 8'h5A) ? P_OP : ((rx_byte == 8'hA5) ? P_SYNC2 : P_SYNC1);
@@ -173,7 +176,9 @@ module ironse02_uart #(
                 endcase
             end
 
-            if (resp_valid && t_st == T_IDLE) begin
+            if (wipe) begin
+                t_st <= T_IDLE; t_rem <= 6'd0; t_buf <= 448'd0;
+            end else if (resp_valid && t_st == T_IDLE) begin
                 t_status <= resp_status;
                 t_len_b  <= {2'd0, resp_len};
                 t_rem    <= resp_len;

@@ -5,6 +5,7 @@
 module ironse02_spi_slave (
     input  wire         clk,
     input  wire         rst_n,
+    input  wire         wipe,
     input  wire         spi_sck,
     input  wire         spi_mosi,
     output wire         spi_miso,
@@ -83,7 +84,9 @@ module ironse02_spi_slave (
                 cmd_pending <= 1'b0;
             end
 
-            if (resp_valid) begin
+            if (wipe) begin
+                t_st <= T_IDLE; t_rem <= 6'd0; t_buf <= 448'd0; tx_sh <= 8'd0;
+            end else if (resp_valid && t_st == T_IDLE) begin
                 t_status <= resp_status;
                 t_len_b  <= {2'd0, resp_len};
                 t_rem    <= resp_len;
@@ -95,6 +98,7 @@ module ironse02_spi_slave (
 
             if (!cs_active) begin
                 bit_cnt <= 3'd0;
+                if (p_st != P_ALIGN) p_st <= P_SYNC1;
             end else begin
                 if (sck_rise) begin
                     rx_sh <= {rx_sh[6:0], mosi_s[1]};
@@ -130,16 +134,18 @@ module ironse02_spi_slave (
 
             if (p_st == P_ALIGN) begin
                 if (align_rem == 6'd0) begin
-                    cmd_code    <= p_op;
-                    cmd_len     <= p_len;
-                    cmd_arg     <= p_buf;
-                    cmd_pending <= 1'b1;
-                    p_st        <= P_SYNC1;
+                    if (!cmd_pending) begin
+                        cmd_code    <= p_op;
+                        cmd_len     <= p_len;
+                        cmd_arg     <= p_buf;
+                        cmd_pending <= 1'b1;
+                    end
+                    p_st <= P_SYNC1;
                 end else begin
                     p_buf     <= {p_buf[439:0], 8'd0};
                     align_rem <= align_rem - 6'd1;
                 end
-            end else if (rx_byte_ok) begin
+            end else if (rx_byte_ok && !cmd_pending) begin
                 case (p_st)
                     P_SYNC1: if (rx_byte == 8'hA5) p_st <= P_SYNC2;
                     P_SYNC2: p_st <= (rx_byte == 8'h5A) ? P_OP : ((rx_byte == 8'hA5) ? P_SYNC2 : P_SYNC1);

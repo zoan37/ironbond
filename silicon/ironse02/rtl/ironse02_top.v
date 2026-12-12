@@ -30,7 +30,7 @@ module ironse02_top (
     // Debounce S2 fault-injection trigger
     reg [19:0] s2_cnt;
     reg        fault_pulse;
-    always @(posedge clk or negedge rst_n) begin
+    always @(posedge clk) begin
         if (!rst_n) begin
             s2_cnt      <= 20'd0;
             fault_pulse <= 1'b0;
@@ -45,7 +45,7 @@ module ironse02_top (
 
     // Heartbeat counter (~1.6 Hz @ 27 MHz)
     reg [24:0] hb_cnt;
-    always @(posedge clk or negedge rst_n) begin
+    always @(posedge clk) begin
         if (!rst_n) hb_cnt <= 25'd0;
         else        hb_cnt <= hb_cnt + 25'd1;
     end
@@ -67,11 +67,13 @@ module ironse02_top (
     );
 
     // 16-Pair Differential Silicon PUF
+    wire        tamper_alarm;
     wire        puf_raw_ready;
     wire [15:0] puf_raw_bits;
     ironse02_puf u_puf (
         .clk     (clk),
         .rst_n   (rst_n),
+        .wipe    (tamper_alarm),
         .ready   (puf_raw_ready),
         .raw_puf (puf_raw_bits)
     );
@@ -79,7 +81,6 @@ module ironse02_top (
     // 8-RO TRNG + NIST SP 800-90B RCT & APT
     wire         trng_ready, trng_health_ok;
     wire [255:0] trng_pool;
-    wire         tamper_alarm;
     ironse02_ro_trng u_trng (
         .clk          (clk),
         .rst_n        (rst_n),
@@ -105,6 +106,7 @@ module ironse02_top (
     ironse02_spi_slave u_spi (
         .clk         (clk),
         .rst_n       (rst_n),
+        .wipe        (tamper_alarm),
         .spi_sck     (spi_sck),
         .spi_mosi    (spi_mosi),
         .spi_miso    (spi_miso),
@@ -124,6 +126,7 @@ module ironse02_top (
     ironse02_uart #(.CLKS_PER_BIT(234)) u_uart (
         .clk         (clk),
         .rst_n       (rst_n),
+        .wipe        (tamper_alarm),
         .rx          (uart_rx),
         .tx          (uart_tx),
         .cmd_valid   (v_cmd_valid),
@@ -142,7 +145,9 @@ module ironse02_top (
     wire provisioned, unlocked, locked, session_active, lockstep_fault;
     wire [3:0] attempts_left;
 
-    ironse02_vault_lockstep u_vault (
+    ironse02_vault_lockstep #(
+        .PRODUCTION_MODE(1'b0)
+    ) u_vault (
         .clk                (clk),
         .rst_n              (rst_n),
         .tamper_any         (tamper_any),
@@ -151,6 +156,8 @@ module ironse02_top (
         .trng_ready         (trng_ready),
         .trng_health_ok     (trng_health_ok),
         .trng_pool          (trng_pool),
+        .otp_pair_key       (256'd0),
+        .otp_dev_root_key   (256'd0),
         .cmd_valid          (v_cmd_valid),
         .cmd_code           (v_cmd_code),
         .cmd_len            (v_cmd_len),
