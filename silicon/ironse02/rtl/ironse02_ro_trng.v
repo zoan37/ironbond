@@ -1,0 +1,178 @@
+// IronSE-02: Hardware Ring-Oscillator TRNG + Continuous NIST SP 800-90B RCT + APT Health Monitor
+// Combines 8 prime-length asynchronous ring oscillators (3,5,7,11,13,17,19,23 stages)
+// through a 2-FF metastability synchronizer, Von Neumann debiaser, and both hardware
+// Repetition Count Test (RCT) and Adaptive Proportion Test (APT, 64-bit window).
+`timescale 1ns/1ps
+
+module ironse02_ro_ring #(
+    parameter integer STAGES = 5
+) (
+    input  wire en,
+    output wire osc_out
+);
+`ifdef SIMULATION
+    reg q = 1'b0;
+    always #((STAGES * 3) + 1) q <= en ? ~q : 1'b0;
+    assign osc_out = q;
+`elsif FORMAL
+    assign osc_out = 1'b0;
+`elsif SKY130_ASIC
+    (* keep = "true", dont_touch = "true" *)
+    wire [STAGES-1:0] inv;
+    genvar k;
+    generate
+        for (k = 0; k < STAGES; k = k + 1) begin : gen_stage
+            if (k == 0) begin : gen_head
+                (* keep = "true", dont_touch = "true" *)
+                sky130_fd_sc_hd__nand2_1 u_ro_head (
+                    .A(en),
+                    .B(inv[STAGES-1]),
+                    .Y(inv[0])
+                );
+            end else begin : gen_body
+                (* keep = "true", dont_touch = "true" *)
+                sky130_fd_sc_hd__inv_1 u_ro_inv (
+                    .A(inv[k-1]),
+                    .Y(inv[k])
+                );
+            end
+        end
+    endgenerate
+    assign osc_out = inv[STAGES-1];
+`else
+    (* keep = "true", syn_keep = 1, dont_touch = "true" *)
+    wire [STAGES-1:0] inv;
+    genvar k;
+    generate
+        for (k = 0; k < STAGES; k = k + 1) begin : gen_stage
+            if (k == 0) begin : gen_head
+                LUT2 #(.INIT(4'b0010)) u_ro_head (
+                    .I0(en),
+                    .I1(inv[STAGES-1]),
+                    .F(inv[0])
+                );
+            end else begin : gen_body
+                LUT1 #(.INIT(2'b01)) u_ro_inv (
+                    .I0(inv[k-1]),
+                    .F(inv[k])
+                );
+            end
+        end
+    endgenerate
+    assign osc_out = inv[STAGES-1];
+`endif
+endmodule
+
+module ironse02_ro_trng (
+    input  wire         clk,
+    input  wire         rst_n,
+    input  wire         wipe,
+    output reg  [255:0] entropy_pool,
+    output reg          ready,
+    output wire         health_ok
+);
+`ifdef FORMAL
+    (* anyseq *) wire sym_bit;
+    (* anyseq *) wire sym_health;
+    assign health_ok = sym_health;
+    always @(posedge clk) begin
+        if (!rst_n || wipe) begin
+            entropy_pool <= 256'd0;
+            ready        <= 1'b0;
+        end else begin
+            entropy_pool <= {entropy_pool[254:0], sym_bit};
+            ready        <= 1'b1;
+        end
+    end
+`else
+    wire [7:0] ro_raw;
+    wire ro_en = rst_n & ~wipe;
+    ironse02_ro_ring #(.STAGES(3))  u_ro0 (.en(ro_en), .osc_out(ro_raw[0]));
+    ironse02_ro_ring #(.STAGES(5))  u_ro1 (.en(ro_en), .osc_out(ro_raw[1]));
+    ironse02_ro_ring #(.STAGES(7))  u_ro2 (.en(ro_en), .osc_out(ro_raw[2]));
+    ironse02_ro_ring #(.STAGES(11)) u_ro3 (.en(ro_en), .osc_out(ro_raw[3]));
+    ironse02_ro_ring #(.STAGES(13)) u_ro4 (.en(ro_en), .osc_out(ro_raw[4]));
+    ironse02_ro_ring #(.STAGES(17)) u_ro5 (.en(ro_en), .osc_out(ro_raw[5]));
+    ironse02_ro_ring #(.STAGES(19)) u_ro6 (.en(ro_en), .osc_out(ro_raw[6]));
+    ironse02_ro_ring #(.STAGES(23)) u_ro7 (.en(ro_en), .osc_out(ro_raw[7]));
+
+    reg [7:0] sync1, sync2;
+    reg [2:0] div_cnt;
+    reg       vn_phase;
+    reg       vn_first;
+    reg       last_raw;
+    reg [5:0] rct_cnt;
+    reg       rct_fail;
+
+    // NIST SP 800-90B Adaptive Proportion Test (64-sample window, alpha < 2^-40)
+    reg [5:0] apt_win;
+    reg [5:0] apt_ones;
+    reg       apt_fail;
+
+    reg [8:0] bit_count;
+
+    wire mixed_raw = ^sync2;
+    assign health_ok = (~rct_fail) & (~apt_fail);
+
+    always @(posedge clk) begin
+        if (!rst_n || wipe) begin
+            sync1        <= 8'd0;
+            sync2        <= 8'd0;
+            div_cnt      <= 3'd0;
+            vn_phase     <= 1'b0;
+            vn_first     <= 1'b0;
+            last_raw     <= 1'b0;
+            rct_cnt      <= 6'd0;
+            rct_fail     <= 1'b0;
+            apt_win      <= 6'd0;
+            apt_ones     <= 6'd0;
+            apt_fail     <= 1'b0;
+            bit_count    <= 9'd0;
+            ready        <= 1'b0;
+            entropy_pool <= 256'd0;
+        end else begin
+            sync1   <= ro_raw;
+            sync2   <= sync1;
+            div_cnt <= div_cnt + 3'd1;
+
+            if (div_cnt == 3'd7) begin
+                // NIST SP 800-90B Repetition Count Test (C=41 -> alpha < 2^-40; trips in 12us if stuck!)
+                if (mixed_raw == last_raw) begin
+                    if (rct_cnt >= 6'd41) rct_fail <= 1'b1;
+                    else                  rct_cnt  <= rct_cnt + 6'd1;
+                end else begin
+                    last_raw <= mixed_raw;
+                    rct_cnt  <= 6'd0;
+                end
+
+                // NIST SP 800-90B Adaptive Proportion Test (64-sample window, alpha < 2^-44)
+                if (apt_win == 6'd63) begin
+                    if (apt_ones > 6'd61 || apt_ones < 6'd3) apt_fail <= 1'b1;
+                    apt_win  <= 6'd0;
+                    apt_ones <= {5'd0, mixed_raw};
+                end else begin
+                    apt_win  <= apt_win + 6'd1;
+                    apt_ones <= apt_ones + {5'd0, mixed_raw};
+                end
+
+                // Von Neumann debiaser + LFSR whitening tap
+                if (!vn_phase) begin
+                    vn_first <= mixed_raw;
+                    vn_phase <= 1'b1;
+                end else begin
+                    vn_phase <= 1'b0;
+                    if (vn_first != mixed_raw) begin
+                        entropy_pool <= {entropy_pool[254:0],
+                                         vn_first ^ entropy_pool[255] ^ entropy_pool[191] ^ entropy_pool[63]};
+                        if (bit_count < 9'd256) begin
+                            bit_count <= bit_count + 9'd1;
+                        end else begin
+                            ready <= 1'b1;
+                        end
+                    end
+                end
+            end
+        end
+    end
+`endif
+endmodule

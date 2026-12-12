@@ -1,0 +1,16 @@
+[tasks]
+prove
+
+[options]
+prove: mode prove
+prove: depth 6
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal -DFORMAL ironse02_vault_lockstep.v
+prep -top ironse02_vault_lockstep
+
+[files]
+../rtl/ironse02_vault_lockstep.v

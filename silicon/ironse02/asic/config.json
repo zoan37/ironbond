@@ -1,0 +1,23 @@
+{
+  "DESIGN_NAME": "ironse02_asic_top",
+  "VERILOG_FILES": [
+    "dir::../rtl/ironse02_sha256.v",
+    "dir::../rtl/ironse02_hmac.v",
+    "dir::../rtl/ironse02_ro_trng.v",
+    "dir::../rtl/ironse02_glitch_canary.v",
+    "dir::../rtl/ironse02_puf.v",
+    "dir::../rtl/ironse02_spi_slave.v",
+    "dir::../rtl/ironse02_vault_lockstep.v",
+    "dir::ironse02_asic_top.v"
+  ],
+  "VERILOG_DEFINES": [
+    "SKY130_ASIC"
+  ],
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 40.0,
+  "PDK": "sky130A",
+  "STD_CELL_LIBRARY": "sky130_fd_sc_hd",
+  "FP_CORE_UTIL": 55,
+  "PL_TARGET_DENSITY_PCT": 60,
+  "SYNTH_STRATEGY": "AREA 3"
+}
