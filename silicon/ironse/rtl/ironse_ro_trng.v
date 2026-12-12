@@ -17,6 +17,29 @@ module ironse_ro_ring #(
     assign osc_out = q;
 `elsif FORMAL
     assign osc_out = 1'b0;
+`elsif SKY130_ASIC
+    (* keep = "true", dont_touch = "true" *)
+    wire [STAGES-1:0] inv;
+    genvar k;
+    generate
+        for (k = 0; k < STAGES; k = k + 1) begin : gen_stage
+            if (k == 0) begin : gen_head
+                (* keep = "true", dont_touch = "true" *)
+                sky130_fd_sc_hd__nand2_1 u_ro_head (
+                    .A(en),
+                    .B(inv[STAGES-1]),
+                    .Y(inv[0])
+                );
+            end else begin : gen_body
+                (* keep = "true", dont_touch = "true" *)
+                sky130_fd_sc_hd__inv_1 u_ro_inv (
+                    .A(inv[k-1]),
+                    .Y(inv[k])
+                );
+            end
+        end
+    endgenerate
+    assign osc_out = inv[STAGES-1];
 `else
     (* keep = "true", syn_keep = 1, dont_touch = "true" *)
     wire [STAGES-1:0] inv;
