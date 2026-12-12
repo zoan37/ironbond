@@ -66,12 +66,17 @@ class XmrWallet:
     def init(self, restore_height=0):
         addr = self.device_address()
         fname = self.filename(addr)
+        opened = False
         try:
             self.w("open_wallet", {"filename": fname, "password": ""})
-            self._verify_wallet_address(addr)
-            return f"opened existing view-only wallet for {addr}"
+            opened = True
         except RuntimeError:
             pass
+        if opened:
+            # Never fall through to private view-key export if an existing wallet
+            # opens with a mismatched primary address.
+            self._verify_wallet_address(addr)
+            return f"opened existing view-only wallet for {addr}"
         resp = self.dev.request(MSG_XMR_WATCH_KEY, cw.tlv(cw.T_PATH, self.path))
         res = cw.result(resp)
         if res["status"] != "ok":

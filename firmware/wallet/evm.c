@@ -397,9 +397,9 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
                 return -1;
             }
         bool on = w2[31] == 1;
-        intent_init(in, ch->name, ch->rgb, on ? "Approve ALL NFTs" : "Revoke operator");
-        add_address(in, on ? "Operator" : "Operator removed", who);
-        add_address(in, "Collection contract", tx->to);
+        intent_init(in, ch->name, ch->rgb, on ? "Approve ALL NFTs" : "Set operator OFF");
+        add_address(in, "Operator", who);
+        add_address(in, "Contract (unverified)", tx->to);
         if (add_fee(in, tx, ch) != 0) {
             *why = "Fee too large to display safely";
             return -1;
@@ -409,6 +409,11 @@ static int decode_intent(const evm_tx_t *tx, intent_t *in, const char **why)
             snprintf(in->warning, sizeof(in->warning),
                      "Gives the operator control of EVERY token you hold in this collection, "
                      "now and later. Drainers ask for exactly this.");
+        } else {
+            in->risk = RISK_WARN;
+            snprintf(in->warning, sizeof(in->warning),
+                     "Calls setApprovalForAll(false) on an unverified contract. Verify the "
+                     "contract address before signing.");
         }
         return 0;
     }

@@ -315,13 +315,22 @@ run_proof "[28/29] Proving STM32U585 boot_stage.h <-> Lean 4 (A/B signed firmwar
 for fn in prove_bad_kind_and_salt_refused prove_denylist_refused prove_int_bounds_and_hex_refused prove_symbolic_wire_safety; do
     run_proof "[29/29] Proving eip712_generic.c::$fn (scalar-only, self-addr, 64b cap, denylist, RISK_DANGER)..." \
         --function "$fn" --slice-formula --unwind 26 --object-bits 10 \
-        --unwindset eip712_gen_parse.0:3,eip712_gen_parse.1:26,eip712_gen_parse.2:26,eip712_gen_parse.3:3,eip712_gen_intent.0:3,is_denylisted_type.0:4,is_denylisted_type.1:24,is_denylisted_domain.0:14,ascii_ieq.0:28,ascii_istarts_with.0:16,ascii_icontains.0:18,ascii_icontains.1:28,is_valid_ident.0:28,is_printable_ascii.0:68,is_nonblank_printable_ascii.0:68,looks_like_hex_hash.0:68,u64_to_dec.0:22 \
+        --unwindset eip712_gen_parse.0:3,eip712_gen_parse.1:26,eip712_gen_parse.2:26,eip712_gen_parse.3:3,eip712_gen_intent.0:3,is_denylisted_type.0:4,is_denylisted_type.1:24,is_denylisted_domain.0:14,ascii_ieq.0:28,ascii_istarts_with.0:16,ascii_icontains.0:18,ascii_icontains.1:28,is_valid_ident.0:28,is_printable_ascii.0:68,is_nonblank_printable_ascii.0:68,looks_like_hex_hash.0:68 \
         -Dsnprintf=cbmc_snprintf \
         -I"$ROOT/firmware/wallet/include" \
         -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \
         "$ROOT/formal/cbmc/proof_eip712_generic.c" \
         "$ROOT/firmware/wallet/eip712_generic.c"
 done
+
+run_proof "[29/29] Proving eip712_generic.c::prove_symbolic_scalar_types (20B address + 32B uintN/intN full symbolic)..." \
+    --function prove_symbolic_scalar_types --slice-formula --unwind 34 --object-bits 10 \
+    --unwindset eip712_gen_parse.0:3,eip712_gen_parse.1:34,eip712_gen_parse.2:34,eip712_gen_parse.3:3,eip712_gen_intent.0:3,is_denylisted_type.0:4,is_denylisted_type.1:24,is_denylisted_domain.0:14,ascii_ieq.0:28,ascii_istarts_with.0:16,ascii_icontains.0:18,ascii_icontains.1:28,is_valid_ident.0:28,is_printable_ascii.0:68,is_nonblank_printable_ascii.0:68,looks_like_hex_hash.0:68 \
+    -Dsnprintf=cbmc_snprintf \
+    -I"$ROOT/firmware/wallet/include" \
+    -I"$ROOT/firmware/third_party/trezor_crypto/upstream" \
+    "$ROOT/formal/cbmc/proof_eip712_generic.c" \
+    "$ROOT/firmware/wallet/eip712_generic.c"
 
 if [ "$CBMC_JOBS" -gt 1 ]; then
     fail=0

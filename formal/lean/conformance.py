@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Executable Lean 4 <-> Real Compiled C Firmware & Extension Bridge Conformance Check.
 
-Compiles `formal/lean/IronbondProtocol.lean` (57 protocol theorems) and
-`formal/lean/VerifiedCBridge.lean` (35 deep-embedded C/JS AST soundness theorems),
+Compiles `formal/lean/IronbondProtocol.lean` (61 protocol theorems) and
+`formal/lean/VerifiedCBridge.lean` (39 deep-embedded C/JS AST soundness theorems),
 re-emits BOTH `formal/cbmc/lean_spec_gen.h` and `formal/lean/lean_spec_gen.mjs`
 from the machine-checked AST and asserts byte-for-byte freshness against the
 committed files, verifies `extension/src/background.js` against `lean_spec_gen.mjs`,
@@ -204,7 +204,9 @@ def main():
                 check=True,
             )
             m_ext = re.search(r"(\d+)\s+exact matches", r_ext.stdout)
-            results.append(("Extension background.js <-> lean_spec_gen.mjs", int(m_ext.group(1)) if m_ext else 33))
+            if not m_ext:
+                raise AssertionError(f"Could not parse check_ext_bridge.mjs match count:\n{r_ext.stdout}{r_ext.stderr}")
+            results.append(("Extension background.js <-> lean_spec_gen.mjs", int(m_ext.group(1))))
 
         def run_pair(domain: str, cmd: str):
             lo = lean.ask(cmd)

@@ -837,7 +837,7 @@ static void handle_upload(void)
     if (off != upload_len || len > sizeof(upload) - upload_len) {
         bool out_of_order = (off != upload_len);
         upload_len = 0;
-        respond(ST_BAD_REQUEST, out_of_order ? "Upload out of order" : "Too large for this device (32 KB)");
+        respond(ST_BAD_REQUEST, out_of_order ? "Upload out of order" : "Too large for this device (64 KB)");
         return;
     }
     memcpy(upload + upload_len, data, len);
@@ -1301,17 +1301,27 @@ static void handle_pq_sign(void)
     preq.signer_addr = pq_expected_addr;
 
     if (preq.kind == PQ_INTENT_MESSAGE) {
+        static const uint8_t msg_allowed[] = {T_PATH, T_PQ_KIND, T_MSG};
+        if (!proto_tlv_check(&req, msg_allowed, sizeof(msg_allowed))) {
+            pq_expected_addr[0] = 0;
+            refuse("Unexpected fields in PQ message request");
+            return;
+        }
         msg_ptr = proto_tlv_get(&req, T_MSG, &mlen);
         preq.msg = msg_ptr;
         preq.msg_len = mlen;
     } else if (preq.kind == PQ_INTENT_VAULT_TX) {
-        if (!proto_tlv_str(&req, T_PQ_CHAIN, chain, sizeof(chain)) ||
+        static const uint8_t vault_allowed[] = {T_PATH, T_PQ_KIND, T_PQ_CHAIN, T_PQ_VAULT,
+                                                T_PQ_TO, T_PQ_ASSET, T_PQ_AMOUNT, T_PQ_NONCE};
+        if (!proto_tlv_check(&req, vault_allowed, sizeof(vault_allowed)) ||
+            !proto_tlv_str(&req, T_PQ_CHAIN, chain, sizeof(chain)) ||
             !proto_tlv_str(&req, T_PQ_VAULT, vault, sizeof(vault)) ||
             !proto_tlv_str(&req, T_PQ_TO, to, sizeof(to)) ||
             !proto_tlv_str(&req, T_PQ_ASSET, asset, sizeof(asset)) ||
             !proto_tlv_str(&req, T_PQ_AMOUNT, amount, sizeof(amount)) ||
             !proto_tlv_u64(&req, T_PQ_NONCE, &nonce)) {
-            refuse("Missing PQ vault transfer fields");
+            pq_expected_addr[0] = 0;
+            refuse("Missing or unexpected PQ vault transfer fields");
             return;
         }
         preq.chain = chain;
@@ -1321,6 +1331,12 @@ static void handle_pq_sign(void)
         preq.amount = amount;
         preq.nonce = nonce;
     } else if (preq.kind == PQ_INTENT_FW_RELEASE) {
+        static const uint8_t fw_allowed[] = {T_PATH, T_PQ_KIND, T_RAW};
+        if (!proto_tlv_check(&req, fw_allowed, sizeof(fw_allowed))) {
+            pq_expected_addr[0] = 0;
+            refuse("Unexpected fields in PQ firmware release request");
+            return;
+        }
         msg_ptr = proto_tlv_get(&req, T_RAW, &mlen);
         preq.msg = msg_ptr;
         preq.msg_len = mlen;

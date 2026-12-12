@@ -33,6 +33,7 @@ static volatile uint8_t rx_overflow;
 static volatile bool ep1_out_armed;
 static volatile bool ep1_in_busy;
 static volatile bool usb_configured;
+static volatile bool usb_bl_suspended;
 static volatile uint32_t usb_session;
 static uint8_t usb_config_val;
 static volatile uint8_t ep1_out_halted;
@@ -564,8 +565,13 @@ void OTG_FS_IRQHandler(void)
 
     if (gint & USB_OTG_GINTSTS_USBSUSP) {
         // Cable unplug or host suspend: invalidate in-flight session epoch, abort any
-        // stuck IN TX packets, and scrub buffered RX bytes without breaking host resume.
+        // stuck IN TX packets, scrub buffered RX bytes, and turn off the LCD backlight
+        // (PB10) to reduce VBUS draw during USB suspend.
         bool was_active = usb_configured || rx_head != rx_tail || ep1_in_busy;
+        if (GPIOB->ODR & (1u << 10u)) {
+            usb_bl_suspended = true;
+            GPIOB->BSRR = (1u << (10u + 16u));
+        }
         ep_in_abort(1u);
         ep_in_abort(2u);
         ep1_in_busy = false;
@@ -578,7 +584,19 @@ void OTG_FS_IRQHandler(void)
         USB_OTG_FS->GINTSTS = USB_OTG_GINTSTS_USBSUSP;
     }
 
+    if (gint & USB_OTG_GINTSTS_WKUPINT) {
+        if (usb_bl_suspended) {
+            GPIOB->BSRR = (1u << 10u);
+            usb_bl_suspended = false;
+        }
+        USB_OTG_FS->GINTSTS = USB_OTG_GINTSTS_WKUPINT;
+    }
+
     if (gint & USB_OTG_GINTSTS_USBRST) {
+        if (usb_bl_suspended) {
+            GPIOB->BSRR = (1u << 10u);
+            usb_bl_suspended = false;
+        }
         USB_DEV->DCTL &= ~USB_OTG_DCTL_RWUSIG;
         fifo_flush_tx(0x10u);  // flush all TX FIFOs
         for (uint8_t i = 0; i < 4u; i++) {
@@ -740,8 +758,9 @@ void usb_cdc_init(void)
     USB_DEV->DOEPMSK = 0;
     USB_DEV->DAINTMSK = 0;
     USB_OTG_FS->GINTSTS = 0xFFFFFFFFu;
-    USB_OTG_FS->GINTMSK = USB_OTG_GINTMSK_USBSUSPM | USB_OTG_GINTMSK_USBRST | USB_OTG_GINTMSK_ENUMDNEM |
-                          USB_OTG_GINTMSK_RXFLVLM | USB_OTG_GINTMSK_IEPINT | USB_OTG_GINTMSK_OEPINT;
+    USB_OTG_FS->GINTMSK = USB_OTG_GINTMSK_USBSUSPM | USB_OTG_GINTMSK_WUIM | USB_OTG_GINTMSK_USBRST |
+                          USB_OTG_GINTMSK_ENUMDNEM | USB_OTG_GINTMSK_RXFLVLM | USB_OTG_GINTMSK_IEPINT |
+                          USB_OTG_GINTMSK_OEPINT;
     USB_OTG_FS->GAHBCFG = USB_OTG_GAHBCFG_GINTMSK;
 
     NVIC_SetPriority(OTG_FS_IRQn, 5);

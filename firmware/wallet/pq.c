@@ -626,7 +626,7 @@ int pq_build_intent(const pq_request_t *req, intent_t *intent,
         uint32_t ver = read_le32(hdr + 8);
         uint32_t psize = read_le32(hdr + 12);
         if (memcmp(hdr, "IBFW", 4) != 0 || hdr[4] != 2 || hdr[5] != 0 || hdr[6] != 0 || hdr[7] != 0 ||
-            (ver >> 24) != 0 || psize == 0) {
+            ver == 0 || (ver >> 24) != 0 || psize == 0) {
             *why = "Invalid canonical IBFW v2 firmware header prefix";
             return -1;
         }

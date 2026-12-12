@@ -245,11 +245,71 @@ void prove_symbolic_wire_safety(void)
     }
 }
 
+void prove_symbolic_scalar_types(void)
+{
+    // Full symbolic coverage of 20-byte address and 32-byte uintN/intN fields
+    // (concrete kind/vlen per check avoids symbolic-length memcpy blowup while
+    // symbolically proving ALL 20-byte addresses and ALL 256-bit uintN/intN words).
+    uint8_t buf[64];
+    uint8_t val[32];
+    eip712_generic_t g;
+    const char *why = NULL;
+
+    // 1. Arbitrary symbolic 20-byte address + symbolic bits_div8:
+    memset(buf, 0, sizeof(buf));
+    for (int i = 0; i < 20; i++)
+        val[i] = nondet_uchar();
+    uint8_t addr_bits = nondet_uchar();
+    size_t n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Vote", 4, EIP712_GEN_ADDRESS, addr_bits, "a", 1, val, 20);
+    int rc = eip712_gen_parse(buf, n, SIGNER, &g, &why);
+    if (rc == 0) {
+        assert(addr_bits == 0u);
+        for (int i = 0; i < 20; i++)
+            assert(val[i] == SIGNER[i]);
+    } else {
+        assert(rc == -1 && why != NULL);
+    }
+
+    // 2. Arbitrary symbolic 32-byte uintN + symbolic bits_div8:
+    memset(buf, 0, sizeof(buf));
+    for (int i = 0; i < 32; i++)
+        val[i] = nondet_uchar();
+    uint8_t u_bits = nondet_uchar();
+    n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Vote", 4, EIP712_GEN_UINT, u_bits, "u", 1, val, 32);
+    why = NULL;
+    rc = eip712_gen_parse(buf, n, SIGNER, &g, &why);
+    if (rc == 0) {
+        assert(u_bits >= 1u && u_bits <= 32u);
+        for (int i = 0; i < 24; i++)
+            assert(val[i] == 0x00u);
+    } else {
+        assert(rc == -1 && why != NULL);
+    }
+
+    // 3. Arbitrary symbolic 32-byte intN + symbolic bits_div8:
+    memset(buf, 0, sizeof(buf));
+    for (int i = 0; i < 32; i++)
+        val[i] = nondet_uchar();
+    uint8_t i_bits = nondet_uchar();
+    n = build_one_field(buf, EIP712_DOM_NAME, "Dapp", 4, "Vote", 4, EIP712_GEN_INT, i_bits, "i", 1, val, 32);
+    why = NULL;
+    rc = eip712_gen_parse(buf, n, SIGNER, &g, &why);
+    if (rc == 0) {
+        assert(i_bits >= 1u && i_bits <= 32u);
+        uint8_t ext = (val[0] & 0x80u) ? 0xFFu : 0x00u;
+        for (int i = 0; i < 24; i++)
+            assert(val[i] == ext);
+    } else {
+        assert(rc == -1 && why != NULL);
+    }
+}
+
 int main(void)
 {
     prove_bad_kind_and_salt_refused();
     prove_denylist_refused();
     prove_int_bounds_and_hex_refused();
     prove_symbolic_wire_safety();
+    prove_symbolic_scalar_types();
     return 0;
 }

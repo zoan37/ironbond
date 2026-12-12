@@ -5,11 +5,13 @@
 #include <string.h>
 
 #include "consteq.h"
+#include "ed25519-donna/ed25519.h"
 #include "hmac.h"
 #include "hw/rng.h"
 #include "hw/storage.h"
 #include "hw/zeroize.h"
 #include "libtropic_common.h"
+#include "se_secret_store.h"
 #include "sha2.h"
 
 // What the scheme keeps in the chip's R-memory (not secret on its own).
@@ -26,14 +28,18 @@ typedef struct __attribute__((packed)) {
 _Static_assert(sizeof(tr01_nvm_t) <= 444, "fits one R-memory slot (444 bytes on every TROPIC01 firmware)");
 
 #define STPUB_NAME "tr01_stpub"
+#define SH1_NAME   "tr01_sh1"
+#define SH1_LEN    64u  // sh1_priv[32] || sh1_pub[32], stored AEAD-bound via se_secret_store
 
 // The chip's identity key (STPUB) is pinned in MCU storage when the chip is first
 // set up, and every later session must present the same key. libtropic's
 // lt_verify_chip_and_start_secure_session takes STPUB from certificates the chip
 // sends without checking them, so without the pin anything on the SPI bus could
 // stand in for the chip and see the PIN-derived input of an unlock.
+// Per-device pairing key (SH1) is stored AEAD-encrypted under STM32U585 SAES DHUK
+// via se_secret_store and provisioned into slot 1 on first tr01_provision().
 // VERIFY: also check the certificate chain against Tropic Square's root at bring-up.
-static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
+static lt_ret_t open_session_ex(lt_handle_t *h, bool may_pin, bool *used_sh1)
 {
     static uint8_t c0[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE], c1[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE],
         c2[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE], c3[TR01_L2_GET_INFO_REQ_CERT_SIZE_SINGLE];
@@ -41,7 +47,9 @@ static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
         .certs = {c0, c1, c2, c3},
         .buf_len = {sizeof(c0), sizeof(c1), sizeof(c2), sizeof(c3)},
     };
-    uint8_t stpub[TR01_STPUB_LEN], pinned[TR01_STPUB_LEN];
+    uint8_t stpub[TR01_STPUB_LEN], pinned[TR01_STPUB_LEN], sh1[SH1_LEN];
+    if (used_sh1)
+        *used_sh1 = false;
     lt_ret_t ret = lt_init(h);
     if (ret != LT_OK)
         return ret;
@@ -58,15 +66,35 @@ static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
         else
             ret = LT_FAIL;  // storage error, corrupted pin record, or not set up
     }
-    // Development: factory pairing key in slot 0 (libtropic's default SH0 key).
-    // Production: our own pairing key, provisioned once (docs/key-storage.md).
-    if (ret == LT_OK)
-        ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);
+    if (ret == LT_OK) {
+        int sr = se_secret_store_read(SH1_NAME, sh1, sizeof(sh1));
+        if (sr == SE_SECRET_OK) {
+            ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_1, sh1, sh1 + 32);
+            if (ret == LT_OK && used_sh1)
+                *used_sh1 = true;
+        } else if (sr == SE_SECRET_NOT_FOUND) {
+#ifdef IRONBOND_TR01_REQUIRE_SH1
+            if (!may_pin)
+                ret = LT_FAIL;
+            else
+#endif
+            ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);
+        } else {
+            // Tampered/corrupted tr01_sh1 record: fail closed, never silently downgrade to factory SH0.
+            ret = LT_FAIL;
+        }
+        hw_zeroize(sh1, sizeof(sh1));
+    }
     if (ret == LT_OK && need_pin)
         ret = hw_storage_write(STPUB_NAME, stpub, sizeof(stpub)) == 0 ? LT_OK : LT_FAIL;
     if (ret != LT_OK)
         lt_deinit(h);
     return ret;
+}
+
+static lt_ret_t open_session(lt_handle_t *h, bool may_pin)
+{
+    return open_session_ex(h, may_pin, NULL);
 }
 
 static void close_session(lt_handle_t *h)
@@ -244,7 +272,21 @@ int tr01_selftest_ro(lt_handle_t *h, char *out, size_t cap)
         snprintf(out, cap, "TR01:pin_err");
         return -1;
     }
-    ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);
+    uint8_t sh1[SH1_LEN];
+    unsigned sh_slot = 0;
+    int sr = se_secret_store_read(SH1_NAME, sh1, sizeof(sh1));
+    if (sr == SE_SECRET_OK) {
+        sh_slot = 1;
+        ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_1, sh1, sh1 + 32);
+    } else if (sr == SE_SECRET_NOT_FOUND) {
+        ret = lt_session_start(h, stpub, TR01_PAIRING_KEY_SLOT_INDEX_0, lt_sh0priv_prod0, lt_sh0pub_prod0);
+    } else {
+        hw_zeroize(sh1, sizeof(sh1));
+        lt_deinit(h);
+        snprintf(out, cap, "TR01:sh1_err");
+        return -1;
+    }
+    hw_zeroize(sh1, sizeof(sh1));
     if (ret != LT_OK) {
         lt_deinit(h);
         snprintf(out, cap, "TR01:sess_err(%d)", (int)ret);
@@ -264,7 +306,8 @@ int tr01_selftest_ro(lt_handle_t *h, char *out, size_t cap)
     }
     bool rng_ok = (or_all != 0 && and_all != 0xFF);
     hw_zeroize(rnd, sizeof(rnd));
-    snprintf(out, cap, "TR01:ok(fw=%u.%u.%u,cert,x25519,rng=%s)", fw[2], fw[1], fw[0], rng_ok ? "ok" : "flat");
+    snprintf(out, cap, "TR01:ok(fw=%u.%u.%u,cert,x25519,sh=%u,rng=%s)", fw[2], fw[1], fw[0], sh_slot,
+             rng_ok ? "ok" : "flat");
     return rng_ok ? 0 : -1;
 }
 
@@ -300,11 +343,41 @@ se_rc_t tr01_provision(lt_handle_t *h, const uint8_t proof[32], uint8_t max_atte
     tr01_nvm_t n, prev;
     uint16_t cur_slot = TR01_RMEM_SLOT + 1;
     uint32_t cur_seq = 0;
+    bool used_sh1 = false;
     se_rc_t rc = SE_ERROR;
     hw_zeroize(secret, 32);
     snprintf(tr01_diag, sizeof(tr01_diag), "open");
-    if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session(h, true) != LT_OK)
+    if (max_attempts == 0 || max_attempts > TR01_MAX_ATTEMPTS || open_session_ex(h, true, &used_sh1) != LT_OK)
         return SE_ERROR;
+    // Provision a per-device DHUK-bound X25519 pairing key into slot 1 on first setup
+    // so subsequent sessions do not rely on the public factory SH0 key.
+    if (!used_sh1) {
+        uint8_t existing_pub[32] = {0};
+        lt_ret_t pr = lt_pairing_key_read(h, existing_pub, TR01_PAIRING_KEY_SLOT_INDEX_1);
+        if (pr == LT_L3_SLOT_EMPTY) {
+            uint8_t sh1[SH1_LEN], sh_mix[64];
+            if (lt_random_value_get(h, sh_mix, 32) == LT_OK) {
+                hw_rng_fill(sh_mix + 32, 32);
+                sha256_Raw(sh_mix, sizeof(sh_mix), sh1);
+                sh1[0] &= 248u;
+                sh1[31] &= 127u;
+                sh1[31] |= 64u;
+                curve25519_scalarmult_basepoint(sh1 + 32, sh1);
+                if (lt_pairing_key_write(h, sh1 + 32, TR01_PAIRING_KEY_SLOT_INDEX_1) == LT_OK &&
+                    lt_pairing_key_read(h, existing_pub, TR01_PAIRING_KEY_SLOT_INDEX_1) == LT_OK &&
+                    consteq(existing_pub, sh1 + 32, 32)) {
+                    if (se_secret_store_write(SH1_NAME, sh1, sizeof(sh1)) == 0) {
+#ifdef IRONBOND_TR01_INVALIDATE_SH0
+                        (void)lt_pairing_key_invalidate(h, TR01_PAIRING_KEY_SLOT_INDEX_0);
+#endif
+                    }
+                }
+            }
+            hw_zeroize(sh1, sizeof(sh1));
+            hw_zeroize(sh_mix, sizeof(sh_mix));
+        }
+        hw_zeroize(existing_pub, sizeof(existing_pub));
+    }
     // Inspect existing journal first: fail closed on IO error. If a prior first-time
     // setup was interrupted leaving only corrupt data (no valid sibling), erase both
     // journal slots and re-initialize cleanly (keystore_setup already verified reset keys).

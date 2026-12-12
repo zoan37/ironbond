@@ -407,6 +407,8 @@ static void spi_init(void)
     RCC->APB1ENR1 |= RCC_APB1ENR1_SPI2EN;
     for (uint8_t n = 5; n <= 7; n++)
         gpio_af(GPIOA, n, 5);
+    // PA6 (SPI1_MISO) is unused by write-only ST7789 LCD panels: enable pull-down so it never floats.
+    GPIOA->PUPDR = (GPIOA->PUPDR & ~(3u << (2u * 6u))) | (2u << (2u * 6u));
     for (uint8_t n = 13; n <= 15; n++)
         gpio_af(GPIOB, n, 5);
     GPIOA->OSPEEDR = (GPIOA->OSPEEDR & ~((3u << (2 * 5)) | (3u << (2 * 7)))) |

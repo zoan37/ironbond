@@ -76,13 +76,14 @@ static bool line_is(const line_t *l, const char *key, const char **value, size_t
 }
 
 // "https://app.example.com:443/path" or "app.example.com" -> host[:port], lowercased.
-// Only strips a valid leading RFC 3986 scheme (never scans past '/', '?', '#'),
-// and fails closed (returns false) if the host is empty or would truncate.
-static bool host_of(const char *s, size_t n, char *out, size_t cap)
+// Only strips a valid leading RFC 3986 http/https scheme (never scans past '/', '?', '#'),
+// and fails closed (returns false) if the host is empty, non-http(s), or would truncate.
+static bool host_of(const char *s, size_t n, bool require_scheme, char *out, size_t cap)
 {
     if (!s || !n || !out || cap < 2)
         return false;
     const char *p = s, *end = s + n;
+    bool has_scheme = false;
     // Strip leading RFC 3986 scheme: ALPHA *( ALPHA / DIGIT / "+" / "-" / "." ) "://"
     if ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) {
         for (const char *q = s + 1; q + 2 < end; q++) {
@@ -94,8 +95,9 @@ static bool host_of(const char *s, size_t n, char *out, size_t cap)
                 bool is_https = (slen == 5 && (s[0] | 32) == 'h' && (s[1] | 32) == 't' && (s[2] | 32) == 't' &&
                                  (s[3] | 32) == 'p' && (s[4] | 32) == 's');
                 if (!is_http && !is_https)
-                    return false;  // non-http(s) scheme (e.g. javascript://) always triggers RISK_WARN
+                    return false;  // non-http(s) scheme (e.g. javascript://) always refused
                 p = q + 3;
+                has_scheme = true;
                 break;
             }
             bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
@@ -104,6 +106,8 @@ static bool host_of(const char *s, size_t n, char *out, size_t cap)
                 break;
         }
     }
+    if (require_scheme && !has_scheme)
+        return false;
     size_t o = 0;
     for (const char *q = p; q < end && *q != '/' && *q != '?' && *q != '#'; q++) {
         if (*q == '\\' || *q == '@')
@@ -120,13 +124,19 @@ static bool valid_siwe_domain(const char *s, size_t n)
 {
     if (!n)
         return false;
-    // ERC-4361 permits an optional leading RFC 3986 scheme ("https://app.example.com"),
-    // followed strictly by authority (host[:port]) with no path, query, fragment, userinfo, backslash, or spaces.
+    // ERC-4361 permits an optional leading http(s):// scheme followed strictly by
+    // RFC 3986 reg-name host ([A-Za-z0-9.-]) and optional :port (1..65535).
     size_t i = 0;
     if ((s[0] >= 'A' && s[0] <= 'Z') || (s[0] >= 'a' && s[0] <= 'z')) {
         for (size_t q = 1; q + 2 < n; q++) {
             char c = s[q];
             if (c == ':' && s[q + 1] == '/' && s[q + 2] == '/') {
+                bool is_http = (q == 4 && (s[0] | 32) == 'h' && (s[1] | 32) == 't' && (s[2] | 32) == 't' &&
+                                (s[3] | 32) == 'p');
+                bool is_https = (q == 5 && (s[0] | 32) == 'h' && (s[1] | 32) == 't' && (s[2] | 32) == 't' &&
+                                 (s[3] | 32) == 'p' && (s[4] | 32) == 's');
+                if (!is_http && !is_https)
+                    return false;
                 i = q + 3;
                 break;
             }
@@ -138,9 +148,35 @@ static bool valid_siwe_domain(const char *s, size_t n)
     }
     if (i >= n)
         return false;
+    size_t hstart = i;
+    size_t colon = n;
     for (; i < n; i++) {
         char c = s[i];
-        if (c == '/' || c == '\\' || c == '?' || c == '#' || c == '@' || c == ' ')
+        if (c == ':') {
+            colon = i;
+            break;
+        }
+        bool ok = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '.' || c == '-';
+        if (!ok)
+            return false;
+    }
+    size_t hlen = colon - hstart;
+    if (hlen == 0 || s[hstart] == '.' || s[hstart] == '-' || s[colon - 1] == '.' || s[colon - 1] == '-')
+        return false;
+    for (size_t j = hstart + 1; j < colon; j++)
+        if (s[j] == '.' && s[j - 1] == '.')
+            return false;
+    if (colon < n) {
+        size_t plen = n - (colon + 1);
+        if (plen == 0 || plen > 5)
+            return false;
+        uint32_t port = 0;
+        for (size_t j = colon + 1; j < n; j++) {
+            if (s[j] < '0' || s[j] > '9')
+                return false;
+            port = port * 10u + (uint32_t)(s[j] - '0');
+        }
+        if (port == 0 || port > 65535u)
             return false;
     }
     return true;
@@ -160,7 +196,7 @@ static int siwe_intent(const char *m, size_t len, const char *signer, intent_t *
     if (add_long(in, "Website", l.p, dlen))
         goto bad;
     char dhost[VALUE_MAX + 1];
-    if (!host_of(l.p, dlen, dhost, sizeof(dhost)))
+    if (!host_of(l.p, dlen, false, dhost, sizeof(dhost)))
         goto bad;
 
     if (!next_line(m, len, &pos, &addr) || addr.len != 42 || addr.p[0] != '0' || addr.p[1] != 'x' ||
@@ -175,11 +211,18 @@ static int siwe_intent(const char *m, size_t len, const char *signer, intent_t *
     }
     if (!next_line(m, len, &pos, &l) || l.len)
         goto bad;
-    // Optional statement, then a blank line.
+    // Optional statement, then a blank line (also accepts canonical ERC-4361
+    // statement-free double blank line before URI:).
     size_t save = pos;
-    if (next_line(m, len, &pos, &l) && l.len && !(l.len > 5 && !memcmp(l.p, "URI: ", 5))) {
-        if (add_long(in, "Statement", l.p, l.len) || !next_line(m, len, &pos, &l) || l.len)
-            goto bad;
+    if (next_line(m, len, &pos, &l)) {
+        if (l.len == 0) {
+            // Canonical ERC-4361 omitted statement: consume second blank line before URI:
+        } else if (!(l.len > 5 && !memcmp(l.p, "URI: ", 5))) {
+            if (add_long(in, "Statement", l.p, l.len) || !next_line(m, len, &pos, &l) || l.len)
+                goto bad;
+        } else {
+            pos = save;
+        }
     } else {
         pos = save;
     }
@@ -213,7 +256,7 @@ static int siwe_intent(const char *m, size_t len, const char *signer, intent_t *
             goto bad;
         if (!strcmp(keys[k].key, "Version: ") && (vlen != 1 || v[0] != '1'))
             goto bad;
-        if (!strcmp(keys[k].key, "URI: ") && !host_of(v, vlen, uhost, sizeof(uhost)))
+        if (!strcmp(keys[k].key, "URI: ") && !host_of(v, vlen, true, uhost, sizeof(uhost)))
             goto bad;
         if (!strcmp(keys[k].key, "Expiration Time: "))
             have_exp = true;

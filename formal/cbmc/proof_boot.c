@@ -161,7 +161,8 @@ static void prove_fw_verify(void)
     // Machine-checked Lean 4 <-> Real C symbolic equivalence:
     // proves ∀ symbolic header/hash/keys/signatures/version,
     // shipping fw_verify() == FW_VALID iff Lean-proved lean_spec_fw_verify() == true.
-    bool header_ok = (h->reserved[0] == 0u) && (h->reserved[1] == 0u) &&
+    bool header_ok = (h->version != 0u) && ((h->version >> 24) == 0u) &&
+                     (h->reserved[0] == 0u) && (h->reserved[1] == 0u) &&
                      ((h->sig_mask & ~((1u << FW_KEYS) - 1u)) == 0u) &&
                      (h->payload_size == 16u);
     bool hash_ok = true;

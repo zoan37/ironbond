@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "hw/storage.h"
 #include "libtropic_port_posix_tcp.h"
 #include "libtropic_trezor_crypto.h"
 #include "se_tropic01.h"
@@ -28,30 +29,60 @@ static int failures, checks;
         }                                               \
     } while (0)
 
-// MCU storage (the pinned chip key lives here).
+// MCU storage (the pinned chip key and AEAD-wrapped SH1 pairing key live here).
 static uint8_t pin_store[32];
 static int pin_len = -1;
+static uint8_t sh1_store[128];
+static int sh1_len = -1;
 int hw_storage_read(const char *name, uint8_t *buf, size_t cap)
 {
-    if (strcmp(name, "tr01_stpub") || pin_len < 0 || (size_t)pin_len > cap)
-        return -1;
-    memcpy(buf, pin_store, (size_t)pin_len);
-    return pin_len;
+    if (!strcmp(name, "tr01_stpub")) {
+        if (pin_len < 0)
+            return HW_STORAGE_NOT_FOUND;
+        if ((size_t)pin_len > cap)
+            return HW_STORAGE_ERROR;
+        memcpy(buf, pin_store, (size_t)pin_len);
+        return pin_len;
+    }
+    if (!strcmp(name, "tr01_sh1")) {
+        if (sh1_len < 0)
+            return HW_STORAGE_NOT_FOUND;
+        if ((size_t)sh1_len > cap)
+            return HW_STORAGE_ERROR;
+        memcpy(buf, sh1_store, (size_t)sh1_len);
+        return sh1_len;
+    }
+    return HW_STORAGE_NOT_FOUND;
 }
 int hw_storage_write(const char *name, const uint8_t *buf, size_t len)
 {
-    if (strcmp(name, "tr01_stpub") || len > sizeof(pin_store))
-        return -1;
-    memcpy(pin_store, buf, len);
-    pin_len = (int)len;
-    return 0;
+    if (!strcmp(name, "tr01_stpub") && len <= sizeof(pin_store)) {
+        memcpy(pin_store, buf, len);
+        pin_len = (int)len;
+        return 0;
+    }
+    if (!strcmp(name, "tr01_sh1") && len <= sizeof(sh1_store)) {
+        memcpy(sh1_store, buf, len);
+        sh1_len = (int)len;
+        return 0;
+    }
+    return HW_STORAGE_ERROR;
 }
 int hw_storage_erase(const char *name)
 {
-    (void)name;
-    pin_len = -1;
+    if (!strcmp(name, "tr01_stpub"))
+        pin_len = -1;
+    else if (!strcmp(name, "tr01_sh1"))
+        sh1_len = -1;
     return 0;
 }
+int hw_device_bind(const uint8_t in[32], uint8_t out[32])
+{
+    for (size_t i = 0; i < 32; i++)
+        out[i] = (uint8_t)(in[i] ^ 0xA5u);
+    return 0;
+}
+bool hw_device_bind_is_hardware(void) { return false; }
 
 void hw_rng_fill(void *buf, size_t len)
 {

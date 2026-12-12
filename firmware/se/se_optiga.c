@@ -206,17 +206,33 @@ static bool write_md(uint16_t oid, const uint8_t *md, uint8_t len)
 
 // ---- metadata parsing helpers ------------------------------------------------------------
 
-static bool metadata_find_tag(const uint8_t *md, uint16_t len, uint8_t want_tag, const uint8_t **val, uint8_t *vlen)
+static bool metadata_valid_envelope(const uint8_t *md, uint16_t len, uint16_t *end_out)
 {
-    if (len < 2 || md[0] != 0x20)
+    if (!md || len < 2 || md[0] != 0x20)
         return false;
     uint16_t end = (uint16_t)(2u + md[1]);
     if (end > len)
-        end = len;
-    for (uint16_t i = 2; i + 2 <= end;) {
-        uint8_t tag = md[i], tlen = md[i + 1];
+        return false;  // reject truncated outer envelope (fail closed!)
+    for (uint16_t i = 2; i < end;) {
+        if (i + 2 > end)
+            return false;
+        uint8_t tlen = md[i + 1];
         if ((uint16_t)(i + 2 + tlen) > end)
-            break;
+            return false;  // reject truncated inner TLV (fail closed!)
+        i = (uint16_t)(i + 2 + tlen);
+    }
+    if (end_out)
+        *end_out = end;
+    return true;
+}
+
+static bool metadata_find_tag(const uint8_t *md, uint16_t len, uint8_t want_tag, const uint8_t **val, uint8_t *vlen)
+{
+    uint16_t end = 0;
+    if (!metadata_valid_envelope(md, len, &end))
+        return false;
+    for (uint16_t i = 2; i < end;) {
+        uint8_t tag = md[i], tlen = md[i + 1];
         if (tag == want_tag) {
             *val = md + i + 2;
             *vlen = tlen;
@@ -239,7 +255,7 @@ static uint16_t metadata_used_size(const uint8_t *md, uint16_t len)
     const uint8_t *v = NULL;
     uint8_t vlen = 0;
     if (!metadata_find_tag(md, len, TAG_USED_SIZE, &v, &vlen))
-        return 0;
+        return 0xFFFFu;  // missing tag or malformed envelope -> unknown/non-empty (fail closed!)
     if (vlen == 1)
         return v[0];
     if (vlen == 2)
@@ -1014,21 +1030,23 @@ se_rc_t opt_rebind(const uint8_t old_reset_key[32], const uint8_t new_reset_key[
         rc = SE_BOUND;
         goto out;
     }
-    if (!metadata_is_creation(md, md_len)) {
-        rc = SE_BOUND;
-        goto out;
-    }
     p256_derive_key(new_reset_key, sk);
     pk_ok = p256_public_key(sk, pub65);
     size_t new_len = pk_ok ? build_anchor_cert(sk, pub65, cert) : 0;
     hw_zeroize(sk, sizeof(sk));
     if (!new_len)
         goto out;
-    // Relax metadata (creation state allows direct metadata update), write new anchor, restore md_anchor.
-    if (write_md(OPT_OID_ANCHOR, md_open_anchor, sizeof(md_open_anchor)) &&
-        write_obj(OPT_OID_ANCHOR, cert, new_len) &&
-        write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
-        rc = SE_OK;
+    if (metadata_is_creation(md, md_len)) {
+        // Creation state: relax metadata, write new anchor, restore md_anchor.
+        if (write_md(OPT_OID_ANCHOR, md_open_anchor, sizeof(md_open_anchor)) &&
+            write_obj(OPT_OID_ANCHOR, cert, new_len) &&
+            write_md(OPT_OID_ANCHOR, md_anchor, sizeof(md_anchor)))
+            rc = SE_OK;
+    } else {
+        // Operational state (LcsO == 0x07): rotate 0xE0E8 via COSE_Sign1 Protected Update signed by old_reset_key!
+        if (protected_write_data(OPT_OID_ANCHOR, old_reset_key, cert, (uint16_t)new_len, 0x02, true))
+            rc = SE_OK;
+    }
 out:
     close_app();
     return rc;

@@ -337,7 +337,7 @@ function penaltyScore(size, mod) {
       if (n <= 0) return 0;
       const core = hist[2] === n && hist[3] === 3 * n && hist[4] === n && hist[5] === n;
       if (!core) return 0;
-      return (hist[0] >= 4 * n ? 1 : 0) + (hist[6] >= 4 * n ? 1 : 0);
+      return (hist[0] >= 4 * n && hist[6] >= n ? 1 : 0) + (hist[6] >= 4 * n && hist[0] >= n ? 1 : 0);
     };
     // Start with light quiet zone before index 0 so border-adjacent finders count accurately.
     let runColor = 0, runLen = size;
@@ -438,12 +438,12 @@ export function buildPasskeyQrGeometry(text, { quiet = 4, dotRadius = 0.42 } = {
   return { ...qr, quiet, total, dotRadius, finders, dots };
 }
 
-const SAFE_HEX_COLOR = /^#[0-9a-fA-F]{3,8}$/;
+const SAFE_HEX_COLOR = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
 function checkSvgOpts({ quiet, dotRadius, fg, bg, pxSize }) {
   if (!SAFE_HEX_COLOR.test(String(fg)) || !SAFE_HEX_COLOR.test(String(bg)))
     throw new Error('QR colors must be hex literals');
-  if (!Number.isInteger(quiet) || quiet < 0 || quiet > 16)
-    throw new Error('Invalid QR quiet zone');
+  if (!Number.isInteger(quiet) || quiet < 4 || quiet > 16)
+    throw new Error('Invalid QR quiet zone (must be 4..16 modules)');
   if (typeof dotRadius !== 'number' || !Number.isFinite(dotRadius) || dotRadius <= 0 || dotRadius > 0.5)
     throw new Error('Invalid QR dot radius');
   if (typeof pxSize !== 'number' || !Number.isFinite(pxSize) || pxSize < 64 || pxSize > 4096)
@@ -493,6 +493,7 @@ export function renderPasskeyQrElement(doc, text, opts = {}) {
     pxSize = 264,
     ariaLabel = 'Receive address QR code',
   } = opts;
+  checkSvgOpts({ quiet, dotRadius, fg, bg, pxSize });
   const g = buildPasskeyQrGeometry(text, { quiet, dotRadius });
   const el = (tag, attrs) => {
     const node = doc.createElementNS(SVG_NS, tag);

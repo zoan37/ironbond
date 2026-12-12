@@ -45,9 +45,29 @@ static flow_result_t approve(void)
     return FLOW_APPROVED;
 }
 
+static risk_t validated_risk(void)
+{
+    if (!cur)
+        return RISK_DANGER;
+    uint32_t r = (uint32_t)cur->risk;
+    uint32_t rc = risk_copy;
+    uint32_t ri = ~risk_inv;
+    if (r != rc || r != ri || r > (uint32_t)RISK_DANGER)
+        return RISK_DANGER;  // fail closed on glitched or corrupted risk state
+    return (risk_t)r;
+}
+
+static bool risk_consistent(void)
+{
+    if (!cur)
+        return false;
+    uint32_t r = (uint32_t)cur->risk;
+    return r == risk_copy && r == ~risk_inv && r <= (uint32_t)RISK_DANGER;
+}
+
 static uint32_t hold_ms(void)
 {
-    return cur->risk == RISK_DANGER ? HOLD_MS_DANGER : HOLD_MS_WARN;
+    return validated_risk() == RISK_DANGER ? HOLD_MS_DANGER : HOLD_MS_WARN;
 }
 
 void signflow_redraw(void)
@@ -164,10 +184,10 @@ flow_result_t signflow_tick(uint8_t pressed, uint8_t held)
         int permille = pm > 1000ULL ? 1000 : (int)pm;
         uint32_t elapsed2 = hw_millis() - (~hold_start_inv);
         if (permille >= 1000 && fh(elapsed) >= fh(need) && fh(elapsed2) >= fh(hold_ms()) &&
-            fh(stage) == ST_HOLDING && (fh(held) & BTN_MASK(BTN_APPROVE)))
+            risk_consistent() && fh(stage) == ST_HOLDING && (fh(held) & BTN_MASK(BTN_APPROVE)))
             return approve();
         if (permille / 20 != last_permille / 20) {  // redraw in 2% steps
-            review_draw_hold(disp, permille, cur->risk);
+            review_draw_hold(disp, permille, validated_risk());
             last_permille = permille;
         }
         return FLOW_ACTIVE;

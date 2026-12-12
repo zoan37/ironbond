@@ -196,6 +196,9 @@ int xmr_key_derivation(const uint8_t pub[32], const uint8_t sec[32], uint8_t out
     ge25519_mul8(&D, &sP);
     ge25519_pack(out, &D);
     hw_zeroize(s, sizeof(s));
+    hw_zeroize(&P, sizeof(P));
+    hw_zeroize(&sP, sizeof(sP));
+    hw_zeroize(&D, sizeof(D));
     return 0;
 }
 

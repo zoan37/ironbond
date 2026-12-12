@@ -18,9 +18,9 @@ const REAL_CHAIN_VECTORS = [
   ['DOGE (34B)', 'DH5yaieqoZN36fDVciNyRueRGvGLR3mr7L'],
   ['ETH EIP-55 (42B)', '0x5aAeb6053F3E94C9b9A09f33669435E7Ef1BeAed'],
   ['BTC SegWit (42B)', 'bc1qw508d6qejxtdg4y5r3zarvary0c5xw7kv8f3t4'],
-  ['SOL Base58 (44B)', '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV'],
+  ['SOL Base58 (43B)', '7EcDhSYGxXyscszYEp35KHN8vvw3svAuLKTzXwCFLtV'],
   ['BTC Taproot (62B)', 'bc1p5d7rjq7g6rdk2yhzks9smlaqtedr4dekq08ge8ztwac72sfr9rusxg3297'],
-  ['PQ ML-DSA (64B)', 'ibpq1mldsa65qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq8u9x2'],
+  ['PQ ML-DSA (63B)', 'ibpq1mldsa65qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq8u9x2'],
   ['XMR Primary (95B)', '44AFFq5kSiGBoZ4NMDwYtN18obc8AemS33DBLWs3H7otXft3XjrpDtQGv7SqSsaBYBb98uNbr2VBBEt7f2wfn3RVGQBEP3A'],
   ['V7 (115B)', 'A'.repeat(115)],
   ['V8 (140B)', 'ironbond-v2-post-quantum-'.repeat(5) + '0123456789abcde'],
@@ -43,7 +43,11 @@ test('encodeQr rejects empty and oversized payloads and validates SVG options', 
   assert.throws(() => encodeQr('é'.repeat(107)), /too large/);
   assert.equal(encodeQr('xxxxxxx').mask, 4, 'ISO 18004 Rule 3 run-length penalty selects mask 4');
   assert.throws(() => renderPasskeyQrSvgString('abc', { fg: '" onload="alert(1)' }), /hex literals/);
+  assert.throws(() => renderPasskeyQrSvgString('abc', { fg: '#12345' }), /hex literals/);
+  assert.throws(() => renderPasskeyQrSvgString('abc', { quiet: 2 }), /quiet zone/);
   assert.throws(() => renderPasskeyQrSvgString('abc', { pxSize: 99999 }), /pixel size/);
+  assert.throws(() => renderPasskeyQrElement({}, 'abc', { fg: 'red' }), /hex literals/);
+  assert.throws(() => renderPasskeyQrElement({}, 'abc', { quiet: 0 }), /quiet zone/);
 });
 
 test('Passkey QR geometry places 3 finders and non-overlapping circular dots', () => {

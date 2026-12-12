@@ -75,7 +75,8 @@ static uint32_t fw_check(const uint8_t *image, size_t len, const fw_key_t keys[F
     const fw_header_t *h = (const fw_header_t *)image;
     uint32_t ver = le32((const uint8_t *)&h->version), size = le32((const uint8_t *)&h->payload_size);
     uint8_t nz = h->reserved[0] | h->reserved[1] | nonzero_bytes(h->pad, sizeof(h->pad));
-    if (memcmp(h->magic, FW_MAGIC, 4) || h->format != FW_FORMAT || nz || (h->sig_mask & ~((1u << FW_KEYS) - 1))) {
+    if (memcmp(h->magic, FW_MAGIC, 4) || h->format != FW_FORMAT || nz || (h->sig_mask & ~((1u << FW_KEYS) - 1)) ||
+        ver == 0u || (ver >> 24) != 0u) {
         *why = "Not an ironbond firmware image";
         return 0;
     }

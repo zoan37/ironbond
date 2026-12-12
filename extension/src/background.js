@@ -8,6 +8,7 @@ const CHAINS = { 1: 'Ethereum', 10: 'Optimism', 999: 'HyperEVM', 8453: 'Base', 4
 const originChains = new Map();       // approved origin -> chainId (isolated per website)
 const approvedOrigins = new Map();    // approved origin -> lowercase device address (prevents linking decoy & hidden wallets)
 const originAuthGen = new Map();      // approved origin -> monotonic revocation/auth generation
+const revokedWcTopics = new Set();    // disconnected/expired WalletConnect topics (blocks in-flight broadcast races)
 let nextAuthGen = 1;
 // Keep site->address bindings in RAM-only chrome.storage.session (never written
 // to disk) so hidden 25th-word wallet addresses never leave a trace in the browser profile.
@@ -84,27 +85,28 @@ async function checkAccount(id, address) {
 const WEB_WALLET_UNAVAILABLE = 'Ironbond wallet is not available; unlock or connect with eth_requestAccounts.';
 
 async function sendTransaction(tx, id, expectedAccount = null, source = null, isRelayed = false, authCheck = null) {  // id fixed for the whole request, even if the dapp switches chains
-  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
+  const revokedErr = () => err(4100, isRelayed ? 'WalletConnect session was disconnected or request expired.' : WEB_WALLET_UNAVAILABLE);
+  if (authCheck && !authCheck()) return revokedErr();
   const acct = await toDevice('address', []);
-  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
+  if (authCheck && !authCheck()) return revokedErr();
   if (acct.error) return isRelayed ? acct : err(4100, WEB_WALLET_UNAVAILABLE);
   if (expectedAccount && acct.result.toLowerCase() !== expectedAccount.toLowerCase())
     return err(4100, isRelayed ? 'Connected device account does not match this WalletConnect session.'
       : WEB_WALLET_UNAVAILABLE);
   await checkAccount(id, acct.result);
-  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
+  if (authCheck && !authCheck()) return revokedErr();
   let full;
   try {
     full = await fillTx(rpc(id), tx, acct.result, id);
   } catch (e) {
     return err(e.code ?? -32603, e.message);
   }
-  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
+  if (authCheck && !authCheck()) return revokedErr();
   // bigint doesn't survive extension messaging; send decimal strings.
   const wire = Object.fromEntries(Object.entries(full).map(([k, v]) => [k, typeof v === 'bigint' ? v.toString() : v]));
   const signed = await toDevice('signTransaction', [wire, acct.result, source]);
   if (signed.error) return signed;
-  if (authCheck && !authCheck()) return err(4100, WEB_WALLET_UNAVAILABLE);
+  if (authCheck && !authCheck()) return revokedErr();
   const rawHex = typeof signed.result === 'string' && /^0x([0-9a-fA-F]{2})+$/.test(signed.result) ? signed.result : null;
   if (!rawHex) return err(-32603, 'Signed transaction payload was malformed.');
   const rawBytes = Uint8Array.from(rawHex.slice(2).match(/../g), (b) => parseInt(b, 16));
@@ -254,7 +256,16 @@ async function handle({ method, params }, origin, relayed = null) {
     return null;
   };
   const snapshotWebAuth = () => {
-    if (relayed) return { expected: relayed.address ?? null, stillValid: () => true };
+    if (relayed) {
+      return {
+        expected: relayed.address ?? null,
+        stillValid: () => {
+          if (relayed.topic && revokedWcTopics.has(relayed.topic)) return false;
+          if (relayed.deadline && Date.now() / 1000 >= relayed.deadline) return false;
+          return true;
+        },
+      };
+    }
     const bound = origin ? approvedOrigins.get(origin) : null;
     const gen = origin ? originAuthGen.get(origin) : null;
     if (!bound || !gen) return null;
@@ -398,12 +409,23 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     })().then(sendResponse).catch((e) => sendResponse(err(-32603, e?.message || 'Internal origin manager error')));
     return true;
   }
+  if (msg?.kind === 'wc-revoke') {
+    if (!fromDeviceTab) return false;
+    if (typeof msg.topic === 'string' && msg.topic) {
+      revokedWcTopics.add(msg.topic);
+      if (revokedWcTopics.size > 512) revokedWcTopics.delete(revokedWcTopics.values().next().value);
+    }
+    sendResponse({ result: true });
+    return false;
+  }
   if (msg?.kind === 'wc-rpc') {  // from our own device tab's WalletConnect bridge only
     if (!fromDeviceTab) return false;
     handle(msg, null, {
       chainId: Number(msg.chainId),
       peer: String(msg.peer ?? 'a WalletConnect app'),
       address: typeof msg.address === 'string' ? msg.address : null,
+      topic: typeof msg.topic === 'string' ? msg.topic : null,
+      deadline: typeof msg.deadline === 'number' && Number.isFinite(msg.deadline) && msg.deadline > 0 ? msg.deadline : null,
     }).then(sendResponse).catch((e) => sendResponse(err(-32603, e?.message || 'Internal WalletConnect handler error')));
     return true;
   }

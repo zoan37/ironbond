@@ -8,7 +8,7 @@ target_compile_options(se_store PRIVATE -Wall -Wextra -Wundef)
 
 add_library(se_tr01 STATIC se_tropic01.c)
 target_include_directories(se_tr01 PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/../wallet/include)
-target_link_libraries(se_tr01 PUBLIC tropic trezor_crypto hw)
+target_link_libraries(se_tr01 PUBLIC tropic se_store trezor_crypto hw)
 
 add_library(se_optiga STATIC se_optiga.c optiga_pal.c p256.c)
 target_include_directories(se_optiga PUBLIC include ${CMAKE_CURRENT_SOURCE_DIR}/../wallet/include)

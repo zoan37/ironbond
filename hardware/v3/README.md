@@ -1,8 +1,8 @@
-# Ironbond v3.1 — Native SMT Single-Board Hardware & JLCPCB PCBA Guide
+# Ironbond v3.2 — Native SMT Single-Board Hardware & JLCPCB PCBA Guide
 
-**Ironbond v3.1** replaces all 5 stacked breakout modules from v2 with a single **4-layer `46.0 × 92.0 × 1.2 mm` ENIG SMT board** and an ultra-slim **`53.9 × 99.9 × 13.3 mm`** pocket monolith enclosure (**credit-card width, ~73% smaller volume than v2**), while running the **exact same `ironbond-app.bin` and `ironbond-boot.bin` binaries unmodified**.
+**Ironbond v3.2** replaces all 5 stacked breakout modules from v2 with a single **4-layer `46.0 × 92.0 × 1.2 mm` ENIG SMT board** and an ultra-slim **`53.9 × 99.9 × 13.85 mm`** pocket monolith enclosure (**credit-card width, ~70% smaller volume than v2**), while running the **exact same `ironbond-app.bin` and `ironbond-boot.bin` binaries unmodified**.
 
-> **Audit status:** Independently audited by **Claude Code Opus 5.5** and **GPT-6.3 Astra**; every blocker and high-severity finding is fixed in v3.1 (Excellon `G85` USB-C plated slots, rounded `R=2.65 mm` inner planes, zero duplicate/touching drills, `>= 0.12 mm` solder-mask dams, locked `ER-TFT020-2`/`GMT020-01` 12-pin FPC pinout + dual-contact ZIF `C2856829`, verified LCSC BOM, coupled USB D+/D− pair, `M2 × 8 mm` screws, full USB-IF plug overmold relief, and 14/14 worst-case SLA/MJF tolerance checks passing).
+> **Audit status:** Independently audited across 2 rounds by **Claude Code Opus 5.5**, **GPT-6.3 Astra**, and **AGY**; v3.2 locks the display to a genuine **`0.50 mm`-pitch 14-pin ZIF plug-in panel** (**EastRising `ER-TFT020-3`** + XUNPU `FPC-05F-14PH20` `C2856800`), fixes bottom-side CPL rotations, eliminates the USB-C pocket membrane & nut-to-lip pinch, upgrades `C6` to `10 µF` (`C19702`), sets `R9` to `10 Ω` Basic (`C22775` / `0603WAF1000T5E`), and passes 0-violation DRC + 0.000 mm³ CSG verification.
 
 ---
 
@@ -10,7 +10,7 @@
 
 Run `python3 hardware/v3/generate_v3.py` to regenerate & run exact-geometry 4-layer DRC:
 - **Gerbers + Paste + Excellon G85 Drill ZIP:** `hardware/v3/gerbers/ironbond-v3-gerbers.zip` (4-layer `F.Cu`, `In1.Cu` GND, `In2.Cu` 3V3, `B.Cu`, `F/B.Mask`, `F/B.Paste`, `F/B.SilkS`, `Edge.Cuts`, `PTH.drl` with `G85` USB-C slots, `NPTH.drl`)
-- **JLCPCB BOM:** `hardware/v3/bom-jlcpcb.csv` (verified LCSC codes: `U1=C5271026`, `U4=C17561150`, `U5=C51118`, `U6=C2827654`, `Q1=C20917`, `J1=C165948`, `J2=C2856829`, `SW1-4=C318884`, `SW5-6=C720477`, `R9=C23164`)
+- **JLCPCB BOM:** `hardware/v3/bom-jlcpcb.csv` (verified LCSC codes: `U1=C5271026`, `U4=C17561150`, `U5=C51118`, `U6=C2827654`, `Q1=C20917`, `J1=C165948`, `J2=C2856800`, `SW1-4=C318884`, `SW5-6=C720477`, `R9=C22775`, `C6=C19702`)
 - **JLCPCB Pick-and-Place (CPL):** `hardware/v3/cpl-jlcpcb.csv`
 - **KiCad 8/9 Project:** `hardware/v3/ironbond-v3.kicad_pcb`, `.kicad_sch`, `.kicad_pro`
 - **3D Enclosure STLs (`case/v3/out/`):**
@@ -51,11 +51,11 @@ Once both `TROPIC01` (Consignment) and `OPTIGA Trust M` (Global Sourcing) show *
    - Visually verify **every IC Pin-1 dot & connector orientation** in JLCPCB's interactive 3D Placement Viewer before checkout!
 
 ### Step D — Order Bare 2.0" ST7789V IPS LCDs, Case & Screws
-1. **Bare 2.0" ST7789V 240×320 IPS Panel (`12-pin 0.5 mm ZIF FPC`):** Order **EastRising `ER-TFT020-2`** (BuyDisplay.com, ~$4.50) or **GoldenMorning `GMT020-01`** (`35.8 × 52.1 × 2.3 mm` max envelope). Locked 12-pin pinout:
-   - `1=GND, 2=LEDK, 3=LEDA, 4=VCC(3V3), 5=GND, 6=GND, 7=D/C, 8=CS, 9=SCL, 10=SDA, 11=RST, 12=GND`
-   - *Bonus:* `J2` uses a **dual-contact** (top+bottom) XUNPU `FPC-05FB-12PH20` (`C2856829`) ZIF connector, so it mates cleanly regardless of whether the FPC gold fingers face up or down.
+1. **Bare 2.0" ST7789V 240×320 IPS Panel (`14-pin 0.50 mm ZIF Plug-In FPC`):** Order **EastRising `ER-TFT020-3`** (BuyDisplay.com, non-touch variant, `34.60 × 47.80 × 2.00 mm`, ~$4.50). Locked 14-pin `0.50 mm` ZIF pinout:
+   - `1=NC, 2=GND, 3=LED-, 4=LED+, 5=GND, 6=/RESET, 7=RS(D/C), 8=SDA(MOSI), 9=SCK, 10=VDD(3V3), 11=IOVDD(3V3), 12=CS, 13=GND, 14=NC`
+   - *(Do NOT order `ER-TFT020-2` or `GMT020-01` — those are `0.8 mm` solder-bar ribbons, not `0.50 mm` ZIF!)*
 2. **3D Case (`case/v3/out/`):** Upload all 3 STLs to JLC3DP (`8001 Transparent Resin` or `PA12-MJF Black`, or CNC 6061 Aluminum).
-3. **Fasteners:** **`4× M2 × 8 mm`** pan-head screws *(do NOT use M2×10 mm!)* + **`4× M2` DIN 934 hex nuts** + `0.6 mm` non-conductive double-sided foam tape.
+3. **Fasteners & Pads:** **`4× M2 × 8 mm`** pan-head screws *(do NOT use M2×10 mm!)* + **`4× M2` DIN 934 hex nuts** + `0.5–0.6 mm` non-conductive Poron/foam tape (4 tiny corner cushion pads under the PCB + 2 strips under the bare LCD).
 
 ---
 

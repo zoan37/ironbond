@@ -153,13 +153,12 @@
 <div class="wrap">
   <header>
     <div>
-      <div class="eyebrow">Ironbond v3.1 · Pocket Monolith (53.9 × 99.9 × 13.3 mm) · Dual-Model Audit Hardened</div>
+      <div class="eyebrow">Ironbond v3.2 · Pocket Monolith (53.9 × 99.9 × 13.85 mm) · Round 6 Audit Hardened</div>
       <h1>Turnkey JLCPCB Manufacturing &amp; Sourcing Guide</h1>
-      <div class="subtitle">How to have <strong>JLCPCB manufacture and solder 100% of your 4-layer Ironbond v3.1 board</strong> (STM32U585 + TROPIC01 + OPTIGA Trust M + ATECC608B + USB-C + Dual-Contact ZIF + buttons) so your only home step is snapping in the bare 2.0" LCD ribbon and 4 M2×8mm screws.</div>
+      <div class="subtitle">How to have <strong>JLCPCB manufacture and solder 100% of your 4-layer Ironbond v3.2 board</strong> (STM32U585 + TROPIC01 + OPTIGA Trust M + ATECC608B + USB-C + 14-pin 0.5mm ZIF + buttons) so your only home step is snapping in the bare <code>ER-TFT020-3</code> 2.0" LCD ribbon and 4 M2×8mm screws.</div>
     </div>
     <div class="nav-pills">
       <a class="pill primary" href="../../case/v3/preview.html" target="_blank">3D Case + PCB Viewer</a>
-      <a class="pill" href="http://127.0.0.1:8766/v3_compare.html" target="_blank">v3 vs v2 vs iPhone</a>
       <a class="pill" href="./bom-jlcpcb.csv" download>Download BOM CSV</a>
       <a class="pill" href="./cpl-jlcpcb.csv" download>Download CPL CSV</a>
     </div>
@@ -168,7 +167,7 @@
   <div class="banner" style="background: rgba(52, 211, 153, 0.10); border-color: rgba(52, 211, 153, 0.38);">
     <div>✅</div>
     <div>
-      <strong style="color:#6ee7b7;">v3.1 Dual-Model Hardware Audit Complete (Opus 5.5 + GPT-6.3 Astra):</strong> Every pre-order blocker has been fixed and independently verified — Excellon <code>G85</code> USB-C plated slots, rounded <code>R=2.65mm</code> inner planes, <code>0.40mm</code> min drill gap, verified LCSC IDs (<code>C5271026</code> / <code>C2856829</code> / <code>C2827654</code> / <code>C23164</code>), locked <code>ER-TFT020-2</code>/<code>GMT020-01</code> 12-pin FPC pinout, <code>M2×8mm</code> screws, full USB-IF plug overmold relief, and 14/14 worst-case SLA/MJF tolerance checks passing! <i>Still always visually verify Pin-1 dots in JLCPCB's 3D Placement Preview before clicking Pay.</i>
+      <strong style="color:#6ee7b7;">v3.2 Round 6 Hardware Audit Hardened:</strong> Locked to a genuine <code>0.50mm</code> ZIF plug-in 2.0" IPS panel (<b>EastRising <code>ER-TFT020-3</code></b> + XUNPU <code>FPC-05F-14PH20</code> <code>C2856800</code>), safe <code>10Ω</code> Basic backlight (<code>C22775</code>), <code>10µF</code> MCU bulk (<code>C19702</code>), corrected Bottom-side JLCPCB CPL rotations, zero USB-C membrane, and rotated nut pockets cleanly above the lip groove. <i>Always visually confirm Pin-1 dots in JLCPCB's 3D Placement Preview before clicking Pay.</i>
     </div>
   </div>
 
@@ -224,8 +223,8 @@
       <tbody>
         <tr>
           <td><span class="badge b-green">JLCPCB / LCSC Native</span></td>
-          <td><b>STM32U585CIU6</b> MCU, <b>ATECC608B</b> SE, USB-C, ESD, LDO, MOSFET, Dual-Contact 12-pin ZIF, 6× SMD buttons, all 26 resistors/caps</td>
-          <td>Verified in <code>bom-jlcpcb.csv</code> (<code>C5271026</code>, <code>C17561150</code>, <code>C165948</code>, <code>C2856829</code>, <code>C51118</code>, <code>C2827654</code>, <code>C23164</code>)</td>
+          <td><b>STM32U585CIU6</b> MCU, <b>ATECC608B</b> SE, USB-C, ESD, LDO, MOSFET, 14-pin 0.5mm ZIF, 6× SMD buttons, all 26 resistors/caps</td>
+          <td>Verified in <code>bom-jlcpcb.csv</code> (<code>C5271026</code>, <code>C17561150</code>, <code>C165948</code>, <code>C2856800</code>, <code>C51118</code>, <code>C2827654</code>, <code>C22775</code>, <code>C19702</code>)</td>
           <td>Auto-picked by JLCPCB!</td>
         </tr>
         <tr>
@@ -242,8 +241,8 @@
         </tr>
         <tr>
           <td><span class="badge b-amber">No-Solder Snap-In</span></td>
-          <td><b>Bare 2.0" ST7789V 240×320 IPS LCD</b> (12-pin 0.5mm ZIF FPC) + <b>M2×8mm</b> screws/nuts</td>
-          <td><code>ER-TFT020-2</code> (BuyDisplay) or <code>GMT020-01</code></td>
+          <td><b>Bare 2.0" ST7789V 240×320 IPS LCD</b> (14-pin 0.5mm ZIF FPC) + <b>M2×8mm</b> screws/nuts</td>
+          <td><b>EastRising <code>ER-TFT020-3</code></b> (non-touch, BuyDisplay)</td>
           <td>Buy <b>5–6 pcs</b> directly to your home</td>
         </tr>
       </tbody>
@@ -365,31 +364,31 @@
   <!-- STEP 4: CASE + BARE LCD + HARDWARE -->
   <section class="step">
     <div class="step-head">
-      <h2>4. Phase 3 — Order the 13.3 mm Case, Bare 2.0" LCD &amp; M2×8mm Screws</h2>
+      <h2>4. Phase 3 — Order the 13.85 mm Case, Bare <code>ER-TFT020-3</code> LCD &amp; M2×8mm Screws</h2>
       <span class="badge b-amber">Combine Shipping With Your PCBA!</span>
     </div>
     <ul class="checklist">
       <li>
         <input type="checkbox" data-id="s11" />
         <div class="item-body">
-          <b>Add the 3 v3.1 Case STLs to JLC3DP (or CNC Aluminum!):</b> Upload from <code>case/v3/out/</code> <button class="copy-btn" data-copy="/home/zoan/Documents/GitHub/ironbond/case/v3/out">Copy Folder</button>
+          <b>Add the 3 v3.2 Case STLs to JLC3DP (or CNC Aluminum!):</b> Upload from <code>case/v3/out/</code> <button class="copy-btn" data-copy="/home/zoan/Documents/GitHub/ironbond/case/v3/out">Copy Folder</button>
           <span class="item-note">
             • <code>ironbond-v3-front-shell.stl</code> &amp; <code>ironbond-v3-back-shell.stl</code> → <b>8001 Transparent Resin</b> (shows off the silicon!) or <b>PA12-MJF Black</b> (or CNC 6061 Aluminum for a flagship metal body!).<br/>
-            • <code>ironbond-v3-button-caps.stl</code> → <b>Imagine Black</b> or <b>PA12-MJF Black</b> (crisp dark buttons with built-in Ø1.7mm actuator boss!).
+            • <code>ironbond-v3-button-caps.stl</code> → <b>Imagine Black</b> or <b>PA12-MJF Black</b> (inverted plate for zero SLA supports on the Ø1.9mm actuator boss!).
           </span>
         </div>
       </li>
       <li>
         <input type="checkbox" data-id="s12" />
         <div class="item-body">
-          <b>Order Bare 2.0" ST7789V 240×320 IPS LCD Panels (12-pin 0.5mm ZIF FPC):</b> Order <b>EastRising <code>ER-TFT020-2</code></b> (<a class="ext" href="https://www.buydisplay.com/ips-2-inch-tft-lcd-display-240x320-st7789-controller" target="_blank">BuyDisplay.com</a>, ~$4.50/ea) or <b>GoldenMorning <code>GMT020-01</code></b>.
-          <span class="item-note">Locked 12-pin 0.5mm SPI pinout: <code>1=GND, 2=LEDK, 3=LEDA, 4=VCC(3V3), 5=GND, 6=GND, 7=D/C, 8=CS, 9=SCL, 10=SDA, 11=RST, 12=GND</code>. Because <code>J2</code> is dual-contact (<code>C2856829</code>), it mates cleanly with either top- or bottom-contact FPC ribbons!</span>
+          <b>Order Bare 2.0" ST7789V 240×320 IPS LCD Panels (14-pin 0.50mm ZIF Plug-In):</b> Order <b>EastRising <code>ER-TFT020-3</code></b> (non-touch variant on BuyDisplay.com, ~$4.50/ea, <code>34.60 × 47.80 × 2.00 mm</code>).
+          <span class="item-note">Locked 14-pin 0.50mm ZIF pinout: <code>1=NC, 2=GND, 3=LED-, 4=LED+, 5=GND, 6=/RESET, 7=RS(DC), 8=SDA(MOSI), 9=SCK, 10=VDD, 11=IOVDD, 12=CS, 13=GND, 14=NC</code>. <i>Do NOT order <code>ER-TFT020-2</code> or <code>GMT020-01</code> (those are 0.8mm solder-bar panels!).</i></span>
         </div>
       </li>
       <li>
         <input type="checkbox" data-id="s13" />
         <div class="item-body">
-          <b>Fasteners &amp; Cushion Tape (Amazon):</b> <b><code>M2 × 8 mm</code></b> pan-head screws <i>(NOT M2×10 mm!)</i> + <code>M2</code> DIN 934 hex nuts (any M2 assortment kit, ~$8) + <code>0.5–0.6 mm</code> non-conductive double-sided foam tape.
+          <b>Fasteners &amp; Cushion Tape (Amazon):</b> <b><code>M2 × 8 mm</code></b> pan-head screws <i>(NOT M2×10 mm!)</i> + <code>M2</code> DIN 934 hex nuts (any M2 assortment kit, ~$8) + <code>0.5–0.6 mm</code> non-conductive Poron/foam tape (for 4 tiny PCB corner cushion pads + 2 LCD backing strips).
         </div>
       </li>
     </ul>

@@ -71,15 +71,15 @@
       <button data-cam="hero" class="active">3/4 Hero</button>
       <button data-cam="front">Front</button>
       <button data-cam="back">Back Silicon</button>
-      <button data-cam="edge">13.3mm Edge</button>
+      <button data-cam="edge">13.85mm Edge</button>
     </div>
   </div>
 
   <div class="specs">
-    <b>Outer Size:</b> 53.9 × 99.9 × 13.3 mm (credit-card width!)<br/>
+    <b>Outer Size:</b> 53.9 × 99.9 × 13.85 mm (credit-card width!)<br/>
     <b>PCB:</b> 46 × 92 × 1.2 mm · 4-Layer ENIG · 0 DRC violations<br/>
     <b>Silicon:</b> STM32U585 + TROPIC01 + OPTIGA + ATECC608B<br/>
-    <b>Display:</b> Bare 2.0" ST7789V IPS (ER-TFT020-2 / 12-pin ZIF)
+    <b>Display:</b> Bare 2.0" ST7789V IPS (ER-TFT020-3 / 14-pin ZIF)
   </div>
 </div>
 <div id="status">Loading real v3 STLs & 4-layer PCB renders…</div>
@@ -128,8 +128,8 @@ const shellMat = new THREE.MeshPhysicalMaterial({
 });
 const capMat = new THREE.MeshStandardMaterial({ color: 0x1b2028, roughness: 0.42, metalness: 0.12 });
 
-// Coordinate offset to center PCB (46x92, Z_mid=6.65) at origin
-const CX = 23.0, CY = 46.0, CZ = 6.65;
+// Coordinate offset to center PCB (46x92, Z_mid=6.925) at origin
+const CX = 23.0, CY = 46.0, CZ = 6.925;
 
 const gBack = new THREE.Group();
 const gPcb = new THREE.Group();
@@ -156,7 +156,7 @@ const pcbBox = new THREE.Mesh(
   new THREE.BoxGeometry(46.0, 92.0, 1.2),
   [pcbEdgeMat, pcbEdgeMat, pcbEdgeMat, pcbEdgeMat, pcbFrontMat, pcbBackMat],
 );
-pcbBox.position.set(0, 0, 7.2 - CZ);
+pcbBox.position.set(0, 0, 7.4 - CZ);
 gPcb.add(pcbBox);
 
 // 3D silicon blocks on back of PCB for realism
@@ -167,14 +167,14 @@ const addBlock = (grp, w, h, t, bx, by, bz, mat) => {
   m.position.set(bx - CX, by - CY, bz - CZ);
   grp.add(m);
 };
-addBlock(gPcb, 7.0, 7.0, 0.60, 23.0, 54.0, 6.6 - 0.30, chipMat); // STM32U585
-addBlock(gPcb, 4.0, 4.0, 0.85, 11.0, 52.8, 6.6 - 0.425, chipMat); // TROPIC01
-addBlock(gPcb, 3.0, 3.0, 0.60, 32.5, 69.5, 6.6 - 0.30, chipMat); // OPTIGA
-addBlock(gPcb, 3.0, 2.0, 0.60, 13.5, 69.5, 6.6 - 0.30, chipMat); // ATECC608B
-addBlock(gPcb, 8.94, 7.30, 3.21, 23.0, 3.2, 6.6 - 1.605, metalMat); // USB-C
-addBlock(gPcb, 10.4, 5.12, 2.0, 23.0, 24.6, 6.6 - 1.00, new THREE.MeshStandardMaterial({ color: 0xf1f5f9 })); // ZIF
+addBlock(gPcb, 7.0, 7.0, 0.60, 23.0, 54.0, 6.8 - 0.30, chipMat); // STM32U585
+addBlock(gPcb, 4.0, 4.0, 0.85, 11.0, 52.8, 6.8 - 0.425, chipMat); // TROPIC01
+addBlock(gPcb, 3.0, 3.0, 0.60, 32.5, 69.5, 6.8 - 0.30, chipMat); // OPTIGA
+addBlock(gPcb, 3.0, 2.0, 0.60, 13.5, 69.5, 6.8 - 0.30, chipMat); // ATECC608B
+addBlock(gPcb, 8.94, 7.30, 3.21, 23.0, 3.2, 6.8 - 1.605, metalMat); // USB-C
+addBlock(gPcb, 11.4, 5.12, 2.0, 23.0, 24.6, 6.8 - 1.00, new THREE.MeshStandardMaterial({ color: 0xf1f5f9 })); // 14P ZIF
 for (const bx of [8, 18, 28, 38]) {
-  addBlock(gPcb, 5.1, 5.1, 1.5, bx, 19.0, 7.8 + 0.75, metalMat);
+  addBlock(gPcb, 5.1, 5.1, 1.5, bx, 19.0, 8.0 + 0.75, metalMat);
 }
 
 // Bare 2.0" ST7789V IPS LCD with live UI canvas
@@ -203,16 +203,16 @@ function makeScreenTex() {
   }
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-addBlock(gLcd, 35.8, 52.1, 2.3, 23.0, 57.6, 7.8 + 0.6 + 1.15, new THREE.MeshStandardMaterial({ color: 0x10141c, roughness: 0.25 }));
+addBlock(gLcd, 34.6, 47.8, 2.0, 23.0, 57.2, 8.0 + 0.6 + 1.00, new THREE.MeshStandardMaterial({ color: 0x10141c, roughness: 0.25 }));
 const scr = new THREE.Mesh(new THREE.PlaneGeometry(30.6, 40.8), new THREE.MeshBasicMaterial({ map: makeScreenTex() }));
-scr.position.set(0, 59.0 - CY, 7.8 + 0.6 + 2.32 - CZ);
+scr.position.set(0, 58.6 - CY, 8.0 + 0.6 + 2.02 - CZ);
 gLcd.add(scr);
 
 // Load REAL OpenSCAD exported STLs
 const stl = new STLLoader();
 let loaded = 0;
 const onDone = () => {
-  if (++loaded === 2) document.getElementById('status').textContent = 'Loaded real ironbond-v3.1 STLs & 4-layer PCB · 0 DRC / 0 CSG collisions';
+  if (++loaded === 2) document.getElementById('status').textContent = 'Loaded real ironbond-v3.2 STLs & 4-layer PCB · 0 DRC / 0 CSG collisions';
 };
 
 stl.load('./out/ironbond-v3-back-shell.stl', (geo) => {
@@ -228,18 +228,18 @@ stl.load('./out/ironbond-v3-front-shell.stl', (geo) => {
   // Undo the print-bed 180-deg X flip from ironbond_v3.scad!
   const m = new THREE.Mesh(geo, shellMat);
   m.rotation.x = Math.PI;
-  m.position.set(-CX, 92.0 - CY, 13.3 - CZ);
+  m.position.set(-CX, 92.0 - CY, 13.85 - CZ);
   gFront.add(m);
   onDone();
 });
 
-// 4 installed button caps (with Ø1.70mm actuator boss + 0.85mm axial play!)
+// 4 installed button caps (with Ø1.90mm actuator boss + 1.10mm axial play!)
 for (const bx of [8, 18, 28, 38]) {
   const fl = new THREE.Mesh(new THREE.CylinderGeometry(4.1, 4.1, 1.2, 32), capMat);
-  fl.rotation.x = Math.PI / 2; fl.position.set(bx - CX, 19.0 - CY, 9.3 + 0.35 + 0.6 - CZ);
+  fl.rotation.x = Math.PI / 2; fl.position.set(bx - CX, 19.0 - CY, 9.5 + 0.35 + 0.6 - CZ);
   gCaps.add(fl);
-  const sh = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 2.9, 3.35, 32), capMat);
-  sh.rotation.x = Math.PI / 2; sh.position.set(bx - CX, 19.0 - CY, 9.3 + 0.35 + 1.2 + 1.675 - CZ);
+  const sh = new THREE.Mesh(new THREE.CylinderGeometry(2.9, 2.9, 3.70, 32), capMat);
+  sh.rotation.x = Math.PI / 2; sh.position.set(bx - CX, 19.0 - CY, 9.5 + 0.35 + 1.2 + 1.85 - CZ);
   gCaps.add(sh);
 }
 

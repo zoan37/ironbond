@@ -286,17 +286,18 @@ int btc_parse_psbt(const uint8_t *psbt, size_t len, uint32_t fp, btc_tx_t *tx, c
         *why = "Not a PSBT";
         return -1;
     }
-    bool have_tx = false;
+    bool have_tx = false, have_ver = false;
     while ((rc = next_kv(&r, &kv)) == 1) {
         if (kv.key[0] == 0x00) {  // PSBT_GLOBAL_UNSIGNED_TX
             if (have_tx || kv.klen != 1 || parse_unsigned_tx_limit(kv.val, kv.vlen, DOGE_MAX_OUTPUT_SHIBES, tx, why))
                 goto bad;
             have_tx = true;
         } else if (kv.key[0] == 0xfb) {  // PSBT_GLOBAL_VERSION
-            if (kv.klen != 1 || kv.vlen != 4 || le32(kv.val) != 0) {
+            if (have_ver || kv.klen != 1 || kv.vlen != 4 || le32(kv.val) != 0) {
                 *why = "Only PSBT version 0 is supported";
                 return -1;
             }
+            have_ver = true;
         }  // other global fields (xpubs, proprietary) don't change what is signed
     }
     if (rc < 0 || !have_tx)

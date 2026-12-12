@@ -282,7 +282,11 @@ static bool same_addr(const xmr_addr_t *a, const xmr_addr_t *b)
 
 int xmr_tx_build(xmr_tx_t *tx)
 {
-    uint8_t r[32], ctx[32], view_sec[32], deriv[32];
+    uint8_t r[32], rj[32], ctx[32], view_sec[32], deriv[32];
+    memset(r, 0, sizeof(r));
+    memset(rj, 0, sizeof(rj));
+    memset(view_sec, 0, sizeof(view_sec));
+    memset(deriv, 0, sizeof(deriv));
     size_t n_std = 0, n_sub = 0, single_sub = 0;
     SHA3_CTX c;
     int rc = -1;
@@ -330,7 +334,6 @@ int xmr_tx_build(xmr_tx_t *tx)
 
     for (size_t j = 0; j < tx->n_out; j++) {
         xmr_dest_t *d = &tx->dst[j];
-        uint8_t rj[32];
         memcpy(rj, r, 32);
         if (need_additional) {  // per-output key: r_j*G, or r_j*D for a subaddress
             bignum256modm rjs;
@@ -464,6 +467,7 @@ int xmr_tx_build(xmr_tx_t *tx)
     rc = 0;
 out:
     hw_zeroize(r, sizeof(r));
+    hw_zeroize(rj, sizeof(rj));
     hw_zeroize(view_sec, sizeof(view_sec));
     hw_zeroize(deriv, sizeof(deriv));
     return rc;

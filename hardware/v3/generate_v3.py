@@ -62,19 +62,20 @@ MOUNT_HOLES: List[Tuple[float, float]] = [
 MOUNT_DRILL = 2.4       # M2 generous clearance hole (NPTH, 0.4mm radial/diametral margin)
 MOUNT_KEEPOUT_R = 2.4   # Copper & inner-plane keepout radius around each M2 hole
 
-# Milled FPC ribbon pass-through slot below bare 2.0" LCD chin
+# Milled FPC ribbon pass-through slot below bare 2.0" LCD chin (10.0 x 2.0 mm, R=0.8mm rounded ends!)
 FPC_SLOT_CX = 23.0
 FPC_SLOT_CY = 30.2
-FPC_SLOT_W = 9.0
-FPC_SLOT_H = 1.8
+FPC_SLOT_W = 10.0
+FPC_SLOT_H = 2.0
+FPC_SLOT_R = 0.8
 
-# Bare 2.0" ST7789V 240x320 IPS LCD panel (ER-TFT020-2 / GMT020-01: 35.8 x 52.1 mm max envelope)
+# Bare 2.0" ST7789V 240x320 IPS LCD panel (EastRising ER-TFT020-3: 34.60 x 47.80 x 2.00 mm, 14-pin 0.50mm ZIF!)
 LCD_CX = 23.0
-LCD_CY = 57.6
-LCD_W = 35.8
-LCD_H = 52.1
+LCD_CY = 57.2
+LCD_W = 34.6
+LCD_H = 47.8
 LCD_AA_CX = 23.0
-LCD_AA_CY = 59.0
+LCD_AA_CY = 58.6
 LCD_AA_W = 30.6
 LCD_AA_H = 40.8
 
@@ -273,7 +274,17 @@ class Board:
         self.net_id(net)
         for (x1, y1), (x2, y2) in zip(pts, pts[1:]):
             if math.hypot(x2 - x1, y2 - y1) > 1e-4:
-                self.traces.append(Trace(round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4), width, layer, net))
+                rx1, ry1, rx2, ry2 = round(x1, 4), round(y1, 4), round(x2, 4), round(y2, 4)
+                # Deduplicate identical segments on same layer/net
+                dup = False
+                for t in self.traces:
+                    if t.layer == layer and t.net == net and abs(t.width - width) < 1e-4:
+                        if ((t.x1 == rx1 and t.y1 == ry1 and t.x2 == rx2 and t.y2 == ry2) or
+                            (t.x1 == rx2 and t.y1 == ry2 and t.x2 == rx1 and t.y2 == ry1)):
+                            dup = True
+                            break
+                if not dup:
+                    self.traces.append(Trace(rx1, ry1, rx2, ry2, width, layer, net))
 
     def add_via(self, x: float, y: float, net: str, drill: float = VIA_DRILL, size: float = VIA_SIZE):
         self.net_id(net)
@@ -424,16 +435,18 @@ def fp_usbc_hro_m12(net_map: Dict[str, str]) -> List[Pad]:
     ]
 
 
-def fp_fpc12_xunpu(net_map: Dict[str, str]) -> List[Pad]:
-    """Official XUNPU FPC-05FB-12PH20 (LCSC C2856829, dual-sided top+bottom contact) land pattern.
-    Signal pads: 12x (0.30x1.25mm) at 0.50mm pitch, ly=+1.60mm.
-    Anchor pads: 2x (2.00x2.50mm), 0.70mm below signal pads -> ly=-0.975mm, outer edge 2.69mm past pin1 -> lx=+-4.44mm."""
+def fp_fpc14_xunpu(net_map: Dict[str, str]) -> List[Pad]:
+    """Official XUNPU FPC-05F-14PH20 (LCSC C2856800, 14-pin 0.50mm pitch ZIF for ER-TFT020-3).
+    From XUNPU FPC-05F-NPH20 official drawing (N=14):
+      Body: (14-1)*0.5 + 4.90 = 11.40 x 5.12 mm, H=2.00 mm.
+      Signal pads: 14x (0.30x1.25mm) at 0.50mm pitch, lx=-3.25+i*0.50, ly=+1.60mm.
+      Anchor pads: 2x (2.00x2.50mm), 0.70mm below signal pads -> ly=-0.975mm, outer edge 2.69mm past pin1 -> lx=+-4.94mm."""
     pads: List[Pad] = []
-    for i in range(12):
+    for i in range(14):
         n = str(i + 1)
-        pads.append(Pad(n, -2.75 + i * 0.50, 1.60, 0.30, 1.25, net_map.get(n, "")))
-    pads.append(Pad("MP1", -4.44, -0.975, 2.00, 2.50, "GND"))
-    pads.append(Pad("MP2",  4.44, -0.975, 2.00, 2.50, "GND"))
+        pads.append(Pad(n, -3.25 + i * 0.50, 1.60, 0.30, 1.25, net_map.get(n, "")))
+    pads.append(Pad("MP1", -4.94, -0.975, 2.00, 2.50, "GND"))
+    pads.append(Pad("MP2",  4.94, -0.975, 2.00, 2.50, "GND"))
     return pads
 
 
@@ -654,13 +667,15 @@ class GridRouter:
 
         # Vias:
         #   - SAME-NET vias: block `bv` within VIA_MIN_CENTER so we NEVER create touching or duplicate drills!
-        #   - OTHER-NET vias: block traces & vias with copper clearance (and >= VIA_MIN_CENTER).
+        #   - OTHER-NET vias: block traces & vias with copper clearance AND >= 0.67mm whenever one is a plane via (GND/3V3)
+        #     so opposite-net inner-plane antipads (d=0.85mm) NEVER clip a plane via's 0.45mm inner annular ring!
         for v in self.b.vias:
             if v.net == net:
                 mark_circle(bv, v.x, v.y, VIA_MIN_CENTER + 0.04)
                 continue
             r_tr = v.size / 2 + MIN_CLEARANCE + width / 2 + 0.05
-            r_vi = max(v.size / 2 + MIN_CLEARANCE + VIA_SIZE / 2 + 0.05, VIA_MIN_CENTER + 0.04)
+            plane_guard = 0.68 if (v.net in ("GND", "3V3") or net in ("GND", "3V3")) else 0.0
+            r_vi = max(v.size / 2 + MIN_CLEARANCE + VIA_SIZE / 2 + 0.05, VIA_MIN_CENTER + 0.04, plane_guard)
             mark_circle(bf, v.x, v.y, r_tr)
             mark_circle(bb, v.x, v.y, r_tr)
             mark_circle(bv, v.x, v.y, r_vi)
@@ -911,23 +926,24 @@ def build_v3() -> Board:
         lcsc="C20917", mpn="AO3400A", source="LCSC",
         cpl_rot_offset=180.0, mask_exp_side=0.040,
         pads=fp_sot23_3({"1": "LCD_BL", "2": "GND", "3": "LCD_LEDK"}),
-        pin1_dot=(-1.6, -1.6),
+        pin1_dot=(-1.85, -1.95),
     ))
 
-    # J2: XUNPU FPC-05FB-12PH20 Dual-Contact 12-Pin 0.5mm ZIF (LCSC C2856829)
-    # Placed at Y=24.6 -> anchor pads at Y=25.575 (2.475mm below slot edge at Y=29.3 for relaxed S-bend & clean SW2/SW3 clearance!)
-    # Locked to ER-TFT020-2 / GMT020-01 12-pin pinout:
-    #   1=GND, 2=LEDK, 3=LEDA, 4=VCC(3V3), 5=GND, 6=GND, 7=DC, 8=CS, 9=SCK, 10=MOSI, 11=RST, 12=GND
+    # J2: XUNPU FPC-05F-14PH20 14-Pin 0.50mm ZIF Connector (LCSC C2856800)
+    # Placed at Y=24.6 -> anchor pads at Y=25.575 (2.375mm below slot edge at Y=29.2 for relaxed S-bend & clean SW2/SW3 clearance!)
+    # Locked to EastRising ER-TFT020-3 (true 0.50mm ZIF plug-in 2.0" ST7789V IPS!) exact 14-pin pinout:
+    #   1=NC, 2=GND, 3=LED-, 4=LED+, 5=GND, 6=/RESET, 7=RS(DC), 8=SDA(MOSI), 9=SCK, 10=VDD(3V3), 11=IOVDD(3V3), 12=CS, 13=GND, 14=NC
     b.add_comp(Component(
-        ref="J2", value="FPC-12P-0.5mm", footprint="Connector_FFC-FPC:XUNPU_FPC-05FB-12PH20_1x12-2MP_P0.50mm",
-        x=23.0, y=24.6, rot=180.0, layer="B.Cu", body_w=10.40, body_h=5.12,
-        lcsc="C2856829", mpn="FPC-05FB-12PH20", source="LCSC",
+        ref="J2", value="FPC-14P-0.5mm", footprint="Connector_FFC-FPC:XUNPU_FPC-05F-14PH20_1x14-2MP_P0.50mm",
+        x=23.0, y=24.6, rot=180.0, layer="B.Cu", body_w=11.40, body_h=5.12,
+        lcsc="C2856800", mpn="FPC-05F-14PH20", source="LCSC",
         cpl_rot_offset=0.0, mask_exp_side=0.025,
-        pads=fp_fpc12_xunpu({
-            "1": "GND", "2": "LCD_LEDK", "3": "LCD_LEDA", "4": "3V3",
-            "5": "GND", "6": "GND", "7": "LCD_DC", "8": "LCD_CS",
-            "9": "LCD_SCK", "10": "LCD_MOSI", "11": "LCD_RST", "12": "GND",
-        }), pin1_dot=(-3.3, 2.3),
+        pads=fp_fpc14_xunpu({
+            "1": "", "2": "GND", "3": "LCD_LEDK", "4": "LCD_LEDA",
+            "5": "GND", "6": "LCD_RST", "7": "LCD_DC", "8": "LCD_MOSI",
+            "9": "LCD_SCK", "10": "3V3", "11": "3V3", "12": "LCD_CS",
+            "13": "GND", "14": "",
+        }), pin1_dot=(-3.8, 2.3),
     ))
 
     # J3: 6-Pad 1.27mm SWD / Recovery Pogo Strip (pin 1 = 3V3 marked with silk dot!)
@@ -988,25 +1004,25 @@ def build_v3() -> Board:
     # R4, R5: I2C1 4.7k pull-ups
     add_0603("R4", "4.7k", 21.5, 70.5, 90.0, "I2C_SCL", "3V3", "C23162", "0603WAF4701T5E")
     add_0603("R5", "4.7k", 24.5, 70.5, 90.0, "I2C_SDA", "3V3", "C23162", "0603WAF4701T5E")
-    # R6 (OPTIGA RST 10k pull-up), R7 (BOOT0 10k pull-down), R8 (Q1 Gate 10k pull-down), R9 (Backlight 4.7R Basic!)
+    # R6 (OPTIGA RST 10k pull-up), R7 (BOOT0 10k pull-down), R8 (Q1 Gate 10k pull-down), R9 (Backlight 10R Basic -> 35-40mA safe!)
     add_0603("R6", "10k",  37.5, 69.5, 90.0, "OPT_RST", "3V3", "C25804", "0603WAF1002T5E")
     add_0603("R7", "10k",  28.5, 63.0, 90.0, "BOOT0",   "GND", "C25804", "0603WAF1002T5E")
     add_0603("R8", "10k",  35.0, 12.8,  0.0, "LCD_BL",  "GND", "C25804", "0603WAF1002T5E")
-    add_0603("R9", "4.7R", 35.0, 23.0,  0.0, "3V3", "LCD_LEDA", "C23164", "0603WAF470JT5E")
+    add_0603("R9", "10R",  35.0, 23.0,  0.0, "3V3", "LCD_LEDA", "C22775", "0603WAF1000T5E")
 
-    # C1: STM32 VCAP 4.7uF tucked right below U1.22 (X=21.25, Y=50.56) -> <=2.1mm stub, clearing LCD_BL at X=21.75!
-    add_0603("C1", "4.7uF", 20.95, 47.7, -90.0, "VCAP", "GND", "C19666", "CL10A475KO8NNNC")
+    # C1: STM32 VCAP 4.7uF tucked right below U1.22 (Y=47.45 -> >=0.25mm mask-to-GND-trace clearance, ~2.5mm VCAP stub!)
+    add_0603("C1", "4.7uF", 20.95, 47.45, -90.0, "VCAP", "GND", "C19666", "CL10A475KO8NNNC")
     # STM32 VDD/VDDA/VBAT decoupling caps pulled tightly against their supply pins!
     add_0603("C2",  "100nF", 29.8, 57.2, 90.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")  # near U1.1 VBAT & U1.48 VDD
     add_0603("C3",  "100nF", 29.8, 52.6, 90.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")  # near U1.9 VDDA (100nF)
-    add_0603("C15", "1uF",   32.4, 52.6, 90.0, "3V3", "GND", "C15849", "CL10A105KB8NNNC")    # near U1.9 VDDA (1uF per AN5373!)
+    add_0603("C15", "1uF",   31.8, 52.6, 90.0, "3V3", "GND", "C15849", "CL10A105KB8NNNC")    # near U1.9 VDDA (1uF per AN5373!)
     add_0603("C4",  "100nF", 16.8, 60.2,  0.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")  # near U1.36 VDD
     add_0603("C5",  "100nF", 18.0, 48.0, 90.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")  # near U1.24 VDD
-    add_0603("C6",  "4.7uF", 30.8, 44.5, 90.0, "3V3", "GND", "C19666", "CL10A475KO8NNNC")    # bulk 3V3
-    # TROPIC01 3x 100nF VCC decoupling pulled tight against pins 1, 11, 24!
+    add_0603("C6",  "10uF",  31.2, 44.5, 90.0, "3V3", "GND", "C19702", "CL10A106KP8NNNC")    # 10uF MCU bulk 3V3 (per ST DS13086!)
+    # TROPIC01 3x 100nF VCC decoupling (C8/C9 spaced cleanly so inner-plane antipads keep full 0.45mm ring!)
     add_0603("C7", "100nF", 11.2, 57.4,  0.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")
-    add_0603("C8", "100nF",  6.4, 54.6, 90.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")
-    add_0603("C9", "100nF",  6.4, 50.6, 90.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")
+    add_0603("C8", "100nF",  6.4, 55.1, 90.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")
+    add_0603("C9", "100nF",  6.4, 50.1, 90.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")
     # OPTIGA + ATECC 100nF decoupling
     add_0603("C10", "100nF", 32.5, 73.6, 0.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")
     add_0603("C11", "100nF", 13.5, 73.6, 0.0, "3V3", "GND", "C14663", "CC0603KRX7R9BB104")
@@ -1100,16 +1116,16 @@ def build_v3() -> Board:
     fanout_plane("J1", "A1",  0.40, 1.30, 0.22)
     fanout_plane("J1", "A12",-0.40, 1.30, 0.22)
 
-    # J2 FPC power/GND pins (1=GND, 4=3V3, 5=GND, 6=GND, 12=GND) — bridge 5+6 to one GND via, fan out MP1/MP2 OUTSIDE pads!
-    fanout_plane("J2", "1",   0.00, -1.05, 0.16)
-    fanout_plane("J2", "4",   0.00, -1.05, 0.16)
-    p5_j2, p6_j2 = b.pad_pos("J2", "5"), b.pad_pos("J2", "6")
-    b.route([p5_j2, (p5_j2[0], p5_j2[1] - 1.75), (p6_j2[0], p6_j2[1] - 1.75), p6_j2], 0.16, "B.Cu", "GND")
-    b.add_via((p5_j2[0] + p6_j2[0]) / 2.0, p5_j2[1] - 1.75, "GND")
-    fanout_plane("J2", "12",  0.00, -1.05, 0.16)
-    # MP1 (X=18.56, Y=24.575) & MP2 (X=27.44, Y=24.575): place GND vias cleanly OUTSIDE anchor pads!
-    fanout_plane("J2", "MP1", -1.45, 0.00, 0.26)
-    fanout_plane("J2", "MP2",  1.45, 0.00, 0.26)
+    # J2 14-pin FPC power/GND pins (ER-TFT020-3: 2=GND, 5=GND, 10=VDD, 11=IOVDD, 13=GND)
+    fanout_plane("J2", "2",   0.00, -1.05, 0.16)
+    fanout_plane("J2", "5",   0.00, -1.05, 0.16)
+    p10_j2, p11_j2 = b.pad_pos("J2", "10"), b.pad_pos("J2", "11")
+    b.route([p10_j2, (p10_j2[0], p10_j2[1] - 1.05), (p11_j2[0], p11_j2[1] - 1.05), p11_j2], 0.16, "B.Cu", "3V3")
+    b.add_via((p10_j2[0] + p11_j2[0]) / 2.0, p10_j2[1] - 1.05, "3V3")
+    fanout_plane("J2", "13",  0.00, -1.05, 0.16)
+    # MP1 & MP2: place GND vias cleanly BELOW anchor pads (clear of USB_DM at X=16.40 and J2 signal pads!)
+    fanout_plane("J2", "MP1",  0.00, -1.65, 0.26)
+    fanout_plane("J2", "MP2",  0.00, -1.65, 0.26)
 
     fanout_plane("J3", "1",  0.00,  1.50, 0.20)
     fanout_plane("J3", "5",  0.00,  1.50, 0.20)
@@ -1257,14 +1273,14 @@ def build_v3() -> Board:
     e_optrst_u1 = esc("U1", "20",  1.50, -4.00, MIN_TRACE_W, vert_first=True)
     e_bl_u1     = esc("U1", "21",  1.30, -4.50, MIN_TRACE_W, vert_first=True)
 
-    # Monotonic vertical-first fanout on J2 FPC pins (ER-TFT020-2 / GMT020-01 pinout: 2,3,7,8,9,10,11)
-    e_ledk_j2 = esc("J2", "2",  -1.50, -2.40, 0.22, vert_first=True)
-    e_leda_j2 = esc("J2", "3",  -1.10, -3.00, 0.22, vert_first=True)
-    e_dc_j2   = esc("J2", "7",  -0.60, -2.80, MIN_TRACE_W, vert_first=True)
-    e_cs_j2   = esc("J2", "8",  -0.10, -3.40, MIN_TRACE_W, vert_first=True)
-    e_sck_j2  = esc("J2", "9",   0.40, -4.00, MIN_TRACE_W, vert_first=True)
-    e_mosi_j2 = esc("J2", "10",  0.90, -2.50, MIN_TRACE_W, vert_first=True)
-    e_rst_j2  = esc("J2", "11",  1.40, -1.80, MIN_TRACE_W, vert_first=True)
+    # Non-crossing vertical-first fanout on J2 14-pin FPC pins (ER-TFT020-3: 3=LEDK, 4=LEDA, 6=RST, 7=DC, 8=MOSI, 9=SCK, 12=CS)
+    e_ledk_j2 = esc("J2", "3",  -1.40, -2.00, 0.22, vert_first=True)
+    e_leda_j2 = esc("J2", "4",  -0.80, -3.40, 0.22, vert_first=True)
+    e_rst_j2  = esc("J2", "6",   0.00, -2.40, MIN_TRACE_W, vert_first=True)
+    e_dc_j2   = esc("J2", "7",   0.00, -3.00, MIN_TRACE_W, vert_first=True)
+    e_mosi_j2 = esc("J2", "8",   0.00, -3.60, MIN_TRACE_W, vert_first=True)
+    e_sck_j2  = esc("J2", "9",   0.50, -4.20, MIN_TRACE_W, vert_first=True)
+    e_cs_j2   = esc("J2", "12",  1.00, -2.20, MIN_TRACE_W, vert_first=True)
 
     e_optrst_u3 = esc("U3", "9", -0.90,  0.00, MIN_TRACE_W, vert_first=False)
     e_optrst_r6 = esc("R6", "1",  0.00,  0.00)
@@ -1422,7 +1438,7 @@ def run_drc(b: Board) -> Tuple[List[str], Dict[str, float]]:
             if d < MIN_CLEARANCE - 1e-6:
                 errors.append(f"TRACE-TRACE {t1.layer} {t1.net}({t1.x1},{t1.y1})-({t1.x2},{t1.y2}) <-> {t2.net}({t2.x1},{t2.y1})-({t2.x2},{t2.y2}) gap={d:.3f}mm")
 
-    # 3. Trace-to-pad clearance
+    # 3. Trace-to-pad clearance + mask-opening-to-trace clearance (>= 0.09mm JLCPCB rule!)
     for t in b.traces:
         for pname, c, p in all_pads:
             if p.net == t.net:
@@ -1434,8 +1450,12 @@ def run_drc(b: Board) -> Tuple[List[str], Dict[str, float]]:
                 stats["min_trace_pad"] = d
             if d < MIN_CLEARANCE - 1e-6:
                 errors.append(f"TRACE-PAD {t.layer} {t.net}({t.x1},{t.y1})-({t.x2},{t.y2}) <-> {pname}({p.net}) gap={d:.3f}mm")
+            if p.mask and not c.ref.startswith("FID"):
+                dm = _dist_seg_rect(t.x1, t.y1, t.x2, t.y2, p.wx, p.wy, p.wsx + 2 * c.mask_exp_side, p.wsy + 2 * c.mask_exp_side) - t.width / 2.0
+                if dm < 0.090 - 1e-6:
+                    errors.append(f"MASK-TRACE {t.layer} {t.net}({t.x1},{t.y1})-({t.x2},{t.y2}) <-> {pname} mask_gap={dm:.4f}mm < 0.090mm")
 
-    # 4. Via clearances (ALL-NET drill spacing + non-thermal via-in-pad prohibition + edge/slot/mount)
+    # 4. Via clearances (ALL-NET drill spacing + inner-plane antipad ring + non-thermal via-in-pad prohibition + edge/slot/mount)
     for i, v in enumerate(b.vias):
         vr = v.size / 2.0
         de = _dist_to_board_edge(v.x, v.y) - vr
@@ -1458,6 +1478,11 @@ def run_drc(b: Board) -> Tuple[List[str], Dict[str, float]]:
                 stats["min_via_other"] = d
             if d < MIN_CLEARANCE - 1e-6:
                 errors.append(f"VIA-VIA {v.net}({v.x},{v.y}) <-> {v2.net}({v2.x},{v2.y}) gap={d:.3f}mm")
+            # Inner-plane antipad-to-plane-via annular ring check: an opposite-net antipad (d = v.size + 0.40) must NOT clip a plane via's copper!
+            if (v.net in ("GND", "3V3")) or (v2.net in ("GND", "3V3")):
+                req_cc = (v.size + v2.size + 0.40) / 2.0
+                if cc < req_cc - 1e-6:
+                    errors.append(f"PLANE-ANTIPAD-CLIP {v.net}({v.x},{v.y}) <-> {v2.net}({v2.x},{v2.y}) cc={cc:.3f}mm < {req_cc:.3f}mm")
         for pname, c, p in all_pads:
             d_pad = _dist_pt_rect(v.x, v.y, p.wx, p.wy, p.wsx, p.wsy) - vr
             if p.net == v.net:
@@ -1656,8 +1681,12 @@ def export_kicad_pcb(b: Board, path: Path):
 
     sx0, sx1 = FPC_SLOT_CX - FPC_SLOT_W / 2, FPC_SLOT_CX + FPC_SLOT_W / 2
     sy0, sy1 = FPC_SLOT_CY - FPC_SLOT_H / 2, FPC_SLOT_CY + FPC_SLOT_H / 2
-    for x1, y1, x2, y2 in [(sx0, sy0, sx1, sy0), (sx1, sy0, sx1, sy1), (sx1, sy1, sx0, sy1), (sx0, sy1, sx0, sy0)]:
-        lines.append(f'  (gr_line (start {x1:.3f} {ky(y1):.3f}) (end {x2:.3f} {ky(y2):.3f}) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "{_uid(f"slot-{x1}-{y1}-{x2}")}"))')
+    slot_pts = _rounded_rect_pts(sx0, sy0, sx1, sy1, FPC_SLOT_R, segs=8)
+    for i in range(len(slot_pts)):
+        x1, y1 = slot_pts[i]
+        x2, y2 = slot_pts[(i + 1) % len(slot_pts)]
+        if math.hypot(x2 - x1, y2 - y1) > 1e-5:
+            lines.append(f'  (gr_line (start {x1:.4f} {ky(y1):.4f}) (end {x2:.4f} {ky(y2):.4f}) (stroke (width 0.1) (type solid)) (layer "Edge.Cuts") (uuid "{_uid(f"slot-{i}")}"))')
 
     for idx, (mx, my) in enumerate(MOUNT_HOLES, 1):
         lines.append(f'  (footprint "MountingHole:MountingHole_2.4mm_M2" (layer "F.Cu") (at {mx:.3f} {ky(my):.3f}) (uuid "{_uid(f"mh-{idx}")}")')
@@ -1755,7 +1784,8 @@ def export_bom_and_cpl(b: Board, bom_path: Path, cpl_path: Path):
             if c.source == "DNP":
                 continue
             layer_str = "Top" if c.layer == "F.Cu" else "Bottom"
-            rot_val = (c.rot + c.cpl_rot_offset) % 360.0
+            # JLCPCB Bottom-layer CPL convention adds 180 deg relative to Top-layer rotation offset
+            rot_val = ((180.0 if c.layer == "B.Cu" else 0.0) + c.rot + c.cpl_rot_offset) % 360.0
             w.writerow([c.ref, f"{c.x:.4f}mm", f"{c.y:.4f}mm", layer_str, f"{rot_val:.1f}"])
 
 
@@ -1872,6 +1902,10 @@ def export_gerbers_and_drill(b: Board, out_dir: Path) -> Path:
                         gw.flash_circle(p.wx, p.wy, p.wsx + 0.60)
                     else:
                         gw.flash_obround(p.wx, p.wy, p.wsx + 0.60, p.wsy + 0.60)
+        # Merge J1 locating-hole antipads with adjacent SH1/SH3 shield-slot antipads on In2.Cu (eliminates 5um copper slivers!)
+        if net_keep != "GND":
+            gw.line(18.68, 5.80, 20.11, 5.80, 1.25)
+            gw.line(25.89, 5.80, 27.32, 5.80, 1.25)
         gw.cmds.append("%LPD*%")
 
     # Track mask keepout rectangles/circles per side so silkscreen is 100% clipped clear of ALL mask openings!
@@ -1981,7 +2015,14 @@ def export_gerbers_and_drill(b: Board, out_dir: Path) -> Path:
             emit_clipped_silk_line(sl, a[0], a[1], d[0], d[1], 0.15)
         if c.pin1_dot is not None:
             dx, dy = b.local_to_world(c, c.pin1_dot[0], c.pin1_dot[1])
-            if not _pt_blocked_silk(sl, dx, dy):
+            # Check dot perimeter (r=0.225mm) clear of all mask keepouts
+            dot_ok = not _pt_blocked_silk(sl, dx, dy)
+            if dot_ok:
+                for ox, oy in ((0.225, 0), (-0.225, 0), (0, 0.225), (0, -0.225), (0.16, 0.16), (-0.16, 0.16), (0.16, -0.16), (-0.16, -0.16)):
+                    if _pt_blocked_silk(sl, dx + ox, dy + oy):
+                        dot_ok = False
+                        break
+            if dot_ok:
                 layers[sl][1].flash_circle(dx, dy, 0.45)
 
     # LCD alignment silkscreen outline on F.SilkS
@@ -2019,8 +2060,12 @@ def export_gerbers_and_drill(b: Board, out_dir: Path) -> Path:
         if math.hypot(x2 - x1, y2 - y1) > 1e-5:
             ew.line(x1, y1, x2, y2, 0.10)
     sx0, sx1, sy0, sy1 = FPC_SLOT_CX - FPC_SLOT_W / 2, FPC_SLOT_CX + FPC_SLOT_W / 2, FPC_SLOT_CY - FPC_SLOT_H / 2, FPC_SLOT_CY + FPC_SLOT_H / 2
-    for a, d in [((sx0, sy0), (sx1, sy0)), ((sx1, sy0), (sx1, sy1)), ((sx1, sy1), (sx0, sy1)), ((sx0, sy1), (sx0, sy0))]:
-        ew.line(a[0], a[1], d[0], d[1], 0.10)
+    slot_pts = _rounded_rect_pts(sx0, sy0, sx1, sy1, FPC_SLOT_R, segs=8)
+    for i in range(len(slot_pts)):
+        x1, y1 = slot_pts[i]
+        x2, y2 = slot_pts[(i + 1) % len(slot_pts)]
+        if math.hypot(x2 - x1, y2 - y1) > 1e-5:
+            ew.line(x1, y1, x2, y2, 0.10)
 
     written: List[Path] = []
     for fname, gw in layers.values():
@@ -2163,7 +2208,7 @@ def export_svg_and_png(b: Board, side: str, svg_path: Path, png_path: Path):
 def main():
     b = build_v3()
     errors, stats = run_drc(b)
-    print(f"Ironbond v3.1 4-Layer SMT PCB: {BOARD_W} x {BOARD_H} x {BOARD_THICK} mm")
+    print(f"Ironbond v3.2 4-Layer SMT PCB: {BOARD_W} x {BOARD_H} x {BOARD_THICK} mm")
     print(f"  Components: {len(b.components)} | Traces: {len(b.traces)} | Vias: {len(b.vias)} | Nets: {len(b.nets)-1}")
     print(
         f"  Exact-geometry DRC min gaps: pad-pad={stats['min_pad_pad']:.3f}mm  "

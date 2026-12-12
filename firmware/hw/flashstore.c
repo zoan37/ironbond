@@ -232,8 +232,10 @@ static int program_bytes(uint32_t off, const uint8_t *data, size_t len)  // off 
 
 static int erase_bank(int b)
 {
-    for (uint32_t o = 0; o < dev->bank_size; o += dev->page_size)
-        if (dev->erase_page((uint32_t)b * dev->bank_size + o))
+    // Erase pages in REVERSE order (last page -> page 0 header LAST!) so a power cut midway through
+    // retiring a superseded bank still leaves its page-0 header visible for fs_init() to finish erasing.
+    for (uint32_t o = dev->bank_size; o > 0; o -= dev->page_size)
+        if (dev->erase_page((uint32_t)b * dev->bank_size + (o - dev->page_size)))
             return -1;
     return 0;
 }
@@ -368,10 +370,16 @@ int fs_init(const flashstore_dev_t *d)
         if (s1 == BANK_DAMAGED_M && (int32_t)(g1 - g0) > 0)
             return -1;  // newer bank's primary header was corrupted: refuse rollback to bank 0
         cur = 0;
+        (void)take_ecc_fault();
+        if (!is_erased(bank(1), dev->bank_size) || take_ecc_fault())
+            retire_other = true;  // finish erasing any residual non-0xFF pages in inactive bank
     } else if (s1 == BANK_VALID) {
         if (s0 == BANK_DAMAGED_M && (int32_t)(g0 - g1) > 0)
             return -1;  // newer bank's primary header was corrupted: refuse rollback to bank 1
         cur = 1;
+        (void)take_ecc_fault();
+        if (!is_erased(bank(0), dev->bank_size) || take_ecc_fault())
+            retire_other = true;  // finish erasing any residual non-0xFF pages in inactive bank
     } else {
         // Auto-format ONLY demonstrably virgin (all-0xFF) flash or an interrupted
         // first-ever format (bank 0 primary header only or torn header, with the

@@ -121,14 +121,22 @@ function closeQrModal() {
 function openQrModal(chain, { verified = false } = {}) {
   const addr = currentAddrs[chain.id];
   if (!addr || !qrModal) return;
+  let svg;
+  try {
+    svg = renderPasskeyQrElement(document, addr, {
+      pxSize: 264,
+      ariaLabel: `${chain.label} receive address QR code`,
+    });
+  } catch (e) {
+    closeQrModal();
+    log(`QR render failed for ${chain.label}: ${e?.message || e}`);
+    return;
+  }
   qrDialogGen++;
   activeQrChain = chain;
   qrTitleEl.textContent = chain.title;
   qrPathEl.textContent = chain.path;
-  qrCardEl.replaceChildren(renderPasskeyQrElement(document, addr, {
-    pxSize: 264,
-    ariaLabel: `${chain.label} receive address QR code`,
-  }));
+  qrCardEl.replaceChildren(svg);
   qrAddrEl.textContent = addr;
   qrNoteEl.textContent = verified
     ? 'Verified on your Ironbond screen.'
@@ -461,9 +469,18 @@ navigator.serial?.getPorts().then((ports) => ports[0] && open(ports[0])).catch((
 // letter case can't carry anything either.
 async function account() {
   const me = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, DEFAULT_PATH));
-  if (me.status !== 'ok') throw new Error(`device answered ${me.status}`);
+  if (me.status !== 'ok') {
+    if (qrModal?.open) closeQrModal();
+    throw new Error(`device answered ${me.status}`);
+  }
   const address = me.pubkey && addressOf(me.pubkey);
   if (!address || address !== me.address?.toLowerCase()) throw new AntiExfilError('public key does not match the address');
+  // If the user switched wallets (e.g. decoy <-> 25th-word hidden wallet) since
+  // addresses were last rendered, immediately close any open QR modal so a stale
+  // address from another wallet is never left on screen.
+  if (currentAddrs.eth && currentAddrs.eth.toLowerCase() !== address) {
+    setAddressUi('Active wallet changed — click Refresh to load addresses.');
+  }
   return { address, pubkey: me.pubkey };
 }
 
@@ -832,11 +849,12 @@ async function startWalletConnect() {
     store: wcStore,
     log,
     onChange: renderSessions,
+    onRevoke: (topic) => { chrome.runtime.sendMessage({ kind: 'wc-revoke', topic }).catch(() => {}); },
     onProposal: showProposal,
-    onRequest: async ({ method, params, chainId, peer, address }) => {
+    onRequest: async ({ topic, deadline, method, params, chainId, peer, address }) => {
       const peerLabel = safeMetaStr(peer?.name, '') || safeMetaStr(peer?.url, 'a WalletConnect app', 160);
       log(`WalletConnect: ${peerLabel} asks ${method} on chain ${chainId}`);
-      const out = await chrome.runtime.sendMessage({ kind: 'wc-rpc', method, params, chainId, peer: peerLabel, address });
+      const out = await chrome.runtime.sendMessage({ kind: 'wc-rpc', topic, deadline, method, params, chainId, peer: peerLabel, address });
       return out ?? { error: { code: -32603, message: 'No answer from the extension' } };
     },
   });

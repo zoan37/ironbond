@@ -250,11 +250,17 @@ int hw_fw_stage_verify(uint32_t total_len, const uint8_t expected_img_sha256[32]
         return -1;
     }
 
+static volatile const uint32_t k_stage_valid = FW_VALID, k_stage_valid_inv = ~FW_VALID;
+
     // 3. Full 2-of-3 hybrid BIP340 Schnorr + NIST FIPS 204 ML-DSA-65 verification against compiled-in boot_keys.
     uint32_t cur_ver = active_slot_version();
     uint32_t new_ver = 0u;
     volatile uint32_t r = fw_verify(img, total_len, boot_keys, cur_ver, &new_ver, why);
-    if (hw_stm32_take_stage_ecc_fault() || r != FW_VALID || ~r != ~FW_VALID) {
+    if (hw_stm32_take_stage_ecc_fault() || r != k_stage_valid) {
+        stage_active = false;
+        return -1;
+    }
+    if (~r != k_stage_valid_inv) {
         stage_active = false;
         return -1;
     }
@@ -302,16 +308,25 @@ int hw_fw_stage_commit(const hw_fw_info_t *info)
     c.reserved = 0u;
     memcpy(c.payload_hash, info->payload_hash, 32u);
 
-    if (stage_erase_page(STAGE_COMMIT_ADDR) != 0)
+    if (stage_erase_page(STAGE_COMMIT_ADDR) != 0) {
+        stage_active = false;
+        stage_verified = false;
         return -1;
+    }
     const uint8_t *raw = (const uint8_t *)&c;
     for (uint32_t off = 0u; off < sizeof(c); off += 16u) {
-        if (stage_program16(STAGE_COMMIT_ADDR + off, raw + off) != 0)
+        if (stage_program16(STAGE_COMMIT_ADDR + off, raw + off) != 0) {
+            stage_active = false;
+            stage_verified = false;
             return -1;
+        }
     }
     (void)hw_stm32_take_stage_ecc_fault();
-    if (memcmp((const void *)(uintptr_t)STAGE_COMMIT_ADDR, raw, sizeof(c)) != 0 || hw_stm32_take_stage_ecc_fault())
+    if (memcmp((const void *)(uintptr_t)STAGE_COMMIT_ADDR, raw, sizeof(c)) != 0 || hw_stm32_take_stage_ecc_fault()) {
+        stage_active = false;
+        stage_verified = false;
         return -1;
+    }
     stage_active = false;
     stage_verified = false;
     stage_dirty = false;

@@ -168,9 +168,10 @@ export class WalletConnectWallet {
   // store: async get(key) / set(key, value) (chrome.storage.local in the extension).
   // onProposal({ id, peer, chains, methods }) - show it; call approve()/reject().
   // onRequest({ topic, peer, method, params, chainId }) -> { result } | { error }.
-  constructor({ projectId, relayUrl = 'wss://relay.walletconnect.org', metadata, store, onProposal, onRequest, onChange, log, WebSocketImpl }) {
+  constructor({ projectId, relayUrl = 'wss://relay.walletconnect.org', metadata, store, onProposal, onRequest, onChange, onRevoke, log, WebSocketImpl }) {
     Object.assign(this, { projectId, relayUrl, metadata, store, onProposal, onRequest });
     this.onChange = onChange ?? (() => {});
+    this.onRevoke = onRevoke ?? (() => {});
     this.log = log ?? (() => {});
     this.WS = WebSocketImpl ?? globalThis.WebSocket;
     this.keys = new Map();       // topic -> symKey
@@ -283,10 +284,18 @@ export class WalletConnectWallet {
   }
 
   relay(method, params) {
+    if (!this.ws || this.ws.readyState !== 1)
+      return Promise.reject(new Error('relay not connected'));
     const id = payloadId();
     return new Promise((resolve, reject) => {
       this.pending.set(id, { resolve, reject });
-      this.ws.send(JSON.stringify({ id, jsonrpc: '2.0', method, params }));
+      try {
+        this.ws.send(JSON.stringify({ id, jsonrpc: '2.0', method, params }));
+      } catch (e) {
+        this.pending.delete(id);
+        reject(e instanceof Error ? e : new Error(String(e)));
+        return;
+      }
       setTimeout(() => { if (this.pending.delete(id)) reject(new Error(`relay: no answer to ${method}`)); }, 20000);
     });
   }
@@ -418,8 +427,10 @@ export class WalletConnectWallet {
           if (typeof request.method !== 'string' || !(s.namespaces.eip155.methods ?? []).includes(request.method))  // only what the session granted
             return cacheAndReply(undefined, { code: 5101, message: `${request.method} is not in this session` });
           let out;
+          const deadline = (typeof rawDeadline === 'number' && Number.isFinite(rawDeadline) && rawDeadline > 0)
+            ? Math.min(s.expiry, rawDeadline) : s.expiry;
           try {
-            out = await this.onRequest({ topic, peer: s.peer, address: s.address, method: request.method, params: request.params, chainId: Number(chainId.split(':')[1]) });
+            out = await this.onRequest({ topic, peer: s.peer, address: s.address, deadline, method: request.method, params: request.params, chainId: Number(chainId.split(':')[1]) });
           } catch (err) {
             if (!this.sessions.has(topic)) return;
             return cacheAndReply(undefined, { code: -32603, message: err?.message || 'Internal request handler error' });
@@ -514,6 +525,7 @@ export class WalletConnectWallet {
   async forget(topic) {
     this.sessions.delete(topic);
     this.keys.delete(topic);
+    try { this.onRevoke(topic); } catch { /* ignore */ }
     const prefix = `${topic}:`;
     for (const k of [...this.replyCache.keys()]) if (k.startsWith(prefix)) this.replyCache.delete(k);
     const subId = this.subs.get(topic);

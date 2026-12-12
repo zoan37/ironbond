@@ -37,15 +37,26 @@ add_custom_command(TARGET ironbond-u585.elf POST_BUILD
 # 2. Hybrid PQ Bootloader keys (shared by ironbond-boot and ironbond-app's A/B updater)
 set(IRONBOND_BOOT_KEYS_HEADER "" CACHE FILEPATH "C header defining boot_keys[FW_KEYS] for production signing")
 option(IRONBOND_ALLOW_TEST_BOOT_KEYS "Allow public deterministic --test-keys in ironbond-boot (DEV/CI ONLY)" OFF)
-option(IRONBOND_REQUIRE_WRP "Require hardware WRP1A (pages 0..14) + SRAM_RST=0 + SRAM2_RST=0 in ironbond-boot (PRODUCTION)" OFF)
+# Production builds (explicit IRONBOND_BOOT_KEYS_HEADER) default IRONBOND_REQUIRE_WRP ON!
+set(_DEFAULT_REQUIRE_WRP OFF)
 if(IRONBOND_BOOT_KEYS_HEADER)
-    get_filename_component(BOOT_KEYS_DIR "${IRONBOND_BOOT_KEYS_HEADER}" DIRECTORY)
-    set(BOOT_KEYS_DEP "${IRONBOND_BOOT_KEYS_HEADER}")
+    set(_DEFAULT_REQUIRE_WRP ON)
+endif()
+option(IRONBOND_REQUIRE_WRP "Require hardware WRP1A (pages 0..14) + SRAM_RST=0 + SRAM2_RST=0 in ironbond-boot (PRODUCTION)" ${_DEFAULT_REQUIRE_WRP})
+set(BOOT_KEYS_DIR "${CMAKE_BINARY_DIR}/gen_boot")
+set(BOOT_KEYS_DEP "${BOOT_KEYS_DIR}/boot_keys.h")
+file(MAKE_DIRECTORY "${BOOT_KEYS_DIR}")
+if(IRONBOND_BOOT_KEYS_HEADER)
+    if(NOT EXISTS "${IRONBOND_BOOT_KEYS_HEADER}")
+        message(FATAL_ERROR "IRONBOND_BOOT_KEYS_HEADER does not exist: ${IRONBOND_BOOT_KEYS_HEADER}")
+    endif()
+    # Stage the EXACT selected header into a private directory as boot_keys.h so a stale sibling boot_keys.h can NEVER be picked up!
+    add_custom_command(OUTPUT "${BOOT_KEYS_DEP}"
+        COMMAND ${CMAKE_COMMAND} -E copy "${IRONBOND_BOOT_KEYS_HEADER}" "${BOOT_KEYS_DEP}"
+        DEPENDS "${IRONBOND_BOOT_KEYS_HEADER}"
+        COMMENT "Staging verified production boot keys header -> gen_boot/boot_keys.h")
 elseif(IRONBOND_ALLOW_TEST_BOOT_KEYS)
     message(WARNING "Building ironbond-boot with PUBLIC --test-keys (DEV/CI ONLY, NEVER SHIP!)")
-    set(BOOT_KEYS_DIR "${CMAKE_BINARY_DIR}/gen_boot")
-    set(BOOT_KEYS_DEP "${BOOT_KEYS_DIR}/boot_keys.h")
-    file(MAKE_DIRECTORY "${BOOT_KEYS_DIR}")
     add_custom_command(OUTPUT "${BOOT_KEYS_DEP}"
         COMMAND python3 "${REPO}/tools/sign_firmware.py" header --test-keys "${BOOT_KEYS_DEP}"
         DEPENDS "${REPO}/tools/sign_firmware.py"
