@@ -56,6 +56,8 @@ typedef struct {
     volatile uint32_t OTYPER;
     volatile uint32_t OSPEEDR;
     volatile uint32_t PUPDR;
+    volatile uint32_t ODR;
+    volatile uint32_t BSRR;
     volatile uint32_t AFR[2];
 } GPIO_TypeDef;
 
@@ -63,11 +65,13 @@ static RCC_TypeDef mock_rcc;
 static PWR_TypeDef mock_pwr;
 static CRS_TypeDef mock_crs;
 static GPIO_TypeDef mock_gpioa;
+static GPIO_TypeDef mock_gpiob;
 
 #define RCC   (&mock_rcc)
 #define PWR   (&mock_pwr)
 #define CRS   (&mock_crs)
 #define GPIOA (&mock_gpioa)
+#define GPIOB (&mock_gpiob)
 
 #define RCC_CR_HSI48ON          (1u << 12)
 #define RCC_CR_HSI48RDY         (1u << 13)
@@ -161,12 +165,14 @@ static uint8_t mock_usb_mmio[0x4000];
 #define USB_OTG_GINTSTS_ENUMDNE         (1u << 13)
 #define USB_OTG_GINTSTS_IEPINT          (1u << 18)
 #define USB_OTG_GINTSTS_OEPINT          (1u << 19)
+#define USB_OTG_GINTSTS_WKUPINT         (1u << 31)
 #define USB_OTG_GINTMSK_RXFLVLM         (1u << 4)
 #define USB_OTG_GINTMSK_USBSUSPM        (1u << 11)
 #define USB_OTG_GINTMSK_USBRST          (1u << 12)
 #define USB_OTG_GINTMSK_ENUMDNEM        (1u << 13)
 #define USB_OTG_GINTMSK_IEPINT          (1u << 18)
 #define USB_OTG_GINTMSK_OEPINT          (1u << 19)
+#define USB_OTG_GINTMSK_WUIM            (1u << 31)
 #define USB_OTG_GRXSTSP_EPNUM_CHNUM_Msk 0x0000000Fu
 #define USB_OTG_GRXSTSP_BCNT_Pos        4u
 #define USB_OTG_GRXSTSP_BCNT_Msk        (0x7FFu << 4)
