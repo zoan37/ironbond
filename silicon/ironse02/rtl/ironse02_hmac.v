@@ -49,6 +49,7 @@ module ironse02_hmac (
             6'd24: msg_padded = {msg[439:248], 8'h80, 248'd0, inner_bitlen};
             6'd32: msg_padded = {msg[439:184], 8'h80, 184'd0, inner_bitlen};
             6'd40: msg_padded = {msg[439:120], 8'h80, 120'd0, inner_bitlen};
+            6'd42: msg_padded = {msg[439:104], 8'h80, 104'd0, inner_bitlen};
             6'd46: msg_padded = {msg[439:72],  8'h80,  72'd0, inner_bitlen};
             default: msg_padded = {msg[439:184], 8'h80, 184'd0, inner_bitlen};
         endcase

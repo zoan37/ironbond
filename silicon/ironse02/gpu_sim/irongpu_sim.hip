@@ -566,7 +566,7 @@ public:
         w_resp_ready = get_pad_a("bidir[36].pad");
 
         w_trng_ros = parse_trng_ro_zn(js);
-        size_t pc = js.find("gen_cdiv[7].u_cd.q");
+        size_t pc = js.find("gen_cdiv[9].u_cd.q"); if (pc == std::string::npos) pc = js.find("gen_cdiv[7].u_cd.q");
         if (pc != std::string::npos) w_canary_div7 = find_json_int_after(js, "q_w", pc);
 
         ff_info = parse_ff_meta(js);
@@ -1072,9 +1072,9 @@ int main(int argc, char** argv) {
 
             // Fire single-gate transient SET glitch on `cnt` gates simultaneously!
             sim.step_cycle_gate_fault((int32_t)gbase);
-            // Settle 40 cycles post-glitch (verifies S_REL_CHK2 + lockstep catch!)
-            for (int c = 0; c < 40; ++c) sim.step_cycle();
-            attack_chip_cycles += 41ULL * (sim.W * 64);
+            // Rev 2.5: Settle 3,500 cycles post-glitch (covers FULL S_REL_CHK2 ~290 cyc + 10-slot S_PROV_FILL ~3,100 cyc!)
+            for (int c = 0; c < 3500; ++c) sim.step_cycle();
+            attack_chip_cycles += 3501ULL * (sim.W * 64);
             sim.eval_outputs();
 
             auto v_unlk   = sim.read_wire_all(sim.w_unlk);

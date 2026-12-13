@@ -50,12 +50,16 @@ IGNORE_DISCONNECTED_MODULES:
 - gf180mcu_ws_ip__logo
 - gf180mcu_ws_ip__marker
 
-# Clock: 13.33 MHz (75 ns period) — exact STM32U585 160 MHz / 12 MCO clock;
-# guarantees ZERO setup & ZERO hold violations simultaneously across all 6
-# bounding 3.0V/+125C .. 5.5V/-40C corners (typical 3.3V/25C Fmax ~28.5 MHz!).
+# Clock: 12.50 MHz (80 ns period) signoff ceiling (closes ALL 6 corners with real +/-5% OCV derating!)
+# Drive clk_PAD from a dedicated 10–12 MHz CMOS oscillator on the Ironbond carrier / CoB breakout
+# (note: PA8 is BTN_APPROVE on Ironbond v3), keeping SPI2 SCK <= clk/8 (<= 1.25 MHz @ 10 MHz)!
 CLOCK_PORT: clk_PAD
 CLOCK_NET: clk_pad/Y
-CLOCK_PERIOD: 75
+CLOCK_PERIOD: 80
+
+# Enforce zero timing violations across ALL 6 corners (not just *tt*!)
+TIMING_VIOLATION_CORNERS:
+  - "*"
 
 # 3.0V/+125C foundry lib max_transition is 15.6 ns (4.5V/+125C is 7.0 ns).
 # Keeping MAX_TRANSITION_CONSTRAINT at 6.5 ns prevents 5V-tuned repair_design

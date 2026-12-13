@@ -153,8 +153,8 @@ __global__ void k_inject_dual_ff_faults(
     uint32_t wi = cid >> 6, bi = cid & 63;
     if (wi >= W) return;
     uint64_t mask = 1ULL << bi;
-    wires[(size_t)ffs[ff_a[i]].q_w * W + wi] ^= mask;
-    wires[(size_t)ffs[ff_b[i]].q_w * W + wi] ^= mask;
+    atomicXor((unsigned long long*)&wires[(size_t)ffs[ff_a[i]].q_w * W + wi], (unsigned long long)mask);
+    atomicXor((unsigned long long*)&wires[(size_t)ffs[ff_b[i]].q_w * W + wi], (unsigned long long)mask);
 }
 
 // Compute exact per-chip Hamming-distance (gate switching activity) across ALL num_wires!
@@ -378,7 +378,7 @@ public:
         w_unlk=get_a("bidir[4].pad"); w_tamp=get_a("bidir[6].pad"); w_puf_rdy=get_a("bidir[8].pad");
         w_trng_rdy=get_a("bidir[9].pad"); w_cmd_rdy=get_a("bidir[10].pad"); w_resp_ready=get_a("bidir[36].pad");
         w_trng_ros = parse_trng_ro_zn(js);
-        size_t pc = js.find("gen_cdiv[7].u_cd.q");
+        size_t pc = js.find("gen_cdiv[9].u_cd.q"); if (pc == std::string::npos) pc = js.find("gen_cdiv[7].u_cd.q");
         if (pc != std::string::npos) w_canary_div7 = find_json_int_after(js, "q_w", pc);
         ff_info = parse_ff_meta(js);
         for (const auto& f : ff_info) {

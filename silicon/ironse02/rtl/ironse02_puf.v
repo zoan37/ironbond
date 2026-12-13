@@ -93,6 +93,8 @@ module ironse02_puf (
                 PH_CLEAR: begin
                     ro_run_q    <= 1'b0;
                     div_rst_n_q <= 1'b0;
+                    // Rev 2.7: Update pair_sel_q strictly while div_rst_n_q == 0 (zero mux-switch glitch!)
+                    pair_sel_q  <= (16'h0001 << pair_idx);
                     if (win_cnt == 10'd3) begin
                         win_cnt     <= 10'd0;
                         div_rst_n_q <= 1'b1;
@@ -123,30 +125,32 @@ module ironse02_puf (
                         win_cnt  <= win_cnt + 10'd1;
                     end
                 end
-                default: begin // PH_SETTLE (8 full clk cycles with both rings STOPPED!)
+                default: begin // PH_SETTLE (8 full clk cycles with both rings STOPPED! Capture at cyc 6, clear at cyc 7!)
                     ro_run_q    <= 1'b0;
-                    div_rst_n_q <= 1'b1;
-                    if (win_cnt == 10'd7) begin
-                        win_cnt     <= 10'd0;
-                        div_rst_n_q <= 1'b0;
-                        phase       <= PH_CLEAR;
+                    if (win_cnt == 10'd6) begin
+                        // Capture static comparison 1 full clock BEFORE asserting async div_rst_n_q<=0 (zero hold race!)
+                        div_rst_n_q <= 1'b1;
+                        win_cnt     <= 10'd7;
                         if (vote_round == 2'd2) begin
                             raw_puf[pair_idx] <= ((vote_ones + {1'b0, round_bit}) >= 2'd2);
                             vote_round <= 2'd0;
                             vote_ones  <= 2'd0;
                             if (pair_idx == 4'd15) begin
                                 ready      <= 1'b1;
-                                pair_sel_q <= 16'h0000;
                             end else begin
                                 pair_idx   <= pair_idx + 4'd1;
-                                pair_sel_q <= {pair_sel_q[14:0], 1'b0};
                             end
                         end else begin
                             vote_round <= vote_round + 2'd1;
                             vote_ones  <= vote_ones + {1'b0, round_bit};
                         end
+                    end else if (win_cnt == 10'd7) begin
+                        win_cnt     <= 10'd0;
+                        div_rst_n_q <= 1'b0;
+                        phase       <= PH_CLEAR;
                     end else begin
-                        win_cnt <= win_cnt + 10'd1;
+                        div_rst_n_q <= 1'b1;
+                        win_cnt     <= win_cnt + 10'd1;
                     end
                 end
             endcase

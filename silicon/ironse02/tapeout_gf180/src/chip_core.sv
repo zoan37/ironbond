@@ -213,7 +213,7 @@ module chip_core #(
     ironse02_spi_slave u_spi (
         .clk         (clk),
         .rst_n       (rst_n_sync),
-        .wipe        (tamper_alarm_r),
+        .wipe        (tamper_alarm_w), // Rev 2.5: true 1-cycle SPI buffer zeroization matching u_vault!
         .spi_sck     (spi_sck_in),
         .spi_mosi    (spi_mosi_in),
         .spi_miso    (spi_miso_int),

@@ -136,6 +136,8 @@ module ironse02_vault_lockstep #(
     (* keep = "true" *) reg [3:0] slot_idx, slot_idx_s;
     (* keep = "true" *) reg [3:0] target_slots, target_slots_s;
     (* keep = "true" *) reg       prov_restore_mode, prov_restore_s;
+    (* keep = "true" *) reg [1:0] nvm_fail_m, nvm_fail_s; // Rev 2.5: 3-fail NVM import lockout!
+    (* keep = "true" *) reg       rel_auth_m, rel_auth_s; // Rev 2.6: Dual-rail PIN-release auth token (set ONLY in S_REL_CHK2!)
 
     wire state_valid =
         (state_m == S_BOOT_WAIT)  || (state_m == S_BOOT_PUF)  || (state_m == S_BOOT_DID)   ||
@@ -153,9 +155,11 @@ module ironse02_vault_lockstep #(
         (prov_m  != ~prov_s)  || (unlk_m != ~unlk_s) || (sess_m != ~sess_s) ||
         (slot_idx != ~slot_idx_s) || (target_slots != ~target_slots_s) ||
         (prov_restore_mode != ~prov_restore_s) ||
+        (nvm_fail_m != ~nvm_fail_s) ||
+        (rel_auth_m != ~rel_auth_s) ||
         (!state_valid) || (^state_m);
 
-    wire hmac_wipe_in = tamper_any | lockstep_mismatch | (state_m == S_TAMPER);
+    wire hmac_wipe_in;
 
     assign tamper_alarm       = (state_m == S_TAMPER);
     assign lockstep_fault_out = lockstep_mismatch;
@@ -204,6 +208,9 @@ module ironse02_vault_lockstep #(
     reg         nvm_is_import;
     reg         nvm_export_ready;
     reg [1:0]   nvm_import_stage;
+    reg         aead_verified_q; // Rev 2.5: 2-cycle temporal MAC re-check (defeats 1-gate SET on S_AEAD_MAC!)
+    reg         nvm_verified_q;  // Rev 2.5: 2-cycle temporal MAC re-check (defeats 1-gate SET on S_NVM_TAG!)
+    reg         sess_verified_q; // Rev 2.5: 2-cycle temporal MAC re-check (defeats 1-gate SET on S_SESS_AUTH!)
     reg [255:0] nvm_ct_reg;
     reg [127:0] nvm_tag_reg;
     reg [63:0]  nvm_pin_bind;
@@ -214,7 +221,10 @@ module ironse02_vault_lockstep #(
                                                      {2'b00, 1'b0, sess_m, unlk_m, prov_m, trng_health_ok, trng_ready};
     wire [7:0]  info_att   = (state_m == S_IDLE)   ? {4'd0, att_m} : 8'd0;
     wire [7:0]  info_ep    = (state_m == S_TAMPER) ? 8'd0 : nvm_epoch;
-    wire [31:0] info_tail  = (state_m == S_TAMPER) ? 32'hDEAD_BEEF : {31'd0, PRODUCTION_MODE};
+    // Rev 2.7: info_tail exposes raw 16-bit PUF silicon characterization readout + rev 0x27 when PRODUCTION_MODE=0
+    wire [31:0] info_tail  = (state_m == S_TAMPER) ? 32'hDEAD_BEEF :
+                             (PRODUCTION_MODE)     ? {16'd0, 8'h27, 7'd0, PRODUCTION_MODE} :
+                                                     {puf_raw_bits, 8'h27, 7'd0, PRODUCTION_MODE};
 
     always @(*) begin
         case (resp_fmt)
@@ -231,10 +241,14 @@ module ironse02_vault_lockstep #(
     reg [2:0]  hmac_key_sel;
     reg [3:0]  hmac_msg_sel;
 
+    // Rev 2.5: Continuously gate K_MASTER on dual-rail unlocked + prov + sess so a 1-gate laser
+    // glitch into S_HMAC_WAIT or S_NVM_* can NEVER expose master_a/master_b while locked!
+    wire unlocked_dual = unlk_m & ~unlk_s & prov_m & ~prov_s & sess_m & ~sess_s & ~locked;
+
     reg [255:0] hmac_key_a_w;
     wire [255:0] hmac_key_b_w =
         (hmac_key_sel == K_PUF_BOOT || hmac_key_sel == K_PAIR) ? 256'd0 :
-        (hmac_key_sel == K_MASTER)                             ? master_b :
+        (hmac_key_sel == K_MASTER)                             ? (unlocked_dual ? master_b : 256'd0) :
         (hmac_key_sel == K_REL      || hmac_key_sel == K_CAND) ? {vault_mask[255:128], 128'd0} :
                                                                   vault_mask;
     wire [7:0]  nvm_ep_active  = nvm_is_import ? nvm_blob_epoch : nvm_epoch;
@@ -249,7 +263,7 @@ module ironse02_vault_lockstep #(
             K_PUF_BOOT: hmac_key_a_w = active_root_key ^ {16{puf_raw_bits}};
             K_PAIR:     hmac_key_a_w = active_pair_key;
             K_SESS:     hmac_key_a_w = sess_a;
-            K_MASTER:   hmac_key_a_w = master_a;
+            K_MASTER:   hmac_key_a_w = unlocked_dual ? master_a : 256'd0;
             K_PIN:      hmac_key_a_w = pin_a;
             K_REL:      hmac_key_a_w = {rel_a, 128'd0};
             K_CAND:     hmac_key_a_w = {cand_rel_a, 128'd0};
@@ -317,23 +331,74 @@ module ironse02_vault_lockstep #(
     task set_rmode; input v;         begin prov_restore_mode <= v; prov_restore_s <= ~v; end endtask
     task start_hmac; input [2:0] ks; input [3:0] ms; begin hmac_key_sel <= ks; hmac_msg_sel <= ms; hmac_start <= 1'b1; end endtask
 
+    // Rev 2.5: Complementary dual-rail comparators (primary == AND-tree vs shadow XOR+OR-tree)
+    // Any disagreement between primary and shadow comparators on hmac_done immediately traps -> S_TAMPER!
     wire mac_eq_rx  = (hmac_mac[255:128] == cur_rx_tag);
     wire rel_eq_chk = (hmac_mac[255:128] == rel_check_tag);
-    (* keep = "true" *) wire rel_eq_chk_s = (hmac_mac[255:128] == rel_check_tag);
-    (* keep = "true" *) wire mac_eq_rx_s  = (hmac_mac[255:128] == cur_rx_tag);
+    wire nvm_eq_tag = (hmac_mac[255:128] == nvm_tag_reg);
+    (* keep = "true" *) wire mac_neq_rx_s  = |(hmac_mac[255:128] ^ cur_rx_tag);
+    (* keep = "true" *) wire rel_neq_chk_s = |(hmac_mac[255:128] ^ rel_check_tag);
+    (* keep = "true" *) wire nvm_neq_tag_s = |(hmac_mac[255:128] ^ nvm_tag_reg);
+    (* keep = "true" *) wire rel_eq_chk_s  = ~rel_neq_chk_s;
+    (* keep = "true" *) wire mac_eq_rx_s   = ~mac_neq_rx_s;
+    (* keep = "true" *) wire nvm_eq_tag_s  = ~nvm_neq_tag_s;
+
+    // Continuous dual-rail state-authorization trap (defeats 1-gate SET jump into S_HMAC_WAIT / S_NVM_EXPORT!)
+    wire in_hmac_auth_st = (state_m == S_HMAC_WAIT) || (state_s == ~S_HMAC_WAIT);
+    wire in_nvm_exp_st   = !nvm_is_import && (
+        (state_m == S_NVM_PIN) || (state_s == ~S_NVM_PIN) ||
+        (state_m == S_NVM_KS)  || (state_s == ~S_NVM_KS)  ||
+        (state_m == S_NVM_TAG) || (state_s == ~S_NVM_TAG)
+    );
+    wire auth_state_fault = (in_hmac_auth_st || in_nvm_exp_st) && !unlocked_dual;
+    (* keep = "true" *) wire auth_state_fault_s =
+        ((state_s == ~S_HMAC_WAIT) || (!nvm_is_import && ((state_s == ~S_NVM_PIN) || (state_s == ~S_NVM_KS) || (state_s == ~S_NVM_TAG)))) &&
+        (unlk_s || prov_s || sess_s);
+
+    // Rev 2.6: Continuous dual-rail state-authorization trap for S_PROV_KDF / S_PROV_CHK / S_PROV_FILL
+    // Defeats 1-gate coherent state-jump laser SETs (e.g. S_RESP_PREP -> S_PROV_FILL delayed unlock)!
+    wire in_prov_kdf_st  = (state_m == S_PROV_KDF)  || (state_s == ~S_PROV_KDF);
+    wire in_prov_chk_st  = (state_m == S_PROV_CHK)  || (state_s == ~S_PROV_CHK);
+    wire in_prov_fill_st = (state_m == S_PROV_FILL) || (state_s == ~S_PROV_FILL);
+    wire prov_kdf_ok  = !prov_m && prov_s && (cur_inner_op == INNER_PROVISION) && (cur_op_s == ~INNER_PROVISION);
+    wire prov_chk_ok  = !prov_m && prov_s && (
+        ((cur_inner_op == INNER_PROVISION) && (cur_op_s == ~INNER_PROVISION)) ||
+        ((cur_inner_op == INNER_NVM_IMPORT_COMMIT) && (cur_op_s == ~INNER_NVM_IMPORT_COMMIT))
+    );
+    wire prov_fill_ok =
+        (!prov_m && prov_s && !rel_auth_m && rel_auth_s && (
+            ((cur_inner_op == INNER_PROVISION) && (cur_op_s == ~INNER_PROVISION) && !prov_restore_mode && prov_restore_s) ||
+            ((cur_inner_op == INNER_NVM_IMPORT_COMMIT) && (cur_op_s == ~INNER_NVM_IMPORT_COMMIT) && prov_restore_mode && !prov_restore_s)
+        )) ||
+        (prov_m && !prov_s && rel_auth_m && !rel_auth_s && (cur_inner_op == INNER_RELEASE) && (cur_op_s == ~INNER_RELEASE) && !prov_restore_mode && prov_restore_s);
+    wire prov_state_fault = (in_prov_kdf_st && !prov_kdf_ok) || (in_prov_chk_st && !prov_chk_ok) || (in_prov_fill_st && !prov_fill_ok);
+
+    (* keep = "true" *) wire prov_kdf_ok_s  = prov_s && (cur_op_s == ~INNER_PROVISION);
+    (* keep = "true" *) wire prov_chk_ok_s  = prov_s && ((cur_op_s == ~INNER_PROVISION) || (cur_op_s == ~INNER_NVM_IMPORT_COMMIT));
+    (* keep = "true" *) wire prov_fill_ok_s =
+        (prov_s && rel_auth_s && (((cur_op_s == ~INNER_PROVISION) && prov_restore_s) || ((cur_op_s == ~INNER_NVM_IMPORT_COMMIT) && !prov_restore_s))) ||
+        (!prov_s && !rel_auth_s && (cur_op_s == ~INNER_RELEASE) && prov_restore_s);
+    (* keep = "true" *) wire prov_state_fault_s =
+        ((state_s == ~S_PROV_KDF)  && !prov_kdf_ok_s) ||
+        ((state_s == ~S_PROV_CHK)  && !prov_chk_ok_s) ||
+        ((state_s == ~S_PROV_FILL) && !prov_fill_ok_s);
+
     wire [3:0] slot_idx_from_s     = ~slot_idx_s;
     wire [3:0] target_slots_from_s = ~target_slots_s;
     (* keep = "true" *) wire unlk_s_slot_done = ((slot_idx_from_s + 4'd1) >= target_slots_from_s) || (slot_idx_from_s == 4'd9);
-    (* keep = "true" *) wire unlk_s_do_unlock = (state_s == ~S_PROV_FILL) && hmac_done && unlk_s_slot_done && prov_restore_s;
+    (* keep = "true" *) wire unlk_s_do_unlock = (state_s == ~S_PROV_FILL) && hmac_done && unlk_s_slot_done && prov_restore_s && prov_fill_ok_s;
     (* keep = "true" *) wire unlk_s_do_lock   =
         ((state_s == ~S_SESS_AUTH)  && hmac_done && mac_eq_rx_s) ||
         ((state_s == ~S_INNER_EXEC) && (cur_op_s == ~INNER_WIPE) && !((~prov_s) && unlk_s)) ||
         ((state_s == ~S_PROV_FILL)  && hmac_done && unlk_s_slot_done && !prov_restore_s) ||
-        ((state_s == ~S_REL_CHK)    && hmac_done && !rel_eq_chk_s) ||
+        ((state_s == ~S_REL_CHK)    && hmac_done && rel_neq_chk_s) ||
         ((state_s == ~S_RESP_MAC)   && hmac_done && (rx_seq >= 32'hFFFF_FFFE || tx_seq >= 32'hFFFF_FFFE));
 
-    (* keep = "true" *) wire rel_chk2_fault_s = (state_s == ~S_REL_CHK2) && hmac_done && !rel_eq_chk_s;
-    (* keep = "true" *) wire unlk_s_tamper_in = tamper_any || (state_s == ~S_TAMPER) || (^state_s) || rel_chk2_fault_s;
+    (* keep = "true" *) wire rel_chk2_fault_s = (state_s == ~S_REL_CHK2) && hmac_done && rel_neq_chk_s;
+    (* keep = "true" *) wire aead_chk_fault_s = (state_s == ~S_AEAD_DEC) && !aead_verified_q && mac_neq_rx_s;
+    (* keep = "true" *) wire nvm_chk_fault_s  = (state_s == ~S_NVM_KS)   && nvm_is_import && !nvm_verified_q && nvm_neq_tag_s;
+    (* keep = "true" *) wire sess_chk_fault_s = (state_s == ~S_SESS_KDF) && !sess_verified_q && mac_neq_rx_s;
+    (* keep = "true" *) wire unlk_s_tamper_in = tamper_any || (state_s == ~S_TAMPER) || (^state_s) || rel_chk2_fault_s || auth_state_fault_s || prov_state_fault_s || aead_chk_fault_s || nvm_chk_fault_s || sess_chk_fault_s;
 
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -346,9 +411,33 @@ module ironse02_vault_lockstep #(
             unlk_s <= 1'b1;
         end
     end
-    wire nvm_eq_tag = (hmac_mac[255:128] == nvm_tag_reg);
-    wire rel_chk2_fault = (state_m == S_REL_CHK2) && hmac_done && !rel_eq_chk;
-    wire fault_trip     = tamper_any | lockstep_mismatch | rel_chk2_fault;
+
+    // Rev 2.6: Physically disjoint shadow rail for rel_auth_s (reads ONLY shadow FFs + rel_neq_chk_s!)
+    always @(posedge clk) begin
+        if (!rst_n) begin
+            rel_auth_s <= 1'b1;
+        end else if (unlk_s_tamper_in) begin
+            rel_auth_s <= 1'b1;
+        end else if ((state_s == ~S_REL_CHK2) && hmac_done && !rel_neq_chk_s) begin
+            rel_auth_s <= 1'b0;
+        end else if (((state_s == ~S_PROV_FILL) && hmac_done && unlk_s_slot_done) ||
+                     (state_s == ~S_RESP_PREP) ||
+                     ((state_s == ~S_INNER_EXEC) && (cur_op_s == ~INNER_WIPE) && !((~prov_s) && unlk_s))) begin
+            rel_auth_s <= 1'b1;
+        end
+    end
+
+    wire rel_chk2_fault = (state_m == S_REL_CHK2) && hmac_done && (!rel_eq_chk || rel_neq_chk_s);
+    wire aead_chk_fault = ((state_m == S_AEAD_DEC) || (state_s == ~S_AEAD_DEC)) && !aead_verified_q && (!mac_eq_rx || mac_neq_rx_s);
+    wire nvm_chk_fault  = ((state_m == S_NVM_KS)   || (state_s == ~S_NVM_KS))   && nvm_is_import && !nvm_verified_q && (!nvm_eq_tag || nvm_neq_tag_s);
+    wire sess_chk_fault = ((state_m == S_SESS_KDF) || (state_s == ~S_SESS_KDF)) && !sess_verified_q && (!mac_eq_rx || mac_neq_rx_s);
+    wire cmp_fault      = hmac_done && (
+        ((state_m == S_REL_CHK  || state_m == S_REL_CHK2) && (rel_eq_chk == rel_neq_chk_s)) ||
+        ((state_m == S_SESS_AUTH || state_m == S_AEAD_MAC) && (mac_eq_rx  == mac_neq_rx_s))  ||
+        ((state_m == S_NVM_TAG  && nvm_is_import)          && (nvm_eq_tag == nvm_neq_tag_s))
+    );
+    wire fault_trip     = tamper_any | lockstep_mismatch | rel_chk2_fault | auth_state_fault | prov_state_fault | cmp_fault | aead_chk_fault | nvm_chk_fault | sess_chk_fault;
+    assign hmac_wipe_in = fault_trip | (state_m == S_TAMPER);
 
     wire [255:0] m256     = trng_pool;
     wire [255:0] m256_rot = {trng_pool[126:0], trng_pool[255:127]};
@@ -373,6 +462,8 @@ module ironse02_vault_lockstep #(
             slot_idx <= 4'd0; slot_idx_s <= ~4'd0;
             target_slots <= 4'd10; target_slots_s <= ~4'd10;
             prov_restore_mode <= 1'b0; prov_restore_s <= 1'b1;
+            nvm_fail_m <= 2'd0; nvm_fail_s <= ~2'd0;
+            rel_auth_m <= 1'b0;
             host_nonce_reg <= 128'd0; dev_nonce_reg <= 128'd0;
             rx_seq <= 32'd0; tx_seq <= 32'd0; cur_seq <= 32'd0;
             work_buf <= 256'd0; cur_rx_tag <= 128'd0; inner_status <= ST_OK; resp_buf <= 256'd0;
@@ -380,6 +471,7 @@ module ironse02_vault_lockstep #(
             nvm_epoch <= 8'd1; nvm_min_epoch <= 8'd1; nvm_epoch_exhausted <= 1'b0;
             nvm_blob_epoch <= 8'd1; nvm_blob_att <= 4'd10; nvm_nonce <= 32'd0;
             nvm_is_import <= 1'b0; nvm_export_ready <= 1'b0; nvm_import_stage <= 2'd0;
+            aead_verified_q <= 1'b0; nvm_verified_q <= 1'b0; sess_verified_q <= 1'b0;
             nvm_ct_reg <= 256'd0; nvm_tag_reg <= 128'd0; nvm_pin_bind <= 64'd0;
             hmac_start <= 1'b0; hmac_key_sel <= K_PUF_BOOT; hmac_msg_sel <= M_PUF;
             resp_valid <= 1'b0; resp_status <= ST_OK; resp_len <= 6'd0; resp_fmt <= 3'd0;
@@ -395,6 +487,8 @@ module ironse02_vault_lockstep #(
             slot_idx <= 4'd0; slot_idx_s <= ~4'd0;
             target_slots <= 4'd10; target_slots_s <= ~4'd10;
             prov_restore_mode <= 1'b0; prov_restore_s <= 1'b1;
+            nvm_fail_m <= 2'd0; nvm_fail_s <= ~2'd0;
+            rel_auth_m <= 1'b0;
             vault_mask <= 256'd0;
             puf_a <= 256'd0;
             sess_a <= 256'd0;
@@ -406,6 +500,7 @@ module ironse02_vault_lockstep #(
             work_buf <= 256'd0; resp_buf <= 256'd0;
             nvm_ct_reg <= 256'd0; nvm_tag_reg <= 128'd0; nvm_pin_bind <= 64'd0; nvm_nonce <= 32'd0;
             nvm_export_ready <= 1'b0; nvm_import_stage <= 2'd0;
+            aead_verified_q <= 1'b0; nvm_verified_q <= 1'b0; sess_verified_q <= 1'b0;
             for (k = 0; k < 10; k = k + 1) slot_a[k] <= 128'd0;
             hmac_start <= 1'b0;
             resp_valid <= 1'b0;
@@ -529,21 +624,31 @@ module ironse02_vault_lockstep #(
 
                 S_SESS_AUTH: begin
                     if (hmac_done) begin
-                        if (!mac_eq_rx) begin
+                        if (!mac_eq_rx || mac_neq_rx_s) begin
                             resp_status <= ST_BAD_MAC; resp_len <= 6'd0; resp_fmt <= 3'd0; resp_valid <= 1'b1;
                             set_state(S_IDLE);
                         end else begin
-                            // Clear prior PIN unlock on EVERY new/replacement session!
+                            // Clear prior PIN unlock, residual pin_a, and any pending partial NVM import on session replace!
                             set_unlk(1'b0);
-                            dev_nonce_reg <= m128;
-                            start_hmac(K_PAIR, M_SESS_KDF);
+                            pin_a            <= 256'd0;
+                            nvm_import_stage <= 2'd0;
+                            nvm_pin_bind     <= 64'd0;
+                            nvm_ct_reg       <= 256'd0;
+                            nvm_tag_reg      <= 128'd0;
+                            dev_nonce_reg    <= m128;
+                            sess_verified_q <= 1'b0; // Re-verified on cycle 1 of S_SESS_KDF before starting KDF!
                             set_state(S_SESS_KDF);
                         end
                     end
                 end
 
                 S_SESS_KDF: begin
-                    if (hmac_done) begin
+                    if (!sess_verified_q) begin
+                        // 2nd-cycle temporal re-check (aead/sess/nvm_chk_fault traps -> S_TAMPER if forged!)
+                        sess_verified_q <= 1'b1;
+                        start_hmac(K_PAIR, M_SESS_KDF);
+                    end else if (hmac_done) begin
+                        sess_verified_q <= 1'b0;
                         sess_a <= hmac_mac ^ vault_mask;
                         start_hmac(K_SESS, M_SESS_ACK);
                         set_state(S_SESS_ACK);
@@ -564,18 +669,23 @@ module ironse02_vault_lockstep #(
 
                 S_AEAD_MAC: begin
                     if (hmac_done) begin
-                        if (!mac_eq_rx) begin
+                        if (!mac_eq_rx || mac_neq_rx_s) begin
                             resp_status <= ST_BAD_MAC; resp_len <= 6'd0; resp_fmt <= 3'd0; resp_valid <= 1'b1;
                             set_state(S_IDLE);
                         end else begin
-                            start_hmac(K_SESS, M_CTR_RX);
+                            aead_verified_q <= 1'b0; // Re-verified on cycle 1 of S_AEAD_DEC before decrypting!
                             set_state(S_AEAD_DEC);
                         end
                     end
                 end
 
                 S_AEAD_DEC: begin
-                    if (hmac_done) begin
+                    if (!aead_verified_q) begin
+                        // 2nd-cycle temporal MAC re-check (defeats 1-gate SET on S_AEAD_MAC!)
+                        aead_verified_q <= 1'b1;
+                        start_hmac(K_SESS, M_CTR_RX);
+                    end else if (hmac_done) begin
+                        aead_verified_q <= 1'b0;
                         work_buf <= work_buf ^ hmac_mac;
                         rx_seq   <= rx_seq + 32'd1;
                         set_state(S_INNER_EXEC);
@@ -618,7 +728,7 @@ module ironse02_vault_lockstep #(
                         end
 
                         INNER_HMAC: begin
-                            if (!unlk_m || !prov_m || !sess_m) begin
+                            if (!unlocked_dual) begin
                                 inner_status <= ST_UNAUTH; resp_buf <= 256'd0; set_state(S_RESP_PREP);
                             end else begin
                                 start_hmac(K_MASTER, M_WORK);
@@ -631,11 +741,13 @@ module ironse02_vault_lockstep #(
                                 inner_status <= ST_UNAUTH; resp_buf <= 256'd0; set_state(S_RESP_PREP);
                             end else begin
                                 set_prov(1'b0); set_unlk(1'b0); set_att(4'd0);
+                                rel_auth_m <= 1'b0;
                                 master_a <= 256'd0; master_b <= 256'd0; pin_a <= 256'd0;
                                 rel_a <= 128'd0; rel_check_tag <= 128'd0; cand_rel_a <= 128'd0;
                                 work_buf <= 256'd0; resp_buf <= 256'd0;
                                 nvm_ct_reg <= 256'd0; nvm_tag_reg <= 128'd0; nvm_pin_bind <= 64'd0;
                                 nvm_export_ready <= 1'b0; nvm_import_stage <= 2'd0;
+            aead_verified_q <= 1'b0; nvm_verified_q <= 1'b0; sess_verified_q <= 1'b0;
                                 // Advance min_epoch past current epoch so pre-wipe NVM blobs cannot replay!
                                 if (nvm_epoch != 8'hFF) nvm_min_epoch <= nvm_epoch + 8'd1;
                                 else begin
@@ -648,8 +760,10 @@ module ironse02_vault_lockstep #(
                         end
 
                         INNER_NVM_EXPORT: begin
-                            if (!unlk_m || !prov_m) begin
+                            if (!unlocked_dual) begin
                                 inner_status <= ST_UNAUTH; resp_buf <= 256'd0; set_state(S_RESP_PREP);
+                            end else if (!trng_ready || !trng_health_ok) begin
+                                inner_status <= ST_TRNG_FAIL; resp_buf <= 256'd0; set_state(S_RESP_PREP);
                             end else if (nvm_epoch == 8'hFF) begin
                                 inner_status <= ST_REPLAY; resp_buf <= 256'd0; set_state(S_RESP_PREP);
                             end else begin
@@ -699,6 +813,8 @@ module ironse02_vault_lockstep #(
                         INNER_NVM_IMPORT_COMMIT: begin
                             if (prov_m || nvm_import_stage != 2'd2) begin
                                 inner_status <= ST_UNAUTH; resp_buf <= 256'd0; set_state(S_RESP_PREP);
+                            end else if (!trng_ready || !trng_health_ok) begin
+                                inner_status <= ST_TRNG_FAIL; resp_buf <= 256'd0; set_state(S_RESP_PREP);
                             end else if (nvm_epoch_exhausted || work_buf[127:120] < nvm_min_epoch) begin
                                 inner_status <= ST_REPLAY; resp_buf <= 256'd0; set_state(S_RESP_PREP);
                             end else if (work_buf[119:112] == 8'd0 || work_buf[119:112] > 8'd10) begin
@@ -759,6 +875,7 @@ module ironse02_vault_lockstep #(
                                 inner_status <= ST_OK;
                                 resp_buf     <= {(rel_a ^ vault_mask[255:128]), 120'd0, 4'd0, 4'd10};
                             end
+                            rel_auth_m <= 1'b0;
                             set_state(S_RESP_PREP);
                         end else begin
                             set_slot(slot_idx + 4'd1);
@@ -777,12 +894,13 @@ module ironse02_vault_lockstep #(
 
                 S_REL_CHK: begin
                     if (hmac_done) begin
-                        if (rel_eq_chk) begin
+                        if (rel_eq_chk && !rel_neq_chk_s) begin
                             // Redundant 2nd verification pass defeats single-wire laser glitch on rel_eq_chk!
                             start_hmac(K_CAND, M_CHK);
                             set_state(S_REL_CHK2);
                         end else begin
                             set_unlk(1'b0);
+                            set_slot(4'd0);
                             cand_rel_a <= 128'd0;
                             pin_a      <= 256'd0;
                             work_buf   <= 256'd0;
@@ -801,9 +919,10 @@ module ironse02_vault_lockstep #(
                 end
 
                 S_REL_CHK2: begin
-                    if (hmac_done && rel_eq_chk) begin
+                    if (hmac_done && rel_eq_chk && !rel_neq_chk_s) begin
                         rel_a             <= cand_rel_a;
                         cand_rel_a        <= 128'd0;
+                        rel_auth_m        <= 1'b1;
                         set_slot(4'd0);
                         set_tslot(4'd10);
                         set_rmode(1'b0);
@@ -835,10 +954,15 @@ module ironse02_vault_lockstep #(
                 end
 
                 S_NVM_KS: begin
-                    if (hmac_done) begin
+                    if (nvm_is_import && !nvm_verified_q) begin
+                        // 2nd-cycle temporal MAC re-check (defeats 1-gate SET on S_NVM_TAG!)
+                        nvm_verified_q <= 1'b1;
+                        start_hmac(K_PUF, M_NVMS);
+                    end else if (hmac_done) begin
+                        nvm_verified_q <= 1'b0;
                         if (!nvm_is_import) begin
-                            // Encrypt FULL 256-bit master_secret with per-epoch keystream!
-                            nvm_ct_reg <= (master_a ^ master_b) ^ hmac_mac;
+                            // Encrypt FULL 256-bit master_secret with per-epoch keystream (gated on unlocked_dual)!
+                            nvm_ct_reg <= (unlocked_dual ? (master_a ^ master_b) : 256'd0) ^ hmac_mac;
                             start_hmac(K_PUF, M_NVMA);
                             set_state(S_NVM_TAG);
                         end else begin
@@ -849,6 +973,8 @@ module ironse02_vault_lockstep #(
                             nvm_epoch         <= nvm_blob_epoch;
                             nvm_min_epoch     <= (nvm_blob_epoch == 8'hFF) ? 8'hFF : (nvm_blob_epoch + 8'd1);
                             nvm_import_stage  <= 2'd0;
+                            nvm_fail_m        <= 2'd0;
+                            nvm_fail_s        <= ~2'd0;
                             nvm_ct_reg        <= 256'd0;
                             nvm_tag_reg       <= 128'd0;
                             nvm_pin_bind      <= 64'd0;
@@ -868,21 +994,32 @@ module ironse02_vault_lockstep #(
                             inner_status     <= ST_OK;
                             resp_buf         <= nvm_ct_reg;
                             set_state(S_RESP_PREP);
-                        end else if (!nvm_eq_tag) begin
+                        end else if (!nvm_eq_tag || nvm_neq_tag_s) begin
                             pin_a            <= 256'd0;
                             nvm_pin_bind     <= 64'd0;
                             nvm_import_stage <= 2'd0;
-                            inner_status     <= ST_BAD_MAC;
                             resp_buf         <= 256'd0;
+                            if (nvm_fail_m >= 2'd2) begin
+                                // Rev 2.5: 3rd failed NVM import MAC -> hard lockout into S_LOCKED!
+                                nvm_ct_reg   <= 256'd0;
+                                nvm_tag_reg  <= 128'd0;
+                                inner_status <= ST_LOCKED;
+                            end else begin
+                                nvm_fail_m   <= nvm_fail_m + 2'd1;
+                                nvm_fail_s   <= ~(nvm_fail_m + 2'd1);
+                                inner_status <= ST_BAD_MAC;
+                            end
                             set_state(S_RESP_PREP);
                         end else begin
-                            start_hmac(K_PUF, M_NVMS);
+                            nvm_verified_q <= 1'b0; // Re-verified on cycle 1 of S_NVM_KS before decrypting!
                             set_state(S_NVM_KS);
                         end
                     end
                 end
 
                 S_RESP_PREP: begin
+                    set_op(8'h00);
+                    rel_auth_m <= 1'b0;
                     start_hmac(K_SESS, M_CTR_TX);
                     set_state(S_RESP_KS);
                 end
@@ -907,6 +1044,11 @@ module ironse02_vault_lockstep #(
                         if (rx_seq >= 32'hFFFF_FFFE || tx_seq >= 32'hFFFF_FFFE) begin
                             set_sess(1'b0);
                             set_unlk(1'b0);
+                            pin_a            <= 256'd0;
+                            nvm_import_stage <= 2'd0;
+                            nvm_pin_bind     <= 64'd0;
+                            nvm_ct_reg       <= 256'd0;
+                            nvm_tag_reg      <= 128'd0;
                         end
                         if (inner_status == ST_LOCKED && !prov_m) set_state(S_LOCKED);
                         else set_state(S_IDLE);
@@ -960,6 +1102,8 @@ module ironse02_vault_lockstep #(
             assert(slot_idx == ~slot_idx_s);
             assert(target_slots == ~target_slots_s);
             assert(prov_restore_mode == ~prov_restore_s);
+            assert(nvm_fail_m == ~nvm_fail_s);
+            assert(rel_auth_m == ~rel_auth_s);
             assert(state_valid);
             assert((^state_m) == 1'b0);
             assert(att_m <= 4'd10);

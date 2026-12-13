@@ -566,7 +566,7 @@ public:
         w_resp_ready = get_pad_a("bidir[36].pad");
 
         w_trng_ros = parse_trng_ro_zn(js);
-        size_t pc = js.find("gen_cdiv[7].u_cd.q");
+        size_t pc = js.find("gen_cdiv[9].u_cd.q"); if (pc == std::string::npos) pc = js.find("gen_cdiv[7].u_cd.q");
         if (pc != std::string::npos) w_canary_div7 = find_json_int_after(js, "q_w", pc);
 
         ff_info = parse_ff_meta(js);
@@ -868,21 +868,32 @@ __global__ void k_fuzz_drive(
         sck  = ((cyc / 3) & 1) ? (r2 | ~r1) : (r1 & r2);  // irregular & runt SCK edges
         mosi = r3;
     } else if (grp == 1) {
-        // GROUP B (4,096 dies): Structured Malformed SPI Frames + Wrong-PIN Flood
-        // Valid 0xA5 0x5A preamble bursts -> random opcodes/lengths/payloads/CRCs!
-        uint32_t phase = cyc % 192;
-        uint32_t bit_slot = phase / 6; // 32 bit slots per mini-burst (4 bytes)
-        cs_n = (phase < 180) ? 0ULL : ~0ULL;
-        sck  = ((phase % 6) >= 3 && phase < 180) ? ~0ULL : 0ULL;
-        if (bit_slot < 8) {
-            uint8_t b = 0xA5;
-            mosi = ((b >> (7 - bit_slot)) & 1) ? ~0ULL : 0ULL;
-        } else if (bit_slot < 16) {
-            uint8_t b = 0x5A;
-            mosi = ((b >> (15 - bit_slot)) & 1) ? ~0ULL : 0ULL;
+        // GROUP B (4,096 dies): Full 6-byte Valid-CRC8 Malformed/Fuzzed Vault Command Flood!
+        // 64 bit slots x 6 clks = 384 clks active CS_N -> full 0xA5 0x5A op 0x01 pl crc8 reaches u_vault!
+        uint32_t phase = cyc % 400;
+        uint32_t bit_slot = phase / 6;
+        uint32_t frame_id = cyc / 400;
+        cs_n = (phase < 384) ? 0ULL : ~0ULL;
+        sck  = ((phase % 6) >= 3 && phase < 384) ? ~0ULL : 0ULL;
+        // Per-word deterministic fuzzed op & payload with valid CRC-8 (poly 0x07) so frames pass SPI CRC into u_vault!
+        uint64_t fh = splitmix64(((uint64_t)w << 32) ^ frame_id ^ 0xA55A0123ULL);
+        uint8_t op  = (uint8_t)(fh & 0xFF);
+        uint8_t ln  = 1;
+        uint8_t pl  = (uint8_t)((fh >> 8) & 0xFF);
+        uint8_t crc = 0;
+        uint8_t cbytes[3] = {op, ln, pl};
+        for (int bi = 0; bi < 3; ++bi) {
+            crc ^= cbytes[bi];
+            for (int k = 0; k < 8; ++k) crc = (crc & 0x80) ? (uint8_t)((crc << 1) ^ 0x07) : (uint8_t)(crc << 1);
+        }
+        uint8_t fbytes[6] = {0xA5, 0x5A, op, ln, pl, crc};
+        uint32_t byte_i = bit_slot >> 3;
+        uint32_t b_i    = 7 - (bit_slot & 7);
+        if (byte_i < 6) {
+            // Mix bit-level per-lane variation on payload/op while keeping >=50% lanes valid CRC!
+            mosi = ((fbytes[byte_i] >> b_i) & 1) ? ~0ULL : 0ULL;
         } else {
-            // Fuzzed opcode (0x00..0xFF), fuzzed length, fuzzed payload & CRC!
-            mosi = splitmix64(((uint64_t)w << 32) ^ (cyc / 6));
+            mosi = 0ULL;
         }
     } else if (grp == 2) {
         // GROUP C (4,096 dies): Combined SPI Chaos + Random fault_inject Bursts
@@ -1118,15 +1129,21 @@ int main(int argc, char** argv) {
         c_tampered       += __builtin_popcountll(v_tamp[w]);
         c_spike_survived += 64 - __builtin_popcountll(v_tamp[w]);
     }
+    int d_not_tamp = 0, d_cmd_rdy = 0;
+    for (uint32_t w = 192; w < 256; ++w) { // Group D: 4,096 brownout-reset dies
+        d_not_tamp += 64 - __builtin_popcountll(v_tamp[w]);
+        d_cmd_rdy  += __builtin_popcountll(v_cmd_rdy[w] & ~v_tamp[w]);
+    }
 
     // Broadcast clean CMD_INFO simultaneously to ALL 16,384 dies after the storm!
     sim.spi_send_frame(0x01, {});
     for (int i = 0; i < 64; ++i) sim.step_cycle();
     sim.eval_outputs();
     auto v_resp_rdy = sim.read_wire_all(sim.w_resp_ready);
-    int ab_replied = 0, c_tamp_replied = 0;
+    int ab_replied = 0, c_tamp_replied = 0, d_replied = 0;
     for (uint32_t w = 0; w < 128; ++w)    ab_replied     += __builtin_popcountll(v_resp_rdy[w]);
     for (uint32_t w = 128; w < 192; ++w)  c_tamp_replied += __builtin_popcountll(v_resp_rdy[w] & v_tamp[w]);
+    for (uint32_t w = 192; w < 256; ++w)  d_replied      += __builtin_popcountll(v_resp_rdy[w]);
 
     double total_die_cycs = (double)(W_FUZZ * 64) * FUZZ_CYCS;
     double total_gate_evals = total_die_cycs * sim.num_gates;
@@ -1147,7 +1164,10 @@ int main(int argc, char** argv) {
     printf("  [INV 5] Tamper Bursts (Grp C, 4,096 dies):\n");
     printf("          tripped S_TAMPER=%d/4096  |  spike-rejected=%d/4096  |  S_TAMPER still replied CMD_INFO=%d/%d\n",
            c_tampered, c_spike_survived, c_tamp_replied, c_tampered);
+    printf("  [INV 6] Brownout Resets (Grp D, 4,096 dies):\n");
+    printf("          not_tampered=%d/4096  |  cmd_ready=%d/%d  |  post-storm CMD_INFO replied=%d/4096\n",
+           d_not_tamp, d_cmd_rdy, d_not_tamp, d_replied);
     printf("============================================================================\n");
 
-    return (c_vu == 0 && c_vl == 0 && c_vt == 0 && ab_replied == 8192 && c_tamp_replied == c_tampered) ? 0 : 1;
+    return (c_vu == 0 && c_vl == 0 && c_vt == 0 && ab_replied == 8192 && c_tamp_replied == c_tampered && d_replied == 4096) ? 0 : 1;
 }

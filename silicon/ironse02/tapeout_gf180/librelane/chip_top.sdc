@@ -31,10 +31,17 @@ foreach c $ro_heads {
 set_false_path -through [get_pins -hierarchical *u_ro_head*/ZN]
 
 # Async external inputs all enter dedicated 2-FF synchronizers (rst_sync, sck_s/cs_s/mosi_s, debouncers)
-set_false_path -from [get_ports { rst_n_PAD input_PAD[*] }]
+set_false_path -from [get_ports { rst_n_PAD input_PAD[1] input_PAD[2] input_PAD[3] }]
+set_false_path -from [get_ports { input_PAD[0] }] -to [all_registers]
 for {set i 18} {$i <= 35} {incr i} {
     catch { set_false_path -from [get_ports "bidir_PAD\[$i\]"] }
 }
+set input_delay_value [expr {double($::env(CLOCK_PERIOD)) * double($::env(IO_DELAY_CONSTRAINT)) / 100.0}]
+set output_delay_value [expr {double($::env(CLOCK_PERIOD)) * double($::env(IO_DELAY_CONSTRAINT)) / 100.0}]
+
+# Constrain combinational SPI CS_N -> MISO output-enable turnaround (< 20 ns real pad-to-pad delay).
+# OpenSTA includes input_delay + output_delay inside set_max_delay, so we derive the bound dynamically.
+set_max_delay [expr {$input_delay_value + $output_delay_value + 20.0}] -from [get_ports { input_PAD[0] }] -to [get_ports { bidir_PAD[0] }]
 
 # Asynchronous static-settle PUF ripple counters read only after 8 stopped-ring cycles
 set puf_cnt_pins [get_pins -quiet -hierarchical *u_puf*u_c*/Q]
@@ -43,8 +50,7 @@ if { [llength $puf_cnt_pins] > 0 } {
     set_false_path -from $puf_cnt_pins
 }
 
-set input_delay_value [expr $::env(CLOCK_PERIOD) * $::env(IO_DELAY_CONSTRAINT) / 100]
-set output_delay_value [expr $::env(CLOCK_PERIOD) * $::env(IO_DELAY_CONSTRAINT) / 100]
+# (input_delay_value / output_delay_value defined above with floating-point / 100.0)
 
 set_max_fanout $::env(MAX_FANOUT_CONSTRAINT) [current_design]
 if { [info exists ::env(MAX_TRANSITION_CONSTRAINT)] } {
@@ -70,8 +76,11 @@ set_load $cap_load [all_outputs]
 
 set_clock_uncertainty $::env(CLOCK_UNCERTAINTY_CONSTRAINT) $clocks
 set_clock_transition $::env(CLOCK_TRANSITION_CONSTRAINT) $clocks
-set_timing_derate -early [expr 1-[expr $::env(TIME_DERATING_CONSTRAINT) / 100]]
-set_timing_derate -late [expr 1+[expr $::env(TIME_DERATING_CONSTRAINT) / 100]]
+# Rev 2.5: Explicit floating-point division (prevents Tcl integer 5/100==0 bug!)
+set _derate [expr {double($::env(TIME_DERATING_CONSTRAINT)) / 100.0}]
+puts "\[INFO] Applying timing derating: early=[expr {1.0 - $_derate}] late=[expr {1.0 + $_derate}]"
+set_timing_derate -early [expr {1.0 - $_derate}]
+set_timing_derate -late  [expr {1.0 + $_derate}]
 
 if { [info exists ::env(OPENLANE_SDC_IDEAL_CLOCKS)] && $::env(OPENLANE_SDC_IDEAL_CLOCKS) } {
     unset_propagated_clock [all_clocks]

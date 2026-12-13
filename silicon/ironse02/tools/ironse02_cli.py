@@ -125,7 +125,10 @@ class IronSE02:
             "attempts_left": p[17] & 0x0F,
             "nvm_epoch": p[18],
             "hw_rev": p[19],
+            "raw_puf_hex": p[20:22].hex(),
+            "silicon_rev": f"0x{p[22]:02x}",
             "production_mode": bool(p[23] & 0x01),
+            "info_tail_hex": p[20:24].hex(),
         }
 
     def random(self):

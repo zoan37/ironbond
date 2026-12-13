@@ -296,6 +296,106 @@ __global__ void k_ssta_reduce_dies(
     }
 }
 
+// Stage 4: Batched 102,400-die Hold SSTA (min arrival path at tightest 5.5V/-40C corner!)
+__global__ void k_ssta_hold_init_ff(
+    int n_ff, int n_node, int die_base,
+    float sig_global, float sig_spatial, float sig_local,
+    const float* __restrict__ node_x,
+    const float* __restrict__ node_y,
+    const float* __restrict__ ff_clk_min,
+    const float* __restrict__ ff_c2q_min,
+    float*       __restrict__ aat_min
+) {
+    int fi = blockIdx.x * blockDim.x + threadIdx.x;
+    int b  = blockIdx.y;
+    if (fi >= n_ff) return;
+    uint32_t die_id = (uint32_t)(die_base + b);
+    float g_die = rand_norm(die_id, 0x1111u) * sig_global;
+    float sx    = rand_norm(die_id, 0x2222u) * sig_spatial;
+    float sy    = rand_norm(die_id, 0x3333u) * sig_spatial;
+    float loc   = rand_norm(die_id * 1315423911u + (uint32_t)fi, 0x4444u) * sig_local;
+    float scale_clk = fmaxf(0.55f, 1.0f + g_die + sx * node_x[fi] + sy * node_y[fi] + 0.35f * loc);
+    float scale_q   = fmaxf(0.55f, 1.0f + g_die + sx * node_x[fi] + sy * node_y[fi] + loc);
+    aat_min[(size_t)b * n_node + fi] = ff_clk_min[fi] * scale_clk + ff_c2q_min[fi] * scale_q;
+}
+
+__global__ void k_ssta_hold_level(
+    int g_start, int g_count, int n_ff, int n_node, int max_fanin, int die_base,
+    float sig_global, float sig_spatial, float sig_local,
+    const float*    __restrict__ node_x,
+    const float*    __restrict__ node_y,
+    const uint32_t* __restrict__ gate_n_in,
+    const int32_t*  __restrict__ gate_in_node,
+    const float*    __restrict__ gate_d_min,
+    float*          __restrict__ aat_min
+) {
+    int idx = blockIdx.x * blockDim.x + threadIdx.x;
+    int b   = blockIdx.y;
+    if (idx >= g_count) return;
+    int gi = g_start + idx;
+    int ni = n_ff + gi;
+    uint32_t die_id = (uint32_t)(die_base + b);
+    float g_die = rand_norm(die_id, 0x1111u) * sig_global;
+    float sx    = rand_norm(die_id, 0x2222u) * sig_spatial;
+    float sy    = rand_norm(die_id, 0x3333u) * sig_spatial;
+    float loc   = rand_norm(die_id * 2654435761u + (uint32_t)ni, 0x5555u) * sig_local;
+    float scale = fmaxf(0.55f, 1.0f + g_die + sx * node_x[ni] + sy * node_y[ni] + loc);
+
+    uint32_t nin = gate_n_in[gi];
+    int in_base  = gi * max_fanin;
+    size_t boff  = (size_t)b * n_node;
+    float best   = 1e9f;
+    for (uint32_t p = 0; p < nin; ++p) {
+        int32_t src = gate_in_node[in_base + p];
+        if (src < 0) continue;
+        float sv = aat_min[boff + src];
+        if (sv > 1e8f) continue;
+        float v = sv + gate_d_min[in_base + p] * scale;
+        if (v < best) best = v;
+    }
+    aat_min[boff + ni] = best;
+}
+
+__global__ void k_ssta_hold_reduce(
+    int n_ff, int n_node, int die_base,
+    float sig_global, float sig_spatial, float sig_local,
+    const int32_t*  __restrict__ ff_d_node,
+    const float*    __restrict__ node_x,
+    const float*    __restrict__ node_y,
+    const float*    __restrict__ ff_clk_max,
+    const float*    __restrict__ ff_hold,
+    const float*    __restrict__ ff_dw_min,
+    const float*    __restrict__ aat_min,
+    float*          __restrict__ die_min_hold
+) {
+    int b = blockIdx.x, tid = threadIdx.x;
+    uint32_t die_id = (uint32_t)(die_base + b);
+    float g_die = rand_norm(die_id, 0x1111u) * sig_global;
+    float sx    = rand_norm(die_id, 0x2222u) * sig_spatial;
+    float sy    = rand_norm(die_id, 0x3333u) * sig_spatial;
+    size_t boff = (size_t)b * n_node;
+    float mh = 1e9f;
+    for (int fi = tid; fi < n_ff; fi += blockDim.x) {
+        int32_t dn = ff_d_node[fi];
+        if (dn < 0) continue;
+        float d_min = aat_min[boff + dn];
+        if (d_min > 1e8f) continue;
+        float loc = rand_norm(die_id * 1315423911u + (uint32_t)fi, 0x4444u) * sig_local;
+        float scale_c = fmaxf(0.55f, 1.0f + g_die + sx * node_x[fi] + sy * node_y[fi] + 0.35f * loc);
+        float scale_h = fmaxf(0.55f, 1.0f + g_die + sx * node_x[fi] + sy * node_y[fi] + loc);
+        float hs = (d_min + ff_dw_min[fi] * scale_h) - (ff_clk_max[fi] * scale_c + ff_hold[fi] * scale_h);
+        if (hs < mh) mh = hs;
+    }
+    __shared__ float sh[256];
+    sh[tid] = mh;
+    __syncthreads();
+    for (int s = 128; s > 0; s >>= 1) {
+        if (tid < s && sh[tid + s] < sh[tid]) sh[tid] = sh[tid + s];
+        __syncthreads();
+    }
+    if (tid == 0) die_min_hold[die_base + b] = sh[0];
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) {
         fprintf(stderr, "Usage: %s <sta_graph.bin> [gpu_id=1] [n_dies=102400]\n", argv[0]);
@@ -597,6 +697,52 @@ int main(int argc, char** argv) {
                sha_first, n_dies, 100.0 * sha_first / n_dies);
         printf("  Safety margin (T_fail(SHA256) - T_fail(unlk)): mean=%+.2f ns, worst-die=%+.2f ns\n",
                sum_margin / n_dies, min_margin);
+    }
+
+    // ========================================================================
+    // STAGE 4: 102,400-Die Full-Chip HOLD SSTA @ Tightest 5.5V/-40C Corner!
+    // ========================================================================
+    {
+        int c_idx = 5; // min_ff_n40C_5v50
+        size_t foff = (size_t)c_idx * n_ff;
+        size_t goff = (size_t)c_idx * n_gate * max_fanin;
+        HIP_CHECK(hipEventRecord(ev0));
+        for (int bi = 0; bi < n_batches; ++bi) {
+            int die_base = bi * BATCH;
+            dim3 g_ff((n_ff + 255) / 256, BATCH);
+            hipLaunchKernelGGL(k_ssta_hold_init_ff, g_ff, dim3(256), 0, 0,
+                n_ff, n_node, die_base, 0.04f, 0.02f, 0.03f,
+                d_node_x, d_node_y, d_ff_clk_min + foff, d_ff_c2q_min + foff, d_ssta_aat);
+            for (int lv = 0; lv < n_lvl; ++lv) {
+                int gs = lvl_starts[lv], gc = lvl_starts[lv + 1] - gs;
+                if (gc <= 0) continue;
+                dim3 g_lv((gc + 255) / 256, BATCH);
+                hipLaunchKernelGGL(k_ssta_hold_level, g_lv, dim3(256), 0, 0,
+                    gs, gc, n_ff, n_node, max_fanin, die_base, 0.04f, 0.02f, 0.03f,
+                    d_node_x, d_node_y, d_gate_n_in, d_gate_in_node, d_gate_d_min + goff, d_ssta_aat);
+            }
+            hipLaunchKernelGGL(k_ssta_hold_reduce, dim3(BATCH), dim3(256), 0, 0,
+                n_ff, n_node, die_base, 0.04f, 0.02f, 0.03f,
+                d_ff_d_node, d_node_x, d_node_y,
+                d_ff_clk_max + foff, d_ff_hold + foff, d_ff_dw_min + foff,
+                d_ssta_aat, d_die_chip);
+        }
+        HIP_CHECK(hipEventRecord(ev1));
+        HIP_CHECK(hipEventSynchronize(ev1));
+        float ms_hs = 0.0f;
+        HIP_CHECK(hipEventElapsedTime(&ms_hs, ev0, ev1));
+        std::vector<float> h_hold(n_dies);
+        HIP_CHECK(hipMemcpy(h_hold.data(), d_die_chip, n_dies * sizeof(float), hipMemcpyDeviceToHost));
+        int hold_pass = 0;
+        float min_h = 1e9f; double sum_h = 0.0;
+        for (float v : h_hold) {
+            sum_h += v;
+            if (v < min_h) min_h = v;
+            if (v >= 0.0f) hold_pass++;
+        }
+        printf("\n[STAGE 4] %d-DIE FULL-CHIP HOLD SSTA (%s, tightest fast-fast corner)\n", n_dies, CORNER_NAMES[c_idx]);
+        printf("  GPU time: %.2f ms | Mean worst-hold=%+.3f ns | Worst-of-%dk=%+.3f ns | Hold Yield=%d/%d (%.4f%%)\n",
+               ms_hs, sum_h / n_dies, n_dies / 1000, min_h, hold_pass, n_dies, 100.0 * hold_pass / n_dies);
     }
 
     printf("\n============================================================================\n");

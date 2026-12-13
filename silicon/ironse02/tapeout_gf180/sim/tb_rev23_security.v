@@ -214,10 +214,10 @@ module tb_rev23_security;
                 #100; spi_cs_n_drv = 1'b1;
             end
             begin : inject_laser_on_rel_eq_chk
-                // Laser forces rel_eq_chk=1 during S_REL_CHK (pass 1), then turns off in S_REL_CHK2!
+                // Laser forces rel_eq_chk=1 during S_REL_CHK (pass 1): Rev 2.5 cmp_fault catches it on Pass 1 -> S_TAMPER (6'b111111)!
                 wait(dut.i_chip_core.u_vault.state_m == 6'b001111);
                 force dut.i_chip_core.u_vault.rel_eq_chk = 1'b1;
-                wait(dut.i_chip_core.u_vault.state_m == 6'b110101);
+                wait(dut.i_chip_core.u_vault.state_m == 6'b110101 || dut.i_chip_core.u_vault.state_m == 6'b111111);
                 release dut.i_chip_core.u_vault.rel_eq_chk;
             end
         join

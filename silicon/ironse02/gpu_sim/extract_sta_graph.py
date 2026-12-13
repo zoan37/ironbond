@@ -64,8 +64,11 @@ PASSIVE_PREFIXES = (
 LOCKSTEP_SUBSTRS = (
     "state_m", "state_s", "sess_m", "sess_s", "prov_m", "prov_s",
     "unlk_m", "unlk_s", "att_m", "att_s", "attempts_m", "attempts_s",
+    "cur_inner_op", "cur_op_s",
     "slot_idx[", "slot_idx_s", "target_slots[", "target_slots_s",
     "prov_restore_mode", "prov_restore_s",
+    "nvm_fail_m", "nvm_fail_s",
+    "rel_auth_m", "rel_auth_s",
 )
 
 def clean_name(s):

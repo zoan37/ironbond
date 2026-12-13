@@ -19,7 +19,8 @@ LOCKSTEP_REGS = (
     [f"cur_inner_op[{i}]" for i in range(8)] + [f"cur_op_s[{i}]" for i in range(8)] +
     [f"slot_idx[{i}]" for i in range(4)] + [f"slot_idx_s[{i}]" for i in range(4)] +
     [f"target_slots[{i}]" for i in range(4)] + [f"target_slots_s[{i}]" for i in range(4)] +
-    ["prov_m", "prov_s", "unlk_m", "unlk_s", "sess_m", "sess_s", "prov_restore_mode", "prov_restore_s"]
+    [f"nvm_fail_m[{i}]" for i in range(2)] + [f"nvm_fail_s[{i}]" for i in range(2)] +
+    ["prov_m", "prov_s", "unlk_m", "unlk_s", "sess_m", "sess_s", "prov_restore_mode", "prov_restore_s", "rel_auth_m", "rel_auth_s"]
 )
 
 def audit_netlist(nl_path):

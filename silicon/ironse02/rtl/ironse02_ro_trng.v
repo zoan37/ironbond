@@ -186,7 +186,8 @@ module ironse02_ro_trng (
             div_cnt <= div_cnt + 3'd1;
 
             if (div_cnt == 3'd7) begin
-                // NIST SP 800-90B Repetition Count Test (C=60 -> alpha < 2^-59; zero false trips!)
+                // NIST SP 800-90B Repetition Count Test (C=60 -> MTBF >14,000 years at 1.25 MHz continuous
+                // sampling while catching any stuck RO in <50 us!)
                 if (mixed_raw == last_raw) begin
                     if (rct_cnt >= 6'd59) rct_fail <= 1'b1;
                     else                  rct_cnt  <= rct_cnt + 6'd1;
@@ -195,9 +196,11 @@ module ironse02_ro_trng (
                     rct_cnt  <= 6'd1;
                 end
 
-                // NIST SP 800-90B Adaptive Proportion Test (64-sample window, 2 consecutive window fails)
+                // NIST SP 800-90B Adaptive Proportion Test (64-sample window, 7-bit overflow-free sum,
+                // tightened <12 or >52 over 2 consecutive windows -> rejects >81% bias while alpha < 2^-38!)
                 if (apt_win == 6'd63) begin
-                    if ((apt_ones + {5'd0, mixed_raw}) > 6'd61 || (apt_ones + {5'd0, mixed_raw}) < 6'd3) begin
+                    if (({1'b0, apt_ones} + {6'd0, mixed_raw}) > 7'd52 ||
+                        ({1'b0, apt_ones} + {6'd0, mixed_raw}) < 7'd12) begin
                         if (apt_strikes) apt_fail <= 1'b1;
                         else             apt_strikes <= 1'b1;
                     end else begin

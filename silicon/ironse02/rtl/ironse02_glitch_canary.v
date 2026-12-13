@@ -1,7 +1,7 @@
 // IronSE-02 (Rev 2.2 Silicon-Hardened):
 // All-Digital Ring-Oscillator Glitch Canary + Tier-2 Analog Tamper Aggregator
-//   - On GF180_ASIC: 25-stage RO + 8-bit /256 async ripple prescaler (~0.4-0.9 MHz,
-//     zero Nyquist aliasing across 2..50 MHz clk & 3.0..5.5V!), glitch-free registered
+//   - On GF180_ASIC: 25-stage RO + 10-bit /1024 async ripple prescaler (~0.04-0.32 MHz,
+//     zero Nyquist aliasing down to <1 MHz clk & 3.0..5.5V!), glitch-free registered
 //     enable/clear, and self-calibrating boot baseline [base/2 .. 2*base + 4] so it
 //     never false-trips at any valid clock/voltage while catching real brownouts/glitches!
 `timescale 1ns/1ps
@@ -37,17 +37,17 @@ module ironse02_glitch_canary #(
         .osc_out (ro_raw_c)
     );
 
-    // 8-bit /256 ripple prescaler -> ~0.4-0.9 MHz (aliasing-free from 2 MHz to 50 MHz clk!)
-    wire [7:0] c_div;
+    // 10-bit /1024 ripple prescaler -> ~60-260 kHz (100% aliasing-free from 0.8 MHz to 50 MHz across 3.0V-5.5V!)
+    wire [9:0] c_div;
     ironse02_tff_async u_cd0 (.clk_in(ro_raw_c), .rst_n(canary_clr_n_q), .q(c_div[0]));
     genvar cd;
     generate
-        for (cd = 1; cd < 8; cd = cd + 1) begin : gen_cdiv
+        for (cd = 1; cd < 10; cd = cd + 1) begin : gen_cdiv
             ironse02_tff_async u_cd (.clk_in(~c_div[cd-1]), .rst_n(canary_clr_n_q), .q(c_div[cd]));
         end
     endgenerate
 
-    localparam [11:0] GF_WIN_LIMIT = 12'd2047; // 2048-clk window (~102 us @ 20 MHz -> ~80-180 edges)
+    localparam [11:0] GF_WIN_LIMIT = 12'd2047; // 2048-clk window (~154 us @ 13.3 MHz -> ~18-80 edges)
 
     reg sync1, sync2, prev;
     reg [11:0] win_cnt;
@@ -72,7 +72,7 @@ module ironse02_glitch_canary #(
             cal_state      <= 2'd0;
             canary_alarm   <= 1'b0;
         end else begin
-            sync1 <= c_div[7];
+            sync1 <= c_div[9];
             sync2 <= sync1;
             prev  <= sync2;
 
