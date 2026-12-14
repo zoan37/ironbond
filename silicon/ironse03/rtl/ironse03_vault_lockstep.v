@@ -147,6 +147,11 @@ module ironse03_vault_lockstep #(
     input  wire          fi_en,           // Symbolic Laser Fault Oracle enable
     input  wire [4:0]    fi_sel,          // Target rail selector (0..29 = 24 FF rails + 6 comb guards!)
     input  wire [15:0]   fi_mask,         // Arbitrary non-zero single-rail bit-blast mask
+`ifdef FORMAL_FI2
+    input  wire          fi2_en,          // 2nd Simultaneous Independent Laser Beam enable
+    input  wire [4:0]    fi2_sel,         // 2nd Beam target rail selector (0..29)
+    input  wire [15:0]   fi2_mask,        // 2nd Beam bit-blast mask
+`endif
     output wire          fi_secrets_nz,
     output wire          fi_pub_recomb_nz,
     output wire [5:0]    fi_fsm_m,
@@ -311,8 +316,13 @@ module ironse03_vault_lockstep #(
     (* keep = "true", dont_touch = "true" *) wire        rel_lock_s_raw = ef_mode_eeprom ? (prov_s || (!lock_s) || (ee_tries_avail == 4'd0))
                                                                                             : (prov_s || (!lock_s) || (!plfuse_alw_s));
 `ifdef FORMAL_FI
+`ifdef FORMAL_FI2
+    (* keep = "true", dont_touch = "true" *) wire        rel_lock_m    = rel_lock_m_raw ^ (fi_en && fi_sel == 5'd24) ^ (fi2_en && fi2_sel == 5'd24);
+    (* keep = "true", dont_touch = "true" *) wire        rel_lock_s_n  = rel_lock_s_raw ^ (fi_en && fi_sel == 5'd25) ^ (fi2_en && fi2_sel == 5'd25);
+`else
     (* keep = "true", dont_touch = "true" *) wire        rel_lock_m    = rel_lock_m_raw ^ (fi_en && fi_sel == 5'd24);
     (* keep = "true", dont_touch = "true" *) wire        rel_lock_s_n  = rel_lock_s_raw ^ (fi_en && fi_sel == 5'd25);
+`endif
 `else
     (* keep = "true", dont_touch = "true" *) wire        rel_lock_m    = rel_lock_m_raw;
     (* keep = "true", dont_touch = "true" *) wire        rel_lock_s_n  = rel_lock_s_raw;
@@ -729,8 +739,13 @@ module ironse03_vault_lockstep #(
     (* keep = "true", dont_touch = "true" *) wire [255:0] pin_diff_a = (hm_out_a ^ pin_hash_a) & {256{pin_cmp_en_q}};
     (* keep = "true", dont_touch = "true" *) wire [255:0] pin_diff_b = (hm_out_b ^ pin_hash_b) & {256{~pin_cmp_en_s}};
 `ifdef FORMAL_FI
+`ifdef FORMAL_FI2
+    assign eq_256_pin_m  = (pin_cmp_ok && (pin_diff_a == pin_diff_b)) ^ (fi_en && fi_sel == 5'd26) ^ (fi2_en && fi2_sel == 5'd26);
+    assign eq_256_pin_s  = ((!pin_cmp_ok) || (pin_diff_a != pin_diff_b)) ^ (fi_en && fi_sel == 5'd27) ^ (fi2_en && fi2_sel == 5'd27);
+`else
     assign eq_256_pin_m  = (pin_cmp_ok && (pin_diff_a == pin_diff_b)) ^ (fi_en && fi_sel == 5'd26);
     assign eq_256_pin_s  = ((!pin_cmp_ok) || (pin_diff_a != pin_diff_b)) ^ (fi_en && fi_sel == 5'd27);
+`endif
 `else
     assign eq_256_pin_m  = pin_cmp_ok && (pin_diff_a == pin_diff_b);
     assign eq_256_pin_s  = (!pin_cmp_ok) || (pin_diff_a != pin_diff_b);
@@ -748,8 +763,13 @@ module ironse03_vault_lockstep #(
     wire [255:0] hm_cmp_rhs = (fsm_m == S_SI_CHK_HOST) ? stage0 :
                               (fsm_m == S_AEAD_MAC || fsm_m == S_IMP_MAC2) ? stage2 : ef_helper_hash;
 `ifdef FORMAL_FI
+`ifdef FORMAL_FI2
+    assign eq_hm_m = (hm_cmp_lhs == hm_cmp_rhs) ^ (fi_en && fi_sel == 5'd28) ^ (fi2_en && fi2_sel == 5'd28);
+    assign eq_hm_s = (hm_cmp_lhs != hm_cmp_rhs) ^ (fi_en && fi_sel == 5'd29) ^ (fi2_en && fi2_sel == 5'd29);
+`else
     assign eq_hm_m = (hm_cmp_lhs == hm_cmp_rhs) ^ (fi_en && fi_sel == 5'd28);
     assign eq_hm_s = (hm_cmp_lhs != hm_cmp_rhs) ^ (fi_en && fi_sel == 5'd29);
+`endif
 `else
     assign eq_hm_m = (hm_cmp_lhs == hm_cmp_rhs);
     assign eq_hm_s = (hm_cmp_lhs != hm_cmp_rhs);
@@ -1945,6 +1965,38 @@ module ironse03_vault_lockstep #(
                     default: ;
                 endcase
             end
+`ifdef FORMAL_FI2
+            // 2nd Simultaneous Independent Laser Beam Oracle (cross-subsystem 2-spot FI!)
+            if (fi2_en) begin
+                case (fi2_sel)
+                    5'd0:  fsm_m           <= fsm_m           ^ fi2_mask[5:0];
+                    5'd1:  fsm_s           <= fsm_s           ^ fi2_mask[5:0];
+                    5'd2:  prov_m          <= prov_m          ^ 1'b1;
+                    5'd3:  prov_s          <= prov_s          ^ 1'b1;
+                    5'd4:  unlk_m          <= unlk_m          ^ 1'b1;
+                    5'd5:  unlk_s          <= unlk_s          ^ 1'b1;
+                    5'd6:  lock_m          <= lock_m          ^ 1'b1;
+                    5'd7:  lock_s          <= lock_s          ^ 1'b1;
+                    5'd8:  sess_m          <= sess_m          ^ 1'b1;
+                    5'd9:  sess_s          <= sess_s          ^ 1'b1;
+                    5'd10: puf_ok_m        <= puf_ok_m        ^ 1'b1;
+                    5'd11: puf_ok_s        <= puf_ok_s        ^ 1'b1;
+                    5'd12: b_m             <= b_m             ^ fi2_mask;
+                    5'd13: b_s             <= b_s             ^ fi2_mask;
+                    5'd14: pin_ok_m        <= pin_ok_m        ^ 1'b1;
+                    5'd15: pin_ok_s        <= pin_ok_s        ^ 1'b1;
+                    5'd16: pin_cmp_en_q    <= pin_cmp_en_q    ^ 1'b1;
+                    5'd17: pin_cmp_en_s    <= pin_cmp_en_s    ^ 1'b1;
+                    5'd18: pub_unmask_en_q <= pub_unmask_en_q ^ 1'b1;
+                    5'd19: pub_unmask_en_s <= pub_unmask_en_s ^ 1'b1;
+                    5'd20: enroll_m        <= enroll_m        ^ 1'b1;
+                    5'd21: enroll_s        <= enroll_s        ^ 1'b1;
+                    5'd22: stage_owner_m   <= stage_owner_m   ^ fi2_mask[2:0];
+                    5'd23: stage_owner_s   <= stage_owner_s   ^ fi2_mask[2:0];
+                    default: ;
+                endcase
+            end
+`endif
 `endif
         end
     end
