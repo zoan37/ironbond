@@ -341,7 +341,9 @@ module ironse03_vault_lockstep #(
     reg [255:0]  stage1;        // Shared: puf_b1[254:0] / exp_ct_pinh / imp_ct_pinh / H1_a
     reg [255:0]  stage2;        // Shared: puf_b2[254:0] / {aead_tag_in,128'd0} / trng_snap / imp_mac_in / H1_b
     reg [15:0]   imp_B;
-    reg [1:0]    stage_owner;   // 0=NONE, 1=EXP0_DONE, 2=EXP1_DONE (blocks IMP0/1 -> EXP2 oracle!)
+    reg [2:0]    stage_owner;   // Audit P1-7: 0=NONE, 1=EXP0, 2=EXP1, 3=IMP0, 4=IMP1 (enforces strict EXP/IMP ordering!)
+    reg [1:0]    pub_phase;     // Audit P0-2: 3-phase pre/post settling barrier for glitch-free pub_unmask_en_q!
+    reg          hm_local_wipe; // Audit P1-5: 1-cycle local wipe of u_hmac after S_PAIR_OUT / S_SI_DEVTAG!
 
     // Rev 3.5 Wave 5A: Overlay puf_b0/1/2 (765 FFs!) onto stage0/1/2 (strictly disjoint lifetimes;
     // S_KPUF_HASH & tamper zeroize all 768b before returning to S_IDLE!)
@@ -540,7 +542,7 @@ module ironse03_vault_lockstep #(
     ironse03_hmac_masked u_hmac (
         .clk         (clk),
         .rst_n       (rst_n),
-        .wipe        (tamper_alarm),
+        .wipe        (tamper_alarm | hm_local_wipe),
         .start       (hm_start),
         .raw_mode    (hm_raw_mode),
         .raw_init_iv (hm_raw_init),
@@ -801,7 +803,7 @@ module ironse03_vault_lockstep #(
                 S_PAIR_BURN: if (ef_op_done && !(ef_op_ok && ef_paired_lock)) begin
                     resp_valid = 1'b1; resp_status = ST_EFUSE_ERR;
                 end
-                S_PAIR_OUT: begin
+                S_PAIR_OUT: if (pub_phase == 2'd1) begin
                     resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd32;
                 end
                 S_SI_CHK_HOST: if (hm_done && (!eq_hm_m || eq_hm_s)) begin
@@ -877,7 +879,8 @@ module ironse03_vault_lockstep #(
             in_op_reg <= 8'd0;
             io_buf <= 288'd0; resp_in_st <= ST_OK;
             stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0; imp_B <= 16'd0;
-            stage_owner <= 2'd0; pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0;
+            stage_owner <= 3'd0; pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0;
+            pub_phase <= 2'd0; hm_local_wipe <= 1'b0;
         end else if (fault_trigger || fsm_m == S_TAMPER) begin
             // 1-CYCLE COMPLETE SECRET & BUFFER ZEROIZATION (fixes P1-2!)
             fsm_m <= S_TAMPER; fsm_s <= ~S_TAMPER;
@@ -887,7 +890,8 @@ module ironse03_vault_lockstep #(
             sess_m <= 1'b0; sess_s <= 1'b1;
             puf_ok_m <= 1'b0; puf_ok_s <= 1'b1;
             pin_ok_m <= 1'b0; pin_ok_s <= 1'b1;
-            pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0; stage_owner <= 2'd0;
+            pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0; stage_owner <= 3'd0;
+            pub_phase <= 2'd0; hm_local_wipe <= 1'b0;
             k_puf_a <= 256'd0; k_puf_b <= 256'd0;
             sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
             sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
@@ -912,6 +916,7 @@ module ironse03_vault_lockstep #(
             af_op_start     <= 1'b0;
             af_cfg_pulse_wr <= 1'b0;
             hm_start        <= 1'b0;
+            hm_local_wipe   <= 1'b0;
             ee_cfg_pulse_wr <= 1'b0;
             ee_op_start     <= 1'b0;
 
@@ -948,6 +953,9 @@ module ironse03_vault_lockstep #(
                                     8'h03: begin
                                         if (!puf_busy) begin
                                             puf_ok_m       <= 1'b0; puf_ok_s <= 1'b1; // Clear stale puf_ok (P2-1!)
+                                            // Audit P1-4 FIX: Zero stale k_puf & overlaid helper regs before re-enrollment!
+                                            k_puf_a        <= 256'd0; k_puf_b <= 256'd0;
+                                            mkey_a         <= 256'd0; mkey_b  <= 256'd0; pin_hash_a <= 256'd0;
                                             min_puf_margin <= (cmd_len >= 6'd3) ? cmd_arg[439:424] : 16'd64;
                                             enroll_mode    <= 1'b1;
                                             dm_op           = 3'd1;
@@ -1016,11 +1024,14 @@ module ironse03_vault_lockstep #(
 
                         CMD_SESSION_INIT: begin
                             if (puf_ok_m && ef_paired_lock && trng_ready && trng_health_ok && cmd_len == 6'd48) begin
-                                sess_m   <= 1'b0; sess_s <= 1'b1;
-                                io_op     = IO_SI_NH;
-                                s0_op     = 3'd1; // host_tag
-                                stage_owner <= 2'd0;
-                                hm_start <= 1'b1;
+                                sess_m     <= 1'b0; sess_s <= 1'b1;
+                                // Audit P1-5 FIX: Zero prior session keys immediately on new session handshake!
+                                sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
+                                sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+                                io_op       = IO_SI_NH;
+                                s0_op       = 3'd1; // host_tag
+                                stage_owner <= 3'd0;
+                                hm_start   <= 1'b1;
                                 set_fsm(S_SI_PAIRK);
                             end
                         end
@@ -1040,6 +1051,7 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_RAND_HM: if (hm_done) begin
+                    s2_op = 3'd1; // Audit P2-2 FIX: Zero TRNG snapshot in stage2 upon return!
                     set_fsm(S_IDLE);
                 end
 
@@ -1070,7 +1082,9 @@ module ironse03_vault_lockstep #(
                     end
                     if (puf_done) begin
                         if (puf_good_cnt != PUF_GOOD_TARGET[9:0]) begin
-                            puf_b_op = 2'd1;
+                            // Audit P1-4 FIX: Zero all overlaid helper buffers on scan failure!
+                            puf_b_op = 2'd1; dm_op = 3'd1;
+                            mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
                             set_fsm(S_IDLE);
                         end else begin
                             blk_idx <= 2'd0; total_bch_err <= 8'd0; bch_start <= 1'b1;
@@ -1081,7 +1095,9 @@ module ironse03_vault_lockstep #(
 
                 S_BCH_RUN: if (bch_done) begin
                     if (!enroll_mode && bch_decode_fail) begin
-                        puf_b_op = 2'd1;
+                        // Audit P1-4 FIX: Zero all overlaid helper buffers on BCH failure!
+                        puf_b_op = 2'd1; dm_op = 3'd1;
+                        mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
                         set_fsm(S_IDLE);
                     end else begin
                         if (enroll_mode) begin
@@ -1115,6 +1131,8 @@ module ironse03_vault_lockstep #(
                             sha_step <= 2'd0; hm_start <= 1'b1;
                             set_fsm(S_KPUF_HASH);
                         end else if (!eq_hm_m || eq_hm_s) begin
+                            // Audit P1-4 FIX: Zero overlaid dark_mask & syndromes on helper auth failure!
+                            dm_op = 3'd1; mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
                             set_fsm(S_IDLE);
                         end else begin
                             puf_b_op = 2'd1;
@@ -1145,23 +1163,39 @@ module ironse03_vault_lockstep #(
                         hm_start <= 1'b1;
                         set_fsm(S_PAIRK_HM);
                     end else begin
+                        // Audit P1-4 FIX: Scrub overlaid enrollment buffers & stale puf_ok if burn failed (incl. partial 2-3/8 lock)!
+                        dm_op = 3'd1; mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
+                        puf_ok_m <= 1'b0; puf_ok_s <= 1'b1;
                         set_fsm(S_IDLE);
                     end
                 end
 
                 S_PAIRK_HM: if (hm_done) begin
+                    // Audit P0-2 FIX: Load stage1/stage2 with pub_unmask_en_q=0 first (1-cycle settling barrier!)
                     s1_op = 3'd4; // stage1 <= pair_key_a
                     s2_op = 3'd6; // stage2 <= pair_key_b
-                    pub_unmask_en_q <= 1'b1; // Registered 1-cycle unmask ONLY after lock verified!
+                    pub_unmask_en_q <= 1'b0;
+                    pub_phase       <= 2'd0;
                     set_fsm(S_PAIR_OUT);
                 end
 
                 S_PAIR_OUT: begin
-                    pub_unmask_en_q <= 1'b0;
-                    // 1-cycle zeroize transient pair_key shares AND all overlaid enrollment buffers!
-                    s1_op = 3'd5; s2_op = 3'd1; dm_op = 3'd1;
-                    mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
-                    set_fsm(S_IDLE);
+                    if (pub_phase == 2'd0) begin
+                        // Cycle 0: stage1/stage2 stationary -> raise pub_unmask_en_q cleanly!
+                        pub_unmask_en_q <= 1'b1;
+                        pub_phase       <= 2'd1;
+                    end else if (pub_phase == 2'd1) begin
+                        // Cycle 1: resp_valid captures glitch-free pub_recomb; lower enable BEFORE touching stage1/2!
+                        pub_unmask_en_q <= 1'b0;
+                        pub_phase       <= 2'd2;
+                    end else begin
+                        // Cycle 2: pub_unmask_en_q==0 -> safely zeroize shares, enrollment overlays & u_hmac (P1-5)!
+                        s1_op = 3'd5; s2_op = 3'd1; dm_op = 3'd1;
+                        mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
+                        hm_local_wipe <= 1'b1;
+                        pub_phase     <= 2'd0;
+                        set_fsm(S_IDLE);
+                    end
                 end
 
                 S_SI_PAIRK: if (hm_done) begin
@@ -1173,8 +1207,10 @@ module ironse03_vault_lockstep #(
                 S_SI_CHK_HOST: if (hm_done) begin
                     if (!eq_hm_m || eq_hm_s) begin
                         sess_m <= 1'b0; sess_s <= 1'b1;
+                        sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
                         sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
                         s0_op = 3'd5; io_op = IO_ZERO;
+                        hm_local_wipe <= 1'b1;
                         set_fsm(S_IDLE);
                     end else begin
                         s0_op     = 3'd6; // stage0 <= pair_key_a (from sess_mac_a)
@@ -1202,6 +1238,7 @@ module ironse03_vault_lockstep #(
 
                 S_SI_DEVTAG: if (hm_done) begin
                     s0_op = 3'd5; s1_op = 3'd5; s2_op = 3'd1; io_op = IO_ZERO;
+                    hm_local_wipe <= 1'b1; // Audit P1-5 FIX: Scrub residual pair_key shares in u_hmac!
                     sess_m <= 1'b1; sess_s <= 1'b0; sess_seq <= 32'd0;
                     set_fsm(S_IDLE);
                 end
@@ -1272,7 +1309,7 @@ module ironse03_vault_lockstep #(
                             prov_m <= 1'b0; prov_s <= 1'b1;
                             unlk_m <= 1'b0; unlk_s <= 1'b1;
                             lock_m <= 1'b0; lock_s <= 1'b1;
-                            stage_owner <= 2'd0;
+                            stage_owner <= 3'd0;
                             resp_in_st <= ST_OK; io_op = IO_ZERO;
                             hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                         end
@@ -1284,13 +1321,13 @@ module ironse03_vault_lockstep #(
                         end
 
                         IN_NVM_EXP1: begin
-                            if (!vault_unlk_ok || stage_owner != 2'd1) begin
+                            if (!vault_unlk_ok || stage_owner != 3'd1) begin
                                 resp_in_st <= ST_LOCKED; io_op = IO_ZERO; hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                             end else begin hm_start <= 1'b1; set_fsm(S_EXP_KS1); end
                         end
 
                         IN_NVM_EXP2: begin
-                            if (!vault_unlk_ok || stage_owner != 2'd2) begin
+                            if (!vault_unlk_ok || stage_owner != 3'd2) begin
                                 resp_in_st <= ST_LOCKED; io_op = IO_ZERO; hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                             end else begin
                                 io_op = IO_STAGE1; // Hold exp_ct_pinh cleanly for S_EXP_MAC2
@@ -1300,26 +1337,35 @@ module ironse03_vault_lockstep #(
 
                         IN_NVM_IMP0: begin
                             s0_op = 3'd2; imp_B <= io_buf[31:16];
-                            stage_owner <= 2'd0;
+                            stage_owner <= 3'd3; // Audit P1-7: Mark IMP0 staged!
                             resp_in_st <= ST_OK; io_op = IO_ZERO;
                             hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                         end
 
                         IN_NVM_IMP1: begin
-                            s1_op = 3'd1;
-                            stage_owner <= 2'd0;
-                            resp_in_st <= ST_OK; io_op = IO_ZERO;
-                            hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
+                            if (stage_owner != 3'd3) begin
+                                resp_in_st <= ST_BAD_ARG; io_op = IO_ZERO;
+                                hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
+                            end else begin
+                                s1_op = 3'd1;
+                                stage_owner <= 3'd4; // Audit P1-7: Mark IMP1 staged!
+                                resp_in_st <= ST_OK; io_op = IO_ZERO;
+                                hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
+                            end
                         end
 
                         IN_NVM_IMP2: begin
-                            // P0-1 FIX: In MODE_EEPROM=1, reject ANY blob whose epoch imp_B != ef_fuse_F!
-                            if (ef_mode_eeprom && (imp_B != ef_fuse_F)) begin
+                            // Audit P1-7: Require strict IMP0->IMP1->IMP2 sequence & P0-1 EEPROM epoch match!
+                            if (stage_owner != 3'd4) begin
+                                resp_in_st <= ST_BAD_ARG; io_op = IO_ZERO;
+                                hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
+                            end else if (ef_mode_eeprom && (imp_B != ef_fuse_F)) begin
+                                stage_owner <= 3'd0;
                                 resp_in_st <= ST_LOCKED; io_op = IO_ZERO;
                                 hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                             end else begin
+                                stage_owner <= 3'd0;
                                 s2_op = 3'd3;
-                                // Clear current vault before staging H1_a/b into mkey_a/b
                                 prov_m <= 1'b0; prov_s <= 1'b1; unlk_m <= 1'b0; unlk_s <= 1'b1;
                                 hm_start <= 1'b1; set_fsm(S_IMP_MAC1);
                             end
@@ -1346,8 +1392,9 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_PROV_PINH: if (hm_done) begin
-                    pin_hash_a <= hm_out_a; pin_hash_b <= hm_out_b;
-                    b_m        <= active_F; b_s <= ~active_F;
+                    pin_hash_a  <= hm_out_a; pin_hash_b <= hm_out_b;
+                    b_m         <= active_F; b_s <= ~active_F;
+                    stage_owner <= 3'd0; // Audit P1-7 FIX: Clear prior export/import staging on new epoch!
                     if (ef_mode_eeprom) begin
                         ee_op_code <= 2'd2; ee_op_start <= 1'b1;
                         set_fsm(S_PROV_EE_RST);
@@ -1484,35 +1531,53 @@ module ironse03_vault_lockstep #(
                     hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                 end
 
-                // Export / Import (strictly 1-cycle registered share barrier before public CT!)
+                // Export / Import (Audit P0-2 FIX: 3-phase settling barrier -> ZERO same-edge enable+operand glitches!)
                 S_EXP_KS0: if (hm_done) begin
                     s0_op = 3'd3; s2_op = 3'd4;
-                    pub_unmask_en_q <= 1'b1;
+                    pub_unmask_en_q <= 1'b0;
+                    pub_phase       <= 2'd0;
                     set_fsm(S_EXP_KS0_OUT);
                 end
 
                 S_EXP_KS0_OUT: begin
-                    pub_unmask_en_q <= 1'b0;
-                    s0_op = 3'd4; s2_op = 3'd1;
-                    stage_owner <= 2'd1;
-                    resp_in_st <= ST_OK;
-                    io_op       = IO_PUB_B;
-                    hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
+                    if (pub_phase == 2'd0) begin
+                        pub_unmask_en_q <= 1'b1;
+                        pub_phase       <= 2'd1;
+                    end else if (pub_phase == 2'd1) begin
+                        io_op            = IO_PUB_B;
+                        pub_unmask_en_q <= 1'b0;
+                        pub_phase       <= 2'd2;
+                    end else begin
+                        s0_op = 3'd2; s2_op = 3'd1; // Copy public CT from io_buf[287:32] & zero stage2 while enable==0!
+                        stage_owner <= 3'd1;
+                        resp_in_st  <= ST_OK;
+                        pub_phase   <= 2'd0;
+                        hm_start    <= 1'b1; set_fsm(S_AEAD_RKS0);
+                    end
                 end
 
                 S_EXP_KS1: if (hm_done) begin
                     s1_op = 3'd2; s2_op = 3'd5;
-                    pub_unmask_en_q <= 1'b1;
+                    pub_unmask_en_q <= 1'b0;
+                    pub_phase       <= 2'd0;
                     set_fsm(S_EXP_KS1_OUT);
                 end
 
                 S_EXP_KS1_OUT: begin
-                    pub_unmask_en_q <= 1'b0;
-                    s1_op = 3'd3; s2_op = 3'd1;
-                    stage_owner <= 2'd2;
-                    resp_in_st <= ST_OK;
-                    io_op       = IO_PUB_Z;
-                    hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
+                    if (pub_phase == 2'd0) begin
+                        pub_unmask_en_q <= 1'b1;
+                        pub_phase       <= 2'd1;
+                    end else if (pub_phase == 2'd1) begin
+                        io_op            = IO_PUB_Z;
+                        pub_unmask_en_q <= 1'b0;
+                        pub_phase       <= 2'd2;
+                    end else begin
+                        s1_op = 3'd1; s2_op = 3'd1; // Copy public CT from io_buf[287:32] & zero stage2 while enable==0!
+                        stage_owner <= 3'd2;
+                        resp_in_st  <= ST_OK;
+                        pub_phase   <= 2'd0;
+                        hm_start    <= 1'b1; set_fsm(S_AEAD_RKS0);
+                    end
                 end
 
                 S_EXP_MAC1: if (hm_done) begin
@@ -1522,7 +1587,7 @@ module ironse03_vault_lockstep #(
 
                 S_EXP_MAC2: if (hm_done) begin
                     s1_op = 3'd5; s2_op = 3'd1; // Zeroize H1_a/b shares immediately on completion!
-                    stage_owner <= 2'd0;
+                    stage_owner <= 3'd0;
                     resp_in_st <= ST_OK; io_op = IO_HM;
                     hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                 end
@@ -1584,6 +1649,11 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_AEAD_RTAG: if (hm_done) begin
+                    // Audit P1-5 FIX: Scrub session keys on sess_seq exhaustion (!sess_m)!
+                    if (!sess_m) begin
+                        sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
+                        sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+                    end
                     set_fsm(S_IDLE);
                 end
 
@@ -1775,6 +1845,28 @@ module ironse03_vault_lockstep #(
         if (rst_n) begin
             assert(vbat_dirty_req_m == ~vbat_dirty_req_s);
             assert(vbat_clean_req_m == ~vbat_clean_req_s);
+        end
+    end
+
+    // Invariant 8 (Audit P1-8 + P0-2: Wave 6A Overlay Disjointness, Helper-Hash Stability & Glitch-Free Unmask Barrier!)
+    always @(posedge clk) begin
+        if (f_past_valid && rst_n && $past(rst_n)) begin
+            // Inductive strengthening: post-pairing states & session/vault keys require PUF + PAIRED_LOCK!
+            if (fsm_m == S_PAIR_BURN) assert(puf_ok_m);
+            if (fsm_m >= S_SI_CHK_HOST && fsm_m != S_TAMPER) assert(puf_ok_m && ef_paired_lock);
+            if (sess_m) assert(puf_ok_m && ef_paired_lock);
+            if (prov_m) assert(puf_ok_m && ef_paired_lock);
+            // Wave 6A: Active session or provisioned vault NEVER overlaps with helper-load/enrollment states!
+            if (sess_m) assert(fsm_m != S_PUF_SCAN && fsm_m != S_BCH_RUN && fsm_m != S_HLP_HASH && fsm_m != S_PAIR_BURN);
+            if (prov_m) assert(fsm_m != S_PUF_SCAN && fsm_m != S_BCH_RUN && fsm_m != S_HLP_HASH && fsm_m != S_PAIR_BURN);
+            // Wave 6C: ef_helper_hash_in (mkey_a) stays strictly stable throughout S_PAIR_BURN!
+            if (fsm_m == S_PAIR_BURN && $past(fsm_m) == S_PAIR_BURN)
+                assert($stable(ef_helper_hash_in));
+            // Audit P0-2: pub_unmask_en_q is 1 ONLY during phase-1 stationary states, and stage0/1/2 stay stationary on edges!
+            if (pub_unmask_en_q)
+                assert((fsm_m == S_PAIR_OUT || fsm_m == S_EXP_KS0_OUT || fsm_m == S_EXP_KS1_OUT) && pub_phase == 2'd1);
+            if (($rose(pub_unmask_en_q) || $fell(pub_unmask_en_q)) && !$past(fault_trigger) && $past(fsm_m) != S_TAMPER)
+                assert($stable(stage0) && $stable(stage1) && $stable(stage2));
         end
     end
 

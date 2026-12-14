@@ -1,0 +1,69 @@
+
+Subcircuit summary:
+Circuit 1: ironse03_pd_pullup_cell         |Circuit 2: ironse03_pd_pullup_cell         
+-------------------------------------------|-------------------------------------------
+pfet_06v0 (1)                              |pfet_06v0 (1)                              
+Number of devices: 1                       |Number of devices: 1                       
+Number of nets: 3                          |Number of nets: 3                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_pd_pullup_cell         |Circuit 2: ironse03_pd_pullup_cell         
+-------------------------------------------|-------------------------------------------
+VDD                                        |VDD                                        
+PD_NODE                                    |PD_NODE                                    
+VBIAS_PD                                   |VBIAS_PD                                   
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_pd_pullup_cell and ironse03_pd_pullup_cell are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_sense_cmp_cell         |Circuit 2: ironse03_sense_cmp_cell         
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (3)                              |nfet_06v0 (3)                              
+pfet_06v0 (2)                              |pfet_06v0 (2)                              
+Number of devices: 5                       |Number of devices: 5                       
+Number of nets: 8                          |Number of nets: 8                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_sense_cmp_cell         |Circuit 2: ironse03_sense_cmp_cell         
+-------------------------------------------|-------------------------------------------
+OUT_B                                      |OUT_B                                      
+IN_P                                       |IN_P                                       
+IN_N                                       |IN_N                                       
+VBIAS                                      |VBIAS                                      
+VSS                                        |VSS                                        
+VDD                                        |VDD                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_sense_cmp_cell and ironse03_sense_cmp_cell are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_nir_pd_front_macro     |Circuit 2: ironse03_nir_pd_front_macro     
+-------------------------------------------|-------------------------------------------
+ironse03_pd_pullup_cell (1)                |ironse03_pd_pullup_cell (1)                
+ironse03_sense_cmp_cell (1)                |ironse03_sense_cmp_cell (1)                
+Number of devices: 2                       |Number of devices: 2                       
+Number of nets: 7                          |Number of nets: 7                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_nir_pd_front_macro     |Circuit 2: ironse03_nir_pd_front_macro     
+-------------------------------------------|-------------------------------------------
+VBIAS_PD                                   |VBIAS_PD                                   
+VREF_LASER                                 |VREF_LASER                                 
+VBIAS                                      |VBIAS                                      
+ALARM_B                                    |ALARM_B                                    
+VSS                                        |VSS                                        
+VDD                                        |VDD                                        
+PD_NODE                                    |PD_NODE                                    
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_nir_pd_front_macro and ironse03_nir_pd_front_macro are equivalent.
+
+Final result: Circuits match uniquely.
+.

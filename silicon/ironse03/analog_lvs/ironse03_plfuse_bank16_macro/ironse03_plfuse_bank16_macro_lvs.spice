@@ -1,0 +1,71 @@
+* NGSPICE file created from ironse03_plfuse_bank16_macro.ext - technology: gf180mcuD
+
+.subckt ironse03_plfuse_sel_cell SEL BL F_ANODE VSS
+X0 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X1 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=5.28p ps=24.88u w=12u l=0.7u
+X2 BL SEL F_ANODE VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X3 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X4 BL SEL F_ANODE VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X5 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X6 BL SEL F_ANODE VSS nfet_06v0 ad=5.28p pd=24.88u as=3.12p ps=12.52u w=12u l=0.7u
+X7 BL SEL F_ANODE VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+.ends
+
+.subckt ironse03_plfuse_blow_driver DRAIN SOURCE GATE BULK
+X0 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X1 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X2 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X3 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X4 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X5 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X6 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X7 SOURCE GATE DRAIN BULK nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+X8 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X9 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X10 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X11 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X12 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X13 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X14 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X15 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X16 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X17 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+.ends
+
+.subckt ironse03_sense_cmp_cell VSS VDD OUT_B IN_N IN_P VBIAS
+X0 VSS VBIAS a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=1u
+X1 OUT_B a_108_140# VDD VDD pfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X2 a_336_140# IN_N a_108_140# VSS nfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+X3 OUT_B IN_P a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X4 VDD a_108_140# a_108_140# VDD pfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+.ends
+
+.subckt ironse03_plfuse_slice_macro FUSE_BOT VSS PROG_EN VREF_MARGIN VBIAS OUT_B VDD
+Xu_drv FUSE_BOT VSS PROG_EN VSS ironse03_plfuse_blow_driver
+Xu_cmp VSS VDD OUT_B VREF_MARGIN FUSE_BOT VBIAS ironse03_sense_cmp_cell
+.ends
+
+.subckt ironse03_plfuse_bank16_macro SEL_0 F_ANODE_0 SEL_1 F_ANODE_1 SEL_2 F_ANODE_2
++ SEL_3 F_ANODE_3 SEL_4 F_ANODE_4 SEL_5 F_ANODE_5 SEL_6 F_ANODE_6 SEL_7 F_ANODE_7
++ SEL_8 F_ANODE_8 SEL_9 F_ANODE_9 SEL_10 F_ANODE_10 SEL_11 F_ANODE_11 SEL_12 F_ANODE_12
++ SEL_13 F_ANODE_13 SEL_14 F_ANODE_14 SEL_15 F_ANODE_15 VSS PROG_EN VREF_MARGIN VBIAS
++ OUT_B VDD
+Xu_sel_12 SEL_12 u_sel_9/BL F_ANODE_12 VSS ironse03_plfuse_sel_cell
+Xu_sel_13 SEL_13 u_sel_9/BL F_ANODE_13 VSS ironse03_plfuse_sel_cell
+Xu_sel_14 SEL_14 u_sel_9/BL F_ANODE_14 VSS ironse03_plfuse_sel_cell
+Xu_sel_15 SEL_15 u_sel_9/BL F_ANODE_15 VSS ironse03_plfuse_sel_cell
+Xu_sel_0 SEL_0 u_sel_9/BL F_ANODE_0 VSS ironse03_plfuse_sel_cell
+Xu_sel_1 SEL_1 u_sel_9/BL F_ANODE_1 VSS ironse03_plfuse_sel_cell
+Xu_sel_2 SEL_2 u_sel_9/BL F_ANODE_2 VSS ironse03_plfuse_sel_cell
+Xu_sel_3 SEL_3 u_sel_9/BL F_ANODE_3 VSS ironse03_plfuse_sel_cell
+Xu_sel_4 SEL_4 u_sel_9/BL F_ANODE_4 VSS ironse03_plfuse_sel_cell
+Xu_sel_6 SEL_6 u_sel_9/BL F_ANODE_6 VSS ironse03_plfuse_sel_cell
+Xu_sel_5 SEL_5 u_sel_9/BL F_ANODE_5 VSS ironse03_plfuse_sel_cell
+Xu_sel_7 SEL_7 u_sel_9/BL F_ANODE_7 VSS ironse03_plfuse_sel_cell
+Xu_sel_8 SEL_8 u_sel_9/BL F_ANODE_8 VSS ironse03_plfuse_sel_cell
+Xu_sel_9 SEL_9 u_sel_9/BL F_ANODE_9 VSS ironse03_plfuse_sel_cell
+Xu_slice u_sel_9/BL VSS PROG_EN VREF_MARGIN VBIAS OUT_B VDD ironse03_plfuse_slice_macro
+Xu_sel_10 SEL_10 u_sel_9/BL F_ANODE_10 VSS ironse03_plfuse_sel_cell
+Xu_sel_11 SEL_11 u_sel_9/BL F_ANODE_11 VSS ironse03_plfuse_sel_cell
+.ends
+

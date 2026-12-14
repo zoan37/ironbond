@@ -1,0 +1,21 @@
+
+Subcircuit summary:
+Circuit 1: ironse03_pfet_diode_cell        |Circuit 2: ironse03_pfet_diode_cell        
+-------------------------------------------|-------------------------------------------
+pfet_06v0 (1)                              |pfet_06v0 (1)                              
+Number of devices: 1                       |Number of devices: 1                       
+Number of nets: 2                          |Number of nets: 2                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_pfet_diode_cell        |Circuit 2: ironse03_pfet_diode_cell        
+-------------------------------------------|-------------------------------------------
+K                                          |K                                          
+A                                          |A                                          
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_pfet_diode_cell and ironse03_pfet_diode_cell are equivalent.
+
+Final result: Circuits match uniquely.
+.

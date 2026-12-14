@@ -1,0 +1,13 @@
+* NGSPICE file created from ironse03_plfuse_sel_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_plfuse_sel_cell SEL BL F_ANODE VSS
+X0 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X1 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=5.28p ps=24.88u w=12u l=0.7u
+X2 BL SEL F_ANODE VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X3 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X4 BL SEL F_ANODE VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X5 F_ANODE SEL BL VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+X6 BL SEL F_ANODE VSS nfet_06v0 ad=5.28p pd=24.88u as=3.12p ps=12.52u w=12u l=0.7u
+X7 BL SEL F_ANODE VSS nfet_06v0 ad=3.12p pd=12.52u as=3.12p ps=12.52u w=12u l=0.7u
+.ends
+

@@ -1,11 +1,12 @@
 magic
 tech gf180mcuD
 magscale 1 10
-timestamp 1797258432
+timestamp 1797267264
 << checkpaint >>
 rect -2078 5006 3270 6126
 rect -2078 -2078 3870 5006
 << metal1 >>
+rect 300 3893 900 3939
 rect -23 2951 23 3830
 rect 1022 3826 1098 3838
 rect 1022 3774 1034 3826
@@ -23,46 +24,56 @@ rect 840 -23 1040 23
 rect 1034 3774 1086 3826
 rect 264 998 316 1050
 << metal2 >>
-rect 1022 3826 1098 3838
-rect 1022 3774 1034 3826
-rect 1086 3774 1098 3826
-rect 1022 3762 1098 3774
+rect 1020 3828 1100 3840
+rect 1020 3772 1032 3828
+rect 1088 3772 1100 3828
+rect 1020 3760 1100 3772
 rect 594 1320 670 1480
-rect 252 1050 328 1062
-rect 252 998 264 1050
-rect 316 998 328 1050
-rect 252 986 328 998
+rect 250 1052 330 1064
+rect 250 996 262 1052
+rect 318 996 330 1052
+rect 250 984 330 996
 << via2 >>
+rect 1032 3826 1088 3828
+rect 1032 3774 1034 3826
 rect 1034 3774 1086 3826
+rect 1086 3774 1088 3826
+rect 1032 3772 1088 3774
+rect 262 1050 318 1052
+rect 262 998 264 1050
 rect 264 998 316 1050
+rect 316 998 318 1050
+rect 262 996 318 998
 << metal3 >>
-rect 1022 3826 1098 3838
-rect 1022 3774 1034 3826
-rect 1086 3774 1098 3826
-rect 1022 1062 1098 3774
-rect 252 1050 1098 1062
-rect 252 998 264 1050
-rect 316 998 1098 1050
-rect 252 986 1098 998
+rect 1020 3828 1100 3840
+rect 1020 3772 1032 3828
+rect 1088 3772 1100 3828
+rect 1020 1064 1100 3772
+rect 250 1052 1100 1064
+rect 250 996 262 1052
+rect 318 996 1100 1052
+rect 250 984 1100 996
 use ironse03_sense_cmp_cell  u_cmp /work/ironse03_sense_cmp_cell
-timestamp 1797215019
+timestamp 1797267262
 transform 1 0 0 0 1 0
 box -68 -68 1860 2996
-use ironse03_pseudores_cell  u_pr /work/ironse03_pseudores_cell
-timestamp 1797258431
+use ironse03_pd_pullup_cell  u_pr /work/ironse03_pd_pullup_cell
+timestamp 1797267263
 transform 1 0 0 0 1 3600
 box -68 -68 1260 516
 << labels >>
 rlabel metal1 160 2905 440 2951 0 VDD
 port 1 nsew
-rlabel metal3 1022 2000 1098 2400 0 PD_NODE
+rlabel metal3 1020 2000 1100 2400 0 PD_NODE
 port 2 nsew
-rlabel metal1 476 973 546 1019 0 VREF_LASER
+rlabel metal1 300 3893 900 3939 0 VBIAS_PD
 port 3 nsew
-rlabel metal1 1450 973 1540 1019 0 VBIAS
+rlabel metal1 476 973 546 1019 0 VREF_LASER
 port 4 nsew
-rlabel metal2 594 1320 670 1480 0 ALARM_B
+rlabel metal1 1450 973 1540 1019 0 VBIAS
 port 5 nsew
-rlabel metal1 840 -23 1040 23 0 VSS
+rlabel metal2 594 1320 670 1480 0 ALARM_B
 port 6 nsew
+rlabel metal1 840 -23 1040 23 0 VSS
+port 7 nsew
 << end >>

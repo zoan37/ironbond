@@ -1,0 +1,44 @@
+* Golden Hierarchical Schematic: IronSE-03 Regulated 2-Stage Pelliconi + Series HV MIM Stacks + 10-Diode Clamp
+.subckt ironse03_cp_stage_cell VIN VOUT NA NB SUB
+Mn1 NA   NB VIN  VIN  nfet_06v0 w=10u l=0.70u
+Mn2 NB   NA VIN  VIN  nfet_06v0 w=10u l=0.70u
+Mp1 VOUT NB NA   VOUT pfet_06v0 w=10u l=0.70u
+Mp2 VOUT NA NB   VOUT pfet_06v0 w=10u l=0.70u
+.ends
+
+.subckt ironse03_cp_cap_3pf TOP BOT
+XC0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
+.ends
+
+.subckt ironse03_pseudores_cell A B
+XM0 B A A A pfet_06v0 W=0.6u L=4.0u
+.ends
+
+.subckt ironse03_pfet_diode_cell A K
+Mp K K A A pfet_06v0 w=4.0u l=0.70u
+.ends
+
+.subckt ironse03_cp2_reg_macro VIN VOUT CLK1 CLK2 VSS
+Xst1 VIN  VMID NA1 NB1 VSS ironse03_cp_stage_cell
+Xst2 VMID VOUT NA2 NB2 VSS ironse03_cp_stage_cell
+Xc1a    NA1     CLK1    ironse03_cp_cap_3pf
+Xc1b    NB1     CLK2    ironse03_cp_cap_3pf
+Xc2a_hi NA2     VMID_2A ironse03_cp_cap_3pf
+Xc2a_lo VMID_2A CLK2    ironse03_cp_cap_3pf
+Xc2b_hi NB2     VMID_2B ironse03_cp_cap_3pf
+Xc2b_lo VMID_2B CLK1    ironse03_cp_cap_3pf
+Xpr2a_h NA2     VMID_2A ironse03_pseudores_cell
+Xpr2a_l VMID_2A CLK2    ironse03_pseudores_cell
+Xpr2b_h NB2     VMID_2B ironse03_pseudores_cell
+Xpr2b_l VMID_2B CLK1    ironse03_pseudores_cell
+Xd0 VOUT d_1 ironse03_pfet_diode_cell
+Xd1 d_1 d_2 ironse03_pfet_diode_cell
+Xd2 d_2 d_3 ironse03_pfet_diode_cell
+Xd3 d_3 d_4 ironse03_pfet_diode_cell
+Xd4 d_4 d_5 ironse03_pfet_diode_cell
+Xd5 d_5 d_6 ironse03_pfet_diode_cell
+Xd6 d_6 d_7 ironse03_pfet_diode_cell
+Xd7 d_7 d_8 ironse03_pfet_diode_cell
+Xd8 d_8 d_9 ironse03_pfet_diode_cell
+Xd9 d_9 VSS ironse03_pfet_diode_cell
+.ends

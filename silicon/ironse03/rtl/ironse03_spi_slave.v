@@ -45,7 +45,8 @@ module ironse03_spi_slave (
     reg [1:0] mosi_s;
     wire sck_rise  = (sck_s[2:1] == 2'b01);
     wire sck_fall  = (sck_s[2:1] == 2'b10);
-    wire cs_active = ~cs_s[1];
+    // Audit P1-6 FIX: Align cs_active with 3-FF sck_s[2:1] edge detector so rapid CS_N release never drops final CRC bit!
+    wire cs_active = ~cs_s[2];
 
     reg [2:0] bit_cnt;
     reg [7:0] rx_sh, tx_sh;
@@ -217,13 +218,19 @@ module ironse03_spi_slave (
                 resp_pend <= 1'b1;
             end
 
-            // Highest priority: one-shot wipe on S_TAMPER entry
+            // Highest priority: one-shot wipe on S_TAMPER entry (Audit P1-1 FIX: preserve ST_TAMPERED on same-cycle fault+cmd!)
             if (wipe && !wipe_d) begin
                 t_st           <= T_IDLE;
                 t_rem          <= 6'd0;
                 t_buf          <= 448'd0;
                 tx_sh          <= 8'd0;
-                resp_pend      <= 1'b0;
+                if (resp_valid && resp_len == 6'd0) begin
+                    t_status  <= resp_status;
+                    t_len_b   <= 8'd0;
+                    resp_pend <= 1'b1;
+                end else begin
+                    resp_pend <= 1'b0;
+                end
                 rx_sh          <= 8'd0;
                 rx_byte        <= 8'd0;
                 rx_byte_ok     <= 1'b0;

@@ -1,0 +1,26 @@
+
+Class ironse03_plfuse_sel_cell (0):  Merged 7 parallel devices.
+Subcircuit summary:
+Circuit 1: ironse03_plfuse_sel_cell        |Circuit 2: ironse03_plfuse_sel_cell        
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (8->1)                           |nfet_06v0 (8->1)                           
+Number of devices: 1                       |Number of devices: 1                       
+Number of nets: 4                          |Number of nets: 4                          
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_plfuse_sel_cell        |Circuit 2: ironse03_plfuse_sel_cell        
+-------------------------------------------|-------------------------------------------
+SEL                                        |SEL                                        
+BL                                         |BL                                         
+F_ANODE                                    |F_ANODE                                    
+VSS                                        |VSS                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_plfuse_sel_cell and ironse03_plfuse_sel_cell are equivalent.
+
+Final result: Circuits match uniquely.
+.

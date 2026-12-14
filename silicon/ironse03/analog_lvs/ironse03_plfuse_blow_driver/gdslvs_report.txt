@@ -1,0 +1,26 @@
+
+Class ironse03_plfuse_blow_driver (0):  Merged 17 parallel devices.
+Subcircuit summary:
+Circuit 1: ironse03_plfuse_blow_driver     |Circuit 2: ironse03_plfuse_blow_driver     
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (18->1)                          |nfet_06v0 (18->1)                          
+Number of devices: 1                       |Number of devices: 1                       
+Number of nets: 4                          |Number of nets: 4                          
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_plfuse_blow_driver     |Circuit 2: ironse03_plfuse_blow_driver     
+-------------------------------------------|-------------------------------------------
+GATE                                       |GATE                                       
+SOURCE                                     |SOURCE                                     
+DRAIN                                      |DRAIN                                      
+BULK                                       |BULK                                       
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_plfuse_blow_driver and ironse03_plfuse_blow_driver are equivalent.
+
+Final result: Circuits match uniquely.
+.

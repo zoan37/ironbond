@@ -5,8 +5,9 @@
 //   1. 5-Bit Windowed Binary-Search Boot Scan (O(log N) = <=75 reads for 32k
 //      fuses -> 94x faster boot; mathematically proven exact for up to
 //      MAX_DUD_RETRIES = 4 consecutive dud fuses!).
-//   2. Pure 1-bit shift-register header scan & helper burn -> eliminates all
-//      256-to-1 dynamic muxes/demuxes (~17,537 -> ~1,600 pre-map cells = 11x!).
+//   2. Pure 1-bit shift-register header scan + direct helper_hash_in indexing
+//      (caller contract: hold helper_hash_in stable during OP_BURN_HELPER_LCK,
+//      formally proven by vault Invariant 8 -> saves 256 FFs!).
 //   3. Preserves ALL Rev 3.4 hardened security invariants:
 //        * 17-bit range checks, redundant dud-tolerant PAIRED_LOCK (>=4/8) &
 //          MODE_EEPROM / MODE_ANTIFUSE (>=2/4), loose 0-bit pre-verify,
@@ -416,7 +417,7 @@ module ironse03_efuse_ctrl #(
 
                 ST_BLOW_ZCHK: begin
                     if (phy_sense_out) begin
-                        // Physical bit was already blown when hlp_lat wants 0 -> FAIL-CLOSED!
+                        // Physical bit was already blown when helper_hash_in wants 0 -> FAIL-CLOSED!
                         op_ok   <= 1'b0;
                         op_err  <= 1'b1;
                         op_busy <= 1'b0;

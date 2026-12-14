@@ -1,0 +1,79 @@
+magic
+tech gf180mcuD
+magscale 1 10
+timestamp 1797267263
+<< checkpaint >>
+rect -985 2240 3100 2268
+rect -2010 -1840 3100 2240
+rect -985 -1868 3100 -1840
+<< nwell >>
+rect -68 -68 1260 516
+<< hvpmos >>
+rect 196 140 996 260
+<< mvpdiff >>
+rect 108 247 196 260
+rect 108 153 121 247
+rect 167 153 196 247
+rect 108 140 196 153
+rect 996 247 1084 260
+rect 996 153 1025 247
+rect 1071 153 1084 247
+rect 996 140 1084 153
+<< mvpdiffc >>
+rect 121 153 167 247
+rect 1025 153 1071 247
+<< mvnsubdiff >>
+rect -36 471 1228 484
+rect -36 425 80 471
+rect 1112 425 1228 471
+rect -36 412 1228 425
+rect -36 368 36 412
+rect -36 80 -23 368
+rect 23 80 36 368
+rect 1156 368 1228 412
+rect -36 36 36 80
+rect 1156 80 1169 368
+rect 1215 80 1228 368
+rect 1156 36 1228 80
+rect -36 23 1228 36
+rect -36 -23 80 23
+rect 1112 -23 1228 23
+rect -36 -36 1228 -23
+<< mvnsubdiffcont >>
+rect 80 425 1112 471
+rect -23 80 23 368
+rect 1169 80 1215 368
+rect 80 -23 1112 23
+<< polysilicon >>
+rect 196 339 996 352
+rect 196 293 209 339
+rect 983 293 996 339
+rect 196 260 996 293
+rect 196 96 996 140
+<< polycontact >>
+rect 209 293 983 339
+<< metal1 >>
+rect -23 425 80 471
+rect 1112 425 1215 471
+rect -23 368 23 425
+rect 1169 368 1215 425
+rect 198 293 209 339
+rect 983 293 994 339
+rect 121 247 167 258
+rect 23 170 121 230
+rect 121 142 167 153
+rect 1025 247 1090 258
+rect 1071 153 1090 247
+rect 1025 142 1090 153
+rect -23 23 23 80
+rect 1169 23 1215 80
+rect -23 -23 80 23
+rect 1112 -23 1215 23
+<< labels >>
+rlabel metal1 -23 120 23 280 0 VDD
+port 1 nsew
+rlabel metal1 300 293 900 339 0 VBIAS_PD
+port 2 nsew
+rlabel metal1 1025 160 1090 240 0 PD_NODE
+port 3 nsew
+<< end >>

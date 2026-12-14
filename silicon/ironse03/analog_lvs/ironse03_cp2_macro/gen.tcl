@@ -8,7 +8,8 @@ proc put_via2 {cx cy} {
     box [expr {$cx - 0.19}]um [expr {$cy - 0.19}]um [expr {$cx + 0.19}]um [expr {$cy + 0.19}]um
     paint metal2
     paint metal3
-    box [expr {$cx - 0.13}]um [expr {$cy - 0.13}]um [expr {$cx + 0.13}]um [expr {$cy + 0.13}]um
+    # Audit P0-1 FIX: gf180mcuD-cifout.tech requires squares-grid 10 260 260 -> >= 0.28x0.28 um (±0.14 um)!
+    box [expr {$cx - 0.14}]um [expr {$cy - 0.14}]um [expr {$cx + 0.14}]um [expr {$cy + 0.14}]um
     paint via2
 }
 
@@ -16,7 +17,8 @@ proc put_via3 {cx cy} {
     box [expr {$cx - 0.25}]um [expr {$cy - 0.25}]um [expr {$cx + 0.25}]um [expr {$cy + 0.25}]um
     paint metal3
     paint metal4
-    box [expr {$cx - 0.13}]um [expr {$cy - 0.13}]um [expr {$cx + 0.13}]um [expr {$cy + 0.13}]um
+    # Audit P0-1 FIX: Via3 squares-grid 10 260 260 requires >= 0.28x0.28 um (±0.14 um)!
+    box [expr {$cx - 0.14}]um [expr {$cy - 0.14}]um [expr {$cx + 0.14}]um [expr {$cy + 0.14}]um
     paint via3
 }
 
@@ -25,7 +27,8 @@ proc put_via34 {cx cy} {
     paint metal3
     paint metal4
     paint metal5
-    box [expr {$cx - 0.13}]um [expr {$cy - 0.13}]um [expr {$cx + 0.13}]um [expr {$cy + 0.13}]um
+    # Audit P0-1 FIX: Via3/Via4 squares-grid 10 260 260 requires >= 0.28x0.28 um (±0.14 um)!
+    box [expr {$cx - 0.14}]um [expr {$cy - 0.14}]um [expr {$cx + 0.14}]um [expr {$cy + 0.14}]um
     paint via3
     paint via4
 }
@@ -132,20 +135,24 @@ box 24.00um -3.00um 26.00um -1.00um
 label CLK1 center metal4
 port make
 
-# 10. CLK2 (u_c1b.BOT top edge -> Via3 -> M3 under CLK1 -> Via3 -> u_c2a.BOT bottom edge, plus bottom access port!)
-box 79.00um 39.35um 81.00um 43.00um
-paint metal4
-put_via3 80.00 42.50
-box 39.50um 42.00um 80.50um 43.00um
-paint metal3
-put_via3 40.00 42.50
-box 39.00um 42.00um 41.00um 48.35um
-paint metal4
-box 70.00um -3.00um 72.00um 0.35um
-paint metal4
-box 70.00um -3.00um 72.00um -1.00um
-label CLK2 center metal4
-port make
+# 10. CLK2 (MIMTM.10 clean!: M4(u_c1b.BOT) -> Via4 -> M5 hop -> Via4 -> isolated M4 island -> Via3 -> M3 -> isolated M4 -> Via4 -> M5 hop -> Via4 -> u_c2a.BOT!)
+box 79.00um 39.35um 81.00um 41.20um; paint metal4
+box 79.70um 40.20um 80.30um 40.80um; paint metal5
+box 79.86um 40.36um 80.14um 40.64um; paint via4
+box 79.70um 40.20um 80.30um 43.30um; paint metal5
+box 79.55um 42.55um 80.45um 43.45um; paint metal4; paint metal3
+box 79.86um 42.86um 80.14um 43.14um; paint via4; paint via3
+
+box 39.50um 42.55um 80.45um 43.45um; paint metal3
+
+box 39.55um 42.55um 40.45um 43.45um; paint metal4
+box 39.70um 42.70um 40.30um 47.00um; paint metal5
+box 39.86um 42.86um 40.14um 43.14um; paint via3; paint via4
+box 39.00um 46.00um 41.00um 48.35um; paint metal4
+box 39.86um 46.56um 40.14um 46.84um; paint via4
+
+box 70.00um -3.00um 72.00um 0.35um; paint metal4
+box 70.00um -3.00um 72.00um -1.00um; label CLK2 center metal4; port make
 
 select top cell
 expand

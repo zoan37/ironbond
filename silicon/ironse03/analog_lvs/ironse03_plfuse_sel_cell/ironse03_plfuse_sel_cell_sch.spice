@@ -1,0 +1,4 @@
+* Golden Schematic: 8-Finger W=96u L=0.7u nfet_06v0 Bit-Select HV Switch
+.subckt ironse03_plfuse_sel_cell F_ANODE SEL BL VSS
+Mn F_ANODE SEL BL VSS nfet_06v0 w=12u l=0.70u m=8
+.ends

@@ -1,0 +1,245 @@
+magic
+tech gf180mcuD
+magscale 1 10
+timestamp 1797267276
+<< checkpaint >>
+rect 40322 4854 52270 5006
+rect -2078 -2078 52270 4854
+rect -1110 -2530 52270 -2078
+<< metal1 >>
+rect 48680 2905 48880 2951
+rect 44400 2187 45000 2244
+rect 48630 973 48700 1019
+rect 49850 973 49940 1019
+rect 800 90 1440 136
+rect 3400 90 4040 136
+rect 6000 90 6640 136
+rect 8600 90 9240 136
+rect 11200 90 11840 136
+rect 13800 90 14440 136
+rect 16400 90 17040 136
+rect 19000 90 19640 136
+rect 21600 90 22240 136
+rect 24200 90 24840 136
+rect 26800 90 27440 136
+rect 29400 90 30040 136
+rect 32000 90 32640 136
+rect 34600 90 35240 136
+rect 37200 90 37840 136
+rect 39800 90 40440 136
+rect 900 -220 1300 23
+rect 3500 -220 3900 23
+rect 6100 -220 6500 23
+rect 8700 -220 9100 23
+rect 11300 -220 11700 23
+rect 13900 -220 14300 23
+rect 16500 -220 16900 23
+rect 19100 -220 19500 23
+rect 21700 -220 22100 23
+rect 24300 -220 24700 23
+rect 26900 -220 27300 23
+rect 29500 -220 29900 23
+rect 32100 -220 32500 23
+rect 34700 -220 35100 23
+rect 37300 -220 37700 23
+rect 39900 -220 40300 23
+rect 900 -520 47600 -220
+<< metal2 >>
+rect 900 1890 1340 2110
+rect 3500 1890 3940 2110
+rect 6100 1890 6540 2110
+rect 8700 1890 9140 2110
+rect 11300 1890 11740 2110
+rect 13900 1890 14340 2110
+rect 16500 1890 16940 2110
+rect 19100 1890 19540 2110
+rect 21700 1890 22140 2110
+rect 24300 1890 24740 2110
+rect 26900 1890 27340 2110
+rect 29500 1890 29940 2110
+rect 32100 1890 32540 2110
+rect 34700 1890 35140 2110
+rect 37300 1890 37740 2110
+rect 39900 1890 40340 2110
+rect 46762 1728 46838 1738
+rect 46762 1672 46772 1728
+rect 46828 1672 46838 1728
+rect 46762 1662 46838 1672
+rect 46762 1588 46838 1598
+rect 46762 1532 46772 1588
+rect 46828 1532 46838 1588
+rect 46762 1522 46838 1532
+rect 48994 1320 49070 1480
+rect 100 698 42000 710
+rect 100 642 41772 698
+rect 41828 642 42000 698
+rect 100 558 42000 642
+rect 100 502 41772 558
+rect 41828 502 42000 558
+rect 100 490 42000 502
+<< via2 >>
+rect 46772 1672 46828 1728
+rect 46772 1532 46828 1588
+rect 41772 642 41828 698
+rect 41772 502 41828 558
+<< metal3 >>
+rect 46720 1728 46880 1760
+rect 46720 1672 46772 1728
+rect 46828 1672 46880 1728
+rect 46720 1588 46880 1672
+rect 46720 1532 46772 1588
+rect 46828 1532 46880 1588
+rect 46720 710 46880 1532
+rect 41720 698 46880 710
+rect 41720 642 41772 698
+rect 41828 642 46880 698
+rect 41720 558 46880 642
+rect 41720 502 41772 558
+rect 41828 502 46880 558
+rect 41720 490 46880 502
+use ironse03_plfuse_sel_cell  u_sel_0 /work/ironse03_plfuse_sel_cell
+timestamp 1797267275
+transform 1 0 0 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_1
+timestamp 1797267275
+transform 1 0 2600 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_2
+timestamp 1797267275
+transform 1 0 5200 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_3
+timestamp 1797267275
+transform 1 0 7800 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_4
+timestamp 1797267275
+transform 1 0 10400 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_5
+timestamp 1797267275
+transform 1 0 13000 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_6
+timestamp 1797267275
+transform 1 0 15600 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_7
+timestamp 1797267275
+transform 1 0 18200 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_8
+timestamp 1797267275
+transform 1 0 20800 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_9
+timestamp 1797267275
+transform 1 0 23400 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_10
+timestamp 1797267275
+transform 1 0 26000 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_11
+timestamp 1797267275
+transform 1 0 28600 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_12
+timestamp 1797267275
+transform 1 0 31200 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_13
+timestamp 1797267275
+transform 1 0 33800 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_14
+timestamp 1797267275
+transform 1 0 36400 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_sel_cell  u_sel_15
+timestamp 1797267275
+transform 1 0 39000 0 1 0
+box -68 -68 2308 2844
+use ironse03_plfuse_slice_macro  u_slice /work/ironse03_plfuse_slice_macro
+timestamp 1797267260
+transform 1 0 42400 0 1 0
+box -68 -520 7860 2996
+<< labels >>
+rlabel metal1 800 90 1440 136 0 SEL_0
+port 1 nsew
+rlabel metal2 900 1890 1340 2110 0 F_ANODE_0
+port 2 nsew
+rlabel metal1 3400 90 4040 136 0 SEL_1
+port 3 nsew
+rlabel metal2 3500 1890 3940 2110 0 F_ANODE_1
+port 4 nsew
+rlabel metal1 6000 90 6640 136 0 SEL_2
+port 5 nsew
+rlabel metal2 6100 1890 6540 2110 0 F_ANODE_2
+port 6 nsew
+rlabel metal1 8600 90 9240 136 0 SEL_3
+port 7 nsew
+rlabel metal2 8700 1890 9140 2110 0 F_ANODE_3
+port 8 nsew
+rlabel metal1 11200 90 11840 136 0 SEL_4
+port 9 nsew
+rlabel metal2 11300 1890 11740 2110 0 F_ANODE_4
+port 10 nsew
+rlabel metal1 13800 90 14440 136 0 SEL_5
+port 11 nsew
+rlabel metal2 13900 1890 14340 2110 0 F_ANODE_5
+port 12 nsew
+rlabel metal1 16400 90 17040 136 0 SEL_6
+port 13 nsew
+rlabel metal2 16500 1890 16940 2110 0 F_ANODE_6
+port 14 nsew
+rlabel metal1 19000 90 19640 136 0 SEL_7
+port 15 nsew
+rlabel metal2 19100 1890 19540 2110 0 F_ANODE_7
+port 16 nsew
+rlabel metal1 21600 90 22240 136 0 SEL_8
+port 17 nsew
+rlabel metal2 21700 1890 22140 2110 0 F_ANODE_8
+port 18 nsew
+rlabel metal1 24200 90 24840 136 0 SEL_9
+port 19 nsew
+rlabel metal2 24300 1890 24740 2110 0 F_ANODE_9
+port 20 nsew
+rlabel metal1 26800 90 27440 136 0 SEL_10
+port 21 nsew
+rlabel metal2 26900 1890 27340 2110 0 F_ANODE_10
+port 22 nsew
+rlabel metal1 29400 90 30040 136 0 SEL_11
+port 23 nsew
+rlabel metal2 29500 1890 29940 2110 0 F_ANODE_11
+port 24 nsew
+rlabel metal1 32000 90 32640 136 0 SEL_12
+port 25 nsew
+rlabel metal2 32100 1890 32540 2110 0 F_ANODE_12
+port 26 nsew
+rlabel metal1 34600 90 35240 136 0 SEL_13
+port 27 nsew
+rlabel metal2 34700 1890 35140 2110 0 F_ANODE_13
+port 28 nsew
+rlabel metal1 37200 90 37840 136 0 SEL_14
+port 29 nsew
+rlabel metal2 37300 1890 37740 2110 0 F_ANODE_14
+port 30 nsew
+rlabel metal1 39800 90 40440 136 0 SEL_15
+port 31 nsew
+rlabel metal2 39900 1890 40340 2110 0 F_ANODE_15
+port 32 nsew
+rlabel metal1 20000 -520 21200 -220 0 VSS
+port 33 nsew
+rlabel metal1 44400 2187 45000 2244 0 PROG_EN
+port 34 nsew
+rlabel metal1 48630 973 48700 1019 0 VREF_MARGIN
+port 35 nsew
+rlabel metal1 49850 973 49940 1019 0 VBIAS
+port 36 nsew
+rlabel metal2 48994 1320 49070 1480 0 OUT_B
+port 37 nsew
+rlabel metal1 48680 2905 48880 2951 0 VDD
+port 38 nsew
+<< end >>

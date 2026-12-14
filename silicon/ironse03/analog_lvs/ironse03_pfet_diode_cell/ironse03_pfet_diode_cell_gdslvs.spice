@@ -1,0 +1,6 @@
+* NGSPICE file created from ironse03_pfet_diode_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_pfet_diode_cell A K
+X0 K K A A pfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=0.7u
+.ends
+

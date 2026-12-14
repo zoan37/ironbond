@@ -1,0 +1,41 @@
+* Golden Hierarchical Schematic: IronSE-03 16-Bit PLFUSE Bank (16x 96u Switches + 35 mA Blow Driver + 5T Sense Cmp)
+.subckt ironse03_plfuse_sel_cell F_ANODE SEL BL VSS
+Mn F_ANODE SEL BL VSS nfet_06v0 w=12u l=0.70u m=8
+.ends
+
+.subckt ironse03_plfuse_blow_driver DRAIN GATE SOURCE BULK
+M0 DRAIN GATE SOURCE BULK nfet_06v0 w=10u l=0.70u m=18
+.ends
+
+.subckt ironse03_sense_cmp_cell IN_N IN_P VBIAS OUT_B VDD VSS
+Mn1   d1    IN_N  tail VSS nfet_06v0 w=4.0u l=0.70u
+Mn2   OUT_B IN_P  tail VSS nfet_06v0 w=4.0u l=0.70u
+Mnt   tail  VBIAS VSS  VSS nfet_06v0 w=4.0u l=1.00u
+Mp1   d1    d1    VDD  VDD pfet_06v0 w=4.0u l=0.70u
+Mp2   OUT_B d1    VDD  VDD pfet_06v0 w=4.0u l=0.70u
+.ends
+
+.subckt ironse03_plfuse_slice_macro FUSE_BOT PROG_EN VREF_MARGIN VBIAS OUT_B VDD VSS
+Xdrv FUSE_BOT PROG_EN VSS VSS ironse03_plfuse_blow_driver
+Xcmp VREF_MARGIN FUSE_BOT VBIAS OUT_B VDD VSS ironse03_sense_cmp_cell
+.ends
+
+.subckt ironse03_plfuse_bank16_macro SEL_0 F_ANODE_0 SEL_1 F_ANODE_1 SEL_2 F_ANODE_2 SEL_3 F_ANODE_3 SEL_4 F_ANODE_4 SEL_5 F_ANODE_5 SEL_6 F_ANODE_6 SEL_7 F_ANODE_7 SEL_8 F_ANODE_8 SEL_9 F_ANODE_9 SEL_10 F_ANODE_10 SEL_11 F_ANODE_11 SEL_12 F_ANODE_12 SEL_13 F_ANODE_13 SEL_14 F_ANODE_14 SEL_15 F_ANODE_15 PROG_EN VREF_MARGIN VBIAS OUT_B VDD VSS
+Xsel_0 F_ANODE_0 SEL_0 BL VSS ironse03_plfuse_sel_cell
+Xsel_1 F_ANODE_1 SEL_1 BL VSS ironse03_plfuse_sel_cell
+Xsel_2 F_ANODE_2 SEL_2 BL VSS ironse03_plfuse_sel_cell
+Xsel_3 F_ANODE_3 SEL_3 BL VSS ironse03_plfuse_sel_cell
+Xsel_4 F_ANODE_4 SEL_4 BL VSS ironse03_plfuse_sel_cell
+Xsel_5 F_ANODE_5 SEL_5 BL VSS ironse03_plfuse_sel_cell
+Xsel_6 F_ANODE_6 SEL_6 BL VSS ironse03_plfuse_sel_cell
+Xsel_7 F_ANODE_7 SEL_7 BL VSS ironse03_plfuse_sel_cell
+Xsel_8 F_ANODE_8 SEL_8 BL VSS ironse03_plfuse_sel_cell
+Xsel_9 F_ANODE_9 SEL_9 BL VSS ironse03_plfuse_sel_cell
+Xsel_10 F_ANODE_10 SEL_10 BL VSS ironse03_plfuse_sel_cell
+Xsel_11 F_ANODE_11 SEL_11 BL VSS ironse03_plfuse_sel_cell
+Xsel_12 F_ANODE_12 SEL_12 BL VSS ironse03_plfuse_sel_cell
+Xsel_13 F_ANODE_13 SEL_13 BL VSS ironse03_plfuse_sel_cell
+Xsel_14 F_ANODE_14 SEL_14 BL VSS ironse03_plfuse_sel_cell
+Xsel_15 F_ANODE_15 SEL_15 BL VSS ironse03_plfuse_sel_cell
+Xslice BL PROG_EN VREF_MARGIN VBIAS OUT_B VDD VSS ironse03_plfuse_slice_macro
+.ends

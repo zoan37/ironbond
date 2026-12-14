@@ -1,0 +1,46 @@
+* NGSPICE file created from ironse03_cp2_reg_macro.ext - technology: gf180mcuD
+
+.subckt ironse03_pseudores_cell A B
+X0 B A A A pfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=4u
+.ends
+
+.subckt ironse03_cp_cap_3pf TOP BOT
+X0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
+.ends
+
+.subckt ironse03_pfet_diode_cell A K
+X0 K K A A pfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=0.7u
+.ends
+
+.subckt ironse03_cp_stage_cell SUB VIN VOUT NA NB w_n840_n840#
+X0 VOUT NB NA VOUT pfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X1 NB NA VOUT VOUT pfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+X2 VIN NB NA VIN nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X3 NB NA VIN VIN nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+.ends
+
+.subckt ironse03_cp2_reg_macro VSS VIN VOUT CLK1 CLK2
+Xu_pr2b_hi u_st2/NB u_pr2b_lo/A ironse03_pseudores_cell
+Xu_pr2b_lo u_pr2b_lo/A CLK1 ironse03_pseudores_cell
+Xu_c2b_hi u_st2/NB u_pr2b_lo/A ironse03_cp_cap_3pf
+Xu_c2b_lo u_pr2b_lo/A CLK1 ironse03_cp_cap_3pf
+Xu_d0 VOUT u_d1/A ironse03_pfet_diode_cell
+Xu_d1 u_d1/A u_d2/A ironse03_pfet_diode_cell
+Xu_d2 u_d2/A u_d3/A ironse03_pfet_diode_cell
+Xu_d3 u_d3/A u_d4/A ironse03_pfet_diode_cell
+Xu_d4 u_d4/A u_d5/A ironse03_pfet_diode_cell
+Xu_d5 u_d5/A u_d6/A ironse03_pfet_diode_cell
+Xu_pr2a_hi u_st2/NA u_pr2a_lo/A ironse03_pseudores_cell
+Xu_d6 u_d6/A u_d7/A ironse03_pfet_diode_cell
+Xu_d7 u_d7/A u_d8/A ironse03_pfet_diode_cell
+Xu_d8 u_d8/A u_d9/A ironse03_pfet_diode_cell
+Xu_pr2a_lo u_pr2a_lo/A CLK2 ironse03_pseudores_cell
+Xu_c1b u_st1/NB CLK2 ironse03_cp_cap_3pf
+Xu_d9 u_d9/A VSS ironse03_pfet_diode_cell
+Xu_c1a u_st1/NA CLK1 ironse03_cp_cap_3pf
+Xu_c2a_hi u_st2/NA u_pr2a_lo/A ironse03_cp_cap_3pf
+Xu_c2a_lo u_pr2a_lo/A CLK2 ironse03_cp_cap_3pf
+Xu_st1 VSS VIN u_st2/VIN u_st1/NA u_st1/NB w_n840_n840# ironse03_cp_stage_cell
+Xu_st2 VSS u_st2/VIN VOUT u_st2/NA u_st2/NB w_n840_9160# ironse03_cp_stage_cell
+.ends
+

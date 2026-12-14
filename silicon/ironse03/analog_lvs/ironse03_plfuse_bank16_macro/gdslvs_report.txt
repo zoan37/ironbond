@@ -1,0 +1,153 @@
+
+Class ironse03_plfuse_blow_driver (0):  Merged 17 parallel devices.
+Subcircuit summary:
+Circuit 1: ironse03_plfuse_blow_driver     |Circuit 2: ironse03_plfuse_blow_driver     
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (18->1)                          |nfet_06v0 (18->1)                          
+Number of devices: 1                       |Number of devices: 1                       
+Number of nets: 4                          |Number of nets: 4                          
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_plfuse_blow_driver     |Circuit 2: ironse03_plfuse_blow_driver     
+-------------------------------------------|-------------------------------------------
+GATE                                       |GATE                                       
+SOURCE                                     |SOURCE                                     
+DRAIN                                      |DRAIN                                      
+BULK                                       |BULK                                       
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_plfuse_blow_driver and ironse03_plfuse_blow_driver are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_sense_cmp_cell         |Circuit 2: ironse03_sense_cmp_cell         
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (3)                              |nfet_06v0 (3)                              
+pfet_06v0 (2)                              |pfet_06v0 (2)                              
+Number of devices: 5                       |Number of devices: 5                       
+Number of nets: 8                          |Number of nets: 8                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_sense_cmp_cell         |Circuit 2: ironse03_sense_cmp_cell         
+-------------------------------------------|-------------------------------------------
+OUT_B                                      |OUT_B                                      
+IN_P                                       |IN_P                                       
+IN_N                                       |IN_N                                       
+VBIAS                                      |VBIAS                                      
+VSS                                        |VSS                                        
+VDD                                        |VDD                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_sense_cmp_cell and ironse03_sense_cmp_cell are equivalent.
+
+Class ironse03_plfuse_sel_cell (0):  Merged 7 parallel devices.
+Subcircuit summary:
+Circuit 1: ironse03_plfuse_sel_cell        |Circuit 2: ironse03_plfuse_sel_cell        
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (8->1)                           |nfet_06v0 (8->1)                           
+Number of devices: 1                       |Number of devices: 1                       
+Number of nets: 4                          |Number of nets: 4                          
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_plfuse_sel_cell        |Circuit 2: ironse03_plfuse_sel_cell        
+-------------------------------------------|-------------------------------------------
+SEL                                        |SEL                                        
+BL                                         |BL                                         
+F_ANODE                                    |F_ANODE                                    
+VSS                                        |VSS                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_plfuse_sel_cell and ironse03_plfuse_sel_cell are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_plfuse_slice_macro     |Circuit 2: ironse03_plfuse_slice_macro     
+-------------------------------------------|-------------------------------------------
+ironse03_plfuse_blow_driver (1)            |ironse03_plfuse_blow_driver (1)            
+ironse03_sense_cmp_cell (1)                |ironse03_sense_cmp_cell (1)                
+Number of devices: 2                       |Number of devices: 2                       
+Number of nets: 7                          |Number of nets: 7                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_plfuse_slice_macro     |Circuit 2: ironse03_plfuse_slice_macro     
+-------------------------------------------|-------------------------------------------
+PROG_EN                                    |PROG_EN                                    
+VREF_MARGIN                                |VREF_MARGIN                                
+VBIAS                                      |VBIAS                                      
+OUT_B                                      |OUT_B                                      
+VDD                                        |VDD                                        
+VSS                                        |VSS                                        
+FUSE_BOT                                   |FUSE_BOT                                   
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_plfuse_slice_macro and ironse03_plfuse_slice_macro are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_plfuse_bank16_macro    |Circuit 2: ironse03_plfuse_bank16_macro    
+-------------------------------------------|-------------------------------------------
+ironse03_plfuse_sel_cell (16)              |ironse03_plfuse_sel_cell (16)              
+ironse03_plfuse_slice_macro (1)            |ironse03_plfuse_slice_macro (1)            
+Number of devices: 17                      |Number of devices: 17                      
+Number of nets: 39                         |Number of nets: 39                         
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_plfuse_bank16_macro    |Circuit 2: ironse03_plfuse_bank16_macro    
+-------------------------------------------|-------------------------------------------
+VSS                                        |VSS                                        
+F_ANODE_11                                 |F_ANODE_11                                 
+F_ANODE_10                                 |F_ANODE_10                                 
+F_ANODE_9                                  |F_ANODE_9                                  
+F_ANODE_8                                  |F_ANODE_8                                  
+F_ANODE_7                                  |F_ANODE_7                                  
+F_ANODE_5                                  |F_ANODE_5                                  
+F_ANODE_6                                  |F_ANODE_6                                  
+F_ANODE_4                                  |F_ANODE_4                                  
+F_ANODE_3                                  |F_ANODE_3                                  
+F_ANODE_2                                  |F_ANODE_2                                  
+F_ANODE_1                                  |F_ANODE_1                                  
+F_ANODE_0                                  |F_ANODE_0                                  
+F_ANODE_15                                 |F_ANODE_15                                 
+F_ANODE_14                                 |F_ANODE_14                                 
+F_ANODE_13                                 |F_ANODE_13                                 
+F_ANODE_12                                 |F_ANODE_12                                 
+SEL_11                                     |SEL_11                                     
+SEL_10                                     |SEL_10                                     
+SEL_9                                      |SEL_9                                      
+SEL_8                                      |SEL_8                                      
+SEL_7                                      |SEL_7                                      
+SEL_5                                      |SEL_5                                      
+SEL_6                                      |SEL_6                                      
+SEL_4                                      |SEL_4                                      
+SEL_3                                      |SEL_3                                      
+SEL_2                                      |SEL_2                                      
+SEL_1                                      |SEL_1                                      
+SEL_0                                      |SEL_0                                      
+SEL_15                                     |SEL_15                                     
+SEL_14                                     |SEL_14                                     
+SEL_13                                     |SEL_13                                     
+SEL_12                                     |SEL_12                                     
+PROG_EN                                    |PROG_EN                                    
+VREF_MARGIN                                |VREF_MARGIN                                
+VBIAS                                      |VBIAS                                      
+OUT_B                                      |OUT_B                                      
+VDD                                        |VDD                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_plfuse_bank16_macro and ironse03_plfuse_bank16_macro are equivalent.
+
+Final result: Circuits match uniquely.
+.

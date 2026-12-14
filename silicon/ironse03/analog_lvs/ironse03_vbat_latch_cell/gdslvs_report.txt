@@ -1,0 +1,27 @@
+
+Subcircuit summary:
+Circuit 1: ironse03_vbat_latch_cell        |Circuit 2: ironse03_vbat_latch_cell        
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (6)                              |nfet_06v0 (6)                              
+pfet_06v0 (2)                              |pfet_06v0 (2)                              
+Number of devices: 8                       |Number of devices: 8                       
+Number of nets: 8                          |Number of nets: 8                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_vbat_latch_cell        |Circuit 2: ironse03_vbat_latch_cell        
+-------------------------------------------|-------------------------------------------
+VBAT                                       |VBAT                                       
+QB                                         |QB                                         
+Q                                          |Q                                          
+VSS                                        |VSS                                        
+SET_CLEAN                                  |SET_CLEAN                                  
+SET_DIRTY                                  |SET_DIRTY                                  
+VDD_OK                                     |VDD_OK                                     
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_vbat_latch_cell and ironse03_vbat_latch_cell are equivalent.
+
+Final result: Circuits match uniquely.
+.

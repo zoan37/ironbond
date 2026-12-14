@@ -1,0 +1,132 @@
+* NGSPICE file created from ironse03_cp2_reg_macro.ext - technology: gf180mcuD
+
+.subckt ironse03_pseudores_cell A B VSUBS
+X0 B A A A pfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=4u
+C0 A B 0.129f
+C1 A VSUBS 2.90134f
+.ends
+
+.subckt ironse03_cp_cap_3pf TOP BOT VSUBS
+X0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
+C0 BOT TOP 4.49508f
+C1 TOP VSUBS 14.4946f
+C2 BOT VSUBS 6.91499f
+.ends
+
+.subckt ironse03_pfet_diode_cell A K VSUBS
+X0 K K A A pfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=0.7u
+C0 A K 1.00993f
+C1 K VSUBS 0.12028f
+C2 A VSUBS 3.02413f
+.ends
+
+.subckt ironse03_cp_stage_cell SUB VIN VOUT NA NB
+X0 VOUT NB NA VOUT pfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X1 NB NA VOUT VOUT pfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+X2 VIN NB NA VIN nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X3 NB NA VIN VIN nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+C0 VOUT VIN 0.52594f
+C1 VOUT NB 2.46024f
+C2 VOUT NA 2.45055f
+C3 VIN NB 1.71119f
+C4 VIN NA 1.7136f
+C5 NB NA 5.71668f
+C6 NA SUB 1.27165f
+C7 NB SUB 1.26378f
+C8 VIN SUB 1.37975f
+C9 VOUT SUB 12.0775f
+.ends
+
+.subckt ironse03_cp2_reg_macro VSS VIN VOUT CLK1 CLK2
+Xu_pr2b_hi u_st2/NB u_pr2b_lo/A VSS ironse03_pseudores_cell
+Xu_pr2b_lo u_pr2b_lo/A CLK1 VSS ironse03_pseudores_cell
+Xu_c2b_hi u_st2/NB u_pr2b_lo/A VSS ironse03_cp_cap_3pf
+Xu_c2b_lo u_pr2b_lo/A CLK1 VSS ironse03_cp_cap_3pf
+Xu_d0 VOUT u_d1/A VSS ironse03_pfet_diode_cell
+Xu_d1 u_d1/A u_d2/A VSS ironse03_pfet_diode_cell
+Xu_d2 u_d2/A u_d3/A VSS ironse03_pfet_diode_cell
+Xu_d3 u_d3/A u_d4/A VSS ironse03_pfet_diode_cell
+Xu_d4 u_d4/A u_d5/A VSS ironse03_pfet_diode_cell
+Xu_d5 u_d5/A u_d6/A VSS ironse03_pfet_diode_cell
+Xu_pr2a_hi u_st2/NA u_pr2a_lo/A VSS ironse03_pseudores_cell
+Xu_d6 u_d6/A u_d7/A VSS ironse03_pfet_diode_cell
+Xu_d7 u_d7/A u_d8/A VSS ironse03_pfet_diode_cell
+Xu_d8 u_d8/A u_d9/A VSS ironse03_pfet_diode_cell
+Xu_pr2a_lo u_pr2a_lo/A CLK2 VSS ironse03_pseudores_cell
+Xu_c1b u_st1/NB CLK2 VSS ironse03_cp_cap_3pf
+Xu_d9 u_d9/A VSS VSS ironse03_pfet_diode_cell
+Xu_c1a u_st1/NA CLK1 VSS ironse03_cp_cap_3pf
+Xu_c2a_hi u_st2/NA u_pr2a_lo/A VSS ironse03_cp_cap_3pf
+Xu_c2a_lo u_pr2a_lo/A CLK2 VSS ironse03_cp_cap_3pf
+Xu_st1 VSS VIN u_st2/VIN u_st1/NA u_st1/NB ironse03_cp_stage_cell
+Xu_st2 VSS u_st2/VIN VOUT u_st2/NA u_st2/NB ironse03_cp_stage_cell
+C0 CLK1 u_st1/NB 1.02694f
+C1 CLK1 u_st1/NA 0.20756f
+C2 CLK1 u_st2/NB 0.06818f
+C3 CLK1 u_pr2b_lo/A 1.34108f
+C4 CLK1 CLK2 2.64665f
+C5 u_d1/A u_d2/A 0.17331f
+C6 u_d1/A u_d3/A 0
+C7 u_d1/A VOUT 0.3633f
+C8 u_d2/A u_d3/A 0.17331f
+C9 u_d2/A u_d4/A 0
+C10 u_d2/A VOUT 0.26633f
+C11 u_d3/A u_d4/A 0.17331f
+C12 u_d3/A u_d5/A 0
+C13 u_d3/A VOUT 0.31876f
+C14 u_d4/A u_d5/A 0.17331f
+C15 u_d4/A u_d6/A 0
+C16 u_d4/A VOUT 0.14094f
+C17 u_d5/A u_d6/A 0.17331f
+C18 u_d5/A u_d7/A 0
+C19 u_d5/A VOUT 0.00455f
+C20 u_d6/A u_d7/A 0.17331f
+C21 u_d6/A u_d8/A 0
+C22 u_d7/A u_d8/A 0.17331f
+C23 u_d7/A u_d9/A 0
+C24 u_d8/A u_d9/A 0.17331f
+C25 u_st2/VIN u_st1/NB 0.10927f
+C26 u_st2/VIN u_st1/NA 0.07623f
+C27 u_st2/VIN VOUT 0.07203f
+C28 u_st2/VIN u_st2/NB 0.00806f
+C29 u_st2/VIN u_st2/NA 0.01296f
+C30 u_st2/VIN VIN 0.09755f
+C31 u_st1/NB u_st1/NA 4.36569f
+C32 u_st1/NB CLK2 0.27284f
+C33 u_st1/NB VIN 0.00153f
+C34 u_st1/NA CLK2 0.23006f
+C35 u_st1/NA VIN 0.00643f
+C36 VOUT u_st2/NB 0.1142f
+C37 VOUT u_st2/NA 0.08397f
+C38 VOUT CLK2 0.14391f
+C39 u_st2/NB u_st2/NA 4.39796f
+C40 u_st2/NB u_pr2a_lo/A 0.94297f
+C41 u_st2/NB u_pr2b_lo/A 0.84877f
+C42 u_st2/NB CLK2 0.20712f
+C43 u_st2/NA u_pr2a_lo/A 0.83939f
+C44 u_st2/NA CLK2 0.38033f
+C45 u_pr2a_lo/A u_pr2b_lo/A 0.48074f
+C46 u_pr2a_lo/A CLK2 0.64061f
+C47 u_pr2b_lo/A CLK2 0.63682f
+C48 VIN VSS 0.48775f
+C49 CLK2 VSS 1.13117f
+C50 u_pr2b_lo/A VSS 0.6785f
+C51 u_pr2a_lo/A VSS 0.61384f
+C52 u_st2/NA VSS 0.6043f
+C53 u_st2/NB VSS 0.5419f
+C54 VOUT VSS 1.18498f
+C55 u_st1/NA VSS 0.57959f
+C56 u_st1/NB VSS 0.53078f
+C57 u_st2/VIN VSS 0.78878f
+C58 u_d9/A VSS 0.61202f
+C59 u_d8/A VSS 0.50785f
+C60 u_d7/A VSS 0.50825f
+C61 u_d6/A VSS 0.50821f
+C62 u_d5/A VSS 0.50992f
+C63 u_d4/A VSS 0.51451f
+C64 u_d3/A VSS 0.51451f
+C65 u_d2/A VSS 0.51451f
+C66 u_d1/A VSS 0.54593f
+C67 CLK1 VSS 12.62204f
+.ends
+

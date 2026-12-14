@@ -1,0 +1,6 @@
+* NGSPICE file created from ironse03_cp_cap_3pf.ext - technology: gf180mcuD
+
+.subckt ironse03_cp_cap_3pf TOP BOT
+X0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
+.ends
+

@@ -7,11 +7,11 @@ Mp1   d1    d1    VDD  VDD pfet_06v0 w=4.0u l=0.70u
 Mp2   OUT_B d1    VDD  VDD pfet_06v0 w=4.0u l=0.70u
 .ends
 
-.subckt ironse03_pseudores_cell A B
-XM0 B A A A pfet_06v0 W=0.6u L=4.0u
+.subckt ironse03_pd_pullup_cell VDD VBIAS_PD PD_NODE
+XM0 PD_NODE VBIAS_PD VDD VDD pfet_06v0 W=0.6u L=4.0u
 .ends
 
-.subckt ironse03_nir_pd_front_macro PD_NODE VREF_LASER VBIAS ALARM_B VDD VSS
-Xpr  VDD PD_NODE ironse03_pseudores_cell
+.subckt ironse03_nir_pd_front_macro PD_NODE VBIAS_PD VREF_LASER VBIAS ALARM_B VDD VSS
+Xpr  VDD VBIAS_PD PD_NODE ironse03_pd_pullup_cell
 Xcmp PD_NODE VREF_LASER VBIAS ALARM_B VDD VSS ironse03_sense_cmp_cell
 .ends

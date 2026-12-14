@@ -1,0 +1,4 @@
+* Golden Schematic: VBIAS_PD-Biased pfet_06v0 Active NIR Photodiode Pull-Up (S=B=VDD, G=VBIAS_PD, D=PD_NODE)
+.subckt ironse03_pd_pullup_cell VDD VBIAS_PD PD_NODE
+XM0 PD_NODE VBIAS_PD VDD VDD pfet_06v0 W=0.6u L=4.0u
+.ends

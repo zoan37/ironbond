@@ -1,0 +1,20 @@
+* NGSPICE file created from ironse03_nir_pd_front_macro.ext - technology: gf180mcuD
+
+.subckt ironse03_pd_pullup_cell VDD VBIAS_PD PD_NODE
+X0 PD_NODE VBIAS_PD VDD VDD pfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=4u
+.ends
+
+.subckt ironse03_sense_cmp_cell VSS VDD OUT_B IN_N IN_P VBIAS
+X0 VSS VBIAS a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=1u
+X1 OUT_B a_108_140# VDD VDD pfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X2 a_336_140# IN_N a_108_140# VSS nfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+X3 OUT_B IN_P a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X4 VDD a_108_140# a_108_140# VDD pfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+.ends
+
+.subckt ironse03_nir_pd_front_macro VDD PD_NODE VBIAS_PD VREF_LASER VBIAS ALARM_B
++ VSS
+Xu_pr VDD VBIAS_PD PD_NODE ironse03_pd_pullup_cell
+Xu_cmp VSS VDD ALARM_B PD_NODE VREF_LASER VBIAS ironse03_sense_cmp_cell
+.ends
+

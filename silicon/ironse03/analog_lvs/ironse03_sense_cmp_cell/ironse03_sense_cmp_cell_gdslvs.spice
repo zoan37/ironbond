@@ -1,0 +1,10 @@
+* NGSPICE file created from ironse03_sense_cmp_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_sense_cmp_cell VSS VDD OUT_B IN_N IN_P VBIAS
+X0 VSS VBIAS a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=1u
+X1 OUT_B a_108_140# VDD VDD pfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X2 a_336_140# IN_N a_108_140# VSS nfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+X3 OUT_B IN_P a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X4 VDD a_108_140# a_108_140# VDD pfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+.ends
+

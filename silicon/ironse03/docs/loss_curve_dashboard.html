@@ -144,36 +144,36 @@
     </div>
     <div class="badges">
       <span class="badge">46/46 Unit · 32/32 E2E · 5/5 Formal</span>
-      <span class="badge cyan">10M-Trace TVLA |t₁| = 2.308 &lt; 4.5</span>
-      <span class="badge violet">11/11 Analog LVS + 486-Rule DRC + PEX</span>
+      <span class="badge cyan">10M TVLA d=2: |t₁|=2.098 · |t₂|=2.521 PASS!</span>
+      <span class="badge violet">15/15 Post-GDS LVS + 486-Rule DRC + PEX</span>
     </div>
   </header>
 
   <section class="kpis">
     <div class="kpi">
-      <div class="kpi-label">Total Digital Core Area</div>
-      <div class="kpi-val" style="color: var(--cyan);">2.161 mm²</div>
-      <div class="kpi-sub">↓ 32.0% from 3.179 mm² (-1.018 mm²!)</div>
+      <div class="kpi-label">Wave 8 (d=2) Digital Area</div>
+      <div class="kpi-val" style="color: var(--cyan);">2.435 mm²</div>
+      <div class="kpi-sub">↓ 23.4% vs Rev 3.4 d=1 (W7 d=1: 2.161!)</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">GF180MCU Standard Cells</div>
-      <div class="kpi-val" style="color: var(--emerald);">98,928</div>
-      <div class="kpi-sub">↓ 33.1% from 147,956 (&lt;100k barrier!)</div>
+      <div class="kpi-label">10M-Trace GPU TVLA (d=2)</div>
+      <div class="kpi-val" style="color: var(--emerald);">|t₂| = 2.521</div>
+      <div class="kpi-sub">1st &amp; 2nd-Order BOTH &lt; 4.5 PASS!</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">Sequential Flip-Flop Area</div>
-      <div class="kpi-val" style="color: var(--violet);">0.697 mm²</div>
-      <div class="kpi-sub">↓ 36.4% from 1.095 mm² (10,936 FFs)</div>
+      <div class="kpi-label">GF180MCU Std Cells / FFs</div>
+      <div class="kpi-val" style="color: var(--violet);">110,904</div>
+      <div class="kpi-sub">12,260 FFs (↓ 28.7% · fits $4k 1x0p5!)</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">Est. CMOS Transistors</div>
-      <div class="kpi-val" style="color: var(--amber);">~495k</div>
-      <div class="kpi-sub">↓ ~245k transistors (-33.1%, &lt;500k!)</div>
+      <div class="kpi-label">Post-GDS Analog Signoff</div>
+      <div class="kpi-val" style="color: var(--amber);">15 / 15</div>
+      <div class="kpi-sub">Via Audit + LVS + 486 DRC + Zero-.ic PEX</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">64k Antifuse Boot Scan</div>
-      <div class="kpi-val" style="color: var(--emerald);">24 µs</div>
-      <div class="kpi-sub">819× faster (was 19.65 ms)</div>
+      <div class="kpi-label">IronGPU-GR (Wave 8)</div>
+      <div class="kpi-val" style="color: var(--emerald);">22.46 s</div>
+      <div class="kpi-sub">153,910 nets routed on R9700 GPU!</div>
     </div>
   </section>
 
@@ -181,7 +181,7 @@
     <div class="card">
       <div class="card-head">
         <div>
-          <h2>Compounding Silicon Loss Curve (Rev 3.4 → Wave 7)</h2>
+          <h2>Compounding Silicon Loss Curve (Rev 3.4 → Wave 8 d=2)</h2>
           <div class="card-note">Hover any point for exact Liberty metrics &amp; architectural breakthrough</div>
         </div>
         <div class="tabs" id="metricTabs">
@@ -200,12 +200,12 @@
       <div class="card-head">
         <div>
           <h2>Per-Module Area Compaction</h2>
-          <div class="card-note">Dashed = Rev 3.4 baseline · Solid = Rev 3.5 Wave 7</div>
+          <div class="card-note">Dashed = Rev 3.4 (d=1) · Solid = Rev 3.5 Wave 8 (d=2 3-Share!)</div>
         </div>
       </div>
       <div class="mod-list" id="modList"></div>
       <div style="margin-top: 16px; padding: 11px 13px; border-radius: 10px; background: rgba(52, 211, 153, 0.08); border: 1px solid rgba(52, 211, 153, 0.25); font-size: 12.2px; color: #cbd5e1;">
-        <strong style="color: var(--emerald);">Wave 6–7 Information-Theoretic Floor:</strong> Disjoint boot/key/staging overlays, zero-copy SPI RX, direct-capture response, &amp; gated-wire SHA digest cut <strong>-3,971 FFs</strong> beyond Wave 5C (<strong>-1.018 mm² / -49,028 cells</strong> vs Rev 3.4) while keeping all 7 security audit fixes &amp; 10M-trace TVLA PASS!
+        <strong style="color: var(--emerald);">Wave 8 Breakthrough:</strong> Full <strong>2nd-order (d=2, 3-share, 9-term) DOM-Indep SHA-256</strong> + all 13 3-engine audit fixes STILL sits <strong>-23.4% smaller (-0.744 mm²)</strong> than Rev 3.4's old 1st-order chip, passes <strong>10M-trace 1st &amp; 2nd-order TVLA</strong> (<code>|t₁|=2.098, |t₂|=2.521 &lt; 4.5</code>), and fits cleanly on the <strong>$4k 1x0p5 slot (58.4% util)</strong>!
       </div>
     </div>
   </div>
@@ -245,7 +245,7 @@
   </div>
 
   <div class="footer">
-    IronSE-03 (<code>zoan37/ironbond</code>, Rev 3.5 Wave 7, 11/11 Analog LVS/DRC/PEX) &amp; IronGPU-EDA (<code>zoan37/irongpu-eda</code> @ <code>28551f2</code>, 61/61 adversarial + 117/117 KLayout parity) · Drop-in GPU GRT routed 161,742 Rev 3.5 nets in 21.94 s (vs &gt;9 hrs CPU FastRoute)!
+    IronSE-03 (<code>zoan37/ironbond</code>, Rev 3.5 Wave 8 <code>d=2</code> 3-Share, 15/15 Post-GDS LVS Analog) &amp; IronGPU-EDA (<code>zoan37/irongpu-eda</code> @ <code>2192e8e</code>, 10M-trace <code>d=2</code> TVLA + 486-Rule GPU DRC) · IronGPU-GR v6 routed 153,910 Wave 8 nets (36.95 m WL) in 22.46 s on R9700!
   </div>
 </div>
 
@@ -299,9 +299,14 @@ const WAVES = [
     desc: 'Overlaid disjoint dark_mask/hlp_hash/syn_b0..2 on key regs (1-cyc zeroized), eliminated persistent pair_key_a/b (S_SI_PAIRK, 12 ms faster boot!), eliminated hlp_lat in efuse_ctrl (-25.1% area!).'
   },
   {
-    id: 'Wave 7', label: 'Rev 3.5 Wave 7 (<100k!)', area: 2.161, cells: 98928, seq: 0.697, tx: 495,
-    tag: '<100k Cells!',
-    desc: 'Gated-wire sha256:digest (-256 FFs), overlaid nh/nc on io_buf & aead_tag_in on stage2 (-384 FFs), zero-copy ironse03_spi_slave (-448 FFs), direct-capture resp_data (-463 FFs). -32.0% area, -33.1% cells, 10M-trace TVLA |t₁|=2.308 PASS!'
+    id: 'Wave 7', label: 'Rev 3.5 Wave 7 (d=1 Floor)', area: 2.161, cells: 98928, seq: 0.697, tx: 495,
+    tag: '<100k d=1',
+    desc: 'Gated-wire sha256:digest (-256 FFs), overlaid nh/nc on io_buf & aead_tag_in on stage2 (-384 FFs), zero-copy ironse03_spi_slave (-448 FFs), direct-capture resp_data (-463 FFs). -32.0% area, -33.1% cells!'
+  },
+  {
+    id: 'Wave 8', label: 'Rev 3.5 Wave 8 (d=2 3-Share!)', area: 2.435, cells: 110904, seq: 0.781, tx: 555,
+    tag: 'd=2 TVLA!',
+    desc: '2nd-Order (d=2, 3-share, 9-term) DOM-Indep Byte-Serial SHA-256 + ALL 13 3-engine audit fixes (P0-2 stationary unmask, SBY Invariant 8). STILL -23.4% vs Rev 3.4 d=1, 10M TVLA |t₁|=2.098 & |t₂|=2.521 PASS!'
   }
 ];
 
@@ -313,25 +318,25 @@ const METRICS = {
 };
 
 const MODULES = [
-  { name: 'vault_lockstep', oldA: 1.458, newA: 0.957, delta: '-34.4%' },
-  { name: 'sha256_masked',  oldA: 0.610, newA: 0.428, delta: '-29.9%' },
-  { name: 'bch255',         oldA: 0.345, newA: 0.232, delta: '-32.8%' },
-  { name: '2048x PUF ROs',  oldA: 0.229, newA: 0.157, delta: '-31.4%' },
-  { name: 'spi_slave',      oldA: 0.170, newA: 0.122, delta: '-28.5%' },
-  { name: 'hmac_masked',    oldA: 0.102, newA: 0.102, delta: '-0.5%' },
-  { name: 'efuse_ctrl',     oldA: 0.114, newA: 0.074, delta: '-35.0%' },
-  { name: 'antifuse_ctrl',  oldA: 0.018, newA: 0.030, delta: '+0.012 (819×)' }
+  { name: 'vault_lockstep',  oldA: 1.458, newA: 0.941, delta: '-35.4%' },
+  { name: 'sha256 (d=1→2)',  oldA: 0.610, newA: 0.652, delta: '+6.8% d=2!' },
+  { name: 'bch255',          oldA: 0.345, newA: 0.228, delta: '-33.9%' },
+  { name: '2048x PUF ROs',   oldA: 0.229, newA: 0.157, delta: '-31.4%' },
+  { name: 'spi_slave',       oldA: 0.170, newA: 0.121, delta: '-29.0%' },
+  { name: 'hmac_masked',     oldA: 0.102, newA: 0.100, delta: '-1.5%' },
+  { name: 'efuse_ctrl',      oldA: 0.114, newA: 0.073, delta: '-35.5%' },
+  { name: 'antifuse_ctrl',   oldA: 0.018, newA: 0.030, delta: '+0.012 (819×)' }
 ];
 
 const GPUS = [
-  { name: 'IronGPU-TVLA (10M)',   speedup: 170000, gpu: '12.37 s', note: '10M tr 1st+2nd-order: |t₁|=2.308 PASS' },
+  { name: 'IronGPU-TVLA d=2',     speedup: 140000, gpu: '23.35 s', note: '10M tr 3-share: |t₁|=2.098, |t₂|=2.521 PASS!' },
   { name: 'IronGPU-DRT (TA)',     speedup: 10500,  gpu: '6.85 ms', note: '798k/798k clean' },
   { name: 'IronGPU-Fill v3',      speedup: 5000,   gpu: '65.2 ms', note: '47/47 DRC clean' },
   { name: 'IronGPU-RCX (3 PVT)',  speedup: 3915,   gpu: '38.8 ms', note: 'within 3.1% OpenRCX' },
   { name: 'IronGPU-Antenna3D',    speedup: 3459,   gpu: '238 ms',  note: '30.9M islands' },
-  { name: 'IronGPU-GR (Live ODB)',speedup: 1500,   gpu: '21.94 s', note: '161k nets vs >9h CPU FastRoute!' },
+  { name: 'IronGPU-GR (Wave 8)',  speedup: 1500,   gpu: '22.46 s', note: '153,910 d=2 nets (36.95 m WL) vs >9h CPU!' },
   { name: 'IronGPU-Density',      speedup: 1057,   gpu: '70.6 ms', note: '7/7 layers, 228 wins' },
-  { name: 'IronGPU-DRCEngine',    speedup: 168,    gpu: '34.1 s',  note: '486/486 rules CLEAN' }
+  { name: 'IronGPU-DRCEngine',    speedup: 168,    gpu: '34.1 s',  note: '486/486 rules CLEAN (15/15 Analog PASS)' }
 ];
 
 const svg = document.getElementById('lossSvg');
@@ -390,7 +395,7 @@ function renderChart(mKey) {
     const [x, y] = pts[i];
     const isFinal = i === WAVES.length - 1;
     const valStr = mKey === 'cells' ? (w.cells / 1000).toFixed(1) + 'k' : (mKey === 'tx' ? w.tx + 'k' : w[M.key].toFixed(3));
-    const yOff = (i === 6) ? 20 : -13;
+    const yOff = (i === 6 || i === 9) ? 20 : -13;
     html += `
       <line x1="${x}" y1="${pad.t + ph}" x2="${x}" y2="${pad.t + ph + 5}" stroke="#33486e"/>
       <text x="${x}" y="${pad.t + ph + 21}" text-anchor="middle" fill="${isFinal ? '#34d399' : '#94a3b8'}" font-size="11.5" font-weight="${isFinal ? '700' : '500'}">${w.id}</text>

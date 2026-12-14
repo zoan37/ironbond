@@ -1,0 +1,35 @@
+* NGSPICE file created from ironse03_sense_cmp_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_sense_cmp_cell VSS VDD OUT_B IN_N IN_P VBIAS
+X0 VSS VBIAS a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=1u
+X1 OUT_B a_108_140# VDD VDD pfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X2 a_336_140# IN_N a_108_140# VSS nfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+X3 OUT_B IN_P a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X4 VDD a_108_140# a_108_140# VDD pfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+C0 a_108_140# a_336_140# 0.18234f
+C1 a_108_140# VDD 1.5729f
+C2 a_108_140# OUT_B 0.27876f
+C3 a_108_140# IN_N 0.09058f
+C4 a_108_140# IN_P 0.01218f
+C5 a_336_140# VDD 0.0063f
+C6 a_336_140# OUT_B 0.23929f
+C7 a_336_140# IN_N 0.0708f
+C8 a_336_140# IN_P 0.08704f
+C9 a_336_140# VBIAS 0.09016f
+C10 VDD OUT_B 0.67159f
+C11 VDD IN_N 0
+C12 VDD IN_P 0
+C13 OUT_B IN_N 0.01033f
+C14 OUT_B IN_P 0.08874f
+C15 OUT_B VBIAS 0.00563f
+C16 IN_N IN_P 0.03101f
+C17 IN_P VBIAS 0.0019f
+C18 VBIAS VSS 0.49552f
+C19 IN_P VSS 0.27711f
+C20 IN_N VSS 0.27893f
+C21 OUT_B VSS 0.73515f
+C22 VDD VSS 4.11136f
+C23 a_336_140# VSS 0.85812f
+C24 a_108_140# VSS 1.00092f
+.ends
+
