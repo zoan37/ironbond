@@ -1,0 +1,23 @@
+[tasks]
+prove
+bmc
+cover
+
+[options]
+prove: mode prove
+prove: depth 14
+bmc: mode bmc
+bmc: depth 20
+cover: mode cover
+cover: depth 70
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -DFORMAL ironse03_vault_lockstep.v
+cover: chparam -set PUF_GOOD_TARGET 1 ironse03_vault_lockstep
+prep -top ironse03_vault_lockstep
+
+[files]
+../rtl/ironse03_vault_lockstep.v

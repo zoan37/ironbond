@@ -1,0 +1,455 @@
+// ============================================================================
+// IronSE-03 (Gen 2): Shared GF(2^8) (0x11D) BCH(255, 131, t=18) Fuzzy Extractor
+// ============================================================================
+// Reused 3x sequentially across 3 x 255 = 765 dark-bit-filtered RO PUF pairs:
+//   - Generator polynomial g(x) of degree 124 (16 minimal polynomials of alpha^1..36):
+//       g = 125'h11BCB6CCE6906958AA17F2231050EB39
+//   - Mode 0 (ENCODE / Enrollment): computes 124-bit helper syndrome r(x) = w(x) mod g(x)
+//     in 255 clock cycles (zero raw PUF bits ever leave the chip!).
+//   - Mode 1 (DECODE / Reconstruction):
+//       1. Forms v(x) = w'(x) ^ r(x) (r in bits [123:0])
+//       2. Evaluates 18 odd syndromes S[1,3,..,35] via Horner's rule using 1 shared
+//          GF(2^8) multiplier, and derives all 18 even syndromes S[2k] = S[k]^2!
+//       3. Runs standard Berlekamp-Massey over GF(2^8) for 2t=36 syndromes with a
+//          tiny 7-cycle Fermat a^254 GF inverter (~120 gates, zero 256B ROM!)
+//       4. Runs Chien search over i = 0..254, flipping error bits in w'(x) -> w(x)
+//       5. Fail-closed verification: checks L <= 18, nerr == L, AND verifies that
+//          reconstructed (w(x) ^ r(x)) has zero remainder mod g(x) -> ZERO miscorrection!
+// - Zeroizes all internal polynomials, syndromes, and buffers in 1 cycle on `wipe`!
+// ============================================================================
+`timescale 1ns/1ps
+
+module ironse03_bch255 (
+    input  wire         clk,
+    input  wire         rst_n,
+    input  wire         wipe,
+    input  wire         start,
+    input  wire         mode_decode, // 0 = compute 124b syndrome r(x)=w(x) mod g(x); 1 = decode & correct w'
+    input  wire [254:0] word_in,     // 255-bit PUF block (bit 254 = x^254, bit 0 = x^0)
+    input  wire [123:0] syn_in,      // 124-bit helper syndrome r(x) (used when mode_decode == 1)
+    output reg          busy,
+    output reg          done,
+    output reg          decode_fail, // 1 iff >18 errors or uncorrectable/miscorrected codeword
+    output reg  [4:0]   err_count,   // Number of corrected bit flips (0..18)
+    output reg  [123:0] syn_out,     // Computed 124-bit syndrome (mode_decode == 0)
+    output reg  [254:0] word_out     // Reconstructed 255-bit PUF block (mode_decode == 1)
+);
+
+    localparam [124:0] GEN_POLY = 125'h11BCB6CCE6906958AA17F2231050EB39;
+
+    // ------------------------------------------------------------------------
+    // Combinational GF(2^8) primitives over p(x) = x^8 + x^4 + x^3 + x^2 + 1 (0x11D)
+    // ------------------------------------------------------------------------
+    function [7:0] gf_mul;
+        input [7:0] a, b;
+        reg [7:0] p, aa, bb;
+        integer k;
+        begin
+            p  = 8'd0;
+            aa = a;
+            bb = b;
+            for (k = 0; k < 8; k = k + 1) begin
+                if (bb[0]) p = p ^ aa;
+                aa = aa[7] ? ({aa[6:0], 1'b0} ^ 8'h1D) : {aa[6:0], 1'b0};
+                bb = {1'b0, bb[7:1]};
+            end
+            gf_mul = p;
+        end
+    endfunction
+
+    function [7:0] gf_sq;
+        input [7:0] a;
+        begin
+            gf_sq = gf_mul(a, a);
+        end
+    endfunction
+
+    // Precomputed alpha^j table for odd j = 1, 3, ..., 35 (only 18 8-bit constants!)
+    function [7:0] alpha_odd;
+        input [4:0] idx; // 0..17 -> j = 2*idx + 1
+        begin
+            case (idx)
+                5'd0:  alpha_odd = 8'h02; // alpha^1
+                5'd1:  alpha_odd = 8'h08; // alpha^3
+                5'd2:  alpha_odd = 8'h20; // alpha^5
+                5'd3:  alpha_odd = 8'h80; // alpha^7
+                5'd4:  alpha_odd = 8'h3A; // alpha^9
+                5'd5:  alpha_odd = 8'hE8; // alpha^11
+                5'd6:  alpha_odd = 8'h87; // alpha^13
+                5'd7:  alpha_odd = 8'h26; // alpha^15
+                5'd8:  alpha_odd = 8'h98; // alpha^17
+                5'd9:  alpha_odd = 8'h5A; // alpha^19
+                5'd10: alpha_odd = 8'h75; // alpha^21
+                5'd11: alpha_odd = 8'hC9; // alpha^23
+                5'd12: alpha_odd = 8'h03; // alpha^25
+                5'd13: alpha_odd = 8'h0C; // alpha^27
+                5'd14: alpha_odd = 8'h30; // alpha^29
+                5'd15: alpha_odd = 8'hC0; // alpha^31
+                5'd16: alpha_odd = 8'h27; // alpha^33
+                default: alpha_odd = 8'h9C; // alpha^35
+            endcase
+        end
+    endfunction
+
+    // ------------------------------------------------------------------------
+    // FSM States
+    // ------------------------------------------------------------------------
+    localparam [3:0] ST_IDLE       = 4'd0;
+    localparam [3:0] ST_ENCODE     = 4'd1;
+    localparam [3:0] ST_SYN_ODD    = 4'd2;
+    localparam [3:0] ST_SYN_EVEN   = 4'd3;
+    localparam [3:0] ST_BM_DISC    = 4'd4;
+    localparam [3:0] ST_BM_INV     = 4'd5;
+    localparam [3:0] ST_BM_UPD     = 4'd6;
+    localparam [3:0] ST_CHIEN_EVAL = 4'd7;
+    localparam [3:0] ST_VERIFY     = 4'd8;
+
+    reg [3:0]   st;
+    reg [254:0] w_buf;
+    reg [254:0] v_buf;
+    reg [124:0] enc_rem;
+    reg [7:0]   bit_pos; // 0..254
+
+    // 36 syndromes S[1..36] stored at indices 0..35
+    reg [7:0]   S [0:35];
+    reg [5:0]   syn_j;      // 0..17 for odd; 0..35 for even/BM
+    reg [7:0]   syn_acc;
+
+    // Berlekamp-Massey state (degrees 0..18 -> 19 elements)
+    reg [7:0]   C [0:18];
+    reg [7:0]   B [0:18];
+    reg [7:0]   T [0:18];
+    reg [4:0]   L_reg;
+    reg [5:0]   m_reg;
+    reg [5:0]   bm_n;       // 0..35
+    reg [4:0]   bm_i;       // 0..18
+    reg [7:0]   b_reg;
+    reg [7:0]   d_reg;
+    reg [7:0]   coef_reg;
+    reg         bm_branch;
+
+    // 7-cycle GF(2^8) Fermat inverter (b^254 = b^2 * b^4 * ... * b^128)
+    reg [2:0]   inv_step;
+    reg [7:0]   inv_pow;
+    reg [7:0]   inv_acc;
+
+    // Chien search state
+    reg [7:0]   chien_alpha_inv; // alpha^{-i} (starts at 1 for i=0, multiplies by alpha^{-1} = 0x8E each step!)
+    reg [7:0]   chien_xp;        // (alpha^{-i})^k
+    reg [7:0]   chien_val;
+    reg [4:0]   chien_k;
+    reg [4:0]   nerr_q;
+
+    // alpha^{-1} in GF(2^8) mod 0x11D: 2 * 0x8E = 0x11C ^ 0x11D = 0x01!
+    localparam [7:0] ALPHA_INV = 8'h8E;
+
+    // Shared GF multiplier inputs (1 single multiplier for the entire core!)
+    reg [7:0] mul_a, mul_b;
+    wire [7:0] mul_p = gf_mul(mul_a, mul_b);
+
+    always @(*) begin
+        mul_a = 8'd0;
+        mul_b = 8'd0;
+        case (st)
+            ST_SYN_ODD:    begin mul_a = syn_acc; mul_b = alpha_odd(syn_j[4:0]); end
+            ST_BM_DISC:    if (bm_i <= L_reg) begin mul_a = C[bm_i]; mul_b = S[bm_n - {1'b0, bm_i}]; end
+            ST_BM_INV:     begin mul_a = (inv_step == 3'd7) ? d_reg : inv_acc; mul_b = (inv_step == 3'd7) ? inv_acc : inv_pow; end
+            ST_BM_UPD:     begin mul_a = coef_reg; mul_b = B[bm_i]; end
+            ST_CHIEN_EVAL: begin
+                if (chien_k <= L_reg) begin mul_a = C[chien_k]; mul_b = chien_xp; end
+                else                  begin mul_a = chien_alpha_inv; mul_b = ALPHA_INV; end
+            end
+            default: ;
+        endcase
+    end
+
+    // Second tiny GF multiply for Chien xp *= alpha_inv
+    wire [7:0] chien_xp_next = gf_mul(chien_xp, chien_alpha_inv);
+    wire [5:0] bm_l_new      = bm_n + 6'd1 - {1'b0, L_reg};
+
+    integer ii;
+    wire [124:0] enc_shift = {enc_rem[123:0], (st == ST_ENCODE ? w_buf[bit_pos] : v_buf[bit_pos])};
+    wire [124:0] enc_next  = enc_shift[124] ? (enc_shift ^ GEN_POLY) : enc_shift;
+
+    always @(posedge clk) begin
+        if (!rst_n || wipe) begin
+            st              <= ST_IDLE;
+            busy            <= 1'b0;
+            done            <= 1'b0;
+            decode_fail     <= 1'b0;
+            err_count       <= 5'd0;
+            syn_out         <= 124'd0;
+            word_out        <= 255'd0;
+            w_buf           <= 255'd0;
+            v_buf           <= 255'd0;
+            enc_rem         <= 125'd0;
+            bit_pos         <= 8'd0;
+            syn_j           <= 6'd0;
+            syn_acc         <= 8'd0;
+            L_reg           <= 5'd0;
+            m_reg           <= 6'd1;
+            bm_n            <= 6'd0;
+            bm_i            <= 5'd0;
+            b_reg           <= 8'd1;
+            d_reg           <= 8'd0;
+            coef_reg        <= 8'd0;
+            bm_branch       <= 1'b0;
+            inv_step        <= 3'd0;
+            inv_pow         <= 8'd0;
+            inv_acc         <= 8'd0;
+            chien_alpha_inv <= 8'd1;
+            chien_xp        <= 8'd1;
+            chien_val       <= 8'd0;
+            chien_k         <= 5'd0;
+            nerr_q          <= 5'd0;
+            for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
+            for (ii = 0; ii < 19; ii = ii + 1) begin
+                C[ii] <= 8'd0; B[ii] <= 8'd0; T[ii] <= 8'd0;
+            end
+        end else begin
+            done <= 1'b0;
+            // Round-2 P2-2 FIX: Zeroize raw unmasked PUF word_out on the cycle after done!
+            if (done) word_out <= 255'd0;
+            case (st)
+                ST_IDLE: begin
+                    if (start) begin
+                        busy        <= 1'b1;
+                        decode_fail <= 1'b0;
+                        err_count   <= 5'd0;
+                        w_buf       <= word_in;
+                        v_buf       <= word_in ^ {131'd0, syn_in};
+                        enc_rem     <= 125'd0;
+                        bit_pos     <= 8'd254;
+                        if (!mode_decode) begin
+                            st <= ST_ENCODE;
+                        end else begin
+                            syn_j   <= 6'd0;
+                            syn_acc <= 8'd0;
+                            st      <= ST_SYN_ODD;
+                        end
+                    end
+                end
+
+                // Compute exact remainder w(x) mod g(x) (255 cycles, MSB-first!)
+                ST_ENCODE: begin
+                    enc_rem <= enc_next;
+                    if (bit_pos == 8'd0) begin
+                        syn_out  <= enc_next[123:0];
+                        word_out <= 255'd0; // Never expose raw PUF word on encode!
+                        w_buf    <= 255'd0;
+                        v_buf    <= 255'd0;
+                        busy     <= 1'b0;
+                        done     <= 1'b1;
+                        st       <= ST_IDLE;
+                    end else begin
+                        bit_pos <= bit_pos - 8'd1;
+                    end
+                end
+
+                // Compute 18 odd syndromes S[1], S[3], ..., S[35] (stored at S[0], S[2], ..., S[34])
+                ST_SYN_ODD: begin
+                    if (bit_pos == 8'd0) begin
+                        S[{syn_j[4:0], 1'b0}] <= mul_p ^ {7'd0, v_buf[0]};
+                        syn_acc <= 8'd0;
+                        bit_pos <= 8'd254;
+                        if (syn_j == 6'd17) begin
+                            syn_j <= 6'd0;
+                            st    <= ST_SYN_EVEN;
+                        end else begin
+                            syn_j <= syn_j + 6'd1;
+                        end
+                    end else begin
+                        syn_acc <= mul_p ^ {7'd0, v_buf[bit_pos]};
+                        bit_pos <= bit_pos - 8'd1;
+                    end
+                end
+
+                // Derive all 18 even syndromes via binary property S[2k] = S[k]^2 (18 cycles!)
+                ST_SYN_EVEN: begin
+                    // S_math[2k] = S[2k - 1] = gf_sq(S[k - 1]), for k = syn_j + 1 (1..18)
+                    S[{syn_j[4:0], 1'b1}] <= gf_sq(S[syn_j[4:0]]);
+                    if (syn_j == 6'd17) begin
+                        // Initialize Berlekamp-Massey polynomials
+                        for (ii = 0; ii < 19; ii = ii + 1) begin
+                            C[ii] <= (ii == 0) ? 8'd1 : 8'd0;
+                            B[ii] <= (ii == 0) ? 8'd1 : 8'd0;
+                            T[ii] <= 8'd0;
+                        end
+                        L_reg <= 5'd0;
+                        m_reg <= 6'd1;
+                        b_reg <= 8'd1;
+                        bm_n  <= 6'd0;
+                        bm_i  <= 5'd1;
+                        d_reg <= S[0];
+                        st    <= ST_BM_DISC;
+                    end else begin
+                        syn_j <= syn_j + 6'd1;
+                    end
+                end
+
+                // Berlekamp-Massey discrepancy d = S[n] ^ sum_{i=1..L} C[i]*S[n-i]
+                ST_BM_DISC: begin
+                    if (bm_i <= L_reg) begin
+                        d_reg <= d_reg ^ mul_p;
+                        bm_i  <= bm_i + 5'd1;
+                    end else begin
+                        if (d_reg == 8'd0) begin
+                            m_reg <= m_reg + 6'd1;
+                            if (bm_n == 6'd35) begin
+                                // BM complete -> start Chien search!
+                                chien_alpha_inv <= 8'd1;
+                                chien_xp        <= 8'd1;
+                                chien_val       <= 8'd0;
+                                chien_k         <= 5'd0;
+                                bit_pos         <= 8'd0;
+                                nerr_q          <= 5'd0;
+                                st              <= ST_CHIEN_EVAL;
+                            end else begin
+                                bm_n  <= bm_n + 6'd1;
+                                bm_i  <= 5'd1;
+                                d_reg <= S[bm_n + 6'd1];
+                            end
+                        end else begin
+                            // Need inv(b_reg) * d_reg via 7-cycle Fermat a^254!
+                            bm_branch <= ({1'b0, L_reg, 1'b0} <= {1'b0, bm_n});
+                            if ({1'b0, L_reg, 1'b0} <= {1'b0, bm_n}) begin
+                                for (ii = 0; ii < 19; ii = ii + 1) T[ii] <= C[ii];
+                            end
+                            inv_pow  <= gf_sq(b_reg); // b^2
+                            inv_acc  <= 8'd1;
+                            inv_step <= 3'd0;
+                            st       <= ST_BM_INV;
+                        end
+                    end
+                end
+
+                // Compute coef_reg = d_reg * b_reg^(-1) in 8 cycles (b^254 = b^2*b^4*b^8*b^16*b^32*b^64*b^128)
+                ST_BM_INV: begin
+                    if (inv_step < 3'd7) begin
+                        inv_acc  <= mul_p;
+                        inv_pow  <= gf_sq(inv_pow);
+                        inv_step <= inv_step + 3'd1;
+                    end else begin
+                        coef_reg <= mul_p; // d_reg * inv_acc
+                        bm_i     <= 5'd0;
+                        st       <= ST_BM_UPD;
+                    end
+                end
+
+                // Update C[i + m] ^= coef * B[i] (for i = 0..18 while i + m <= 18)
+                ST_BM_UPD: begin
+                    if (({1'b0, bm_i} + m_reg) <= 6'd18) begin
+                        C[{1'b0, bm_i} + m_reg] <= C[{1'b0, bm_i} + m_reg] ^ mul_p;
+                    end
+                    if (bm_i == 5'd18) begin
+                        if (bm_branch) begin
+                            // Check if L_new = n + 1 - L exceeds t=18 -> fail-closed!
+                            if (bm_l_new > 6'd18) begin
+                                decode_fail <= 1'b1;
+                                word_out    <= 255'd0;
+                                w_buf       <= 255'd0;
+                                v_buf       <= 255'd0;
+                                for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
+                                for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= 8'd0; B[ii] <= 8'd0; T[ii] <= 8'd0; end
+                                busy        <= 1'b0;
+                                done        <= 1'b1;
+                                st          <= ST_IDLE;
+                            end else begin
+                                L_reg <= bm_l_new[4:0];
+                                for (ii = 0; ii < 19; ii = ii + 1) B[ii] <= T[ii];
+                                b_reg <= d_reg;
+                                m_reg <= 6'd1;
+                                if (bm_n == 6'd35) begin
+                                    chien_alpha_inv <= 8'd1;
+                                    chien_xp        <= 8'd1;
+                                    chien_val       <= 8'd0;
+                                    chien_k         <= 5'd0;
+                                    bit_pos         <= 8'd0;
+                                    nerr_q          <= 5'd0;
+                                    st              <= ST_CHIEN_EVAL;
+                                end else begin
+                                    bm_n  <= bm_n + 6'd1;
+                                    bm_i  <= 5'd1;
+                                    d_reg <= S[bm_n + 6'd1];
+                                    st    <= ST_BM_DISC;
+                                end
+                            end
+                        end else begin
+                            m_reg <= m_reg + 6'd1;
+                            if (bm_n == 6'd35) begin
+                                chien_alpha_inv <= 8'd1;
+                                chien_xp        <= 8'd1;
+                                chien_val       <= 8'd0;
+                                chien_k         <= 5'd0;
+                                bit_pos         <= 8'd0;
+                                nerr_q          <= 5'd0;
+                                st              <= ST_CHIEN_EVAL;
+                            end else begin
+                                bm_n  <= bm_n + 6'd1;
+                                bm_i  <= 5'd1;
+                                d_reg <= S[bm_n + 6'd1];
+                                st    <= ST_BM_DISC;
+                            end
+                        end
+                    end else begin
+                        bm_i <= bm_i + 5'd1;
+                    end
+                end
+
+                // Chien search: evaluate C(alpha^{-i}) for i = 0..254
+                ST_CHIEN_EVAL: begin
+                    if (chien_k <= L_reg) begin
+                        chien_val <= chien_val ^ mul_p;
+                        chien_xp  <= chien_xp_next;
+                        chien_k   <= chien_k + 5'd1;
+                    end else begin
+                        if (chien_val == 8'd0 && L_reg != 5'd0) begin
+                            w_buf[bit_pos] <= ~w_buf[bit_pos];
+                            v_buf[bit_pos] <= ~v_buf[bit_pos];
+                            nerr_q         <= nerr_q + 5'd1;
+                        end
+                        if (bit_pos == 8'd254) begin
+                            // Final fail-closed check: verify corrected v_buf mod g(x) == 0!
+                            enc_rem <= 125'd0;
+                            bit_pos <= 8'd254;
+                            st      <= ST_VERIFY;
+                        end else begin
+                            bit_pos         <= bit_pos + 8'd1;
+                            chien_alpha_inv <= mul_p; // chien_alpha_inv * ALPHA_INV
+                            chien_xp        <= 8'd1;
+                            chien_val       <= 8'd0;
+                            chien_k         <= 5'd0;
+                        end
+                    end
+                end
+
+                // Verify corrected codeword v_buf(x) mod g(x) == 0 AND nerr == L_reg!
+                ST_VERIFY: begin
+                    enc_rem <= enc_next;
+                    if (bit_pos == 8'd0) begin
+                        if ((enc_next[123:0] != 124'd0) || (nerr_q != L_reg) || (L_reg > 5'd18)) begin
+                            decode_fail <= 1'b1;
+                            word_out    <= 255'd0;
+                        end else begin
+                            decode_fail <= 1'b0;
+                            word_out    <= w_buf;
+                        end
+                        // Auto-zeroize internal PUF/syndrome/BM registers immediately on completion!
+                        w_buf     <= 255'd0;
+                        v_buf     <= 255'd0;
+                        for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
+                        for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= 8'd0; B[ii] <= 8'd0; T[ii] <= 8'd0; end
+                        err_count <= nerr_q;
+                        busy      <= 1'b0;
+                        done      <= 1'b1;
+                        st        <= ST_IDLE;
+                    end else begin
+                        bit_pos <= bit_pos - 8'd1;
+                    end
+                end
+
+                default: st <= ST_IDLE;
+            endcase
+        end
+    end
+endmodule

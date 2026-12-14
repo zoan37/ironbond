@@ -1,0 +1,29 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 24
+cover: mode cover
+cover: depth 24
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal -DFORMAL -DFORMAL_COMPOSED ironse03_efuse_ctrl.v
+read -formal -DFORMAL -DFORMAL_COMPOSED ironse03_antifuse_ctrl.v
+read -formal -DFORMAL -DFORMAL_COMPOSED ironse03_vbat_latch.v
+read -formal -DFORMAL -DFORMAL_COMPOSED ironse03_analog_macros.v
+read -formal -DFORMAL -DFORMAL_COMPOSED ironse03_vault_lockstep.v
+read -formal -DFORMAL -DFORMAL_COMPOSED ironse03_system.v
+prep -top ironse03_system_formal
+
+[files]
+../rtl/ironse03_efuse_ctrl.v
+../rtl/ironse03_antifuse_ctrl.v
+../rtl/ironse03_vbat_latch.v
+../rtl/ironse03_analog_macros.v
+../rtl/ironse03_vault_lockstep.v
+ironse03_system.v
