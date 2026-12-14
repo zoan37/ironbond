@@ -142,6 +142,36 @@ module ironse03_vault_lockstep #(
     output wire         tamper_alarm,
     output wire         lockstep_fault_out,
     output wire [3:0]   attempts_left_out
+`ifdef FORMAL_IFT
+    ,
+    input  wire [255:0]  ift_sym_a,
+    input  wire [255:0]  ift_sym_b,
+    input  wire [3:0]    ift_widx,
+    output wire          ift_secrets_nz,
+    output wire [5:0]    ift_fsm_m,
+    output wire [5:0]    ift_fsm_s,
+    output wire [7:0]    ift_resp_in_st,
+    output wire          ift_unlk_m,
+    output wire          ift_unlk_s,
+    output wire          ift_prov_m,
+    output wire          ift_prov_s,
+    output wire          ift_lock_m,
+    output wire          ift_lock_s,
+    output wire          ift_sess_m,
+    output wire          ift_sess_s,
+    output wire          ift_pin_cmp_en_q,
+    output wire          ift_eq_pin_m,
+    output wire          ift_eq_pin_s,
+    output wire [255:0]  ift_mkey_val,
+    output wire [255:0]  ift_pinh_val,
+    output wire [255:0]  ift_pin_guess_val,
+    output wire [511:0]  ift_mkey_shares,
+    output wire [511:0]  ift_pinh_shares,
+    output wire [239:0]  ift_ctrl_vec,
+    output wire [1055:0] ift_buf_vec,
+    output wire [2303:0] ift_key_vec,
+    output wire [168:0]  ift_hm_in
+`endif
 );
 
     // Opcodes & Status Codes (IronSE-03 Rev 3.2, magic="IRONSE03", rev=0x32)
@@ -241,6 +271,7 @@ module ironse03_vault_lockstep #(
     (* keep = "true", dont_touch = "true" *) reg        puf_ok_m, puf_ok_s;
     (* keep = "true", dont_touch = "true" *) reg [15:0] b_m, b_s;
     (* keep = "true", dont_touch = "true" *) reg        pin_ok_m, pin_ok_s;
+    (* keep = "true", dont_touch = "true" *) reg        pin_cmp_en_q, pin_cmp_en_s; // IFT P0 FIX: Dual-rail fail-closed PIN compare enable!
 
     // Active Monotonic Counter Mux (Mode 00 = PLFUSE, Mode 10 = 64k Gate-Oxide Antifuse!)
     wire [15:0] active_F   = ef_mode_antifuse ? af_fuse_F          : ef_fuse_F;
@@ -282,6 +313,7 @@ module ironse03_vault_lockstep #(
         (puf_ok_m     != ~puf_ok_s)     ||
         (b_m          != ~b_s)          ||
         (pin_ok_m     != ~pin_ok_s)     ||
+        (pin_cmp_en_q != ~pin_cmp_en_s) ||
         (vbat_dirty_m != ~vbat_dirty_s) ||
         (vbat_por_m   != ~vbat_por_s)   ||
         (rel_lock_m   != rel_lock_s_n)  ||
@@ -364,7 +396,8 @@ module ironse03_vault_lockstep #(
     // ------------------------------------------------------------------------
     reg         hm_start;
     reg         hm_raw_mode, hm_raw_init, hm_unmask_en;
-    reg [511:0] hm_raw_ba, hm_raw_bb;
+    wire [3:0]  hm_raw_widx;
+    reg  [31:0] hm_raw_wa, hm_raw_wb;
     reg [2:0]   hm_ksel;
     reg         hm_kxor_s2;
     reg [63:0]  hm_tag;
@@ -373,42 +406,72 @@ module ironse03_vault_lockstep #(
     wire [255:0] hm_out_a, hm_out_b, hm_out;
     wire        hm_done, hm_busy;
 
+    function [31:0] sel_w16;
+        input [511:0] v; input [3:0] w;
+        begin
+            case (w)
+                4'd0:  sel_w16 = v[511:480]; 4'd1:  sel_w16 = v[479:448];
+                4'd2:  sel_w16 = v[447:416]; 4'd3:  sel_w16 = v[415:384];
+                4'd4:  sel_w16 = v[383:352]; 4'd5:  sel_w16 = v[351:320];
+                4'd6:  sel_w16 = v[319:288]; 4'd7:  sel_w16 = v[287:256];
+                4'd8:  sel_w16 = v[255:224]; 4'd9:  sel_w16 = v[223:192];
+                4'd10: sel_w16 = v[191:160]; 4'd11: sel_w16 = v[159:128];
+                4'd12: sel_w16 = v[127:96];  4'd13: sel_w16 = v[95:64];
+                4'd14: sel_w16 = v[63:32];   default: sel_w16 = v[31:0];
+            endcase
+        end
+    endfunction
+
+    function [31:0] sel_w8;
+        input [255:0] v; input [2:0] w;
+        begin
+            case (w)
+                3'd0: sel_w8 = v[255:224]; 3'd1: sel_w8 = v[223:192];
+                3'd2: sel_w8 = v[191:160]; 3'd3: sel_w8 = v[159:128];
+                3'd4: sel_w8 = v[127:96];  3'd5: sel_w8 = v[95:64];
+                3'd6: sel_w8 = v[63:32];   default: sel_w8 = v[31:0];
+            endcase
+        end
+    endfunction
+
     wire [511:0] hlp_sha_b0 = dark_mask[1023:512];
     wire [511:0] hlp_sha_b1 = dark_mask[511:0];
     wire [511:0] hlp_sha_b2 = {syn_b0, syn_b1, syn_b2, 4'd0, 8'h80, 64'd0, 64'd1400};
     wire [511:0] puf_sha_b0 = {64'h5345_3033_5055_4600, puf_b0, puf_b1[254:62]};
     wire [511:0] puf_sha_b1 = {puf_b1[61:0], puf_b2, 3'd0, 8'h80, 120'd0, 64'd832};
     wire [375:0] syn_flat   = {syn_b0, syn_b1, syn_b2, 4'd0};
+    wire [31:0]  trng_w8    = sel_w16({trng_pool, ~trng_pool}, hm_raw_widx);
+    wire [31:0]  kpuf_maskw = (sha_step == 2'd0) ? trng_w8 : ~trng_w8;
 
-    reg [255:0] hm_ka_base, hm_kb;
+    // Wave 9F: 32-bit word-serial key & message muxes (eliminates 6x256b + 7x440b wide buses!)
+    reg [31:0] hm_ka_base, hm_kb;
     always @(*) begin
         case (hm_ksel)
-            3'd0: begin hm_ka_base = k_puf_a;    hm_kb = k_puf_b;    end
-            3'd1: begin hm_ka_base = stage0;     hm_kb = stage1;     end // Wave 6B: transient pair_key_a/b!
-            3'd2: begin hm_ka_base = sess_enc_a; hm_kb = sess_enc_b; end
-            3'd3: begin hm_ka_base = sess_mac_a; hm_kb = sess_mac_b; end
-            3'd4: begin hm_ka_base = mkey_a;     hm_kb = mkey_b;     end
-            default: begin hm_ka_base = stage1;  hm_kb = stage2;     end
+            3'd0: begin hm_ka_base = sel_w8(k_puf_a,    hm_raw_widx[2:0]); hm_kb = sel_w8(k_puf_b,    hm_raw_widx[2:0]); end
+            3'd1: begin hm_ka_base = sel_w8(stage0,     hm_raw_widx[2:0]); hm_kb = sel_w8(stage1,     hm_raw_widx[2:0]); end
+            3'd2: begin hm_ka_base = sel_w8(sess_enc_a, hm_raw_widx[2:0]); hm_kb = sel_w8(sess_enc_b, hm_raw_widx[2:0]); end
+            3'd3: begin hm_ka_base = sel_w8(sess_mac_a, hm_raw_widx[2:0]); hm_kb = sel_w8(sess_mac_b, hm_raw_widx[2:0]); end
+            3'd4: begin hm_ka_base = sel_w8(mkey_a,     hm_raw_widx[2:0]); hm_kb = sel_w8(mkey_b,     hm_raw_widx[2:0]); end
+            default: begin hm_ka_base = sel_w8(stage1,  hm_raw_widx[2:0]); hm_kb = sel_w8(stage2,     hm_raw_widx[2:0]); end
         endcase
     end
-    wire [255:0] hm_ka = hm_kxor_s2 ? (stage2 ^ hm_ka_base) : hm_ka_base;
+    wire [31:0] hm_ka = hm_kxor_s2 ? (sel_w8(stage2, hm_raw_widx[2:0]) ^ hm_ka_base) : hm_ka_base;
 
     wire        hm_use_imp_b = (fsm_m == S_IMP_MAC1 || fsm_m == S_IMP_KS0 || fsm_m == S_IMP_KS1);
     wire [15:0] hm_bval      = hm_use_imp_b ? imp_B : b_m;
     wire [7:0]  hm_opb       = (fsm_m == S_AEAD_RTAG) ? resp_in_st : in_op_reg;
     wire [255:0] hm_word256  = (fsm_m == S_IMP_MAC2)  ? stage1     : io_buf[287:32];
 
-    reg [439:0] hm_ma;
-    wire [439:0] hm_mb = 440'd0;
+    reg [31:0] hm_mwa;
     always @(*) begin
         case (hm_msel)
-            3'd0: hm_ma = {hm_tag, 376'd0};
-            3'd1: hm_ma = {hm_tag, rand_ctr, nh_reg, 216'd0};       // S_RAND_HM (len=12), S_SI_NC (len=28)
-            3'd2: hm_ma = {hm_tag, nh_reg, nc_reg, 120'd0};         // S_SI_CHK_HOST (len=24), S_SI_SENC/SMAC/DEVTAG (len=40)
-            3'd3: hm_ma = {hm_tag, sess_seq, hm_opb, io_buf, 48'd0};// S_AEAD_MAC/RTAG (len=49), S_AEAD_KS*/RKS* (len=12)
-            3'd4: hm_ma = {hm_tag, hm_word256, 120'd0};             // S_PROV_PINH/REL_HMAC/EXP_MAC2/IMP_MAC2 (len=40)
-            3'd5: hm_ma = {hm_tag, hm_bval, 16'h010A, stage0, 88'd0};// S_EXP_KS*/IMP_KS* (len=12), S_EXP_MAC1/IMP_MAC1 (len=44)
-            default: hm_ma = {io_buf[287:32], 184'd0};              // S_DRV_HMAC (len=32)
+            3'd0: hm_mwa = sel_w16({hm_tag, 448'd0}, hm_raw_widx);
+            3'd1: hm_mwa = sel_w16({hm_tag, rand_ctr, nh_reg, 288'd0}, hm_raw_widx);
+            3'd2: hm_mwa = sel_w16({hm_tag, nh_reg, nc_reg, 192'd0}, hm_raw_widx);
+            3'd3: hm_mwa = sel_w16({hm_tag, sess_seq, hm_opb, io_buf, 120'd0}, hm_raw_widx);
+            3'd4: hm_mwa = sel_w16({hm_tag, hm_word256, 192'd0}, hm_raw_widx);
+            3'd5: hm_mwa = sel_w16({hm_tag, hm_bval, 16'h010A, stage0, 160'd0}, hm_raw_widx);
+            default: hm_mwa = sel_w16({io_buf[287:32], 256'd0}, hm_raw_widx);
         endcase
     end
 
@@ -417,8 +480,8 @@ module ironse03_vault_lockstep #(
         hm_raw_mode  = 1'b0;
         hm_raw_init  = 1'b1;
         hm_unmask_en = 1'b0; // DEFAULT MASKED: only unmask for public wire tags/outputs!
-        hm_raw_ba    = 512'd0;
-        hm_raw_bb    = 512'd0;
+        hm_raw_wa    = 32'd0;
+        hm_raw_wb    = 32'd0;
         hm_ksel      = 3'd0;
         hm_kxor_s2   = 1'b0;
         hm_tag       = 64'd0;
@@ -433,16 +496,14 @@ module ironse03_vault_lockstep #(
                 hm_raw_mode  = 1'b1;
                 hm_raw_init  = (sha_step == 2'd0);
                 hm_unmask_en = (sha_step == 2'd2);
-                hm_raw_ba    = (sha_step == 2'd0) ? hlp_sha_b0 : (sha_step == 2'd1) ? hlp_sha_b1 : hlp_sha_b2;
+                hm_raw_wa    = sel_w16((sha_step == 2'd0) ? hlp_sha_b0 : (sha_step == 2'd1) ? hlp_sha_b1 : hlp_sha_b2, hm_raw_widx);
             end
             S_KPUF_HASH: begin
                 hm_raw_mode  = 1'b1;
                 hm_raw_init  = (sha_step == 2'd0);
                 hm_unmask_en = 1'b0;
-                hm_raw_ba    = (sha_step == 2'd0) ? (puf_sha_b0 ^ {trng_pool, ~trng_pool})
-                                                  : (puf_sha_b1 ^ {~trng_pool, trng_pool});
-                hm_raw_bb    = (sha_step == 2'd0) ? {trng_pool, ~trng_pool}
-                                                  : {~trng_pool, trng_pool};
+                hm_raw_wa    = sel_w16((sha_step == 2'd0) ? puf_sha_b0 : puf_sha_b1, hm_raw_widx) ^ kpuf_maskw;
+                hm_raw_wb    = kpuf_maskw;
             end
             S_PAIRK_HM, S_SI_PAIRK: begin
                 hm_ksel = 3'd0; hm_tag = 64'h5345_3033_5041_4952; hm_msel = 3'd0; hm_len = 6'd8;
@@ -517,8 +578,13 @@ module ironse03_vault_lockstep #(
     end
 
 `ifdef FORMAL
+`ifdef FORMAL_IFT
+    wire [255:0] sym_crypto_a = ift_sym_a;
+    wire [255:0] sym_crypto_b = ift_sym_b;
+`else
     (* anyseq *) wire [255:0] sym_crypto_a;
     (* anyseq *) wire [255:0] sym_crypto_b;
+`endif
     reg hm_done_f;
     reg [255:0] hm_fa, hm_fb, hm_fpub;
     always @(posedge clk) begin
@@ -533,27 +599,33 @@ module ironse03_vault_lockstep #(
             end
         end
     end
-    assign hm_out_a = hm_fa;
-    assign hm_out_b = hm_fb;
-    assign hm_out   = hm_fpub;
-    assign hm_done  = hm_done_f;
-    assign hm_busy  = 1'b0;
+    assign hm_out_a    = hm_fa;
+    assign hm_out_b    = hm_fb;
+    assign hm_out      = hm_fpub;
+    assign hm_done     = hm_done_f;
+    assign hm_busy     = 1'b0;
+`ifdef FORMAL_IFT
+    assign hm_raw_widx = ift_widx;
+`else
+    assign hm_raw_widx = 4'd0;
+`endif
 `else
     ironse03_hmac_masked u_hmac (
-        .clk         (clk),
-        .rst_n       (rst_n),
-        .wipe        (tamper_alarm | hm_local_wipe),
-        .start       (hm_start),
-        .raw_mode    (hm_raw_mode),
-        .raw_init_iv (hm_raw_init),
-        .unmask_en   (hm_unmask_en),
-        .raw_blk_a   (hm_raw_ba),
-        .raw_blk_b   (hm_raw_bb),
-        .key_a       (hm_ka),
-        .key_b       (hm_kb),
-        .msg_a       (hm_ma),
-        .msg_b       (hm_mb),
-        .msg_len     (hm_len),
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .wipe         (tamper_alarm | hm_local_wipe),
+        .start        (hm_start),
+        .raw_mode     (hm_raw_mode),
+        .raw_init_iv  (hm_raw_init),
+        .unmask_en    (hm_unmask_en),
+        .word_idx     (hm_raw_widx),
+        .raw_word_a   (hm_raw_wa),
+        .raw_word_b   (hm_raw_wb),
+        .key_word_a   (hm_ka),
+        .key_word_b   (hm_kb),
+        .msg_word_a   (hm_mwa),
+        .msg_word_b   (32'd0),
+        .msg_len      (hm_len),
         .trng_rand   (trng_pool[31:0] ^ trng_pool[159:128]),
         .jitter_bits (trng_pool[2:0]),
         .mac_a       (hm_out_a),
@@ -564,16 +636,15 @@ module ironse03_vault_lockstep #(
     );
 `endif
 
-    // Audit Wave 5C P0-1 & P1-1 FIX: Strictly REGISTERED 1-bit unmask/compare enables!
-    //   - pin_cmp_en_q is 1 ONLY during S_REL_VFY1 & S_REL_VFY2 (NEVER during 119k-cycle S_REL_HMAC,
-    //     so live intermediate SHA-256 h0..h7/IV NEVER recombines with pin_hash_a/b!)
-    //   - pub_unmask_en_q is 1 ONLY for the exact 1-cycle S_PAIR_OUT / S_EXP_KS0_OUT / S_EXP_KS1_OUT
-    //     states (eliminates BOTH binary FSM transition glitches AND S_PAIR_BURN failed-burn leaks!)
-    (* keep = "true", dont_touch = "true" *) reg pin_cmp_en_q;
+    // Audit Wave 5C P0-1 + IFT P0 FIX: Strictly REGISTERED, DUAL-RAIL, FAIL-CLOSED PIN compare enable!
+    //   - pin_cmp_en_q == 1 && pin_cmp_en_s == 0 ONLY during S_REL_VFY1 & S_REL_VFY2 (0 during HMAC!)
+    //   - When disabled (OR if glitched 1->0 by laser!), eq_256_pin_m is FORCED 0 and eq_256_pin_s FORCED 1
+    //     (closing the 0==0 fail-open bypass caught by Formal IFT!), AND mismatch trips lockstep_fault!
+    (* keep = "true", dont_touch = "true" *) wire         pin_cmp_ok = pin_cmp_en_q & ~pin_cmp_en_s;
     (* keep = "true", dont_touch = "true" *) wire [255:0] pin_diff_a = (hm_out_a ^ pin_hash_a) & {256{pin_cmp_en_q}};
-    (* keep = "true", dont_touch = "true" *) wire [255:0] pin_diff_b = (hm_out_b ^ pin_hash_b) & {256{pin_cmp_en_q}};
-    assign eq_256_pin_m  = (pin_diff_a == pin_diff_b);
-    assign eq_256_pin_s  = (pin_diff_a != pin_diff_b);
+    (* keep = "true", dont_touch = "true" *) wire [255:0] pin_diff_b = (hm_out_b ^ pin_hash_b) & {256{~pin_cmp_en_s}};
+    assign eq_256_pin_m  = pin_cmp_ok && (pin_diff_a == pin_diff_b);
+    assign eq_256_pin_s  = (!pin_cmp_ok) || (pin_diff_a != pin_diff_b);
 
     (* keep = "true", dont_touch = "true" *) reg pub_unmask_en_q;
     wire [255:0] pub_src_a = (fsm_m == S_EXP_KS0_OUT) ? stage0 : stage1;
@@ -879,7 +950,7 @@ module ironse03_vault_lockstep #(
             in_op_reg <= 8'd0;
             io_buf <= 288'd0; resp_in_st <= ST_OK;
             stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0; imp_B <= 16'd0;
-            stage_owner <= 3'd0; pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0;
+            stage_owner <= 3'd0; pin_cmp_en_q <= 1'b0; pin_cmp_en_s <= 1'b1; pub_unmask_en_q <= 1'b0;
             pub_phase <= 2'd0; hm_local_wipe <= 1'b0;
         end else if (fault_trigger || fsm_m == S_TAMPER) begin
             // 1-CYCLE COMPLETE SECRET & BUFFER ZEROIZATION (fixes P1-2!)
@@ -890,14 +961,14 @@ module ironse03_vault_lockstep #(
             sess_m <= 1'b0; sess_s <= 1'b1;
             puf_ok_m <= 1'b0; puf_ok_s <= 1'b1;
             pin_ok_m <= 1'b0; pin_ok_s <= 1'b1;
-            pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0; stage_owner <= 3'd0;
+            pin_cmp_en_q <= 1'b0; pin_cmp_en_s <= 1'b1; pub_unmask_en_q <= 1'b0; stage_owner <= 3'd0;
             pub_phase <= 2'd0; hm_local_wipe <= 1'b0;
             k_puf_a <= 256'd0; k_puf_b <= 256'd0;
             sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
             sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
             mkey_a <= 256'd0; mkey_b <= 256'd0;
             pin_hash_a <= 256'd0; pin_hash_b <= 256'd0;
-            io_buf <= 288'd0; stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0;
+            io_buf <= 288'd0; stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0; imp_B <= 16'd0;
             puf_start <= 1'b0; bch_start <= 1'b0; ef_op_start <= 1'b0;
             ef_cfg_pulse_wr <= 1'b0; af_op_start <= 1'b0; af_cfg_pulse_wr <= 1'b0;
             hm_start <= 1'b0; ee_op_start <= 1'b0; ee_cfg_pulse_wr <= 1'b0;
@@ -1484,7 +1555,7 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_REL_HMAC: if (hm_done) begin
-                    pin_cmp_en_q <= 1'b1; // Activate pin comparator ONLY AFTER HMAC finishes!
+                    pin_cmp_en_q <= 1'b1; pin_cmp_en_s <= 1'b0; // Dual-rail activate PIN comparator AFTER HMAC!
                     set_fsm(S_REL_VFY1);
                 end
 
@@ -1495,7 +1566,7 @@ module ironse03_vault_lockstep #(
 
                 S_REL_VFY2: begin
                     pin_ok_m <= 1'b0; pin_ok_s <= 1'b1;
-                    pin_cmp_en_q <= 1'b0;
+                    pin_cmp_en_q <= 1'b0; pin_cmp_en_s <= 1'b1;
                     // Audit P1-1 FIX: Clear stage_owner & staging buffers on PIN unlock so B_new never signs stale B_old CTs!
                     stage_owner <= 3'd0; s0_op = 3'd5; s1_op = 3'd5;
                     if (eq_256_pin_m && !eq_256_pin_s && pin_ok_m && !pin_ok_s) begin
@@ -1743,7 +1814,50 @@ module ironse03_vault_lockstep #(
         end
     end
 
+`ifdef FORMAL_IFT
+    assign ift_secrets_nz =
+        (|k_puf_a) | (|k_puf_b) | (|mkey_a) | (|mkey_b) |
+        (|pin_hash_a) | (|pin_hash_b) | (|sess_enc_a) | (|sess_enc_b) |
+        (|sess_mac_a) | (|sess_mac_b) | (|stage0) | (|stage1) | (|stage2) |
+        (|io_buf) | (|imp_B) | (|hm_fa) | (|hm_fb) | (|hm_fpub);
+    assign ift_fsm_m         = fsm_m;
+    assign ift_fsm_s         = fsm_s;
+    assign ift_resp_in_st    = resp_in_st;
+    assign ift_unlk_m        = unlk_m;
+    assign ift_unlk_s        = unlk_s;
+    assign ift_prov_m        = prov_m;
+    assign ift_prov_s        = prov_s;
+    assign ift_lock_m        = lock_m;
+    assign ift_lock_s        = lock_s;
+    assign ift_sess_m        = sess_m;
+    assign ift_sess_s        = sess_s;
+    assign ift_pin_cmp_en_q  = pin_cmp_en_q;
+    assign ift_eq_pin_m      = eq_256_pin_m;
+    assign ift_eq_pin_s      = eq_256_pin_s;
+    assign ift_mkey_val      = mkey_a ^ mkey_b;
+    assign ift_pinh_val      = pin_hash_a ^ pin_hash_b;
+    assign ift_pin_guess_val = hm_out_a ^ hm_out_b;
+    assign ift_mkey_shares   = {mkey_a, mkey_b};
+    assign ift_pinh_shares   = {pin_hash_a, pin_hash_b};
+    assign ift_ctrl_vec = {
+        fsm_m, fsm_s, prov_m, prov_s, unlk_m, unlk_s, lock_m, lock_s,
+        sess_m, sess_s, puf_ok_m, puf_ok_s, pin_ok_m, pin_ok_s, b_m, b_s,
+        puf_good_cnt, blk_idx, sha_step, enroll_mode, total_bch_err, min_puf_margin,
+        in_op_reg, resp_in_st, imp_B, stage_owner, pub_phase, hm_local_wipe, qa_is_af,
+        pub_unmask_en_q, pin_cmp_en_q, pin_cmp_en_s, hm_start, hm_done_f,
+        sess_seq, rand_ctr,
+        ef_op_start, ef_op_code, ef_qa_bit_idx, ef_req_mode_eeprom, ef_req_mode_antifuse,
+        af_op_start, af_op_code, ee_op_start, ee_op_code,
+        vbat_dirty_req_m, vbat_dirty_req_s, vbat_clean_req_m, vbat_clean_req_s,
+        puf_start, bch_start, resp_valid, resp_status, resp_len
+    };
+    assign ift_buf_vec = {stage0, stage1, stage2, io_buf};
+    assign ift_key_vec = {k_puf_a, k_puf_b, sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b, hm_fa, hm_fb, hm_fpub};
+    assign ift_hm_in   = {hm_raw_mode, hm_raw_init, hm_unmask_en, hm_len, hm_ka, hm_kb, hm_mwa, hm_raw_wa, hm_raw_wb};
+`endif
+
 `ifdef FORMAL
+`ifndef FORMAL_IFT
     // ========================================================================
     // SymbiYosys + Bitwuzla Unbounded k-Induction + Non-Vacuity Cover Suite
     // ========================================================================
@@ -1885,6 +1999,7 @@ module ironse03_vault_lockstep #(
         cover(fsm_m == S_PROV_BURN);
         cover(fsm_m == S_TAMPER);
     end
+`endif
 `endif
 `endif
 endmodule

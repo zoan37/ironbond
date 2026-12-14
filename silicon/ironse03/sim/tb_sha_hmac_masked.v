@@ -19,10 +19,16 @@ module tb_sha_hmac_masked;
     wire [255:0] sha_da, sha_db, sha_dc, sha_d;
     wire        sha_done, sha_busy;
 
+    wire [3:0]   sha_widx;
+    wire [31:0]  sha_wa = sha_ba[511 - sha_widx*32 -: 32];
+    wire [31:0]  sha_wb = sha_bb[511 - sha_widx*32 -: 32];
+    wire [31:0]  sha_wc = sha_bc[511 - sha_widx*32 -: 32];
+
     ironse03_sha256_masked u_sha (
         .clk(clk), .rst_n(rst_n), .wipe(wipe), .start(sha_start), .init_iv(sha_init),
         .share_out_en(1'b1), .unmask_en(sha_unmask),
-        .block_a(sha_ba), .block_b(sha_bb), .block_c(sha_bc), .trng_rand(trng_rand), .jitter_bits(3'd3),
+        .blk_word_idx(sha_widx), .blk_word_a(sha_wa), .blk_word_b(sha_wb), .blk_word_c(sha_wc),
+        .trng_rand(trng_rand), .jitter_bits(3'd3),
         .digest_a(sha_da), .digest_b(sha_db), .digest_c(sha_dc), .digest(sha_d), .done(sha_done), .busy(sha_busy)
     );
 
@@ -34,10 +40,19 @@ module tb_sha_hmac_masked;
     wire [255:0] hm_out_a, hm_out_b, hm_out;
     wire        hm_done, hm_busy;
 
+    wire [3:0]   hm_widx;
+    wire [31:0]  hm_kwa = hm_ka[255 - hm_widx[2:0]*32 -: 32];
+    wire [31:0]  hm_kwb = hm_kb[255 - hm_widx[2:0]*32 -: 32];
+    wire [447:0] hm_ma_pad = {hm_ma, 8'd0};
+    wire [447:0] hm_mb_pad = {hm_mb, 8'd0};
+    wire [31:0]  hm_mwa = (hm_widx < 4'd14) ? hm_ma_pad[447 - hm_widx*32 -: 32] : 32'd0;
+    wire [31:0]  hm_mwb = (hm_widx < 4'd14) ? hm_mb_pad[447 - hm_widx*32 -: 32] : 32'd0;
+
     ironse03_hmac_masked u_hmac (
         .clk(clk), .rst_n(rst_n), .wipe(wipe), .start(hm_start),
-        .raw_mode(1'b0), .raw_init_iv(1'b1), .unmask_en(hm_unmask), .raw_blk_a(512'd0), .raw_blk_b(512'd0),
-        .key_a(hm_ka), .key_b(hm_kb), .msg_a(hm_ma), .msg_b(hm_mb), .msg_len(hm_len),
+        .raw_mode(1'b0), .raw_init_iv(1'b1), .unmask_en(hm_unmask),
+        .word_idx(hm_widx), .raw_word_a(32'd0), .raw_word_b(32'd0),
+        .key_word_a(hm_kwa), .key_word_b(hm_kwb), .msg_word_a(hm_mwa), .msg_word_b(hm_mwb), .msg_len(hm_len),
         .trng_rand(trng_rand ^ 32'hFACE_B00C), .jitter_bits(3'd2),
         .mac_a(hm_out_a), .mac_b(hm_out_b), .mac(hm_out), .done(hm_done), .busy(hm_busy)
     );

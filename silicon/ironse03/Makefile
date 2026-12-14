@@ -36,7 +36,7 @@ e2e-iverilog:
 	iverilog -g2012 -DSIMULATION -o /tmp/tb_ironse03 $(ALL_RTL) sim/tb_ironse03.v && vvp /tmp/tb_ironse03
 
 formal:
-	cd formal && (sby -f -j 3 ironse03_vault.sby & p1=$$!; sby -f -j 2 ironse03_system.sby & p2=$$!; wait $$p1 && wait $$p2)
+	cd formal && (sby -f -j 3 ironse03_vault.sby & p1=$$!; sby -f -j 2 ironse03_system.sby & p2=$$!; sby -f -j 8 ironse03_ift.sby & p3=$$!; wait $$p1 && wait $$p2 && wait $$p3)
 
 GF180_LIB ?= /work/gf180_tt_5v00.lib
 

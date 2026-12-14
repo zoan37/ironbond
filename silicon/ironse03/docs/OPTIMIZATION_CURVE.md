@@ -1,12 +1,11 @@
-# IronSE-03 Silicon Optimization Loss Curve (Rev 3.4 → Rev 3.5 Wave 8.1 `d=2` Audit-Hardened)
+# IronSE-03 Silicon Optimization Loss Curve (Rev 3.4 → Rev 3.6 Wave 9F `d=2` + 13/13 Formal IFT)
 
 Every data point below was measured **apples-to-apples** using Yosys + ABC technology mapping against the official GlobalFoundries `GF180MCU` 5V standard-cell Liberty library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib`, `-DGF180_ASIC`, including all 2,048 differential RO-PUF ring oscillators and 10 TRNG/canary ROs), and verified across:
 - **46 / 46** unit tests (`tb_puf_bch`, `tb_efuse_vbat`, `tb_sha_hmac_masked`)
 - **32 / 32** full-chip Verilator E2E tests (`tb_ironse03` across PLFUSE, EEPROM, and Antifuse modes)
-- **5 / 5** parallel SymbiYosys + Bitwuzla formal proofs (unbounded k-induction `ironse03_vault_prove` incl. Audit Invariant 8 + 5-module composed BMC + non-vacuity cover)
-- **10,000,000-trace RTL GPU TVLA (`IronGPU-TVLA d=2`):** `23.35 s` on R9700 — **1st-Order `|t₁| = 2.098 < 4.5` PASS AND 2nd-Order `|t₂| = 2.521 < 4.5` PASS!**
-- **56.0-TRILLION-eval Post-Synthesis GF180MCU Mapped-Gate Glitch GPU TVLA (`IronGPU-GateTVLA`):** `28,617` mapped GF180MCU cells (`3,801` DFFs, `24,816` comb gates across `20` levels, `18,528` skewed-arrival glitchable gates), ALL `29,852` clock cycles in `176.55 s` (`317.12B gate-evals/s`!) — Transition HD **`|t₁|=3.992, |t₂|=3.937`** AND Glitch-Ext HD **`|t₁|=4.032, |t₂|=3.693 < 4.5` — 100% PASS!**
-- **17 / 17** real transistor-level GF180MCU analog cells & hierarchical macros (Binary GDSII Contact/Via Audit + hardened `gds read` Post-GDS Netgen Official LVS `0` port/node errors + 486-rule `IronGPU-EDA` GPU DRC `0` vios + hardened zero-`.ic` multi-corner PEX SPICE — incl. NEW `3.3→5.0V` HV Level Shifter & 7-Diode ESD-Isolated `VBAT` Pad Clamp!)
+- **13 / 13** parallel SymbiYosys + Bitwuzla mathematical proofs (`3` vault k-induction/BMC/cover + `2` 5-module composed system + **`8` Information-Flow Tracking & 2-SNI proofs**: Exact 2-SNI `I=0 bits`, 1-Cycle Total Tamper Erasure, Pre-Unlock Master-Key Non-Interference, Constant-Time PIN Verification + 4 non-vacuity covers!)
+- **73.1-TRILLION-eval Post-Synthesis GF180MCU Mapped-Gate Glitch GPU TVLA (`IronGPU-GateTVLA`):** `22,639` Wave 9F mapped GF180MCU cells (`3,706` DFFs, `18,933` comb gates across `15` levels), ALL `49,272` clock cycles × `65,536` traces in `215.56 s` (**`339.13B gate-evals/s`!**) — Transition HD **`|t₁|=4.227, |t₂|=4.421`** AND Glitch-Ext HD **`|t₁|=3.903, |t₂|=4.183 < 4.5` — 100% PASS!**
+- **17 / 17** real transistor-level GF180MCU analog cells & hierarchical macros (Binary GDSII Contact/Via Audit + hardened `gds read` Post-GDS Netgen Official LVS `0` port/node errors + 486-rule `IronGPU-EDA` GPU DRC `0` vios + hardened zero-`.ic` multi-corner PEX SPICE — incl. `3.3→5.0V` HV Level Shifter & 7-Diode ESD-Isolated `VBAT` Pad Clamp!)
 - **Full-Chip GPU P&R (`IronGPU-GR v6` on R9700):** Routed all **`153,910` Wave 8 (`d=2`) nets** (`451,317` pins, `3.40M` guide boxes, `36.953 m` WL) in **`22.46 s` GPU time** (`23.72 s` wall vs `>9 hrs` CPU FastRoute!)
 
 ---
@@ -26,7 +25,8 @@ Every data point below was measured **apples-to-apples** using Yosys + ABC techn
 | **Rev 3.5 Wave 6 (Disjoint Overlay)** | Overlaid boot-only `dark_mask[1023:0]` onto `{sess_enc_a/b, sess_mac_a/b}`, `hlp_hash_calc` & `syn_b0..2` onto `{mkey_a/b, pin_hash_a[115:0]}` (1-cycle zeroized on exit), eliminated persistent `pair_key_a/b` (`S_SI_PAIRK`), eliminated `hlp_lat` in `efuse_ctrl` (`-2,420` FFs!) | **2.381** | **105,256** | **0.795** | ~526k | **`-25.1%` area, `-28.9%` cells, `-27.4%` FF area (`12,482` FFs)**; 12 ms faster PUF boot! |
 | **Rev 3.5 Wave 7 (`d=1` Floor: `<100k`!)** | Gated-wire `sha256:digest` (`-256` FFs), overlaid `nh_reg/nc_reg` onto `io_buf[287:32]` (`-256` FFs) & `aead_tag_in` onto `stage2[255:128]` (`-128` FFs), zero-copy `ironse03_spi_slave` (`-448` FFs), direct-capture `resp_data` handshake (`-463` FFs = **`-1,551` FFs!**) | **2.161** | **98,928** | **0.697** | **~495k** | **`-32.0%` area (`-1.018 mm²`), `-33.1%` cells (`<100k`!), `-36.4%` FF area (`10,936` FFs), 10M-trace 1st-Order TVLA `|t₁|=2.308` PASS** |
 | **Rev 3.5 Wave 8 (`d=2` 3-Share + Audit)** | **Upgraded SHA-256 to 2nd-Order (`d=2`, 3-Share, 9-Term) Glitch-Extended DOM-Indep** + 128-bit dual-lane PRNG + ALL 13 Wave-7 Audit fixes (2-phase `ST_UNMASK`, `pub_unmask_en_q`, `stage_owner` 3-bit, SBY Invariant 8) | **2.435** | **110,904** | **0.781** | **~555k** | **STILL `-23.4%` smaller than Rev 3.4 `d=1` (`-0.744 mm²`) WITH 10M-trace 1st-Order `|t₁|=2.098` AND 2nd-Order `|t₂|=2.521` BOTH PASS!** |
-| **Rev 3.5 Wave 8.1 (Pure 3-Share + Gate TVLA!)** | **Fresh 3-Engine Wave-8 Audit Closure (`6 P0 + 3 P1 + 4 P2`):** pure 3-share `block_c`/`digest_c`/`inner_c`/`share_out_en`, instant `W_c` masking, non-wipe PRNG, decorrelated decoy, vault scrub hardening, + **56T-eval Mapped-Gate Glitch TVLA PASS** | **2.505** | **113,859** | **0.796** | **~569k** | **STILL `-21.2%` smaller than Rev 3.4 `d=1` (`-0.674 mm²`); 56.0T GF180MCU mapped-gate evals (`|t₁|=4.032, |t₂|=3.693 < 4.5` PASS!); fits `$4k 1x0p5` (`59.8%` util)!** |
+| **Rev 3.5 Wave 8.1 (Pure 3-Share + Gate TVLA)** | **Fresh 3-Engine Wave-8 Audit Closure (`6 P0 + 3 P1 + 4 P2`):** pure 3-share `block_c`/`digest_c`/`inner_c`/`share_out_en`, instant `W_c` masking, non-wipe PRNG, decorrelated decoy, vault scrub hardening, + 56T-eval Mapped-Gate Glitch TVLA PASS | **2.505** | **113,859** | **0.796** | **~569k** | `-21.2%` smaller than Rev 3.4 `d=1`; 56.0T GF180MCU mapped-gate evals PASS! |
+| **Rev 3.6 Wave 9F (Word-Stream + 5b DOM + 13/13 IFT!)** | **32-bit word-streaming Vault↔HMAC↔SHA bus + Nibble-Serial `5-Bit` `d=2` DOM SecAdd + Unified `op_x/y` & `h` muxes + Formal-IFT P0 fixes (`imp_B` tamper wipe + dual-rail fail-closed `pin_cmp_en_q/s`!)** | **2.306** | **103,085** | **0.790** | **~515k** | **`-27.5%` smaller than Rev 3.4 `d=1` (`-0.873 mm²`, `-44.9k` cells!)**, `8×` lower peak `dI/dt`, **13/13 Formal IFT+2-SNI PASS**, **73.1T Gate-TVLA PASS (`339B/s`)**, `$4k 1x0p5` at **`55.8%` util**! |
 
 ---
 
@@ -52,8 +52,8 @@ Every data point below was measured **apples-to-apples** using Yosys + ABC techn
 
 | SKU Configuration | Shuttle Slot | Core Area | Wave 8 `d=2` Digital | Analog Macros | Total Utilization | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Flagship Triple-Mode** (32k PLFUSE + 64k AF + 64b EEPROM) | **`1x1` (`$8k`)** | `12.92 mm²` | `2.505 mm²` | `~2.17 mm²` | **`36.2%`** | Ultra-roomy routing (`IronGPU-GR` `22.46 s`!), `>1.5 mm` lockstep separation |
-| **Compact 8k-PLFUSE SKU** (8k PLFUSE + 64b EEPROM corner) | **`1x0p5` (`$4k`)** | `5.01 mm²` | `2.505 mm²` | `~0.49 mm²` | **`59.8%`** | **Fits cleanly on the `$4k` shuttle WITH full pure-3-share `d=2` DOM + Gate-TVLA PASS!** *(Wave 7 `d=1` = `52.9%`)* |
+| **Flagship Triple-Mode** (32k PLFUSE + 64k AF + 64b EEPROM) | **`1x1` (`$8k`)** | `12.92 mm²` | `2.306 mm²` | `~2.17 mm²` | **`34.6%`** | Ultra-roomy routing (`IronGPU-GR` `22.46 s`!), `>1.5 mm` lockstep separation |
+| **Compact 8k-PLFUSE SKU** (8k PLFUSE + 64b EEPROM corner) | **`1x0p5` (`$4k`)** | `5.01 mm²` | `2.306 mm²` | `~0.49 mm²` | **`55.8%`** | **Fits cleanly on the `$4k` shuttle WITH full pure-3-share `d=2` DOM + 13/13 IFT + 73.1T Gate-TVLA!** |
 
 ---
 

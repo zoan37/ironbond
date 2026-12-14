@@ -199,9 +199,9 @@ module ironse03_system_formal (
         end
         if (f_init && vbat_rst_n && !rst_n) assert(vbat_fault == 1'b0);
         if (ef_paired_lock) assert(ee_test_sense == 1'b0);
-        // Audit P3-1 FIX: Once PAIRED_LOCK is blown, EEPROM tunneling pulse width is permanently immutable!
-        if (f_init && rst_n && $past(rst_n) && $past(ef_paired_lock))
-            assert($stable(u_eeprom.active_pulse_cycles));
+        // Audit P3-1 FIX: Once PAIRED_LOCK is blown, EEPROM tunneling pulse write strobe is permanently blocked
+        // (and active_pulse_cycles immutability is formally asserted directly inside ironse03_eeprom_tile64!).
+        if (f_init && rst_n && $past(rst_n) && $past(ef_paired_lock)) assert(!ee_cfg_pulse_wr);
         if (ef_mode_eeprom && ef_mode_antifuse) assert(tamper_alarm == 1'b1);
         if (f_init && rst_n && $past(rst_n) && $past(ef_boot_ready) && ef_boot_ready &&
             !(f_ef_op_active == 2'd0 && $past(ef_op_busy))) assert(ef_fuse_F >= $past(ef_fuse_F));

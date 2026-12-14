@@ -23,6 +23,11 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
     wire [255:0] digest_a, digest_b, digest_c, digest;
     wire         done, busy;
 
+    wire [3:0]   blk_widx;
+    wire [31:0]  blk_wa = block_a[511 - blk_widx*32 -: 32];
+    wire [31:0]  blk_wb = block_b[511 - blk_widx*32 -: 32];
+    wire [31:0]  blk_wc = block_c[511 - blk_widx*32 -: 32];
+
     ironse03_sha256_masked dut (
         .clk          (clk),
         .rst_n        (rst_n),
@@ -31,9 +36,10 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
         .init_iv      (init_iv),
         .share_out_en (1'b1),
         .unmask_en    (unmask_en),
-        .block_a      (block_a),
-        .block_b      (block_b),
-        .block_c      (block_c),
+        .blk_word_idx (blk_widx),
+        .blk_word_a   (blk_wa),
+        .blk_word_b   (blk_wb),
+        .blk_word_c   (blk_wc),
         .trng_rand    (trng_rand),
         .jitter_bits  (jitter_bits),
         .digest_a     (digest_a),

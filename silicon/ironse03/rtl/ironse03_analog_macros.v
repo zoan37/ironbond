@@ -275,4 +275,13 @@ module ironse03_eeprom_tile64 (
             endcase
         end
     end
+
+`ifdef FORMAL
+    reg f_ee_init = 1'b0;
+    always @(posedge clk) f_ee_init <= 1'b1;
+    always @(posedge clk) begin
+        if (f_ee_init && rst_n && $past(rst_n) && $past(paired_lock))
+            assert($stable(active_pulse_cycles));
+    end
+`endif
 endmodule

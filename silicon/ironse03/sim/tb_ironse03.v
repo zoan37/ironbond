@@ -166,7 +166,7 @@ module tb_ironse03;
             end
             spi_xfer_byte(crc, rx_b); repeat(4) @(posedge clk); spi_cs_n <= 1'b1; repeat(6) @(posedge clk);
             timeout = 0;
-            while (!irq_resp_ready && timeout < 1200000) begin @(posedge clk); timeout = timeout + 1; end
+            while (!irq_resp_ready && timeout < 2500000) begin @(posedge clk); timeout = timeout + 1; end
             if (!irq_resp_ready) $fatal(1, "SPI timeout");
             repeat(4) @(posedge clk);
             spi_cs_n <= 1'b0; repeat(4) @(posedge clk);

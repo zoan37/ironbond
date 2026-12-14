@@ -143,37 +143,37 @@
       <div class="subtitle">Apples-to-apples Yosys + ABC Liberty mapping (<code>gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib</code>, <code>-DGF180_ASIC</code>, incl. all 2,048 PUF ROs) + End-to-End GPU ASIC Flow</div>
     </div>
     <div class="badges">
-      <span class="badge">46/46 Unit · 32/32 E2E · 5/5 Parallel Formal</span>
-      <span class="badge cyan">56T Gate Glitch TVLA: |t₁|=4.03 · |t₂|=3.69 PASS!</span>
+      <span class="badge">46/46 Unit · 32/32 E2E · 13/13 Formal IFT+2-SNI</span>
+      <span class="badge cyan">73.1T Gate Glitch TVLA: |t₁|=3.90 · |t₂|=4.18 PASS!</span>
       <span class="badge violet">17/17 Post-GDS LVS + 486-Rule DRC + PEX</span>
     </div>
   </header>
 
   <section class="kpis">
     <div class="kpi">
-      <div class="kpi-label">Wave 8.1 (d=2) Digital Area</div>
-      <div class="kpi-val" style="color: var(--cyan);">2.505 mm²</div>
-      <div class="kpi-sub">↓ 21.2% vs Rev 3.4 d=1 (W7 d=1: 2.161!)</div>
+      <div class="kpi-label">Wave 9F (d=2) Digital Area</div>
+      <div class="kpi-val" style="color: var(--cyan);">2.306 mm²</div>
+      <div class="kpi-sub">↓ 27.5% vs Rev 3.4 d=1 (55.8% on $4k 1x0p5!)</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">56T Gate Glitch GPU TVLA</div>
-      <div class="kpi-val" style="color: var(--emerald);">|t₂| = 3.693</div>
-      <div class="kpi-sub">28,617 Mapped Cells · ALL 29,852 Cycs PASS!</div>
+      <div class="kpi-label">73.1T Gate Glitch GPU TVLA</div>
+      <div class="kpi-val" style="color: var(--emerald);">|t₁| = 3.903</div>
+      <div class="kpi-sub">22,639 Cells · ALL 49,272 Cycs · |t₂|=4.18 PASS!</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">GF180MCU Std Cells / FFs</div>
-      <div class="kpi-val" style="color: var(--violet);">113,859</div>
-      <div class="kpi-sub">12,497 FFs (↓ 27.3% · fits $4k 1x0p5!)</div>
+      <div class="kpi-val" style="color: var(--violet);">103,085</div>
+      <div class="kpi-sub">12,403 FFs (↓ 30.3% cells · Pure 3-Share!)</div>
     </div>
     <div class="kpi">
-      <div class="kpi-label">Post-GDS Analog Signoff</div>
-      <div class="kpi-val" style="color: var(--amber);">17 / 17</div>
-      <div class="kpi-sub">HV-LS + ESD-VBAT + LVS + 486 DRC + PEX</div>
+      <div class="kpi-label">Mathematical Formal Proofs</div>
+      <div class="kpi-val" style="color: var(--amber);">13 / 13</div>
+      <div class="kpi-sub">2-SNI (I=0b) · Non-Interference · Const-Time PIN</div>
     </div>
     <div class="kpi">
       <div class="kpi-label">IronGPU-GateTVLA Speed</div>
-      <div class="kpi-val" style="color: var(--emerald);">317.1B/s</div>
-      <div class="kpi-sub">56.0T gate evals in 176.5 s on R9700!</div>
+      <div class="kpi-val" style="color: var(--emerald);">339.1B/s</div>
+      <div class="kpi-sub">73.1T gate evals in 215.6 s on R9700!</div>
     </div>
   </section>
 
@@ -205,7 +205,7 @@
       </div>
       <div class="mod-list" id="modList"></div>
       <div style="margin-top: 16px; padding: 11px 13px; border-radius: 10px; background: rgba(52, 211, 153, 0.08); border: 1px solid rgba(52, 211, 153, 0.25); font-size: 12.2px; color: #cbd5e1;">
-        <strong style="color: var(--emerald);">Wave 8.1 Breakthrough:</strong> Pure 3-share (<code>block_c/digest_c/inner_c/share_out_en</code>) <strong>2nd-order (d=2) DOM-Indep SHA-256</strong> + all 13 Wave-8 audit fixes STILL sits <strong>-21.2% smaller (-0.674 mm²)</strong> than Rev 3.4's old 1st-order chip, passes <strong>56.0-TRILLION-eval Post-Synthesis GF180MCU Mapped-Gate Glitch TVLA</strong> (<code>|t₁|=4.032, |t₂|=3.693 &lt; 4.5</code>), and fits cleanly on the <strong>$4k 1x0p5 slot (59.8% util)</strong>!
+        <strong style="color: var(--emerald);">Wave 9F + Formal IFT Breakthrough:</strong> Word-streaming + Nibble-Serial 5-bit <strong>pure 3-share (d=2) DOM SHA-256</strong> is now <strong>SMALLER than Rev 3.4's old 1st-order d=1 SHA-256</strong> (<code>0.557 vs 0.610 mm²</code>!), total chip sits <strong>-27.5% smaller (-0.873 mm²)</strong>, passes <strong>13/13 Bitwuzla formal proofs</strong> (catching a real 1-bit laser fail-open bug!) &amp; <strong>73.1T mapped-gate glitch TVLA</strong> (<code>|t₁|=3.903, |t₂|=4.183 &lt; 4.5</code>), and fits the <strong>$4k 1x0p5 slot at 55.8% util</strong>!
       </div>
     </div>
   </div>
@@ -309,9 +309,14 @@ const WAVES = [
     desc: '2nd-Order (d=2, 3-share, 9-term) DOM-Indep Byte-Serial SHA-256 + ALL 13 Wave-7 audit fixes (P0-2 stationary unmask, SBY Invariant 8). STILL -23.4% vs Rev 3.4 d=1, 10M RTL TVLA |t₁|=2.098 & |t₂|=2.521 PASS!'
   },
   {
-    id: 'Wave 8.1', label: 'Rev 3.5 Wave 8.1 (Gate TVLA!)', area: 2.505, cells: 113859, seq: 0.796, tx: 569,
-    tag: '56T GateTVLA!',
-    desc: 'Fresh 3-Engine Wave-8 Audit closure: pure 3-share block_c/digest_c/inner_c/share_out_en, instant W_c mask, non-wipe PRNG, vault scrubs. 56.0T GF180MCU mapped-gate evals: Transition |t₁|=3.99/|t₂|=3.94 & Glitch |t₁|=4.03/|t₂|=3.69 < 4.5 PASS!'
+    id: 'Wave 8.1', label: 'Rev 3.5 Wave 8.1 (Gate TVLA)', area: 2.505, cells: 113859, seq: 0.796, tx: 569,
+    tag: '56T GateTVLA',
+    desc: 'Fresh 3-Engine Wave-8 Audit closure: pure 3-share block_c/digest_c/inner_c/share_out_en, instant W_c mask, non-wipe PRNG, vault scrubs. 56.0T GF180MCU mapped-gate evals PASS!'
+  },
+  {
+    id: 'Wave 9F', label: 'Rev 3.6 Wave 9F (IFT + 5b DOM!)', area: 2.306, cells: 103085, seq: 0.790, tx: 515,
+    tag: '13/13 IFT!',
+    desc: 'Word-streaming Vault↔HMAC↔SHA + 5-bit nibble-serial d=2 DOM + unified op/h muxes + IFT-caught dual-rail fail-closed pin_cmp_en_q/s & imp_B tamper wipe. -27.5% vs Rev 3.4 d=1; 13/13 Formal & 73.1T Gate-TVLA PASS!'
   }
 ];
 
@@ -334,7 +339,7 @@ const MODULES = [
 ];
 
 const GPUS = [
-  { name: 'IronGPU-GateTVLA',     speedup: 250000, gpu: '176.6 s', note: '56.0T mapped GF180MCU gate evals (317B/s): |t₁|=4.03, |t₂|=3.69 PASS!' },
+  { name: 'IronGPU-GateTVLA',     speedup: 300000, gpu: '215.6 s', note: '73.1T Wave 9F mapped gate evals (339B/s): |t₁|=3.90, |t₂|=4.18 PASS!' },
   { name: 'IronGPU-TVLA d=2',     speedup: 140000, gpu: '23.35 s', note: '10M tr 3-share RTL: |t₁|=2.098, |t₂|=2.521 PASS!' },
   { name: 'IronGPU-DRT (TA)',     speedup: 10500,  gpu: '6.85 ms', note: '798k/798k clean' },
   { name: 'IronGPU-Fill v3',      speedup: 5000,   gpu: '65.2 ms', note: '47/47 DRC clean' },

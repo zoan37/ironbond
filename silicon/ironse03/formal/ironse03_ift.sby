@@ -1,0 +1,60 @@
+[tasks]
+dom_sni
+tamper_erasure
+pre_unlock_ni
+const_time_pin
+cover_dom
+cover_erasure
+cover_ni
+cover_ct
+
+[options]
+dom_sni: mode prove
+dom_sni: depth 1
+tamper_erasure: mode prove
+tamper_erasure: depth 4
+pre_unlock_ni: mode prove
+pre_unlock_ni: depth 3
+const_time_pin: mode prove
+const_time_pin: depth 3
+cover_dom: mode cover
+cover_dom: depth 1
+cover_erasure: mode cover
+cover_erasure: depth 4
+cover_ni: mode cover
+cover_ni: depth 10
+cover_ct: mode cover
+cover_ct: depth 10
+vcd off
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+dom_sni: read -formal -DFORMAL ironse03_ift.v
+dom_sni: prep -top ironse03_dom_d2_sni_formal
+
+cover_dom: read -formal -DFORMAL ironse03_ift.v
+cover_dom: prep -top ironse03_dom_d2_sni_formal
+
+tamper_erasure: read -formal -DFORMAL -DFORMAL_IFT -DIFT_TAMPER_ERASURE ironse03_vault_lockstep.v ironse03_ift.v
+tamper_erasure: prep -top ironse03_vault_ift_formal
+
+cover_erasure: read -formal -DFORMAL -DFORMAL_IFT -DIFT_TAMPER_ERASURE ironse03_vault_lockstep.v ironse03_ift.v
+cover_erasure: prep -top ironse03_vault_ift_formal
+
+pre_unlock_ni: read -formal -DFORMAL -DFORMAL_IFT -DIFT_PRE_UNLOCK_NI ironse03_vault_lockstep.v ironse03_ift.v
+pre_unlock_ni: prep -top ironse03_vault_ift_formal
+
+cover_ni: read -formal -DFORMAL -DFORMAL_IFT -DIFT_PRE_UNLOCK_NI ironse03_vault_lockstep.v ironse03_ift.v
+cover_ni: prep -top ironse03_vault_ift_formal
+
+const_time_pin: read -formal -DFORMAL -DFORMAL_IFT -DIFT_CONST_TIME_PIN ironse03_vault_lockstep.v ironse03_ift.v
+const_time_pin: prep -top ironse03_vault_ift_formal
+
+cover_ct: read -formal -DFORMAL -DFORMAL_IFT -DIFT_CONST_TIME_PIN ironse03_vault_lockstep.v ironse03_ift.v
+cover_ct: prep -top ironse03_vault_ift_formal
+
+[files]
+../rtl/ironse03_vault_lockstep.v
+ironse03_ift.v
