@@ -1,0 +1,66 @@
+magic
+tech gf180mcuD
+magscale 1 5
+timestamp 1797274058
+<< checkpaint >>
+rect -1039 7405 1345 7603
+rect -1055 7274 1345 7405
+rect -1055 5195 1363 7274
+rect -1039 1285 1363 5195
+rect -1039 -1005 1395 1285
+rect -1039 -1039 1345 -1005
+<< metal2 >>
+rect -50 6200 50 6400
+rect 320 5669 358 6269
+rect -19 5631 358 5669
+rect -19 5231 19 5631
+rect 320 4669 358 5269
+rect -19 4631 358 4669
+rect -19 4231 19 4631
+rect 320 3669 358 4269
+rect -19 3631 358 3669
+rect -19 3231 19 3631
+rect 320 2669 358 3269
+rect -19 2631 358 2669
+rect -19 2231 19 2631
+rect 320 1669 358 2269
+rect -19 1631 358 1669
+rect -19 1231 19 1631
+rect 320 669 358 1269
+rect -19 631 358 669
+rect -19 231 19 631
+rect 290 0 390 280
+use ironse03_pfet_diode_cell  u_esd0 /work/ironse03_pfet_diode_cell
+timestamp 1797274049
+transform 1 0 0 0 1 6000
+box -34 -34 340 598
+use ironse03_pfet_diode_cell  u_esd1
+timestamp 1797274049
+transform 1 0 0 0 1 5000
+box -34 -34 340 598
+use ironse03_pfet_diode_cell  u_esd2
+timestamp 1797274049
+transform 1 0 0 0 1 4000
+box -34 -34 340 598
+use ironse03_pfet_diode_cell  u_esd3
+timestamp 1797274049
+transform 1 0 0 0 1 3000
+box -34 -34 340 598
+use ironse03_pfet_diode_cell  u_esd4
+timestamp 1797274049
+transform 1 0 0 0 1 2000
+box -34 -34 340 598
+use ironse03_pfet_diode_cell  u_esd5
+timestamp 1797274049
+transform 1 0 0 0 1 1000
+box -34 -34 340 598
+use ironse03_pfet_diode_cell  u_esd6
+timestamp 1797274049
+transform 1 0 0 0 1 0
+box -34 -34 340 598
+<< labels >>
+rlabel metal2 -50 6250 50 6350 0 VBAT
+port 1 nsew
+rlabel metal2 290 20 390 120 0 VSS
+port 2 nsew
+<< end >>

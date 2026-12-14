@@ -48,24 +48,24 @@ Xu_cmp VSS VDD OUT_B VREF_MARGIN FUSE_BOT VBIAS ironse03_sense_cmp_cell
 .subckt ironse03_plfuse_bank16_macro SEL_0 F_ANODE_0 SEL_1 F_ANODE_1 SEL_2 F_ANODE_2
 + SEL_3 F_ANODE_3 SEL_4 F_ANODE_4 SEL_5 F_ANODE_5 SEL_6 F_ANODE_6 SEL_7 F_ANODE_7
 + SEL_8 F_ANODE_8 SEL_9 F_ANODE_9 SEL_10 F_ANODE_10 SEL_11 F_ANODE_11 SEL_12 F_ANODE_12
-+ SEL_13 F_ANODE_13 SEL_14 F_ANODE_14 SEL_15 F_ANODE_15 VSS PROG_EN VREF_MARGIN VBIAS
-+ OUT_B VDD
-Xu_sel_12 SEL_12 u_sel_9/BL F_ANODE_12 VSS ironse03_plfuse_sel_cell
-Xu_sel_13 SEL_13 u_sel_9/BL F_ANODE_13 VSS ironse03_plfuse_sel_cell
-Xu_sel_14 SEL_14 u_sel_9/BL F_ANODE_14 VSS ironse03_plfuse_sel_cell
-Xu_sel_15 SEL_15 u_sel_9/BL F_ANODE_15 VSS ironse03_plfuse_sel_cell
-Xu_sel_0 SEL_0 u_sel_9/BL F_ANODE_0 VSS ironse03_plfuse_sel_cell
-Xu_sel_1 SEL_1 u_sel_9/BL F_ANODE_1 VSS ironse03_plfuse_sel_cell
-Xu_sel_2 SEL_2 u_sel_9/BL F_ANODE_2 VSS ironse03_plfuse_sel_cell
-Xu_sel_3 SEL_3 u_sel_9/BL F_ANODE_3 VSS ironse03_plfuse_sel_cell
-Xu_sel_4 SEL_4 u_sel_9/BL F_ANODE_4 VSS ironse03_plfuse_sel_cell
-Xu_sel_6 SEL_6 u_sel_9/BL F_ANODE_6 VSS ironse03_plfuse_sel_cell
-Xu_sel_5 SEL_5 u_sel_9/BL F_ANODE_5 VSS ironse03_plfuse_sel_cell
-Xu_sel_7 SEL_7 u_sel_9/BL F_ANODE_7 VSS ironse03_plfuse_sel_cell
-Xu_sel_8 SEL_8 u_sel_9/BL F_ANODE_8 VSS ironse03_plfuse_sel_cell
-Xu_sel_9 SEL_9 u_sel_9/BL F_ANODE_9 VSS ironse03_plfuse_sel_cell
-Xu_slice u_sel_9/BL VSS PROG_EN OUT_B VDD VBIAS VREF_MARGIN ironse03_plfuse_slice_macro
-Xu_sel_10 SEL_10 u_sel_9/BL F_ANODE_10 VSS ironse03_plfuse_sel_cell
-Xu_sel_11 SEL_11 u_sel_9/BL F_ANODE_11 VSS ironse03_plfuse_sel_cell
++ SEL_13 F_ANODE_13 SEL_14 F_ANODE_14 SEL_15 F_ANODE_15 BL VSS PROG_EN VREF_MARGIN
++ VBIAS OUT_B VDD
+Xu_sel_12 SEL_12 BL F_ANODE_12 VSS ironse03_plfuse_sel_cell
+Xu_sel_13 SEL_13 BL F_ANODE_13 VSS ironse03_plfuse_sel_cell
+Xu_sel_14 SEL_14 BL F_ANODE_14 VSS ironse03_plfuse_sel_cell
+Xu_sel_15 SEL_15 BL F_ANODE_15 VSS ironse03_plfuse_sel_cell
+Xu_sel_0 SEL_0 BL F_ANODE_0 VSS ironse03_plfuse_sel_cell
+Xu_sel_1 SEL_1 BL F_ANODE_1 VSS ironse03_plfuse_sel_cell
+Xu_sel_2 SEL_2 BL F_ANODE_2 VSS ironse03_plfuse_sel_cell
+Xu_sel_3 SEL_3 BL F_ANODE_3 VSS ironse03_plfuse_sel_cell
+Xu_sel_4 SEL_4 BL F_ANODE_4 VSS ironse03_plfuse_sel_cell
+Xu_sel_6 SEL_6 BL F_ANODE_6 VSS ironse03_plfuse_sel_cell
+Xu_sel_5 SEL_5 BL F_ANODE_5 VSS ironse03_plfuse_sel_cell
+Xu_sel_7 SEL_7 BL F_ANODE_7 VSS ironse03_plfuse_sel_cell
+Xu_sel_8 SEL_8 BL F_ANODE_8 VSS ironse03_plfuse_sel_cell
+Xu_sel_9 SEL_9 BL F_ANODE_9 VSS ironse03_plfuse_sel_cell
+Xu_slice BL VSS PROG_EN OUT_B VDD VBIAS VREF_MARGIN ironse03_plfuse_slice_macro
+Xu_sel_10 SEL_10 BL F_ANODE_10 VSS ironse03_plfuse_sel_cell
+Xu_sel_11 SEL_11 BL F_ANODE_11 VSS ironse03_plfuse_sel_cell
 .ends
 

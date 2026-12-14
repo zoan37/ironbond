@@ -1,7 +1,7 @@
 magic
 tech gf180mcuD
 magscale 1 10
-timestamp 1797267264
+timestamp 1797274042
 << checkpaint >>
 rect -2078 5006 3270 6126
 rect -2078 -2078 3870 5006
@@ -54,11 +54,11 @@ rect 250 996 262 1052
 rect 318 996 1100 1052
 rect 250 984 1100 996
 use ironse03_sense_cmp_cell  u_cmp /work/ironse03_sense_cmp_cell
-timestamp 1797267262
+timestamp 1797274040
 transform 1 0 0 0 1 0
 box -68 -68 1860 2996
 use ironse03_pd_pullup_cell  u_pr /work/ironse03_pd_pullup_cell
-timestamp 1797267263
+timestamp 1797274041
 transform 1 0 0 0 1 3600
 box -68 -68 1260 516
 << labels >>

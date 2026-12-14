@@ -1,0 +1,26 @@
+
+Subcircuit summary:
+Circuit 1: ironse03_hv_level_shifter_cell  |Circuit 2: ironse03_hv_level_shifter_cell  
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (3)                              |nfet_06v0 (3)                              
+pfet_06v0 (3)                              |pfet_06v0 (3)                              
+Number of devices: 6                       |Number of devices: 6                       
+Number of nets: 7                          |Number of nets: 7                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_hv_level_shifter_cell  |Circuit 2: ironse03_hv_level_shifter_cell  
+-------------------------------------------|-------------------------------------------
+VPROG_5V                                   |VPROG_5V                                   
+VDD_3V3                                    |VDD_3V3                                    
+VSS                                        |VSS                                        
+IN                                         |IN                                         
+OUT_B                                      |OUT_B                                      
+OUT                                        |OUT                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_hv_level_shifter_cell and ironse03_hv_level_shifter_cell are equivalent.
+
+Final result: Circuits match uniquely.
+.

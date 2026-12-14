@@ -32,13 +32,16 @@ module ironse03_sha256_masked (
     input  wire         wipe,
     input  wire         start,
     input  wire         init_iv,      // 1 = FIPS 180-4 IV (freshly 3-shared), 0 = chain 3-share h0..h7
+    input  wire         share_out_en, // Audit P0-1 FIX: 0 on S_IPAD/S_OPAD chaining blocks (ZERO output toggle!)
     input  wire         unmask_en,    // 1 ONLY when caller needs public recombined `digest`!
     input  wire [511:0] block_a,      // Share A of 512-bit input block
-    input  wire [511:0] block_b,      // Share B of 512-bit input block (block_a ^ block_b == block)
+    input  wire [511:0] block_b,      // Share B of 512-bit input block
+    input  wire [511:0] block_c,      // Share C of 512-bit input block (a ^ b ^ c == block)
     input  wire [31:0]  trng_rand,    // Live 32-bit TRNG entropy stream
     input  wire [2:0]   jitter_bits,  // TRNG start jitter (0..7 cycles)
-    output wire [255:0] digest_a,     // Share A of 256-bit digest (directly from h0_a..h7_a!)
-    output wire [255:0] digest_b,     // Share B of 256-bit digest (gated h_b ^ h_c in ST_IDLE ONLY!)
+    output wire [255:0] digest_a,     // Share A of 256-bit digest (gated by done_out_q!)
+    output wire [255:0] digest_b,     // Share B of 256-bit digest (pure Share B — ZERO 3->2 merge!)
+    output wire [255:0] digest_c,     // Share C of 256-bit digest (pure Share C — ZERO 3->2 merge!)
     output wire [255:0] digest,       // Gated public digest driven by registered unmask_en_q
     output reg          done,
     output wire         busy
@@ -312,6 +315,8 @@ module ironse03_sha256_masked (
     // Zero-active-recombination outputs:
     //   - `done_out_q` is 1 ONLY in ST_IDLE after completion (0 during all active rounds!)
     //   - `unmask_en_q` is 1 ONLY in ST_IDLE when caller requested public `digest`
+    // Audit P0-1 & P0-2 FIX: Pure 3-share gated outputs (ZERO 3->2 merge inside SHA-256!)
+    reg share_out_lat;
     (* keep = "true", dont_touch = "true" *) reg done_out_q;
     (* keep = "true", dont_touch = "true" *) reg unmask_en_q;
 
@@ -319,10 +324,9 @@ module ironse03_sha256_masked (
     wire [255:0] h_bus_b = {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b};
     wire [255:0] h_bus_c = {h0_c, h1_c, h2_c, h3_c, h4_c, h5_c, h6_c, h7_c};
 
-    (* keep = "true", dont_touch = "true" *) wire [255:0] o_dig_b = h_bus_b & {256{done_out_q}};
-    (* keep = "true", dont_touch = "true" *) wire [255:0] o_dig_c = h_bus_c & {256{done_out_q}};
     assign digest_a = h_bus_a & {256{done_out_q}};
-    assign digest_b = o_dig_b ^ o_dig_c;
+    assign digest_b = h_bus_b & {256{done_out_q}};
+    assign digest_c = h_bus_c & {256{done_out_q}};
 
     (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_a = h_bus_a & {256{unmask_en_q}};
     (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_b = h_bus_b & {256{unmask_en_q}};
@@ -332,23 +336,30 @@ module ironse03_sha256_masked (
     integer i;
     always @(posedge clk) begin
         if (!rst_n || wipe) begin
-            st          <= ST_IDLE;
-            round       <= 6'd0;
-            load_idx    <= 4'd0;
-            jitter_cnt  <= 3'd0;
-            fin_idx     <= 3'd0;
-            add_stg     <= 4'd0;
-            byte_idx    <= 2'd0;
-            cin_a       <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
-            add_acc_a   <= 24'd0; add_acc_b <= 24'd0; add_acc_c <= 24'd0;
-            init_iv_lat <= 1'b0;
-            unmask_lat  <= 1'b0;
-            done_out_q  <= 1'b0;
-            unmask_en_q <= 1'b0;
-            done        <= 1'b0;
-            prng_s0     <= 64'hA5C3_96F0_5A3C_690F;
-            prng_s1     <= 64'h3C5A_F096_C3A5_0F69;
-            decoy_reg   <= 32'd0;
+            st            <= ST_IDLE;
+            round         <= 6'd0;
+            load_idx      <= 4'd0;
+            jitter_cnt    <= 3'd0;
+            fin_idx       <= 3'd0;
+            add_stg       <= 4'd0;
+            byte_idx      <= 2'd0;
+            cin_a         <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
+            add_acc_a     <= 24'd0; add_acc_b <= 24'd0; add_acc_c <= 24'd0;
+            init_iv_lat   <= 1'b0;
+            share_out_lat <= 1'b0;
+            unmask_lat    <= 1'b0;
+            done_out_q    <= 1'b0;
+            unmask_en_q   <= 1'b0;
+            done          <= 1'b0;
+            // Audit P1-2 FIX: NEVER reset PRNG to hardcoded constants on wipe (only on !rst_n)!
+            if (!rst_n) begin
+                prng_s0   <= 64'hA5C3_96F0_5A3C_690F;
+                prng_s1   <= 64'h3C5A_F096_C3A5_0F69;
+            end else begin
+                prng_s0   <= prng0_nxt;
+                prng_s1   <= prng1_nxt;
+            end
+            decoy_reg     <= 32'd0;
             d0_00 <= 9'd0; d0_01 <= 9'd0; d0_02 <= 9'd0;
             d0_10 <= 9'd0; d0_11 <= 9'd0; d0_12 <= 9'd0;
             d0_20 <= 9'd0; d0_21 <= 9'd0; d0_22 <= 9'd0;
@@ -377,7 +388,8 @@ module ironse03_sha256_masked (
             done      <= 1'b0;
             prng_s0   <= prng0_nxt;
             prng_s1   <= prng1_nxt;
-            decoy_reg <= decoy_reg ^ z0 ^ rotr32(z1, 5'd7) ^ rotr32(z2, 5'd17);
+            // Audit P2-1 FIX: Drive decoy_reg strictly from non-DOM PRNG bits (zero overlap with z0[26:0]/z1[26:0]!)
+            decoy_reg <= decoy_reg ^ {z0[31:27], z1[31:27], z2[31:10]};
 
             // Byte-Serial 9-Bit Glitch-Extended 2nd-Order (d=2) DOM Kogge-Stone SecAdd
             if (in_add_state) begin
@@ -449,27 +461,28 @@ module ironse03_sha256_masked (
 
             case (st)
                 ST_IDLE: if (start) begin
-                    // Audit P0-2 FIX: Clear done_out_q/unmask_en_q 1 full cycle BEFORE mutating h0..h7!
-                    init_iv_lat <= init_iv;
-                    unmask_lat  <= unmask_en;
-                    done_out_q  <= 1'b0;
-                    unmask_en_q <= 1'b0;
-                    W_a[0]  <= block_a[511:480]; W_b[0]  <= block_b[511:480]; W_c[0]  <= 32'd0;
-                    W_a[1]  <= block_a[479:448]; W_b[1]  <= block_b[479:448]; W_c[1]  <= 32'd0;
-                    W_a[2]  <= block_a[447:416]; W_b[2]  <= block_b[447:416]; W_c[2]  <= 32'd0;
-                    W_a[3]  <= block_a[415:384]; W_b[3]  <= block_b[415:384]; W_c[3]  <= 32'd0;
-                    W_a[4]  <= block_a[383:352]; W_b[4]  <= block_b[383:352]; W_c[4]  <= 32'd0;
-                    W_a[5]  <= block_a[351:320]; W_b[5]  <= block_b[351:320]; W_c[5]  <= 32'd0;
-                    W_a[6]  <= block_a[319:288]; W_b[6]  <= block_b[319:288]; W_c[6]  <= 32'd0;
-                    W_a[7]  <= block_a[287:256]; W_b[7]  <= block_b[287:256]; W_c[7]  <= 32'd0;
-                    W_a[8]  <= block_a[255:224]; W_b[8]  <= block_b[255:224]; W_c[8]  <= 32'd0;
-                    W_a[9]  <= block_a[223:192]; W_b[9]  <= block_b[223:192]; W_c[9]  <= 32'd0;
-                    W_a[10] <= block_a[191:160]; W_b[10] <= block_b[191:160]; W_c[10] <= 32'd0;
-                    W_a[11] <= block_a[159:128]; W_b[11] <= block_b[159:128]; W_c[11] <= 32'd0;
-                    W_a[12] <= block_a[127:96];  W_b[12] <= block_b[127:96];  W_c[12] <= 32'd0;
-                    W_a[13] <= block_a[95:64];   W_b[13] <= block_b[95:64];   W_c[13] <= 32'd0;
-                    W_a[14] <= block_a[63:32];   W_b[14] <= block_b[63:32];   W_c[14] <= 32'd0;
-                    W_a[15] <= block_a[31:0];    W_b[15] <= block_b[31:0];    W_c[15] <= 32'd0;
+                    // Audit P0-1 & P0-2 FIX: Clear outputs 1 cycle early AND immediately 3-share mask ALL 16 words on load (ZERO W_c==0 window!)
+                    init_iv_lat   <= init_iv;
+                    share_out_lat <= share_out_en;
+                    unmask_lat    <= unmask_en;
+                    done_out_q    <= 1'b0;
+                    unmask_en_q   <= 1'b0;
+                    W_a[0]  <= block_a[511:480] ^ rotr32(z0, 5'd0);  W_b[0]  <= block_b[511:480] ^ rotr32(z1, 5'd0);  W_c[0]  <= block_c[511:480] ^ rotr32(z0, 5'd0)  ^ rotr32(z1, 5'd0);
+                    W_a[1]  <= block_a[479:448] ^ rotr32(z2, 5'd3);  W_b[1]  <= block_b[479:448] ^ rotr32(z3, 5'd3);  W_c[1]  <= block_c[479:448] ^ rotr32(z2, 5'd3)  ^ rotr32(z3, 5'd3);
+                    W_a[2]  <= block_a[447:416] ^ rotr32(z0, 5'd7);  W_b[2]  <= block_b[447:416] ^ rotr32(z2, 5'd7);  W_c[2]  <= block_c[447:416] ^ rotr32(z0, 5'd7)  ^ rotr32(z2, 5'd7);
+                    W_a[3]  <= block_a[415:384] ^ rotr32(z1, 5'd11); W_b[3]  <= block_b[415:384] ^ rotr32(z3, 5'd11); W_c[3]  <= block_c[415:384] ^ rotr32(z1, 5'd11) ^ rotr32(z3, 5'd11);
+                    W_a[4]  <= block_a[383:352] ^ rotr32(z0, 5'd13); W_b[4]  <= block_b[383:352] ^ rotr32(z3, 5'd13); W_c[4]  <= block_c[383:352] ^ rotr32(z0, 5'd13) ^ rotr32(z3, 5'd13);
+                    W_a[5]  <= block_a[351:320] ^ rotr32(z1, 5'd17); W_b[5]  <= block_b[351:320] ^ rotr32(z2, 5'd17); W_c[5]  <= block_c[351:320] ^ rotr32(z1, 5'd17) ^ rotr32(z2, 5'd17);
+                    W_a[6]  <= block_a[319:288] ^ rotr32(z2, 5'd19); W_b[6]  <= block_b[319:288] ^ rotr32(z0, 5'd19); W_c[6]  <= block_c[319:288] ^ rotr32(z2, 5'd19) ^ rotr32(z0, 5'd19);
+                    W_a[7]  <= block_a[287:256] ^ rotr32(z3, 5'd23); W_b[7]  <= block_b[287:256] ^ rotr32(z1, 5'd23); W_c[7]  <= block_c[287:256] ^ rotr32(z3, 5'd23) ^ rotr32(z1, 5'd23);
+                    W_a[8]  <= block_a[255:224] ^ rotr32(z0, 5'd5);  W_b[8]  <= block_b[255:224] ^ rotr32(z1, 5'd15); W_c[8]  <= block_c[255:224] ^ rotr32(z0, 5'd5)  ^ rotr32(z1, 5'd15);
+                    W_a[9]  <= block_a[223:192] ^ rotr32(z2, 5'd9);  W_b[9]  <= block_b[223:192] ^ rotr32(z3, 5'd21); W_c[9]  <= block_c[223:192] ^ rotr32(z2, 5'd9)  ^ rotr32(z3, 5'd21);
+                    W_a[10] <= block_a[191:160] ^ rotr32(z0, 5'd14); W_b[10] <= block_b[191:160] ^ rotr32(z2, 5'd25); W_c[10] <= block_c[191:160] ^ rotr32(z0, 5'd14) ^ rotr32(z2, 5'd25);
+                    W_a[11] <= block_a[159:128] ^ rotr32(z1, 5'd18); W_b[11] <= block_b[159:128] ^ rotr32(z3, 5'd27); W_c[11] <= block_c[159:128] ^ rotr32(z1, 5'd18) ^ rotr32(z3, 5'd27);
+                    W_a[12] <= block_a[127:96]  ^ rotr32(z0, 5'd22); W_b[12] <= block_b[127:96]  ^ rotr32(z3, 5'd2);  W_c[12] <= block_c[127:96]  ^ rotr32(z0, 5'd22) ^ rotr32(z3, 5'd2);
+                    W_a[13] <= block_a[95:64]   ^ rotr32(z1, 5'd26); W_b[13] <= block_b[95:64]   ^ rotr32(z2, 5'd6);  W_c[13] <= block_c[95:64]   ^ rotr32(z1, 5'd26) ^ rotr32(z2, 5'd6);
+                    W_a[14] <= block_a[63:32]   ^ rotr32(z2, 5'd29); W_b[14] <= block_b[63:32]   ^ rotr32(z0, 5'd10); W_c[14] <= block_c[63:32]   ^ rotr32(z2, 5'd29) ^ rotr32(z0, 5'd10);
+                    W_a[15] <= block_a[31:0]    ^ rotr32(z3, 5'd31); W_b[15] <= block_b[31:0]    ^ rotr32(z1, 5'd24); W_c[15] <= block_c[31:0]    ^ rotr32(z3, 5'd31) ^ rotr32(z1, 5'd24);
                     load_idx   <= 4'd0;
                     round      <= 6'd0;
                     add_stg    <= 4'd0;
@@ -661,8 +674,8 @@ module ironse03_sha256_masked (
                 end
 
                 ST_UNMASK: begin
-                    // All h0..h7 shares are 100% stationary -> glitch-free gated output enable!
-                    done_out_q  <= 1'b1;
+                    // All h0..h7 shares are 100% stationary -> glitch-free gated output enable (0 on chaining blocks!)
+                    done_out_q  <= share_out_lat;
                     unmask_en_q <= unmask_lat;
                     done        <= 1'b1;
                     st          <= ST_IDLE;

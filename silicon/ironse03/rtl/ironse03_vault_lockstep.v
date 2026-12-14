@@ -1163,7 +1163,8 @@ module ironse03_vault_lockstep #(
                         hm_start <= 1'b1;
                         set_fsm(S_PAIRK_HM);
                     end else begin
-                        // Audit P1-4 FIX: Scrub overlaid enrollment buffers & stale puf_ok if burn failed (incl. partial 2-3/8 lock)!
+                        // Audit P1-3/P1-4 FIX: Scrub k_puf, overlaid enrollment buffers & stale puf_ok if burn failed!
+                        k_puf_a <= 256'd0; k_puf_b <= 256'd0;
                         dm_op = 3'd1; mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
                         puf_ok_m <= 1'b0; puf_ok_s <= 1'b1;
                         set_fsm(S_IDLE);
@@ -1299,6 +1300,8 @@ module ironse03_vault_lockstep #(
 
                         IN_LOCK: begin
                             unlk_m <= 1'b0; unlk_s <= 1'b1;
+                            // Audit P1-1 FIX: Clear stage_owner & staging buffers so stale-epoch CT cannot be MACed!
+                            stage_owner <= 3'd0; s0_op = 3'd5; s1_op = 3'd5;
                             resp_in_st <= ST_OK; io_op = IO_ZERO;
                             hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                         end
@@ -1309,7 +1312,8 @@ module ironse03_vault_lockstep #(
                             prov_m <= 1'b0; prov_s <= 1'b1;
                             unlk_m <= 1'b0; unlk_s <= 1'b1;
                             lock_m <= 1'b0; lock_s <= 1'b1;
-                            stage_owner <= 3'd0;
+                            stage_owner <= 3'd0; imp_B <= 16'd0;
+                            puf_b_op = 2'd1; // Audit P1-3 FIX: Zero stage0/1/2 cleanly on IN_WIPE!
                             resp_in_st <= ST_OK; io_op = IO_ZERO;
                             hm_start <= 1'b1; set_fsm(S_AEAD_RKS0);
                         end
@@ -1366,6 +1370,8 @@ module ironse03_vault_lockstep #(
                             end else begin
                                 stage_owner <= 3'd0;
                                 s2_op = 3'd3;
+                                // Audit P1-3 FIX: Zero prior pin_hash_a/b immediately alongside prov_m <= 0!
+                                pin_hash_a <= 256'd0; pin_hash_b <= 256'd0;
                                 prov_m <= 1'b0; prov_s <= 1'b1; unlk_m <= 1'b0; unlk_s <= 1'b1;
                                 hm_start <= 1'b1; set_fsm(S_IMP_MAC1);
                             end
@@ -1490,6 +1496,8 @@ module ironse03_vault_lockstep #(
                 S_REL_VFY2: begin
                     pin_ok_m <= 1'b0; pin_ok_s <= 1'b1;
                     pin_cmp_en_q <= 1'b0;
+                    // Audit P1-1 FIX: Clear stage_owner & staging buffers on PIN unlock so B_new never signs stale B_old CTs!
+                    stage_owner <= 3'd0; s0_op = 3'd5; s1_op = 3'd5;
                     if (eq_256_pin_m && !eq_256_pin_s && pin_ok_m && !pin_ok_s) begin
                         unlk_m <= 1'b1; unlk_s <= 1'b0;
                         b_m    <= active_F; b_s <= ~active_F;
@@ -1649,10 +1657,11 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_AEAD_RTAG: if (hm_done) begin
-                    // Audit P1-5 FIX: Scrub session keys on sess_seq exhaustion (!sess_m)!
+                    // Audit P1-3/P1-5 FIX: Scrub session keys & u_hmac shares on sess_seq exhaustion (!sess_m)!
                     if (!sess_m) begin
                         sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
                         sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+                        hm_local_wipe <= 1'b1;
                     end
                     set_fsm(S_IDLE);
                 end
@@ -1682,7 +1691,6 @@ module ironse03_vault_lockstep #(
                     3'd1: stage0 <= cmd_arg[319:64];
                     3'd2: stage0 <= io_buf[287:32];
                     3'd3: stage0 <= mkey_a ^ hm_out_a;
-                    3'd4: stage0 <= pub_recomb;
                     3'd5: stage0 <= 256'd0;
                     3'd6: stage0 <= sess_mac_a;
                     default: ;
@@ -1690,7 +1698,6 @@ module ironse03_vault_lockstep #(
                 case (s1_op)
                     3'd1: stage1 <= io_buf[287:32];
                     3'd2: stage1 <= pin_hash_a ^ hm_out_a;
-                    3'd3: stage1 <= pub_recomb;
                     3'd4: stage1 <= hm_out_a;
                     3'd5: stage1 <= 256'd0;
                     3'd6: stage1 <= sess_mac_b;
@@ -1853,7 +1860,7 @@ module ironse03_vault_lockstep #(
         if (f_past_valid && rst_n && $past(rst_n)) begin
             // Inductive strengthening: post-pairing states & session/vault keys require PUF + PAIRED_LOCK!
             if (fsm_m == S_PAIR_BURN) assert(puf_ok_m);
-            if (fsm_m >= S_SI_CHK_HOST && fsm_m != S_TAMPER) assert(puf_ok_m && ef_paired_lock);
+            if ((fsm_m == S_PAIRK_HM || fsm_m >= S_SI_CHK_HOST) && fsm_m != S_TAMPER) assert(puf_ok_m && ef_paired_lock);
             if (sess_m) assert(puf_ok_m && ef_paired_lock);
             if (prov_m) assert(puf_ok_m && ef_paired_lock);
             // Wave 6A: Active session or provisioned vault NEVER overlaps with helper-load/enrollment states!
@@ -1862,11 +1869,11 @@ module ironse03_vault_lockstep #(
             // Wave 6C: ef_helper_hash_in (mkey_a) stays strictly stable throughout S_PAIR_BURN!
             if (fsm_m == S_PAIR_BURN && $past(fsm_m) == S_PAIR_BURN)
                 assert($stable(ef_helper_hash_in));
-            // Audit P0-2: pub_unmask_en_q is 1 ONLY during phase-1 stationary states, and stage0/1/2 stay stationary on edges!
+            // Audit P0-2 & P2-2: pub_unmask_en_q is 1 ONLY during phase-1 stationary states, and stage0/1/2 + fsm_m stay stationary on edges!
             if (pub_unmask_en_q)
                 assert((fsm_m == S_PAIR_OUT || fsm_m == S_EXP_KS0_OUT || fsm_m == S_EXP_KS1_OUT) && pub_phase == 2'd1);
             if (($rose(pub_unmask_en_q) || $fell(pub_unmask_en_q)) && !$past(fault_trigger) && $past(fsm_m) != S_TAMPER)
-                assert($stable(stage0) && $stable(stage1) && $stable(stage2));
+                assert($stable(stage0) && $stable(stage1) && $stable(stage2) && $stable(fsm_m));
         end
     end
 

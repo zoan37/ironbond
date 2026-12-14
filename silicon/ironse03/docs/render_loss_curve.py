@@ -8,10 +8,10 @@ import numpy as np
 
 OUT = sys.argv[1] if len(sys.argv) > 1 else "silicon_loss_curve.png"
 
-waves = ["Rev 3.4", "W1", "W2", "W3", "W4A", "W4BC", "W5AB", "W5C", "W6", "W7\n(d=1)", "W8\n(d=2!)"]
-areas = [3.179, 2.997, 2.936, 2.933, 2.828, 2.697, 2.620, 2.625, 2.381, 2.161, 2.435]
-cells = [147.956, 137.800, 134.100, 133.800, 126.446, 118.679, 116.391, 116.690, 105.256, 98.928, 110.904]
-seqs  = [1.095, 1.092, 1.087, 1.071, 1.025, 1.005, 0.948, 0.949, 0.795, 0.697, 0.781]
+waves = ["Rev 3.4", "W1", "W2", "W3", "W4A", "W4BC", "W5AB", "W5C", "W6", "W7\n(d=1)", "W8\n(d=2)", "W8.1\n(GateTVLA!)"]
+areas = [3.179, 2.997, 2.936, 2.933, 2.828, 2.697, 2.620, 2.625, 2.381, 2.161, 2.435, 2.505]
+cells = [147.956, 137.800, 134.100, 133.800, 126.446, 118.679, 116.391, 116.690, 105.256, 98.928, 110.904, 113.859]
+seqs  = [1.095, 1.092, 1.087, 1.071, 1.025, 1.005, 0.948, 0.949, 0.795, 0.697, 0.781, 0.796]
 
 mods = ["vault_lockstep", "sha256 (d=1→d=2)", "bch255", "2048x PUF ROs", "spi_slave", "hmac_masked", "efuse_ctrl", "antifuse_ctrl"]
 old_m = [1.458, 0.610, 0.345, 0.229, 0.170, 0.102, 0.114, 0.018]
@@ -31,13 +31,13 @@ plt.rcParams.update({
 
 fig, axes = plt.subplots(2, 2, figsize=(15.5, 9.4), dpi=180)
 fig.suptitle(
-    "IronSE-03 Silicon Optimization Loss Curve  (GF180MCU 5V Liberty · Rev 3.4 → Wave 8 d=2 3-Share!)",
+    "IronSE-03 Silicon Optimization Loss Curve  (GF180MCU 5V Liberty · Rev 3.4 → Wave 8.1 Pure 3-Share d=2!)",
     fontsize=15.5, fontweight="bold", color="#f8fafc", y=0.975
 )
 fig.text(
     0.5, 0.942,
-    "46/46 Unit · 32/32 E2E · 5/5 Formal · 10M-Trace GPU TVLA |t₁|=2.098 & |t₂|=2.521 (<4.5 PASS!) · 15/15 Post-GDS LVS Analog · IronGPU-GR 22.5s",
-    ha="center", fontsize=10.2, color="#34d399", fontweight="bold"
+    "46/46 Unit · 32/32 E2E · 5/5 Formal · 56T-Eval Gate-Level Glitch TVLA |t₁|=4.03 & |t₂|=3.69 (<4.5 PASS!) · 17/17 Post-GDS LVS Analog · IronGPU-GR 22.5s",
+    ha="center", fontsize=9.8, color="#34d399", fontweight="bold"
 )
 
 x = np.arange(len(waves))
@@ -47,13 +47,13 @@ ax = axes[0, 0]
 ax.plot(x, areas, marker="o", linewidth=2.8, markersize=7, color="#38bdf8")
 ax.fill_between(x, areas, 1.95, color="#38bdf8", alpha=0.14)
 ax.axhline(areas[0], color="#fb7185", linestyle="--", alpha=0.5, linewidth=1.2)
-ax.scatter([x[-2]], [areas[-2]], s=100, color="#fbbf24", zorder=5, label="W7 d=1 Floor (2.161 mm²)")
-ax.scatter([x[-1]], [areas[-1]], s=120, color="#34d399", zorder=6, label="W8 d=2 3-Share (2.435 mm²)")
+ax.scatter([x[-3]], [areas[-3]], s=100, color="#fbbf24", zorder=5, label="W7 d=1 Floor (2.161 mm²)")
+ax.scatter([x[-1]], [areas[-1]], s=120, color="#34d399", zorder=6, label="W8.1 Pure 3-Share d=2 (2.505 mm²)")
 for i, v in enumerate(areas):
-    dy = 0.055 if i not in (6, 9) else -0.095
-    col = "#34d399" if i == len(areas) - 1 else ("#fbbf24" if i == len(areas) - 2 else "#e2e8f0")
-    ax.text(i, v + dy, f"{v:.3f}", ha="center", fontsize=8.3, fontweight="bold", color=col)
-ax.set_title("Total Digital Core Area (mm²) — W8 d=2 Still ↓23.4% vs Rev 3.4 d=1!", fontsize=11.5, fontweight="bold", color="#38bdf8", pad=10)
+    dy = 0.055 if i not in (6, 9, 10) else -0.095
+    col = "#34d399" if i == len(areas) - 1 else ("#fbbf24" if i == len(areas) - 3 else "#e2e8f0")
+    ax.text(i, v + dy, f"{v:.3f}", ha="center", fontsize=7.8, fontweight="bold", color=col)
+ax.set_title("Total Digital Core Area (mm²) — W8.1 d=2 Still ↓21.2% vs Rev 3.4 d=1!", fontsize=11.5, fontweight="bold", color="#38bdf8", pad=10)
 ax.set_xticks(x); ax.set_xticklabels(waves, fontsize=8.3)
 ax.set_ylim(1.95, 3.35); ax.grid(True, linestyle="--", alpha=0.5)
 ax.legend(loc="lower left", frameon=True, facecolor="#0a1020", edgecolor="#22304d", fontsize=8.0)
@@ -63,13 +63,13 @@ ax = axes[0, 1]
 ax.plot(x, cells, marker="s", linewidth=2.8, markersize=6.8, color="#34d399")
 ax.fill_between(x, cells, 88, color="#34d399", alpha=0.14)
 ax.axhline(100.0, color="#fbbf24", linestyle=":", alpha=0.85, linewidth=1.6, label="100k Cell Barrier (W7: 98.9k!)")
-ax.scatter([x[-2]], [cells[-2]], s=100, color="#fbbf24", zorder=5)
+ax.scatter([x[-3]], [cells[-3]], s=100, color="#fbbf24", zorder=5)
 ax.scatter([x[-1]], [cells[-1]], s=120, color="#34d399", zorder=6)
 for i, v in enumerate(cells):
-    dy = 2.6 if i not in (6, 9) else -4.6
-    col = "#34d399" if i == len(cells) - 1 else ("#fbbf24" if i == len(cells) - 2 else "#e2e8f0")
-    ax.text(i, v + dy, f"{v:.1f}k", ha="center", fontsize=8.3, fontweight="bold", color=col)
-ax.set_title("GF180MCU Standard Cells (×1,000) — W7 98.9k (d=1) · W8 110.9k (d=2)", fontsize=11.5, fontweight="bold", color="#34d399", pad=10)
+    dy = 2.6 if i not in (6, 9, 10) else -4.8
+    col = "#34d399" if i == len(cells) - 1 else ("#fbbf24" if i == len(cells) - 3 else "#e2e8f0")
+    ax.text(i, v + dy, f"{v:.1f}k", ha="center", fontsize=7.8, fontweight="bold", color=col)
+ax.set_title("GF180MCU Standard Cells (×1,000) — W7 98.9k (d=1) · W8.1 113.9k (d=2)", fontsize=11.5, fontweight="bold", color="#34d399", pad=10)
 ax.set_xticks(x); ax.set_xticklabels(waves, fontsize=8.3)
 ax.set_ylim(88, 158); ax.grid(True, linestyle="--", alpha=0.5)
 ax.legend(loc="upper right", frameon=True, facecolor="#0a1020", edgecolor="#22304d", fontsize=8.0)
@@ -78,13 +78,13 @@ ax.legend(loc="upper right", frameon=True, facecolor="#0a1020", edgecolor="#2230
 ax = axes[1, 0]
 ax.plot(x, seqs, marker="^", linewidth=2.8, markersize=7.2, color="#a78bfa")
 ax.fill_between(x, seqs, 0.62, color="#a78bfa", alpha=0.15)
-ax.scatter([x[-2]], [seqs[-2]], s=100, color="#fbbf24", zorder=5)
+ax.scatter([x[-3]], [seqs[-3]], s=100, color="#fbbf24", zorder=5)
 ax.scatter([x[-1]], [seqs[-1]], s=120, color="#34d399", zorder=6)
 for i, v in enumerate(seqs):
-    dy = 0.024 if i not in (6, 9) else -0.042
-    col = "#34d399" if i == len(seqs) - 1 else ("#fbbf24" if i == len(seqs) - 2 else "#e2e8f0")
-    ax.text(i, v + dy, f"{v:.3f}", ha="center", fontsize=8.3, fontweight="bold", color=col)
-ax.set_title("Sequential Flip-Flop Area (mm²) — W8 ↓28.7% (12,260 FFs, 3-Share!)", fontsize=11.5, fontweight="bold", color="#a78bfa", pad=10)
+    dy = 0.024 if i not in (6, 9, 10) else -0.044
+    col = "#34d399" if i == len(seqs) - 1 else ("#fbbf24" if i == len(seqs) - 3 else "#e2e8f0")
+    ax.text(i, v + dy, f"{v:.3f}", ha="center", fontsize=7.8, fontweight="bold", color=col)
+ax.set_title("Sequential Flip-Flop Area (mm²) — W8.1 ↓27.3% (12,497 FFs, Pure 3-Share!)", fontsize=11.5, fontweight="bold", color="#a78bfa", pad=10)
 ax.set_xticks(x); ax.set_xticklabels(waves, fontsize=8.3)
 ax.set_ylim(0.62, 1.17); ax.grid(True, linestyle="--", alpha=0.5)
 

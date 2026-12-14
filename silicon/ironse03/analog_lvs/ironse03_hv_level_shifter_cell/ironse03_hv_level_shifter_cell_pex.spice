@@ -1,0 +1,31 @@
+* NGSPICE file created from ironse03_hv_level_shifter_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_hv_level_shifter_cell VSS VDD_3V3 VPROG_5V IN OUT_B OUT
+X0 a_n1004_140# IN VSS VSS nfet_06v0 ad=0.88p pd=4.88u as=0.88p ps=4.88u w=2u l=1u
+X1 OUT a_n1004_140# VSS VSS nfet_06v0 ad=2.64p pd=12.88u as=2.64p ps=12.88u w=6u l=1u
+X2 a_n1004_140# IN VDD_3V3 VDD_3V3 pfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=1u
+X3 OUT_B IN VSS VSS nfet_06v0 ad=2.64p pd=12.88u as=2.64p ps=12.88u w=6u l=1u
+X4 OUT_B OUT VPROG_5V VPROG_5V pfet_06v0 ad=0.88p pd=4.88u as=0.88p ps=4.88u w=2u l=1u
+X5 OUT OUT_B VPROG_5V VPROG_5V pfet_06v0 ad=0.88p pd=4.88u as=0.88p ps=4.88u w=2u l=1u
+C0 a_n1004_140# VDD_3V3 0.58928f
+C1 a_n1004_140# VPROG_5V 0.03551f
+C2 a_n1004_140# IN 1.76273f
+C3 a_n1004_140# OUT 0.45681f
+C4 a_n1004_140# OUT_B 0.68171f
+C5 VDD_3V3 VPROG_5V 0.04599f
+C6 VDD_3V3 IN 0.98944f
+C7 VDD_3V3 OUT 0.00305f
+C8 VPROG_5V IN 0.02694f
+C9 VPROG_5V OUT 1.14093f
+C10 VPROG_5V OUT_B 1.07622f
+C11 IN OUT 0.01204f
+C12 IN OUT_B 0.33445f
+C13 OUT OUT_B 1.2302f
+C14 OUT_B VSS 1.35537f
+C15 OUT VSS 1.57062f
+C16 IN VSS 1.87402f
+C17 VPROG_5V VSS 4.68047f
+C18 VDD_3V3 VSS 3.33277f
+C19 a_n1004_140# VSS 1.72737f
+.ends
+

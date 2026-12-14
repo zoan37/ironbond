@@ -1,11 +1,12 @@
-# IronSE-03 Silicon Optimization Loss Curve (Rev 3.4 → Rev 3.5 Wave 8 `d=2`)
+# IronSE-03 Silicon Optimization Loss Curve (Rev 3.4 → Rev 3.5 Wave 8.1 `d=2` Audit-Hardened)
 
 Every data point below was measured **apples-to-apples** using Yosys + ABC technology mapping against the official GlobalFoundries `GF180MCU` 5V standard-cell Liberty library (`gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib`, `-DGF180_ASIC`, including all 2,048 differential RO-PUF ring oscillators and 10 TRNG/canary ROs), and verified across:
 - **46 / 46** unit tests (`tb_puf_bch`, `tb_efuse_vbat`, `tb_sha_hmac_masked`)
 - **32 / 32** full-chip Verilator E2E tests (`tb_ironse03` across PLFUSE, EEPROM, and Antifuse modes)
-- **5 / 5** SymbiYosys + Bitwuzla formal proofs (unbounded k-induction `ironse03_vault_prove` incl. Audit Invariant 8 + 5-module composed BMC + non-vacuity cover)
-- **10,000,000-trace** 1st+2nd-order GPU side-channel TVLA (`IronGPU-TVLA d=2` on AMD Radeon AI PRO R9700: `23.35 s`, **1st-Order `|t₁| = 2.098 < 4.5` PASS AND 2nd-Order `|t₂| = 2.521 < 4.5` PASS!**)
-- **15 / 15** real transistor-level GF180MCU analog cells & hierarchical macros (Binary GDSII Via Audit + `gds read` Post-GDS Netgen Official LVS + 486-rule `IronGPU-EDA` GPU DRC `0` vios + hardened zero-`.ic` multi-corner PEX SPICE!)
+- **5 / 5** parallel SymbiYosys + Bitwuzla formal proofs (unbounded k-induction `ironse03_vault_prove` incl. Audit Invariant 8 + 5-module composed BMC + non-vacuity cover)
+- **10,000,000-trace RTL GPU TVLA (`IronGPU-TVLA d=2`):** `23.35 s` on R9700 — **1st-Order `|t₁| = 2.098 < 4.5` PASS AND 2nd-Order `|t₂| = 2.521 < 4.5` PASS!**
+- **56.0-TRILLION-eval Post-Synthesis GF180MCU Mapped-Gate Glitch GPU TVLA (`IronGPU-GateTVLA`):** `28,617` mapped GF180MCU cells (`3,801` DFFs, `24,816` comb gates across `20` levels, `18,528` skewed-arrival glitchable gates), ALL `29,852` clock cycles in `176.55 s` (`317.12B gate-evals/s`!) — Transition HD **`|t₁|=3.992, |t₂|=3.937`** AND Glitch-Ext HD **`|t₁|=4.032, |t₂|=3.693 < 4.5` — 100% PASS!**
+- **17 / 17** real transistor-level GF180MCU analog cells & hierarchical macros (Binary GDSII Contact/Via Audit + hardened `gds read` Post-GDS Netgen Official LVS `0` port/node errors + 486-rule `IronGPU-EDA` GPU DRC `0` vios + hardened zero-`.ic` multi-corner PEX SPICE — incl. NEW `3.3→5.0V` HV Level Shifter & 7-Diode ESD-Isolated `VBAT` Pad Clamp!)
 - **Full-Chip GPU P&R (`IronGPU-GR v6` on R9700):** Routed all **`153,910` Wave 8 (`d=2`) nets** (`451,317` pins, `3.40M` guide boxes, `36.953 m` WL) in **`22.46 s` GPU time** (`23.72 s` wall vs `>9 hrs` CPU FastRoute!)
 
 ---
@@ -24,7 +25,8 @@ Every data point below was measured **apples-to-apples** using Yosys + ABC techn
 | **Rev 3.5 Wave 5C (3-Engine Hardened)** | Closed ALL 7 3-engine audit findings: registered `pin_cmp_en_q`, `pub_unmask_en_q` + `S_PAIR_OUT`, `stage_owner` MAC-oracle block, registered `unmask_en_q`, `WIN_CYCLES=255` PUF anti-wrap, `ST_CTR_PRD` unblown pre-read, `stage1/2` zeroize | **2.625** | **116,690** | **0.949** | ~583k | **`+0.19%` area cost for 7 major hardening fixes** |
 | **Rev 3.5 Wave 6 (Disjoint Overlay)** | Overlaid boot-only `dark_mask[1023:0]` onto `{sess_enc_a/b, sess_mac_a/b}`, `hlp_hash_calc` & `syn_b0..2` onto `{mkey_a/b, pin_hash_a[115:0]}` (1-cycle zeroized on exit), eliminated persistent `pair_key_a/b` (`S_SI_PAIRK`), eliminated `hlp_lat` in `efuse_ctrl` (`-2,420` FFs!) | **2.381** | **105,256** | **0.795** | ~526k | **`-25.1%` area, `-28.9%` cells, `-27.4%` FF area (`12,482` FFs)**; 12 ms faster PUF boot! |
 | **Rev 3.5 Wave 7 (`d=1` Floor: `<100k`!)** | Gated-wire `sha256:digest` (`-256` FFs), overlaid `nh_reg/nc_reg` onto `io_buf[287:32]` (`-256` FFs) & `aead_tag_in` onto `stage2[255:128]` (`-128` FFs), zero-copy `ironse03_spi_slave` (`-448` FFs), direct-capture `resp_data` handshake (`-463` FFs = **`-1,551` FFs!**) | **2.161** | **98,928** | **0.697** | **~495k** | **`-32.0%` area (`-1.018 mm²`), `-33.1%` cells (`<100k`!), `-36.4%` FF area (`10,936` FFs), 10M-trace 1st-Order TVLA `|t₁|=2.308` PASS** |
-| **Rev 3.5 Wave 8 (`d=2` 3-Share + Audit)** | **Upgraded SHA-256 to 2nd-Order (`d=2`, 3-Share, 9-Term) Glitch-Extended DOM-Indep** + 128-bit dual-lane PRNG + ALL 13 3-Engine Audit P0/P1/P2 hardening fixes (2-phase stationary `ST_UNMASK`/`pub_unmask_en_q`, `stage_owner` 3-bit, overlay & session wipe, SBY Invariant 8) | **2.435** | **110,904** | **0.781** | **~555k** | **STILL `-23.4%` smaller than Rev 3.4 `d=1` (`-0.744 mm²`) WITH 10M-trace 1st-Order `|t₁|=2.098` AND 2nd-Order `|t₂|=2.521` BOTH PASS! Fits `$4k 1x0p5` (`58.4%` util)!** |
+| **Rev 3.5 Wave 8 (`d=2` 3-Share + Audit)** | **Upgraded SHA-256 to 2nd-Order (`d=2`, 3-Share, 9-Term) Glitch-Extended DOM-Indep** + 128-bit dual-lane PRNG + ALL 13 Wave-7 Audit fixes (2-phase `ST_UNMASK`, `pub_unmask_en_q`, `stage_owner` 3-bit, SBY Invariant 8) | **2.435** | **110,904** | **0.781** | **~555k** | **STILL `-23.4%` smaller than Rev 3.4 `d=1` (`-0.744 mm²`) WITH 10M-trace 1st-Order `|t₁|=2.098` AND 2nd-Order `|t₂|=2.521` BOTH PASS!** |
+| **Rev 3.5 Wave 8.1 (Pure 3-Share + Gate TVLA!)** | **Fresh 3-Engine Wave-8 Audit Closure (`6 P0 + 3 P1 + 4 P2`):** pure 3-share `block_c`/`digest_c`/`inner_c`/`share_out_en`, instant `W_c` masking, non-wipe PRNG, decorrelated decoy, vault scrub hardening, + **56T-eval Mapped-Gate Glitch TVLA PASS** | **2.505** | **113,859** | **0.796** | **~569k** | **STILL `-21.2%` smaller than Rev 3.4 `d=1` (`-0.674 mm²`); 56.0T GF180MCU mapped-gate evals (`|t₁|=4.032, |t₂|=3.693 < 4.5` PASS!); fits `$4k 1x0p5` (`59.8%` util)!** |
 
 ---
 
@@ -50,29 +52,31 @@ Every data point below was measured **apples-to-apples** using Yosys + ABC techn
 
 | SKU Configuration | Shuttle Slot | Core Area | Wave 8 `d=2` Digital | Analog Macros | Total Utilization | Notes |
 | :--- | :---: | :---: | :---: | :---: | :---: | :--- |
-| **Flagship Triple-Mode** (32k PLFUSE + 64k AF + 64b EEPROM) | **`1x1` (`$8k`)** | `12.92 mm²` | `2.435 mm²` | `~2.17 mm²` | **`35.6%`** | Ultra-roomy routing (`IronGPU-GR` `22.46 s`!), `>1.5 mm` lockstep separation |
-| **Compact 8k-PLFUSE SKU** (8k PLFUSE + 64b EEPROM corner) | **`1x0p5` (`$4k`)** | `5.01 mm²` | `2.435 mm²` | `~0.49 mm²` | **`58.4%`** | **Fits cleanly on the `$4k` shuttle WITH full 2nd-order `d=2` 3-share DOM!** *(Wave 7 `d=1` = `52.9%`)* |
+| **Flagship Triple-Mode** (32k PLFUSE + 64k AF + 64b EEPROM) | **`1x1` (`$8k`)** | `12.92 mm²` | `2.505 mm²` | `~2.17 mm²` | **`36.2%`** | Ultra-roomy routing (`IronGPU-GR` `22.46 s`!), `>1.5 mm` lockstep separation |
+| **Compact 8k-PLFUSE SKU** (8k PLFUSE + 64b EEPROM corner) | **`1x0p5` (`$4k`)** | `5.01 mm²` | `2.505 mm²` | `~0.49 mm²` | **`59.8%`** | **Fits cleanly on the `$4k` shuttle WITH full pure-3-share `d=2` DOM + Gate-TVLA PASS!** *(Wave 7 `d=1` = `52.9%`)* |
 
 ---
 
-## Real Transistor-Level Analog Silicon Library (`analog_lvs/` — 15 / 15 PASS)
+## Real Transistor-Level Analog Silicon Library (`analog_lvs/` — 17 / 17 PASS)
 
-Every single cell & hierarchical macro passes **Binary GDSII Via Audit + `gds read` Post-GDS Netgen LVS + 486-Rule `IronGPU-EDA` GPU DRC (`0` vios) + Hardened Zero-`.ic` Multi-Corner PEX**:
+Every single cell & hierarchical macro passes **Binary GDSII Contact/Via Audit + Hardened `gds read` Post-GDS Netgen LVS (`0` port/node errors!) + 486-Rule `IronGPU-EDA` GPU DRC (`0` vios) + Hardened Zero-`.ic` Multi-Corner PEX**:
 
 | # | Cell / Hierarchical Macro | Type | Post-GDS LVS + Vias | 486-Rule GPU DRC | Hardened Multi-Corner PEX SPICE (`sm141064.ngspice`) |
 | :---: | :--- | :---: | :---: | :---: | :--- |
-| 1 | `ironse03_plfuse_blow_driver` | 18-finger `nfet_06v0` | `V1=114` · PASS | `0 vios` | `32.19–40.57 mA` blow drive across `SS/TT/FF` |
+| 1 | `ironse03_plfuse_blow_driver` | 18-finger `nfet_06v0` | `C=511 V1=114` · PASS | `0 vios` | `32.19–40.57 mA` blow drive across `SS/TT/FF` |
 | 2 | `ironse03_cp_cap_12pf` | `77×77 µm` MIM cap | `V4=10149` · PASS | `0 vios` | Exact `12.0 pF` extracted |
-| 3 | `ironse03_vbat_latch_cell` | **8T POR+`VDD_OK` latch** | `V1=28 V2=10` · PASS | `0 vios` | **5 corners Zero-`.ic` ColdPOR=`DIRTY`, `VDD=0` Glitch=`HOLD!`, `5.45–20.66 pA`** |
-| 4 | `ironse03_sense_cmp_cell` | 5T 6V diff comparator | `V1=12 V2=4` · PASS | `0 vios` | `±100 mV → 1.98–2.01 V` swing across `SS/TT/FF` |
-| 5 | `ironse03_cp_stage_cell` | `DNWELL` 4T Pelliconi | `V1=13 V2=7` · PASS | `0 vios` | Regulated 2-stage PEX `6.67–7.71 V` (`max \|V_MIM\|=3.90 V`) |
+| 3 | `ironse03_vbat_latch_cell` | **8T POR+`VDD_OK` latch** | `C=203 V1=28 V2=10` · PASS | `0 vios` | **5 corners Zero-`.ic` ColdPOR=`DIRTY`, `VDD=0` Glitch=`HOLD!`, `5.45–20.66 pA`** |
+| 4 | `ironse03_sense_cmp_cell` | 5T 6V diff comparator | `C=168 V1=12 V2=4` · PASS | `0 vios` | `±100 mV → 1.98–2.01 V` swing across `SS/TT/FF` |
+| 5 | `ironse03_cp_stage_cell` | `DNWELL` 4T Pelliconi | `C=344 V1=13 V2=7` · PASS | `0 vios` | Regulated 2-stage PEX `6.67–7.71 V` (`max \|V_MIM\|=3.90 V`) |
 | 6 | `ironse03_cp_cap_3pf` | `38.5×38.5 µm` MIM cap | `V4=2575` · PASS | `0 vios` | `3.0 pF` 40 MHz micro-pump cap (4× smaller) |
-| 7 | `ironse03_pseudores_cell` | `pfet_06v0` pseudo-R | M1 · PASS | `0 vios` | `V_mid=3.447 V` @ `7.0 V`, `I_q=13.97 pA` (~`250 GΩ`) |
-| 8 | **`ironse03_vbat_macro`** | **32T 2×2 VBAT island** | `V1..V4` · PASS | `0 vios` | **`47.2 µm` separation; Zero-`.ic` 4/4 ColdPOR, `VDD=0` Glitch=`HOLD`, `21.8–82.7 pA`** |
+| 7 | `ironse03_pseudores_cell` | `pfet_06v0` pseudo-R | `C=38` M1 · PASS | `0 vios` | `V_mid=3.447 V` @ `7.0 V`, `I_q=13.97 pA` (~`250 GΩ`) |
+| 8 | **`ironse03_vbat_macro`** | **32T 2×2 VBAT island** | `C=812 V1..V4` · PASS | `0 vios` | **`47.2 µm` separation; Zero-`.ic` 4/4 ColdPOR, `VDD=0` Glitch=`HOLD`, `21.8–82.7 pA`** |
 | 9 | `ironse03_cp2_macro` | Unreg 2-Stage Pump | `V1..V4` · PASS | `0 vios` | `40 MHz`: `8.81 V` (`TT`), `7.97 V` (`SS`), `9.47 V` (`FF`) |
 | 10 | **`ironse03_plfuse_slice_macro`** | **20-Via1 Blow + Sense** | `V1=147 V2=6` · PASS | `0 vios` | **RC-PEX + `SS_-40C` + 50 ns transient: `38.95–45.47 mA`; `20 kΩ` soft-blow REJECTED strict / COUNTED loose!** |
 | 11 | **`ironse03_nir_pd_front_macro`** | **`VBIAS_PD` NIR TIA+Cmp** | `V1=14 V2=6` · PASS | `0 vios` | **Zero-`.ic` `10 nA` `125°C` dark-safe (`2.99–3.60 V`) + `10 µA` laser `ALARM` in `9.30–10.52 ns`!** |
-| 12a | `ironse03_pfet_diode_cell` | `pfet_06v0` HV diode | `V1=2` · PASS | `0 vios` | Isolated-Nwell clamp stage (`10×` stacked in Macro #12) |
-| 12 | **`ironse03_cp2_reg_macro`** | **Regulated Series-MIM Pump** | `V1..V4` (`15470`) · PASS | `0 vios` | **Zero-`.ic` cold start `7.92–9.07 V` (`SS/TT/FF`), ALL `6/6` MIM caps `<= 3.70 V << 6.0 V` SOA (<1% balance)!** |
-| 13a | `ironse03_plfuse_sel_cell` | `96 µm` bit-select FET | `V1=18` · PASS | `0 vios` | 8-finger `nfet_06v0` HV bitline switch |
-| 13 | **`ironse03_plfuse_bank16_macro`** | **16-Bit `EF.01–EF.20` Bank** | `V1=435 V2=10` · PASS | `0 vios` | **`I_blow(b7)=22.38–37.14 mA`, unselected disturb `0.040 nA` (`>5×10⁸` ratio!), 10× margin read PASS!** |
+| 12a | `ironse03_pfet_diode_cell` | `pfet_06v0` HV diode | `C=45 V1=2` · PASS | `0 vios` | Isolated-Nwell clamp stage (`4×` in Macro #12, `7×` in Macro #15) |
+| 12 | **`ironse03_cp2_reg_macro`** | **Regulated Series-MIM Pump** | `C=1020 V1..V4` · PASS | `0 vios` | **Zero-`.ic` cold start `7.53–7.95 V`, `Nwell_pk <= 8.93 V << 10.0 V` BV, ALL `6/6` MIM caps `<= 3.64 V << 6.0 V` SOA!** |
+| 13a | `ironse03_plfuse_sel_cell` | `96 µm` bit-select FET | `C=341 V1=18` · PASS | `0 vios` | 8-finger `nfet_06v0` HV bitline switch |
+| 13 | **`ironse03_plfuse_bank16_macro`** | **16-Bit `EF.01–EF.22b` Bank** | `C=6135 V1=435 V2=62` · PASS | `0 vios` | **`EF.TOPO=0`, `4.0 µm` M2+M3 `BL`, `I_blow(b0,RC)=22.13–35.65 mA`, disturb `0.040 nA`, real `200 ns` `.tran` read PASS!** |
+| 14 | **`ironse03_hv_level_shifter_cell`** | **6T `3.3→5.0V` HV-LS** | `C=280 V1=24 V2=8` · PASS | `0 vios` | **Skewed-supply PEX (`3.0–3.6V → 5.0–5.5V`), `I_static = 0.010–0.015 nA` (`10–15 pA`) PASS!** |
+| 15 | **`ironse03_esd_vbat_clamp_cell`** | **7-Diode ESD `VBAT→VSS`** | `C=315 V1=14` · PASS | `0 vios` | **ZERO diode to `DVDD`! `I_leak(@3.3V,VDD=0)=0.009–9.80 nA` (>1,000 yr supercap!), clamp `16.4–47.4 µA @ 10.5V` PASS!** |

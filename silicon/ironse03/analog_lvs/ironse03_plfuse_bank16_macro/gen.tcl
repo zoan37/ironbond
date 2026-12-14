@@ -115,23 +115,35 @@ box 199.50um -1.60um 201.50um 0.115um; paint metal1
 box 199.00um 0.450um 202.20um 0.680um; paint metal1; label SEL_15 center metal1; port make
 box 199.50um 9.45um 201.70um 10.55um; paint metal2; label F_ANODE_15 center metal2; port make
 
-# Shared low-resistance M2 Bitline bus across all 16 select switches -> M3 bridge over u_drv -> u_slice.FUSE_BOT!
-box 0.50um 2.45um 210.00um 3.55um
+# Audit P0-6 FIX: Ultra-wide 4.0 um stacked M2+M3 HV Bitline bus + parallel Via2 stitches (<4 Ohm worst-case IR drop!)
+box 0.50um 2.45um 210.50um 6.45um
 paint metal2
-put_via2 209.00 2.65
-put_via2 209.00 3.35
+box 0.50um 2.45um 234.30um 6.45um
+paint metal3
+for {set vx 4.0} {$vx <= 209.0} {set vx [expr {$vx + 13.0}]} {
+    put_via2 $vx 3.00
+    put_via2 $vx 4.20
+    put_via2 $vx 5.40
+}
 
 box 212.00um 0um 212.00um 0um
 getcell ironse03_plfuse_slice_macro child 0 0
 identify u_slice
 
-# M3 wide bus -> u_slice.FUSE_BOT M2 @ (slice_x + 22.0, 8.50)!
-box 208.60um 2.45um 234.40um 3.55um
+# Wide 4.2 um M3 riser + 8x Via2 (4x2 array @ x=17.5..20.8, y=7.95 & 8.85, 1.2 um clear of u_slice Via2 @ x=22.0 & VSS M2 @ x=22.8!)
+box 229.00um 2.45um 233.40um 9.20um
 paint metal3
-box 233.60um 2.45um 234.40um 8.80um
-paint metal3
-put_via2 234.00 8.50
-put_via2 234.00 7.80
+box 229.00um 7.60um 234.30um 9.20um
+paint metal2
+foreach vx {229.50 230.60 231.70 232.80} {
+    put_via2 $vx 7.95
+    put_via2 $vx 8.85
+}
+
+# Audit P0-3 FIX: Expose BL port so single read pullup R_pu connects on BL side (VPROG=0V during read -> ZERO NMOS body-effect choke!)
+box 100.00um 2.45um 106.00um 6.45um
+label BL center metal3
+port make
 
 # Shared bottom VSS M1 trunk across all 16 switches + u_slice.VSS!
 box 4.50um -2.60um 238.00um -1.10um

@@ -17,28 +17,31 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
     always #5 clk = ~clk;
 
     reg          rst_n, wipe, start, init_iv, unmask_en;
-    reg  [511:0] block_a, block_b;
+    reg  [511:0] block_a, block_b, block_c;
     reg  [31:0]  trng_rand;
     reg  [2:0]   jitter_bits;
-    wire [255:0] digest_a, digest_b, digest;
+    wire [255:0] digest_a, digest_b, digest_c, digest;
     wire         done, busy;
 
     ironse03_sha256_masked dut (
-        .clk         (clk),
-        .rst_n       (rst_n),
-        .wipe        (wipe),
-        .start       (start),
-        .init_iv     (init_iv),
-        .unmask_en   (unmask_en),
-        .block_a     (block_a),
-        .block_b     (block_b),
-        .trng_rand   (trng_rand),
-        .jitter_bits (jitter_bits),
-        .digest_a    (digest_a),
-        .digest_b    (digest_b),
-        .digest      (digest),
-        .done        (done),
-        .busy        (busy)
+        .clk          (clk),
+        .rst_n        (rst_n),
+        .wipe         (wipe),
+        .start        (start),
+        .init_iv      (init_iv),
+        .share_out_en (1'b1),
+        .unmask_en    (unmask_en),
+        .block_a      (block_a),
+        .block_b      (block_b),
+        .block_c      (block_c),
+        .trng_rand    (trng_rand),
+        .jitter_bits  (jitter_bits),
+        .digest_a     (digest_a),
+        .digest_b     (digest_b),
+        .digest_c     (digest_c),
+        .digest       (digest),
+        .done         (done),
+        .busy         (busy)
     );
 
     reg [63:0] rng = 64'h9E37_79B9_7F4A_7C15;
@@ -71,18 +74,20 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
         end
     endfunction
 
-    // Monitor 512 bits per share (1,024 physical bits total): a..h + t1 + tmp + W[0..5]!
+    // Monitor 512 bits per share (1,536 physical bits total across all 3 shares!): a..h + t1 + tmp + W[0..5]!
     wire [511:0] cur_sa = {dut.a_a, dut.b_a, dut.c_a, dut.d_a, dut.e_a, dut.f_a, dut.g_a, dut.h_a,
                            dut.t1_a, dut.tmp_a, dut.W_a[0], dut.W_a[1], dut.W_a[2], dut.W_a[3], dut.W_a[4], dut.W_a[5]};
     wire [511:0] cur_sb = {dut.a_b, dut.b_b, dut.c_b, dut.d_b, dut.e_b, dut.f_b, dut.g_b, dut.h_b,
                            dut.t1_b, dut.tmp_b, dut.W_b[0], dut.W_b[1], dut.W_b[2], dut.W_b[3], dut.W_b[4], dut.W_b[5]};
-    wire [511:0] cur_logical = cur_sa ^ cur_sb;
+    wire [511:0] cur_sc = {dut.a_c, dut.b_c, dut.c_c, dut.d_c, dut.e_c, dut.f_c, dut.g_c, dut.h_c,
+                           dut.t1_c, dut.tmp_c, dut.W_c[0], dut.W_c[1], dut.W_c[2], dut.W_c[3], dut.W_c[4], dut.W_c[5]};
+    wire [511:0] cur_logical = cur_sa ^ cur_sb ^ cur_sc;
 
     real sum_f[0:1][0:63], sum2_f[0:1][0:63];
     real sum_r[0:1][0:63], sum2_r[0:1][0:63];
     integer cnt_f, cnt_r;
 
-    reg [511:0] prev_sa, prev_sb, prev_log;
+    reg [511:0] prev_sa, prev_sb, prev_sc, prev_log;
     reg [511:0] msg, m_share;
     integer tr, r, is_fixed, hd_unmasked, hd_masked, last_round;
     real mf, mr, vf, vr, tval, max_t_ctrl, max_t_dom;
@@ -103,7 +108,7 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
         end
 
         rst_n = 0; wipe = 0; start = 0; init_iv = 1; unmask_en = 0;
-        block_a = 0; block_b = 0; jitter_bits = 3'd0; trng_rand = 32'hA55A_1234;
+        block_a = 0; block_b = 0; block_c = 0; jitter_bits = 3'd0; trng_rand = 32'hA55A_1234;
         repeat (5) @(posedge clk);
         rst_n = 1;
         repeat (5) @(posedge clk);
@@ -125,8 +130,9 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
             end
 
             @(negedge clk);
-            block_a     = msg ^ m_share;
+            block_a     = msg ^ m_share ^ {16{trng_rand}};
             block_b     = m_share;
+            block_c     = {16{trng_rand}};
             init_iv     = 1'b1;
             unmask_en   = 1'b0;
             jitter_bits = 3'd0;
@@ -137,6 +143,7 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
 
             prev_sa  = cur_sa;
             prev_sb  = cur_sb;
+            prev_sc  = cur_sc;
             prev_log = cur_logical;
             last_round = -1;
 
@@ -147,9 +154,10 @@ module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
                 if (dut.st == dut.ST_ADD_W3 && dut.round != last_round[5:0]) begin
                     last_round  = dut.round;
                     hd_unmasked = popcount512(cur_logical ^ prev_log);
-                    hd_masked   = popcount512(cur_sa ^ prev_sa) + popcount512(cur_sb ^ prev_sb);
+                    hd_masked   = popcount512(cur_sa ^ prev_sa) + popcount512(cur_sb ^ prev_sb) + popcount512(cur_sc ^ prev_sc);
                     prev_sa  = cur_sa;
                     prev_sb  = cur_sb;
+                    prev_sc  = cur_sc;
                     prev_log = cur_logical;
                     if (is_fixed) begin
                         sum_f[0][last_round]  = sum_f[0][last_round]  + hd_unmasked;

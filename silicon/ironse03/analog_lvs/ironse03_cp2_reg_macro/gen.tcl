@@ -69,60 +69,24 @@ box 84um 90.0um 84um 90.0um; getcell ironse03_pseudores_cell child 0 0; identify
 box 94um 90.0um 94um 90.0um; getcell ironse03_pseudores_cell child 0 0; identify u_pr2b_lo
 
 # 4. 10-Diode pfet_06v0 HV shunt clamp stack (regulated 7.9-9.1 V; Pelliconi PMOS body diodes self-precharge cleanly from VOUT(0)=0V!)
-box -16.0um 115.00um -16.0um 115.00um
-getcell ironse03_pfet_diode_cell child 0 0
-identify u_d0
-box -16.0um 105.00um -16.0um 105.00um
-getcell ironse03_pfet_diode_cell child 0 0
-identify u_d1
-box -12.80um 111.31um -12.42um 117.69um; paint metal2
-box -16.19um 111.31um -12.42um 111.69um; paint metal2
-box -16.19um 107.31um -15.81um 111.69um; paint metal2
-box -16.0um 95.00um -16.0um 95.00um
-getcell ironse03_pfet_diode_cell child 0 0
-identify u_d2
-box -12.80um 101.31um -12.42um 107.69um; paint metal2
-box -16.19um 101.31um -12.42um 101.69um; paint metal2
-box -16.19um 97.31um -15.81um 101.69um; paint metal2
-box -16.0um 85.00um -16.0um 85.00um
-getcell ironse03_pfet_diode_cell child 0 0
-identify u_d3
-box -12.80um 91.31um -12.42um 97.69um; paint metal2
-box -16.19um 91.31um -12.42um 91.69um; paint metal2
-box -16.19um 87.31um -15.81um 91.69um; paint metal2
-box -16.0um 75.00um -16.0um 75.00um
-getcell ironse03_pfet_diode_cell child 0 0
-identify u_d4
-box -12.80um 81.31um -12.42um 87.69um; paint metal2
-box -16.19um 81.31um -12.42um 81.69um; paint metal2
-box -16.19um 77.31um -15.81um 81.69um; paint metal2
-box -16.0um 65.00um -16.0um 65.00um
-getcell ironse03_pfet_diode_cell child 0 0
-identify u_d5
-box -12.80um 71.31um -12.42um 77.69um; paint metal2
-box -16.19um 71.31um -12.42um 71.69um; paint metal2
-box -16.19um 67.31um -15.81um 71.69um; paint metal2
 box -16.0um 55.00um -16.0um 55.00um
 getcell ironse03_pfet_diode_cell child 0 0
-identify u_d6
-box -12.80um 61.31um -12.42um 67.69um; paint metal2
-box -16.19um 61.31um -12.42um 61.69um; paint metal2
-box -16.19um 57.31um -15.81um 61.69um; paint metal2
+identify u_d0
 box -16.0um 45.00um -16.0um 45.00um
 getcell ironse03_pfet_diode_cell child 0 0
-identify u_d7
+identify u_d1
 box -12.80um 51.31um -12.42um 57.69um; paint metal2
 box -16.19um 51.31um -12.42um 51.69um; paint metal2
 box -16.19um 47.31um -15.81um 51.69um; paint metal2
 box -16.0um 35.00um -16.0um 35.00um
 getcell ironse03_pfet_diode_cell child 0 0
-identify u_d8
+identify u_d2
 box -12.80um 41.31um -12.42um 47.69um; paint metal2
 box -16.19um 41.31um -12.42um 41.69um; paint metal2
 box -16.19um 37.31um -15.81um 41.69um; paint metal2
 box -16.0um 25.00um -16.0um 25.00um
 getcell ironse03_pfet_diode_cell child 0 0
-identify u_d9
+identify u_d3
 box -12.80um 31.31um -12.42um 37.69um; paint metal2
 box -16.19um 31.31um -12.42um 31.69um; paint metal2
 box -16.19um 27.31um -15.81um 31.69um; paint metal2
@@ -141,9 +105,9 @@ box 1.75um 83.49um 6.79um 83.87um; paint metal3
 box 1.75um 83.49um 2.55um 87.00um; paint metal3
 box 1.75um 85.50um 2.55um 87.00um; label VOUT center metal3; port make
 
-# Connect VOUT -> top diode u_d0.A & bottom diode u_d9.K -> VSS
-put_via2 -16.00 117.50
-box -16.19um 85.31um -15.81um 117.69um; paint metal3
+# Connect VOUT -> top diode u_d0.A & bottom diode u_d3.K -> VSS
+put_via2 -16.00 57.50
+box -16.19um 57.31um -15.81um 85.70um; paint metal3
 box -16.19um 85.31um 2.55um 85.70um; paint metal3
 box -12.80um 27.31um -7.11um 27.69um; paint metal2
 put_via1 -7.30 27.50

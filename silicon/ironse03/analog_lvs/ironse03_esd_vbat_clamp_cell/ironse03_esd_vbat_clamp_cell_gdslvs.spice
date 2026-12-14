@@ -1,0 +1,16 @@
+* NGSPICE file created from ironse03_esd_vbat_clamp_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_pfet_diode_cell A K
+X0 K K A A pfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=0.7u
+.ends
+
+.subckt ironse03_esd_vbat_clamp_cell VBAT VSS
+Xu_esd0 VBAT u_esd1/A ironse03_pfet_diode_cell
+Xu_esd1 u_esd1/A u_esd2/A ironse03_pfet_diode_cell
+Xu_esd2 u_esd2/A u_esd3/A ironse03_pfet_diode_cell
+Xu_esd3 u_esd3/A u_esd4/A ironse03_pfet_diode_cell
+Xu_esd4 u_esd4/A u_esd5/A ironse03_pfet_diode_cell
+Xu_esd5 u_esd5/A u_esd6/A ironse03_pfet_diode_cell
+Xu_esd6 u_esd6/A VSS ironse03_pfet_diode_cell
+.ends
+

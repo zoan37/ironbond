@@ -13,17 +13,17 @@ module tb_sha_hmac_masked;
         trng_rand <= {trng_rand[30:0], trng_rand[31]^trng_rand[21]^trng_rand[1]^trng_rand[0]};
     end
 
-    // Standalone SHA-256 instance
+    // Standalone 3-Share (d=2) SHA-256 instance
     reg         sha_start = 0, sha_init = 1, sha_unmask = 1;
-    reg [511:0] sha_ba = 0, sha_bb = 0;
-    wire [255:0] sha_da, sha_db, sha_d;
+    reg [511:0] sha_ba = 0, sha_bb = 0, sha_bc = 0;
+    wire [255:0] sha_da, sha_db, sha_dc, sha_d;
     wire        sha_done, sha_busy;
 
     ironse03_sha256_masked u_sha (
         .clk(clk), .rst_n(rst_n), .wipe(wipe), .start(sha_start), .init_iv(sha_init),
-        .unmask_en(sha_unmask),
-        .block_a(sha_ba), .block_b(sha_bb), .trng_rand(trng_rand), .jitter_bits(3'd3),
-        .digest_a(sha_da), .digest_b(sha_db), .digest(sha_d), .done(sha_done), .busy(sha_busy)
+        .share_out_en(1'b1), .unmask_en(sha_unmask),
+        .block_a(sha_ba), .block_b(sha_bb), .block_c(sha_bc), .trng_rand(trng_rand), .jitter_bits(3'd3),
+        .digest_a(sha_da), .digest_b(sha_db), .digest_c(sha_dc), .digest(sha_d), .done(sha_done), .busy(sha_busy)
     );
 
     // Masked HMAC instance
@@ -136,8 +136,8 @@ module tb_sha_hmac_masked;
         hm_mb <= 440'd0; hm_len <= 6'd28; hm_start <= 1'b1;
         @(posedge clk); sha_start <= 1'b0; hm_start <= 1'b0;
         while (!sha_done) @(posedge clk);
-        check(sha_d === 256'd0 && (sha_da ^ sha_db) === EXP_SHA_ABC && sha_da !== EXP_SHA_ABC,
-              "Secret mode unmask_en=0 holds public SHA digest==0 while shares remain exact");
+        check(sha_d === 256'd0 && (sha_da ^ sha_db ^ sha_dc) === EXP_SHA_ABC && sha_da !== EXP_SHA_ABC,
+              "Secret mode unmask_en=0 holds public SHA digest==0 while 3 shares remain exact");
         while (!hm_done) @(posedge clk);
         check(hm_out === 256'd0 && (hm_out_a ^ hm_out_b) === EXP_HMAC_TC2 && hm_out_a !== EXP_HMAC_TC2,
               "Secret mode unmask_en=0 holds public HMAC mac==0 while shares remain exact");
@@ -146,8 +146,8 @@ module tb_sha_hmac_masked;
         @(posedge clk); wipe <= 1'b1;
         @(posedge clk); wipe <= 1'b0;
         @(posedge clk);
-        check(sha_da === 256'd0 && sha_db === 256'd0 && hm_out_a === 256'd0 && hm_out_b === 256'd0,
-              "1-cycle wipe zeroizes BOTH Boolean shares of SHA-256 and HMAC");
+        check(sha_da === 256'd0 && sha_db === 256'd0 && sha_dc === 256'd0 && hm_out_a === 256'd0 && hm_out_b === 256'd0,
+              "1-cycle wipe zeroizes ALL Boolean shares of SHA-256 and HMAC");
 
         $display("============================================================");
         $display("TB_SHA_HMAC_MASKED SUMMARY: %0d PASS, %0d FAIL", pass_cnt, fail_cnt);

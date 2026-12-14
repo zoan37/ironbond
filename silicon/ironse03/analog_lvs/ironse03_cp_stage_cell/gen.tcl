@@ -62,18 +62,20 @@ box -1.20um -1.20um 5.10um 12.80um
 paint pwell
 
 # 0B. Continuous 5V DNWELL Ntap ring (mvnsd width=0.90um >= 0.86um NW.1a_MV!) inside DNWELL outside LVPWELL -> tied to VOUT!
+# Audit P0-2 FIX: Paint nwell ring over mvnsd + >= +-0.14um mvnsc/psc boxes so hierarchical gds read ties DNWELL cleanly (0 floating nodes!)
+paint_ring nwell  -3.35 -3.35 7.25 14.95 1.30
 paint_ring mvnsd  -3.15 -3.15 7.05 14.75 0.90
 paint_ring metal1 -3.00 -3.00 6.90 14.60 0.60
 for {set cx -2.50} {$cx <= 6.40} {set cx [expr {$cx + 1.10}]} {
-    box [expr {$cx - 0.11}]um -2.81um [expr {$cx + 0.11}]um -2.59um
+    box [expr {$cx - 0.14}]um -2.84um [expr {$cx + 0.14}]um -2.56um
     paint mvnsc
-    box [expr {$cx - 0.11}]um 14.19um [expr {$cx + 0.11}]um 14.41um
+    box [expr {$cx - 0.14}]um 14.16um [expr {$cx + 0.14}]um 14.44um
     paint mvnsc
 }
 for {set cy -1.60} {$cy <= 13.40} {set cy [expr {$cy + 1.50}]} {
-    box -2.81um [expr {$cy - 0.11}]um -2.59um [expr {$cy + 0.11}]um
+    box -2.84um [expr {$cy - 0.14}]um -2.56um [expr {$cy + 0.14}]um
     paint mvnsc
-    box 6.49um [expr {$cy - 0.11}]um 6.71um [expr {$cy + 0.11}]um
+    box 6.46um [expr {$cy - 0.14}]um 6.74um [expr {$cy + 0.14}]um
     paint mvnsc
 }
 
@@ -81,15 +83,15 @@ for {set cy -1.60} {$cy <= 13.40} {set cy [expr {$cy + 1.50}]} {
 paint_ring psd    -7.60 -7.60 11.50 19.20 0.60
 paint_ring metal1 -7.50 -7.50 11.40 19.10 0.40
 for {set cx -6.80} {$cx <= 10.80} {set cx [expr {$cx + 1.60}]} {
-    box [expr {$cx - 0.11}]um -7.41um [expr {$cx + 0.11}]um -7.19um
+    box [expr {$cx - 0.14}]um -7.44um [expr {$cx + 0.14}]um -7.16um
     paint psc
-    box [expr {$cx - 0.11}]um 18.79um [expr {$cx + 0.11}]um 19.01um
+    box [expr {$cx - 0.14}]um 18.76um [expr {$cx + 0.14}]um 19.04um
     paint psc
 }
 for {set cy -6.00} {$cy <= 17.50} {set cy [expr {$cy + 1.60}]} {
-    box -7.41um [expr {$cy - 0.11}]um -7.19um [expr {$cy + 0.11}]um
+    box -7.44um [expr {$cy - 0.14}]um -7.16um [expr {$cy + 0.14}]um
     paint psc
-    box 11.09um [expr {$cy - 0.11}]um 11.31um [expr {$cy + 0.11}]um
+    box 11.06um [expr {$cy - 0.14}]um 11.34um [expr {$cy + 0.14}]um
     paint psc
 }
 box 1.00um -7.50um 2.80um -7.10um

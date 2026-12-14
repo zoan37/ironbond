@@ -4,19 +4,18 @@
 X0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
 .ends
 
-.subckt ironse03_cp_stage_cell SUB VIN VOUT NA NB w_n840_n840#
-X0 VOUT NB NA VOUT pfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
-X1 NB NA VOUT VOUT pfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
-X2 VIN NB NA VIN nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
-X3 NB NA VIN VIN nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
-.ends
-
 .subckt ironse03_cp2_macro VSS VIN VOUT CLK1 CLK2
-Xu_c2a u_st2/NA CLK2 ironse03_cp_cap_3pf
-Xu_c2b u_st2/NB CLK1 ironse03_cp_cap_3pf
-Xu_c1b u_st1/NB CLK2 ironse03_cp_cap_3pf
-Xu_c1a u_st1/NA CLK1 ironse03_cp_cap_3pf
-Xu_st1 VSS VIN u_st2/VIN u_st1/NA u_st1/NB w_n840_n840# ironse03_cp_stage_cell
-Xu_st2 VSS u_st2/VIN VOUT u_st2/NA u_st2/NB w_n840_9160# ironse03_cp_stage_cell
+Xu_c2a u_c2a/TOP CLK2 ironse03_cp_cap_3pf
+Xu_c2b u_c2b/TOP CLK1 ironse03_cp_cap_3pf
+Xu_c1b u_c1b/TOP CLK2 ironse03_cp_cap_3pf
+Xu_c1a u_c1a/TOP CLK1 ironse03_cp_cap_3pf
+X0 VOUT u_c2b/TOP u_c2a/TOP VOUT pfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X1 dw_n840_n840# u_c1b/TOP u_c1a/TOP dw_n840_n840# pfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X2 u_c2b/TOP u_c2a/TOP dw_n840_n840# dw_n840_n840# nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+X3 dw_n840_n840# u_c2b/TOP u_c2a/TOP dw_n840_n840# nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X4 u_c1b/TOP u_c1a/TOP dw_n840_n840# dw_n840_n840# pfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+X5 VIN u_c1b/TOP u_c1a/TOP VIN nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X6 u_c2b/TOP u_c2a/TOP VOUT VOUT pfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+X7 u_c1b/TOP u_c1a/TOP VIN VIN nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
 .ends
 

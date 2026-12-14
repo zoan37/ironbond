@@ -1,14 +1,14 @@
 magic
 tech gf180mcuD
 magscale 1 5
-timestamp 1797267271
+timestamp 1797274050
 << checkpaint >>
-rect -2639 12774 -255 13103
-rect -2639 9705 -237 12774
 rect 995 11205 11695 14575
 rect 745 11150 12205 11205
 rect 450 9705 12205 11150
-rect -2639 1461 12205 9705
+rect -830 9575 12205 9705
+rect -2624 7103 12205 9575
+rect -2639 1461 12205 7103
 rect -1765 -1605 12205 1461
 rect -1765 -1765 2155 -1605
 rect -830 -2005 1218 -1765
@@ -70,19 +70,6 @@ rect 9387 9087 9413 9113
 rect 9917 9087 9943 9113
 rect -743 2737 -717 2763
 << metal2 >>
-rect -1620 11764 -1580 11770
-rect -1620 11736 -1614 11764
-rect -1586 11736 -1580 11764
-rect -1620 11730 -1580 11736
-rect -1280 11169 -1242 11769
-rect -1619 11131 -1242 11169
-rect -1619 10731 -1581 11131
-rect -1280 10169 -1242 10769
-rect -1619 10131 -1242 10169
-rect -1619 9731 -1581 10131
-rect -1280 9169 -1242 9769
-rect -1619 9131 -1242 9169
-rect -1619 8731 -1581 9131
 rect 3780 9114 3820 9120
 rect 4580 9119 4620 9120
 rect 3780 9086 3786 9114
@@ -123,15 +110,10 @@ rect 9910 9086 9916 9114
 rect 9944 9086 9950 9114
 rect 9180 9080 9220 9081
 rect 9910 9080 9950 9086
-rect -1280 8169 -1242 8769
-rect -1619 8131 -1242 8169
-rect -1619 7731 -1581 8131
-rect -1280 7169 -1242 7769
-rect -1619 7131 -1242 7169
-rect -1619 6731 -1581 7131
-rect -1280 6169 -1242 6769
-rect -1619 6131 -1242 6169
-rect -1619 5731 -1581 6131
+rect -1620 5764 -1580 5770
+rect -1620 5736 -1614 5764
+rect -1586 5736 -1580 5764
+rect -1620 5730 -1580 5736
 rect -1280 5169 -1242 5769
 rect -1619 5131 -1242 5169
 rect 174 5154 214 5160
@@ -151,7 +133,6 @@ rect -717 2737 -711 2763
 rect -1280 2731 -711 2737
 rect 175 -1000 213 19
 << via2 >>
-rect -1614 11736 -1586 11764
 rect 3786 9113 3814 9114
 rect 3786 9087 3787 9113
 rect 3787 9087 3813 9113
@@ -182,18 +163,15 @@ rect 9916 9087 9917 9113
 rect 9917 9087 9943 9113
 rect 9943 9087 9944 9113
 rect 9916 9086 9944 9087
+rect -1614 5736 -1586 5764
 rect 180 5126 208 5154
 << metal3 >>
-rect -1620 11764 -1580 11770
-rect -1620 11736 -1614 11764
-rect -1586 11736 -1580 11764
-rect -1620 11730 -1580 11736
-rect -1619 8570 -1581 11730
 rect 1455 10114 1545 10145
 rect 1455 10086 1486 10114
 rect 1514 10086 1545 10114
 rect 175 8570 255 8700
 rect -1619 8531 255 8570
+rect -1619 5770 -1581 8531
 rect 175 8387 255 8531
 rect 175 8349 679 8387
 rect 295 6764 345 6775
@@ -204,6 +182,10 @@ rect 135 6664 185 6675
 rect 135 6636 146 6664
 rect 174 6636 185 6664
 rect 135 6625 185 6636
+rect -1620 5764 -1580 5770
+rect -1620 5736 -1614 5764
+rect -1586 5736 -1580 5764
+rect -1620 5730 -1580 5736
 rect 174 5154 214 5160
 rect 174 5126 180 5154
 rect 208 5126 214 5154
@@ -464,91 +446,67 @@ rect 130 1636 146 1664
 rect 174 1636 2400 1664
 rect 130 1620 2400 1636
 use ironse03_cp_cap_3pf  u_c1a /work/ironse03_cp_cap_3pf
-timestamp 1797267268
+timestamp 1797274046
 transform 1 0 2000 0 1 0
 box 0 0 4090 3970
 use ironse03_cp_cap_3pf  u_c1b
-timestamp 1797267268
+timestamp 1797274046
 transform 1 0 6600 0 1 0
 box 0 0 4090 3970
 use ironse03_cp_cap_3pf  u_c2a_hi
-timestamp 1797267268
+timestamp 1797274046
 transform 1 0 2000 0 1 4800
 box 0 0 4090 3970
 use ironse03_cp_cap_3pf  u_c2a_lo
-timestamp 1797267268
+timestamp 1797274046
 transform 1 0 2000 0 1 9600
 box 0 0 4090 3970
 use ironse03_cp_cap_3pf  u_c2b_hi
-timestamp 1797267268
+timestamp 1797274046
 transform 1 0 6600 0 1 4800
 box 0 0 4090 3970
 use ironse03_cp_cap_3pf  u_c2b_lo
-timestamp 1797267268
+timestamp 1797274046
 transform 1 0 6600 0 1 9600
 box 0 0 4090 3970
 use ironse03_pfet_diode_cell  u_d0 /work/ironse03_pfet_diode_cell
-timestamp 1797267270
-transform 1 0 -1600 0 1 11500
-box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d1
-timestamp 1797267270
-transform 1 0 -1600 0 1 10500
-box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d2
-timestamp 1797267270
-transform 1 0 -1600 0 1 9500
-box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d3
-timestamp 1797267270
-transform 1 0 -1600 0 1 8500
-box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d4
-timestamp 1797267270
-transform 1 0 -1600 0 1 7500
-box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d5
-timestamp 1797267270
-transform 1 0 -1600 0 1 6500
-box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d6
-timestamp 1797267270
+timestamp 1797274049
 transform 1 0 -1600 0 1 5500
 box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d7
-timestamp 1797267270
+use ironse03_pfet_diode_cell  u_d1
+timestamp 1797274049
 transform 1 0 -1600 0 1 4500
 box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d8
-timestamp 1797267270
+use ironse03_pfet_diode_cell  u_d2
+timestamp 1797274049
 transform 1 0 -1600 0 1 3500
 box -34 -34 340 598
-use ironse03_pfet_diode_cell  u_d9
-timestamp 1797267270
+use ironse03_pfet_diode_cell  u_d3
+timestamp 1797274049
 transform 1 0 -1600 0 1 2500
 box -34 -34 340 598
 use ironse03_pseudores_cell  u_pr2a_hi /work/ironse03_pseudores_cell
-timestamp 1797267269
+timestamp 1797274047
 transform 1 0 3800 0 1 9000
 box -34 -34 630 258
 use ironse03_pseudores_cell  u_pr2a_lo
-timestamp 1797267269
+timestamp 1797274047
 transform 1 0 4800 0 1 9000
 box -34 -34 630 258
 use ironse03_pseudores_cell  u_pr2b_hi
-timestamp 1797267269
+timestamp 1797274047
 transform 1 0 8400 0 1 9000
 box -34 -34 630 258
 use ironse03_pseudores_cell  u_pr2b_lo
-timestamp 1797267269
+timestamp 1797274047
 transform 1 0 9400 0 1 9000
 box -34 -34 630 258
 use ironse03_cp_stage_cell  u_st1 /work/ironse03_cp_stage_cell
-timestamp 1797267266
+timestamp 1797274045
 transform 1 0 0 0 1 0
 box -760 -760 1150 3398
 use ironse03_cp_stage_cell  u_st2
-timestamp 1797267266
+timestamp 1797274045
 transform 1 0 0 0 1 5000
 box -760 -760 1150 3398
 << labels >>

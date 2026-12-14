@@ -107,6 +107,7 @@ Netlists match uniquely.
 Subcircuit pins:
 Circuit 1: ironse03_plfuse_bank16_macro    |Circuit 2: ironse03_plfuse_bank16_macro    
 -------------------------------------------|-------------------------------------------
+BL                                         |BL                                         
 VSS                                        |VSS                                        
 F_ANODE_11                                 |F_ANODE_11                                 
 F_ANODE_10                                 |F_ANODE_10                                 

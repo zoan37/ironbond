@@ -1,0 +1,9 @@
+* Golden Schematic: IronSE-03 6T 3.3V -> 5.0V Cross-Coupled HV Level Shifter
+.subckt ironse03_hv_level_shifter_cell IN OUT OUT_B VDD_3V3 VPROG_5V VSS
+Mn_inv IN_B  IN    VSS VSS      nfet_06v0 w=2.0u l=1.00u
+Mp_inv IN_B  IN    VDD_3V3 VDD_3V3 pfet_06v0 w=4.0u l=1.00u
+Mn_l   OUT_B IN    VSS VSS      nfet_06v0 w=6.0u l=1.00u
+Mn_r   OUT   IN_B  VSS VSS      nfet_06v0 w=6.0u l=1.00u
+Mp_l   OUT_B OUT   VPROG_5V VPROG_5V pfet_06v0 w=2.0u l=1.00u
+Mp_r   OUT   OUT_B VPROG_5V VPROG_5V pfet_06v0 w=2.0u l=1.00u
+.ends

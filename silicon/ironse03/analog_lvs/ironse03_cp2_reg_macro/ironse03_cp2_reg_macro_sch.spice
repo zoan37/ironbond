@@ -1,4 +1,4 @@
-* Golden Hierarchical Schematic: IronSE-03 Regulated 2-Stage Pelliconi + Series HV MIM Stacks + 10-Diode Clamp
+* Golden Hierarchical Schematic: IronSE-03 Regulated 2-Stage Pelliconi + Series HV MIM Stacks + 4-Diode Clamp
 .subckt ironse03_cp_stage_cell VIN VOUT NA NB SUB
 Mn1 NA   NB VIN  VIN  nfet_06v0 w=10u l=0.70u
 Mn2 NB   NA VIN  VIN  nfet_06v0 w=10u l=0.70u
@@ -34,11 +34,5 @@ Xpr2b_l VMID_2B CLK1    ironse03_pseudores_cell
 Xd0 VOUT d_1 ironse03_pfet_diode_cell
 Xd1 d_1 d_2 ironse03_pfet_diode_cell
 Xd2 d_2 d_3 ironse03_pfet_diode_cell
-Xd3 d_3 d_4 ironse03_pfet_diode_cell
-Xd4 d_4 d_5 ironse03_pfet_diode_cell
-Xd5 d_5 d_6 ironse03_pfet_diode_cell
-Xd6 d_6 d_7 ironse03_pfet_diode_cell
-Xd7 d_7 d_8 ironse03_pfet_diode_cell
-Xd8 d_8 d_9 ironse03_pfet_diode_cell
-Xd9 d_9 VSS ironse03_pfet_diode_cell
+Xd3 d_3 VSS ironse03_pfet_diode_cell
 .ends

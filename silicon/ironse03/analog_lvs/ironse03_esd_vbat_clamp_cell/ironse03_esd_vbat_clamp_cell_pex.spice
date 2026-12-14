@@ -1,0 +1,40 @@
+* NGSPICE file created from ironse03_esd_vbat_clamp_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_pfet_diode_cell A K VSUBS
+X0 K K A A pfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=0.7u
+C0 A K 1.00993f
+C1 K VSUBS 0.12028f
+C2 A VSUBS 3.02413f
+.ends
+
+.subckt ironse03_esd_vbat_clamp_cell VBAT VSS
+Xu_esd0 VBAT u_esd1/A VSUBS ironse03_pfet_diode_cell
+Xu_esd1 u_esd1/A u_esd2/A VSUBS ironse03_pfet_diode_cell
+Xu_esd2 u_esd2/A u_esd3/A VSUBS ironse03_pfet_diode_cell
+Xu_esd3 u_esd3/A u_esd4/A VSUBS ironse03_pfet_diode_cell
+Xu_esd4 u_esd4/A u_esd5/A VSUBS ironse03_pfet_diode_cell
+Xu_esd5 u_esd5/A u_esd6/A VSUBS ironse03_pfet_diode_cell
+Xu_esd6 u_esd6/A VSS VSUBS ironse03_pfet_diode_cell
+C0 VBAT u_esd1/A 0.13294f
+C1 VBAT u_esd2/A 0
+C2 u_esd1/A u_esd2/A 0.17331f
+C3 u_esd1/A u_esd3/A 0
+C4 u_esd2/A u_esd3/A 0.17331f
+C5 u_esd2/A u_esd4/A 0
+C6 u_esd3/A u_esd4/A 0.17331f
+C7 u_esd3/A u_esd5/A 0
+C8 u_esd4/A u_esd5/A 0.17331f
+C9 u_esd4/A u_esd6/A 0
+C10 u_esd5/A u_esd6/A 0.17331f
+C11 u_esd5/A VSS 0
+C12 u_esd6/A VSS 0.1548f
+C13 VSS VSUBS 0.15853f
+C14 u_esd6/A VSUBS 0.54706f
+C15 u_esd5/A VSUBS 0.51451f
+C16 u_esd4/A VSUBS 0.51451f
+C17 u_esd3/A VSUBS 0.51451f
+C18 u_esd2/A VSUBS 0.51451f
+C19 u_esd1/A VSUBS 0.53848f
+C20 VBAT VSUBS 0.06124f
+.ends
+
