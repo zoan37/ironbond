@@ -1,0 +1,68 @@
+* NGSPICE file created from ironse03_nir_pd_front_macro.ext - technology: gf180mcuD
+
+.subckt ironse03_pseudores_cell A B VSUBS
+M0 B A A A pfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=4u
+C0 A B 0.129f
+C1 A VSUBS 2.90134f
+.ends
+
+.subckt ironse03_sense_cmp_cell VSS VDD OUT_B IN_N IN_P VBIAS a_108_140# a_336_140#
+M0 VSS VBIAS a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=1u
+M1 OUT_B a_108_140# VDD VDD pfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+M2 a_336_140# IN_N a_108_140# VSS nfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+M3 OUT_B IN_P a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+M4 VDD a_108_140# a_108_140# VDD pfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+C0 a_108_140# a_336_140# 0.18234f
+C1 a_108_140# VDD 1.5729f
+C2 a_108_140# OUT_B 0.27876f
+C3 a_108_140# IN_N 0.09058f
+C4 a_108_140# IN_P 0.01218f
+C5 a_336_140# VDD 0.0063f
+C6 a_336_140# OUT_B 0.23929f
+C7 a_336_140# IN_N 0.0708f
+C8 a_336_140# IN_P 0.08704f
+C9 a_336_140# VBIAS 0.09016f
+C10 VDD OUT_B 0.67159f
+C11 VDD IN_N 0
+C12 VDD IN_P 0
+C13 OUT_B IN_N 0.01033f
+C14 OUT_B IN_P 0.08874f
+C15 OUT_B VBIAS 0.00563f
+C16 IN_N IN_P 0.03101f
+C17 IN_P VBIAS 0.0019f
+C18 VBIAS VSS 0.49552f
+C19 IN_P VSS 0.27711f
+C20 IN_N VSS 0.27893f
+C21 OUT_B VSS 0.73515f
+C22 VDD VSS 4.11136f
+C23 a_336_140# VSS 0.85812f
+C24 a_108_140# VSS 1.00092f
+.ends
+
+.subckt ironse03_nir_pd_front_macro VDD PD_NODE VREF_LASER VBIAS ALARM_B VSS
+Xu_pr VDD PD_NODE VSS ironse03_pseudores_cell
+Xu_cmp VSS VDD ALARM_B PD_NODE VREF_LASER VBIAS u_cmp/a_108_140# u_cmp/a_336_140#
++ ironse03_sense_cmp_cell
+C0 u_cmp/a_108_140# u_cmp/a_336_140# -0.0012f
+C1 u_cmp/a_108_140# VDD 0.01716f
+C2 u_cmp/a_108_140# ALARM_B -0.008f
+C3 u_cmp/a_108_140# PD_NODE 0.07047f
+C4 u_cmp/a_108_140# VREF_LASER -0.0012f
+C5 u_cmp/a_336_140# VDD -0.00518f
+C6 u_cmp/a_336_140# ALARM_B -0.00352f
+C7 u_cmp/a_336_140# PD_NODE 0.09828f
+C8 u_cmp/a_336_140# VREF_LASER -0
+C9 VDD ALARM_B 0
+C10 VDD PD_NODE 0.20265f
+C11 ALARM_B PD_NODE 0.10276f
+C12 ALARM_B VREF_LASER 0
+C13 PD_NODE VREF_LASER 0.01462f
+C14 PD_NODE VBIAS 0.0015f
+C15 VREF_LASER VSS -0
+C16 PD_NODE VSS 0.99606f
+C17 ALARM_B VSS -0
+C18 VDD VSS 0.01102f
+C19 u_cmp/a_336_140# VSS -0.00349f
+C20 u_cmp/a_108_140# VSS -0
+.ends
+

@@ -128,7 +128,7 @@ module ironse03_vault_lockstep #(
     output reg          resp_valid,
     output reg  [7:0]   resp_status,
     output reg  [5:0]   resp_len,
-    output reg  [447:0] resp_data,
+    output wire [447:0] resp_data,
 
     // Status & Wipe Outputs
     output wire         paired_lock_out,
@@ -227,6 +227,7 @@ module ironse03_vault_lockstep #(
     localparam [5:0] S_EXP_KS0_OUT  = 6'd45; // Registered 1-cycle share barrier before public CT!
     localparam [5:0] S_EXP_KS1_OUT  = 6'd46;
     localparam [5:0] S_PAIR_OUT     = 6'd47; // Registered 1-cycle barrier after verified PAIRED_LOCK!
+    localparam [5:0] S_SI_PAIRK     = 6'd48; // Wave 6B: On-the-fly pair_key = HMAC(k_puf, "SE03PAIR") (-512 FFs!)
     localparam [5:0] S_TAMPER       = 6'd63;
 
     // ------------------------------------------------------------------------
@@ -303,11 +304,14 @@ module ironse03_vault_lockstep #(
     assign cmd_ready          = (fsm_m == S_IDLE) || (fsm_m == S_TAMPER);
 
     // ------------------------------------------------------------------------
-    // 2-Share Boolean-Masked Secret Key Storage + Compact Shared Staging
-    // (Eliminates ~3,100 duplicate pipeline FFs vs Rev 3.0!)
+    // 2-Share Boolean-Masked Secret Key Storage + Compact Overlaid Staging
+    // Rev 3.5 Wave 6A+6B (-2,164 FFs!):
+    //   - pair_key_a/b (512 FFs) eliminated -> computed on-the-fly in S_PAIRK_HM / S_SI_PAIRK!
+    //   - dark_mask[1023:0] (1,024 FFs) overlaid on {sess_enc_a/b, sess_mac_a/b} (disjoint: !sess_m)
+    //   - hlp_hash_calc[255:0] & syn_b0..2 (628 FFs) overlaid on {mkey_a/b, pin_hash_a[115:0]} (disjoint: !prov_m)
+    //   - ALL overlaid FFs are 1-cycle zeroized upon boot/pair completion & on any tamper!
     // ------------------------------------------------------------------------
     reg [255:0] k_puf_a,    k_puf_b;
-    reg [255:0] pair_key_a, pair_key_b;
     reg [255:0] sess_enc_a, sess_enc_b;
     reg [255:0] sess_mac_a, sess_mac_b;
     reg [255:0] mkey_a,     mkey_b;
@@ -315,9 +319,11 @@ module ironse03_vault_lockstep #(
     reg [31:0]  sess_seq;
     reg [31:0]  rand_ctr;
 
-    reg [1023:0] dark_mask;
-    reg [123:0]  syn_b0, syn_b1, syn_b2;
-    reg [255:0]  hlp_hash_calc;
+    wire [1023:0] dark_mask     = {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b};
+    wire [255:0]  hlp_hash_calc = mkey_a;
+    wire [123:0]  syn_b0        = mkey_b[255:132];
+    wire [123:0]  syn_b1        = mkey_b[131:8];
+    wire [123:0]  syn_b2        = {mkey_b[7:0], pin_hash_a[115:0]};
     reg [9:0]    puf_good_cnt;
     reg [1:0]    blk_idx;
     reg [1:0]    sha_step;
@@ -325,15 +331,15 @@ module ironse03_vault_lockstep #(
     reg [7:0]    total_bch_err;
     reg [15:0]   min_puf_margin;
 
-    // Compact overlaid staging registers (shared between Session/Export/Import!)
-    reg [127:0]  nh_reg, nc_reg;
+    // Compact overlaid staging registers (Wave 7B: nh_reg/nc_reg on io_buf, aead_tag_in on stage2 = -384 FFs!)
     reg [7:0]    in_op_reg;
-    reg [287:0]  io_buf;        // Shared 36B AEAD input CT/PT & output PT/CT buffer!
-    reg [127:0]  aead_tag_in;
+    reg [287:0]  io_buf;        // Shared: {nh_reg, nc_reg, 32'd0} (SESSION_INIT) / 36B AEAD CT/PT (ENC_WRAP)
+    wire [127:0] nh_reg = io_buf[287:160];
+    wire [127:0] nc_reg = io_buf[159:32];
     reg [7:0]    resp_in_st;
     reg [255:0]  stage0;        // Shared: puf_b0[254:0] / tag_in_reg / exp_ct_mkey / imp_ct_mkey
     reg [255:0]  stage1;        // Shared: puf_b1[254:0] / exp_ct_pinh / imp_ct_pinh / H1_a
-    reg [255:0]  stage2;        // Shared: puf_b2[254:0] / trng_snap / imp_mac_in / H1_b
+    reg [255:0]  stage2;        // Shared: puf_b2[254:0] / {aead_tag_in,128'd0} / trng_snap / imp_mac_in / H1_b
     reg [15:0]   imp_B;
     reg [1:0]    stage_owner;   // 0=NONE, 1=EXP0_DONE, 2=EXP1_DONE (blocks IMP0/1 -> EXP2 oracle!)
 
@@ -376,7 +382,7 @@ module ironse03_vault_lockstep #(
     always @(*) begin
         case (hm_ksel)
             3'd0: begin hm_ka_base = k_puf_a;    hm_kb = k_puf_b;    end
-            3'd1: begin hm_ka_base = pair_key_a; hm_kb = pair_key_b; end
+            3'd1: begin hm_ka_base = stage0;     hm_kb = stage1;     end // Wave 6B: transient pair_key_a/b!
             3'd2: begin hm_ka_base = sess_enc_a; hm_kb = sess_enc_b; end
             3'd3: begin hm_ka_base = sess_mac_a; hm_kb = sess_mac_b; end
             3'd4: begin hm_ka_base = mkey_a;     hm_kb = mkey_b;     end
@@ -436,11 +442,11 @@ module ironse03_vault_lockstep #(
                 hm_raw_bb    = (sha_step == 2'd0) ? {trng_pool, ~trng_pool}
                                                   : {~trng_pool, trng_pool};
             end
-            S_PAIRK_HM: begin
+            S_PAIRK_HM, S_SI_PAIRK: begin
                 hm_ksel = 3'd0; hm_tag = 64'h5345_3033_5041_4952; hm_msel = 3'd0; hm_len = 6'd8;
             end
             S_SI_CHK_HOST: begin
-                hm_unmask_en = 1'b1; hm_ksel = 3'd1;
+                hm_unmask_en = 1'b1; hm_ksel = 3'd3; // Transient pair_key_a/b in sess_mac_a/b!
                 hm_tag = 64'h5345_3033_4155_5448; hm_msel = 3'd2; hm_len = 6'd24;
             end
             S_SI_NC: begin
@@ -568,19 +574,16 @@ module ironse03_vault_lockstep #(
     assign eq_256_pin_s  = (pin_diff_a != pin_diff_b);
 
     (* keep = "true", dont_touch = "true" *) reg pub_unmask_en_q;
-    wire [255:0] pub_src_a = (fsm_m == S_PAIR_OUT)    ? pair_key_a :
-                             (fsm_m == S_EXP_KS0_OUT) ? stage0     : stage1;
-    wire [255:0] pub_src_b = (fsm_m == S_PAIR_OUT)    ? pair_key_b : stage2;
+    wire [255:0] pub_src_a = (fsm_m == S_EXP_KS0_OUT) ? stage0 : stage1;
+    wire [255:0] pub_src_b = stage2;
     (* keep = "true", dont_touch = "true" *) wire [255:0] pub_u_a = pub_src_a & {256{pub_unmask_en_q}};
     (* keep = "true", dont_touch = "true" *) wire [255:0] pub_u_b = pub_src_b & {256{pub_unmask_en_q}};
     (* keep = "true", dont_touch = "true" *) wire [255:0] pub_recomb = pub_u_a ^ pub_u_b;
 
-    // Rev 3.5 Wave 2B: Single shared complementary dual-rail 256-bit comparator across all 4
-    // mutually-exclusive auth/hash check states (4x fewer dont_touch comparator gates!)
+    // Rev 3.5 Wave 2B+7B: Single shared complementary dual-rail 256-bit comparator (3-way mux!)
     wire [255:0] hm_cmp_lhs = (fsm_m == S_AEAD_MAC) ? {hm_out[255:128], 128'd0} : hm_out;
     wire [255:0] hm_cmp_rhs = (fsm_m == S_SI_CHK_HOST) ? stage0 :
-                              (fsm_m == S_AEAD_MAC)    ? {aead_tag_in, 128'd0} :
-                              (fsm_m == S_IMP_MAC2)    ? stage2 : ef_helper_hash;
+                              (fsm_m == S_AEAD_MAC || fsm_m == S_IMP_MAC2) ? stage2 : ef_helper_hash;
     assign eq_hm_m = (hm_cmp_lhs == hm_cmp_rhs);
     assign eq_hm_s = (hm_cmp_lhs != hm_cmp_rhs);
     // Dual-rail unlocked vault guard
@@ -648,7 +651,8 @@ module ironse03_vault_lockstep #(
         20'd1000000;   // 100 ms maximum @ 10 MHz
 `endif
 
-    // Rev 3.5 Wave 3A: Flat combinational response payload mux (replaces 37-way nested $pmux!)
+    // Rev 3.5 Wave 3A+7D: Direct-capture response handshake (0 resp_data FFs -> -463 FFs,
+    // captured straight into ironse03_spi_slave.t_buf on the exact same clock edge!)
     reg [447:0] resp_payload_w;
     always @(*) begin
         resp_payload_w = 448'd0;
@@ -681,7 +685,7 @@ module ironse03_vault_lockstep #(
             S_RAND_HM:      resp_payload_w = {hm_out, 192'd0};
             S_FACT_QA_WAIT: resp_payload_w = qa_is_af ? {5'd0, af_op_ok, af_qa_strict, af_qa_loose, 440'd0}
                                                       : {5'd0, ef_op_ok, ef_qa_strict, ef_qa_loose, 440'd0};
-            S_PAIRK_HM:     resp_payload_w = {total_bch_err, hlp_hash_calc, 184'd0};
+            S_KPUF_HASH:    resp_payload_w = {total_bch_err, hlp_hash_calc, 184'd0};
             S_PAIR_OUT:     resp_payload_w = {pub_recomb, 192'd0};
             S_SI_DEVTAG:    resp_payload_w = {nc_reg, hm_out, 64'd0};
             S_AEAD_RTAG:    resp_payload_w = {resp_in_st, io_buf, hm_out[255:128], 24'd0};
@@ -689,14 +693,142 @@ module ironse03_vault_lockstep #(
         endcase
     end
 
-    // Rev 3.5 Wave 4B+5A: Factor 3,293b wide-bus mux trees (resp_data, io_buf, stage0..2/puf_b0..2, dark_mask)
-    // out of nested case(fsm_m) into single flat post-case muxes (100% cycle/bit-exact!).
-    reg        do_emit_resp;
+    always @(*) begin
+        resp_valid  = 1'b0;
+        resp_status = ST_OK;
+        resp_len    = 6'd0;
+        if (!rst_n) begin
+            resp_valid = 1'b0;
+        end else if (fault_trigger || fsm_m == S_TAMPER) begin
+            if (cmd_valid) begin
+                resp_valid  = 1'b1;
+                resp_status = ST_TAMPERED;
+                resp_len    = 6'd0;
+            end
+        end else begin
+            case (fsm_m)
+                S_IDLE: if (cmd_valid) begin
+                    case (cmd_code)
+                        CMD_INFO: begin
+                            resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd28;
+                        end
+                        CMD_RANDOM: if (!trng_ready || !trng_health_ok) begin
+                            resp_valid = 1'b1; resp_status = ST_TRNG_FAIL;
+                        end
+                        CMD_FACTORY_CFG: begin
+                            if (ef_paired_lock) begin
+                                resp_valid = 1'b1; resp_status = ST_LOCKED;
+                            end else begin
+                                case (cmd_arg[447:440])
+                                    8'h01, 8'h06: begin resp_valid = 1'b1; resp_status = ST_OK; end
+                                    8'h02, 8'h05: ;
+                                    8'h03: if (puf_busy) begin resp_valid = 1'b1; resp_status = ST_NOT_READY; end
+                                    8'h04: begin
+                                        resp_valid = 1'b1; resp_status = ST_OK;
+                                        resp_len   = (cmd_arg[433:432] == 2'd3) ? 6'd31 : 6'd48;
+                                    end
+                                    8'h07: begin
+                                        resp_valid = 1'b1;
+                                        if (cmd_len != 6'd4 || cmd_arg[439:436] != 4'd0 ||
+                                            cmd_arg[435:416] < EE_MIN_PLS || cmd_arg[435:416] > EE_MAX_PLS)
+                                            resp_status = ST_BAD_ARG;
+                                        else
+                                            resp_status = ST_OK;
+                                    end
+                                    default: begin resp_valid = 1'b1; resp_status = ST_BAD_ARG; end
+                                endcase
+                            end
+                        end
+                        CMD_PAIR_ONCE: begin
+                            if (ef_paired_lock) begin
+                                resp_valid = 1'b1; resp_status = ST_LOCKED;
+                            end else if (!puf_ok_m) begin
+                                resp_valid = 1'b1; resp_status = ST_NOT_READY;
+                            end else if (cmd_len >= 6'd1 && cmd_arg[441:440] == 2'b11) begin
+                                resp_valid = 1'b1; resp_status = ST_BAD_ARG;
+                            end
+                        end
+                        CMD_LOAD_HELPER: begin
+                            if (!ef_paired_lock) begin
+                                resp_valid = 1'b1; resp_status = ST_NOT_READY;
+                            end else if (puf_ok_m) begin
+                                resp_valid = 1'b1; resp_status = ST_LOCKED;
+                            end else if (cmd_arg[441:440] != 2'd3) begin
+                                resp_valid = 1'b1; resp_status = ST_OK;
+                            end
+                        end
+                        CMD_SESSION_INIT: begin
+                            if (!puf_ok_m || !ef_paired_lock) begin
+                                resp_valid = 1'b1; resp_status = ST_NOT_READY;
+                            end else if (!trng_ready || !trng_health_ok) begin
+                                resp_valid = 1'b1; resp_status = ST_TRNG_FAIL;
+                            end else if (cmd_len != 6'd48) begin
+                                resp_valid = 1'b1; resp_status = ST_BAD_ARG;
+                            end
+                        end
+                        CMD_ENC_WRAP: begin
+                            if (!sess_m || sess_s || sess_seq == 32'hFFFF_FFFE + 32'd1) begin
+                                resp_valid = 1'b1; resp_status = ST_NO_SESSION;
+                            end else if (cmd_len != 6'd53) begin
+                                resp_valid = 1'b1; resp_status = ST_BAD_ARG;
+                            end
+                        end
+                        default: begin
+                            resp_valid = 1'b1; resp_status = ST_BAD_CMD;
+                        end
+                    endcase
+                end
+                S_RAND_HM: if (hm_done) begin
+                    resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd32;
+                end
+                S_FACT_QA_WAIT: if (qa_is_af ? af_op_done : ef_op_done) begin
+                    resp_valid  = 1'b1;
+                    resp_status = (qa_is_af ? af_op_ok : ef_op_ok) ? ST_OK : ST_EFUSE_ERR;
+                    resp_len    = 6'd1;
+                end
+                S_PUF_SCAN: if (puf_done && (puf_good_cnt != PUF_GOOD_TARGET[9:0])) begin
+                    resp_valid = 1'b1; resp_status = ST_PUF_FAIL;
+                end
+                S_BCH_RUN: if (bch_done && !enroll_mode && bch_decode_fail) begin
+                    resp_valid = 1'b1; resp_status = ST_PUF_FAIL;
+                end
+                S_HLP_HASH: if (hm_done && (sha_step >= 2'd2) && !enroll_mode && (!eq_hm_m || eq_hm_s)) begin
+                    resp_valid = 1'b1; resp_status = ST_AUTH_FAIL;
+                end
+                S_KPUF_HASH: if (hm_done && (sha_step != 2'd0)) begin
+                    resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd33;
+                end
+                S_PAIR_BURN: if (ef_op_done && !(ef_op_ok && ef_paired_lock)) begin
+                    resp_valid = 1'b1; resp_status = ST_EFUSE_ERR;
+                end
+                S_PAIR_OUT: begin
+                    resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd32;
+                end
+                S_SI_CHK_HOST: if (hm_done && (!eq_hm_m || eq_hm_s)) begin
+                    resp_valid = 1'b1; resp_status = ST_AUTH_FAIL;
+                end
+                S_SI_DEVTAG: if (hm_done) begin
+                    resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd48;
+                end
+                S_AEAD_MAC: if (hm_done && (!eq_hm_m || eq_hm_s)) begin
+                    resp_valid = 1'b1; resp_status = ST_AUTH_FAIL;
+                end
+                S_AEAD_RTAG: if (hm_done) begin
+                    resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd53;
+                end
+                default: ;
+            endcase
+        end
+    end
+
+    assign resp_data = (resp_valid && rst_n && !fault_trigger && fsm_m != S_TAMPER) ? resp_payload_w : 448'd0;
+
+    // Rev 3.5 Wave 4B+5A+7B: Factor wide-bus mux trees into single flat post-case muxes!
     reg [1:0]  puf_b_op; // 0=HOLD, 1=ZERO, 2=SHIFT, 3=BCH_LOAD
     reg [2:0]  dm_op;    // 0=HOLD, 1=ZERO, 2=SHIFT0, 3=SHIFT1, 4=ROT, 5=LD0, 6=LD1, 7=LD2
-    reg [2:0]  s0_op;    // 0=HOLD, 1=CMD_TAG, 2=IO_HI, 3=MKEY_XOR, 4=PUB
-    reg [2:0]  s1_op;    // 0=HOLD, 1=IO_HI, 2=PINH_XOR, 3=PUB, 4=HM_A, 5=ZERO
-    reg [2:0]  s2_op;    // 0=HOLD, 1=ZERO, 2=TRNG, 3=IO_HI, 4=MKEYB_XOR, 5=PINHB_XOR, 6=HM_B
+    reg [2:0]  s0_op;    // 0=HOLD, 1=CMD_TAG, 2=IO_HI, 3=MKEY_XOR, 4=PUB, 5=ZERO, 6=SMAC_A
+    reg [2:0]  s1_op;    // 0=HOLD, 1=IO_HI, 2=PINH_XOR, 3=PUB, 4=HM_A, 5=ZERO, 6=SMAC_B
+    reg [2:0]  s2_op;    // 0=HOLD, 1=ZERO, 2=TRNG, 3=IO_HI, 4=MKEYB_XOR, 5=PINHB_XOR, 6=HM_B, 7=AEAD_TAG
     reg [3:0]  io_op;
     reg [47:0] io_hdr48;
     localparam [3:0] IO_HOLD   = 4'd0;
@@ -709,17 +841,8 @@ module ironse03_vault_lockstep #(
     localparam [3:0] IO_PUB_B  = 4'd7;
     localparam [3:0] IO_PUB_Z  = 4'd8;
     localparam [3:0] IO_HDR48  = 4'd9;
-
-    task emit_resp;
-        input [7:0] st_in;
-        input [5:0] len_in;
-        begin
-            resp_valid   <= 1'b1;
-            resp_status  <= st_in;
-            resp_len     <= len_in;
-            do_emit_resp  = 1'b1;
-        end
-    endtask
+    localparam [3:0] IO_SI_NH  = 4'd10;
+    localparam [3:0] IO_SI_NC  = 4'd11;
 
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -743,20 +866,16 @@ module ironse03_vault_lockstep #(
             ee_op_start <= 1'b0; ee_op_code <= 2'd0;
             hm_start <= 1'b0;
 
-            resp_valid <= 1'b0; resp_status <= ST_OK; resp_len <= 6'd0; resp_data <= 448'd0;
             k_puf_a <= 256'd0; k_puf_b <= 256'd0;
-            pair_key_a <= 256'd0; pair_key_b <= 256'd0;
             sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
             sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
             mkey_a <= 256'd0; mkey_b <= 256'd0;
             pin_hash_a <= 256'd0; pin_hash_b <= 256'd0;
             sess_seq <= 32'd0; rand_ctr <= 32'd0;
-            dark_mask <= 1024'd0;
-            syn_b0 <= 124'd0; syn_b1 <= 124'd0; syn_b2 <= 124'd0;
-            hlp_hash_calc <= 256'd0; puf_good_cnt <= 10'd0; blk_idx <= 2'd0; sha_step <= 2'd0;
+            puf_good_cnt <= 10'd0; blk_idx <= 2'd0; sha_step <= 2'd0;
             enroll_mode <= 1'b0; total_bch_err <= 8'd0; min_puf_margin <= 16'd64;
-            nh_reg <= 128'd0; nc_reg <= 128'd0; in_op_reg <= 8'd0;
-            io_buf <= 288'd0; aead_tag_in <= 128'd0; resp_in_st <= ST_OK;
+            in_op_reg <= 8'd0;
+            io_buf <= 288'd0; resp_in_st <= ST_OK;
             stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0; imp_B <= 16'd0;
             stage_owner <= 2'd0; pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0;
         end else if (fault_trigger || fsm_m == S_TAMPER) begin
@@ -770,23 +889,15 @@ module ironse03_vault_lockstep #(
             pin_ok_m <= 1'b0; pin_ok_s <= 1'b1;
             pin_cmp_en_q <= 1'b0; pub_unmask_en_q <= 1'b0; stage_owner <= 2'd0;
             k_puf_a <= 256'd0; k_puf_b <= 256'd0;
-            pair_key_a <= 256'd0; pair_key_b <= 256'd0;
             sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
             sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
             mkey_a <= 256'd0; mkey_b <= 256'd0;
             pin_hash_a <= 256'd0; pin_hash_b <= 256'd0;
             io_buf <= 288'd0; stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0;
-            nh_reg <= 128'd0; nc_reg <= 128'd0; resp_data <= 448'd0;
             puf_start <= 1'b0; bch_start <= 1'b0; ef_op_start <= 1'b0;
             ef_cfg_pulse_wr <= 1'b0; af_op_start <= 1'b0; af_cfg_pulse_wr <= 1'b0;
             hm_start <= 1'b0; ee_op_start <= 1'b0; ee_cfg_pulse_wr <= 1'b0;
-            if (cmd_valid) begin
-                resp_valid <= 1'b1; resp_status <= ST_TAMPERED; resp_len <= 6'd0;
-            end else begin
-                resp_valid <= 1'b0;
-            end
         end else begin
-            do_emit_resp    = 1'b0;
             puf_b_op        = 2'd0;
             dm_op           = 3'd0;
             s0_op           = 3'd0;
@@ -794,7 +905,6 @@ module ironse03_vault_lockstep #(
             s2_op           = 3'd0;
             io_op           = IO_HOLD;
             io_hdr48        = 48'd0;
-            resp_valid      <= 1'b0;
             puf_start       <= 1'b0;
             bch_start       <= 1'b0;
             ef_op_start     <= 1'b0;
@@ -810,14 +920,10 @@ module ironse03_vault_lockstep #(
 
                 S_IDLE: if (cmd_valid) begin
                     case (cmd_code)
-                        CMD_INFO: begin
-                            emit_resp(ST_OK, 6'd28);
-                        end
+                        CMD_INFO: ;
 
                         CMD_RANDOM: begin
-                            if (!trng_ready || !trng_health_ok) begin
-                                emit_resp(ST_TRNG_FAIL, 6'd0);
-                            end else begin
+                            if (trng_ready && trng_health_ok) begin
                                 s2_op     = 3'd2; // Latch stable TRNG snapshot before S_RAND_HM (P1-02)
                                 rand_ctr <= rand_ctr + 32'd1;
                                 hm_start <= 1'b1;
@@ -826,14 +932,11 @@ module ironse03_vault_lockstep #(
                         end
 
                         CMD_FACTORY_CFG: begin
-                            if (ef_paired_lock) begin
-                                emit_resp(ST_LOCKED, 6'd0);
-                            end else begin
+                            if (!ef_paired_lock) begin
                                 case (cmd_arg[447:440])
                                     8'h01: begin
                                         ef_cfg_pulse_cycles <= req_pls_11;
                                         ef_cfg_pulse_wr     <= 1'b1;
-                                        emit_resp(ST_OK, 6'd0);
                                     end
                                     8'h02: begin
                                         qa_is_af      <= 1'b0;
@@ -843,9 +946,7 @@ module ironse03_vault_lockstep #(
                                         set_fsm(S_FACT_QA_WAIT);
                                     end
                                     8'h03: begin
-                                        if (puf_busy) begin
-                                            emit_resp(ST_NOT_READY, 6'd0);
-                                        end else begin
+                                        if (!puf_busy) begin
                                             puf_ok_m       <= 1'b0; puf_ok_s <= 1'b1; // Clear stale puf_ok (P2-1!)
                                             min_puf_margin <= (cmd_len >= 6'd3) ? cmd_arg[439:424] : 16'd64;
                                             enroll_mode    <= 1'b1;
@@ -856,9 +957,7 @@ module ironse03_vault_lockstep #(
                                             set_fsm(S_PUF_SCAN);
                                         end
                                     end
-                                    8'h04: begin
-                                        emit_resp(ST_OK, (cmd_arg[433:432] == 2'd3) ? 6'd31 : 6'd48);
-                                    end
+                                    8'h04: ;
                                     8'h05: begin // Pre-lock Gate-Oxide Antifuse QA burn & strict/loose margin read
                                         qa_is_af      <= 1'b1;
                                         af_qa_bit_idx <= cmd_arg[436:432];
@@ -869,35 +968,21 @@ module ironse03_vault_lockstep #(
                                     8'h06: begin // Pre-lock Gate-Oxide Antifuse V_HV_PROG pulse width calibration
                                         af_cfg_pulse_cycles <= req_pls_11;
                                         af_cfg_pulse_wr     <= 1'b1;
-                                        emit_resp(ST_OK, 6'd0);
                                     end
                                     8'h07: begin // Pre-lock Single-Poly EEPROM Fowler-Nordheim tunneling pulse (20-bit, 10us..100ms)
-                                        // 4-byte command: [0x07][0x00|hi4][mid8][lo8] -> 20-bit big-endian at cmd_arg[435:416]
-                                        if (cmd_len != 6'd4 || cmd_arg[439:436] != 4'd0 ||
-                                            cmd_arg[435:416] < EE_MIN_PLS || cmd_arg[435:416] > EE_MAX_PLS) begin
-                                            emit_resp(ST_BAD_ARG, 6'd0);
-                                        end else begin
+                                        if (cmd_len == 6'd4 && cmd_arg[439:436] == 4'd0 &&
+                                            cmd_arg[435:416] >= EE_MIN_PLS && cmd_arg[435:416] <= EE_MAX_PLS) begin
                                             ee_cfg_pulse_cycles <= cmd_arg[435:416];
                                             ee_cfg_pulse_wr     <= 1'b1;
-                                            emit_resp(ST_OK, 6'd0);
                                         end
                                     end
-                                    default: begin
-                                        emit_resp(ST_BAD_ARG, 6'd0);
-                                    end
+                                    default: ;
                                 endcase
                             end
                         end
 
                         CMD_PAIR_ONCE: begin
-                            if (ef_paired_lock) begin
-                                emit_resp(ST_LOCKED, 6'd0);
-                            end else if (!puf_ok_m) begin
-                                emit_resp(ST_NOT_READY, 6'd0);
-                            end else if (cmd_len >= 6'd1 && cmd_arg[441:440] == 2'b11) begin
-                                // Reject invalid dual-mode request (00=PLFUSE, 01=EEPROM, 10=ANTIFUSE)
-                                emit_resp(ST_BAD_ARG, 6'd0);
-                            end else begin
+                            if (!ef_paired_lock && puf_ok_m && !(cmd_len >= 6'd1 && cmd_arg[441:440] == 2'b11)) begin
                                 ef_req_mode_eeprom   <= (cmd_len >= 6'd1) ? (cmd_arg[441:440] == 2'b01) : 1'b0;
                                 ef_req_mode_antifuse <= (cmd_len >= 6'd1) ? (cmd_arg[441:440] == 2'b10) : 1'b0;
                                 ef_op_code           <= 2'd3;
@@ -906,23 +991,22 @@ module ironse03_vault_lockstep #(
                             end
                         end
 
-                        // P2-1 FIX: CMD_LOAD_HELPER requires ef_paired_lock == 1 (cannot bypass enrollment!)
+                        // P2-1 & Wave 6A: CMD_LOAD_HELPER requires ef_paired_lock == 1 && !puf_ok_m
+                        // (strictly disjoint from active session/vault keys!)
                         CMD_LOAD_HELPER: begin
-                            if (!ef_paired_lock) begin
-                                emit_resp(ST_NOT_READY, 6'd0);
-                            end else begin
+                            if (ef_paired_lock && !puf_ok_m) begin
                                 case (cmd_arg[441:440])
-                                    2'd0: begin dm_op = 3'd5; emit_resp(ST_OK, 6'd0); end
-                                    2'd1: begin dm_op = 3'd6; emit_resp(ST_OK, 6'd0); end
+                                    2'd0: dm_op = 3'd5;
+                                    2'd1: dm_op = 3'd6;
                                     2'd2: begin
-                                        dm_op            = 3'd7;
-                                        syn_b0           <= cmd_arg[183:60];
-                                        syn_b1[123:120]  <= cmd_arg[59:56];
-                                        emit_resp(ST_OK, 6'd0);
+                                        dm_op          = 3'd7;
+                                        mkey_b[255:132] <= cmd_arg[183:60]; // syn_b0
+                                        mkey_b[131:128] <= cmd_arg[59:56];  // syn_b1[123:120]
                                     end
                                     2'd3: begin
-                                        syn_b1[119:0] <= cmd_arg[439:320];
-                                        syn_b2        <= cmd_arg[319:196];
+                                        mkey_b[127:8]     <= cmd_arg[439:320]; // syn_b1[119:0]
+                                        mkey_b[7:0]       <= cmd_arg[319:312]; // syn_b2[123:116]
+                                        pin_hash_a[115:0] <= cmd_arg[311:196]; // syn_b2[115:0]
                                         enroll_mode <= 1'b0; sha_step <= 2'd0; hm_start <= 1'b1;
                                         set_fsm(S_HLP_HASH);
                                     end
@@ -931,48 +1015,35 @@ module ironse03_vault_lockstep #(
                         end
 
                         CMD_SESSION_INIT: begin
-                            if (!puf_ok_m) begin
-                                emit_resp(ST_NOT_READY, 6'd0);
-                            end else if (!trng_ready || !trng_health_ok) begin
-                                emit_resp(ST_TRNG_FAIL, 6'd0);
-                            end else if (cmd_len != 6'd48) begin
-                                emit_resp(ST_BAD_ARG, 6'd0);
-                            end else begin
-                                nh_reg   <= cmd_arg[447:320];
+                            if (puf_ok_m && ef_paired_lock && trng_ready && trng_health_ok && cmd_len == 6'd48) begin
+                                sess_m   <= 1'b0; sess_s <= 1'b1;
+                                io_op     = IO_SI_NH;
                                 s0_op     = 3'd1; // host_tag
                                 stage_owner <= 2'd0;
                                 hm_start <= 1'b1;
-                                set_fsm(S_SI_CHK_HOST);
+                                set_fsm(S_SI_PAIRK);
                             end
                         end
 
                         CMD_ENC_WRAP: begin
-                            if (!sess_m || sess_s || sess_seq == 32'hFFFF_FFFE + 32'd1) begin
-                                emit_resp(ST_NO_SESSION, 6'd0);
-                            end else if (cmd_len != 6'd53) begin
-                                emit_resp(ST_BAD_ARG, 6'd0);
-                            end else begin
-                                in_op_reg   <= cmd_arg[447:440];
-                                io_op        = IO_CMD;
-                                aead_tag_in <= cmd_arg[151:24];
-                                hm_start    <= 1'b1;
+                            if (sess_m && !sess_s && (sess_seq != 32'hFFFF_FFFE + 32'd1) && cmd_len == 6'd53) begin
+                                in_op_reg <= cmd_arg[447:440];
+                                io_op      = IO_CMD;
+                                s2_op      = 3'd7; // Overlay aead_tag_in on stage2[255:128] (-128 FFs!)
+                                hm_start  <= 1'b1;
                                 set_fsm(S_AEAD_MAC);
                             end
                         end
 
-                        default: begin
-                            emit_resp(ST_BAD_CMD, 6'd0);
-                        end
+                        default: ;
                     endcase
                 end
 
                 S_RAND_HM: if (hm_done) begin
-                    emit_resp(ST_OK, 6'd32);
                     set_fsm(S_IDLE);
                 end
 
                 S_FACT_QA_WAIT: if (qa_is_af ? af_op_done : ef_op_done) begin
-                    emit_resp((qa_is_af ? af_op_ok : ef_op_ok) ? ST_OK : ST_EFUSE_ERR, 6'd1);
                     set_fsm(S_IDLE);
                 end
 
@@ -1000,7 +1071,6 @@ module ironse03_vault_lockstep #(
                     if (puf_done) begin
                         if (puf_good_cnt != PUF_GOOD_TARGET[9:0]) begin
                             puf_b_op = 2'd1;
-                            emit_resp(ST_PUF_FAIL, 6'd0);
                             set_fsm(S_IDLE);
                         end else begin
                             blk_idx <= 2'd0; total_bch_err <= 8'd0; bch_start <= 1'b1;
@@ -1012,14 +1082,16 @@ module ironse03_vault_lockstep #(
                 S_BCH_RUN: if (bch_done) begin
                     if (!enroll_mode && bch_decode_fail) begin
                         puf_b_op = 2'd1;
-                        emit_resp(ST_PUF_FAIL, 6'd0);
                         set_fsm(S_IDLE);
                     end else begin
                         if (enroll_mode) begin
                             case (blk_idx)
-                                2'd0: syn_b0 <= bch_syn_out;
-                                2'd1: syn_b1 <= bch_syn_out;
-                                default: syn_b2 <= bch_syn_out;
+                                2'd0: mkey_b[255:132] <= bch_syn_out; // syn_b0
+                                2'd1: mkey_b[131:8]   <= bch_syn_out; // syn_b1
+                                default: begin
+                                    mkey_b[7:0]       <= bch_syn_out[123:116]; // syn_b2[123:116]
+                                    pin_hash_a[115:0] <= bch_syn_out[115:0];   // syn_b2[115:0]
+                                end
                             endcase
                         end else begin
                             puf_b_op = 2'd3;
@@ -1038,12 +1110,11 @@ module ironse03_vault_lockstep #(
                     if (sha_step < 2'd2) begin
                         sha_step <= sha_step + 2'd1; hm_start <= 1'b1;
                     end else begin
-                        hlp_hash_calc <= hm_out;
+                        mkey_a <= hm_out; // hlp_hash_calc
                         if (enroll_mode) begin
                             sha_step <= 2'd0; hm_start <= 1'b1;
                             set_fsm(S_KPUF_HASH);
                         end else if (!eq_hm_m || eq_hm_s) begin
-                            emit_resp(ST_AUTH_FAIL, 6'd0);
                             set_fsm(S_IDLE);
                         end else begin
                             puf_b_op = 2'd1;
@@ -1057,42 +1128,57 @@ module ironse03_vault_lockstep #(
                     if (sha_step == 2'd0) begin
                         sha_step <= 2'd1; hm_start <= 1'b1;
                     end else begin
-                        k_puf_a <= hm_out_a; k_puf_b <= hm_out_b;
-                        puf_b_op = 2'd1;
-                        hm_start <= 1'b1;
-                        set_fsm(S_PAIRK_HM);
-                    end
-                end
-
-                S_PAIRK_HM: if (hm_done) begin
-                    pair_key_a <= hm_out_a; pair_key_b <= hm_out_b;
-                    puf_ok_m <= 1'b1; puf_ok_s <= 1'b0;
-                    emit_resp(ST_OK, 6'd33);
-                    set_fsm(S_IDLE);
-                end
-
-                S_PAIR_BURN: if (ef_op_done) begin
-                    if (ef_op_ok && ef_paired_lock) begin
-                        pub_unmask_en_q <= 1'b1; // Registered 1-cycle unmask ONLY after lock verified!
-                        set_fsm(S_PAIR_OUT);
-                    end else begin
-                        emit_resp(ST_EFUSE_ERR, 6'd0);
+                        k_puf_a  <= hm_out_a; k_puf_b <= hm_out_b;
+                        puf_b_op  = 2'd1;
+                        puf_ok_m <= 1'b1; puf_ok_s <= 1'b0;
+                        // On boot (!enroll_mode), 1-cycle zeroize all overlaid helper regs immediately!
+                        if (!enroll_mode) begin
+                            dm_op = 3'd1;
+                            mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
+                        end
                         set_fsm(S_IDLE);
                     end
                 end
 
+                S_PAIR_BURN: if (ef_op_done) begin
+                    if (ef_op_ok && ef_paired_lock) begin
+                        hm_start <= 1'b1;
+                        set_fsm(S_PAIRK_HM);
+                    end else begin
+                        set_fsm(S_IDLE);
+                    end
+                end
+
+                S_PAIRK_HM: if (hm_done) begin
+                    s1_op = 3'd4; // stage1 <= pair_key_a
+                    s2_op = 3'd6; // stage2 <= pair_key_b
+                    pub_unmask_en_q <= 1'b1; // Registered 1-cycle unmask ONLY after lock verified!
+                    set_fsm(S_PAIR_OUT);
+                end
+
                 S_PAIR_OUT: begin
                     pub_unmask_en_q <= 1'b0;
-                    emit_resp(ST_OK, 6'd32);
+                    // 1-cycle zeroize transient pair_key shares AND all overlaid enrollment buffers!
+                    s1_op = 3'd5; s2_op = 3'd1; dm_op = 3'd1;
+                    mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
                     set_fsm(S_IDLE);
+                end
+
+                S_SI_PAIRK: if (hm_done) begin
+                    sess_mac_a <= hm_out_a; sess_mac_b <= hm_out_b;
+                    hm_start   <= 1'b1;
+                    set_fsm(S_SI_CHK_HOST);
                 end
 
                 S_SI_CHK_HOST: if (hm_done) begin
                     if (!eq_hm_m || eq_hm_s) begin
                         sess_m <= 1'b0; sess_s <= 1'b1;
-                        emit_resp(ST_AUTH_FAIL, 6'd0);
+                        sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+                        s0_op = 3'd5; io_op = IO_ZERO;
                         set_fsm(S_IDLE);
                     end else begin
+                        s0_op     = 3'd6; // stage0 <= pair_key_a (from sess_mac_a)
+                        s1_op     = 3'd6; // stage1 <= pair_key_b (from sess_mac_b)
                         s2_op     = 3'd2; // Latch stable TRNG snapshot before S_SI_NC (P1-02)
                         rand_ctr <= rand_ctr + 32'd1; hm_start <= 1'b1;
                         set_fsm(S_SI_NC);
@@ -1100,7 +1186,7 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_SI_NC: if (hm_done) begin
-                    nc_reg <= hm_out[255:128]; hm_start <= 1'b1;
+                    io_op = IO_SI_NC; hm_start <= 1'b1;
                     set_fsm(S_SI_SENC);
                 end
 
@@ -1115,15 +1201,15 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_SI_DEVTAG: if (hm_done) begin
+                    s0_op = 3'd5; s1_op = 3'd5; s2_op = 3'd1; io_op = IO_ZERO;
                     sess_m <= 1'b1; sess_s <= 1'b0; sess_seq <= 32'd0;
-                    emit_resp(ST_OK, 6'd48);
                     set_fsm(S_IDLE);
                 end
 
                 // AEAD Unwrap: MAC -> KS0 (256b) -> KS1 (independent 32b tail! fixes P0-2!)
                 S_AEAD_MAC: if (hm_done) begin
+                    s2_op = 3'd1; // Zeroize overlaid aead_tag_in in stage2 immediately!
                     if (!eq_hm_m || eq_hm_s) begin
-                        emit_resp(ST_AUTH_FAIL, 6'd0);
                         set_fsm(S_IDLE);
                     end else begin
                         hm_start <= 1'b1; set_fsm(S_AEAD_KS0);
@@ -1498,16 +1584,13 @@ module ironse03_vault_lockstep #(
                 end
 
                 S_AEAD_RTAG: if (hm_done) begin
-                    emit_resp(ST_OK, 6'd53);
                     set_fsm(S_IDLE);
                 end
 
                 default: set_fsm(S_TAMPER);
             endcase
 
-            // Flat post-case wide-bus updates (Wave 4B+5A: overlays puf_b0..2 on stage0..2 = -765 FFs!)
-            if (do_emit_resp) resp_data <= resp_payload_w;
-
+            // Flat post-case wide-bus updates (Wave 4B+5A+7B)
             if (puf_b_op != 2'd0) begin
                 case (puf_b_op)
                     2'd1: begin stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0; end
@@ -1530,6 +1613,8 @@ module ironse03_vault_lockstep #(
                     3'd2: stage0 <= io_buf[287:32];
                     3'd3: stage0 <= mkey_a ^ hm_out_a;
                     3'd4: stage0 <= pub_recomb;
+                    3'd5: stage0 <= 256'd0;
+                    3'd6: stage0 <= sess_mac_a;
                     default: ;
                 endcase
                 case (s1_op)
@@ -1538,6 +1623,7 @@ module ironse03_vault_lockstep #(
                     3'd3: stage1 <= pub_recomb;
                     3'd4: stage1 <= hm_out_a;
                     3'd5: stage1 <= 256'd0;
+                    3'd6: stage1 <= sess_mac_b;
                     default: ;
                 endcase
                 case (s2_op)
@@ -1547,18 +1633,19 @@ module ironse03_vault_lockstep #(
                     3'd4: stage2 <= mkey_b ^ hm_out_b;
                     3'd5: stage2 <= pin_hash_b ^ hm_out_b;
                     3'd6: stage2 <= hm_out_b;
+                    3'd7: stage2 <= {cmd_arg[151:24], 128'd0};
                     default: ;
                 endcase
             end
 
             case (dm_op)
-                3'd1: dark_mask           <= 1024'd0;
-                3'd2: dark_mask           <= {1'b0, dark_mask[1023:1]};
-                3'd3: dark_mask           <= {1'b1, dark_mask[1023:1]};
-                3'd4: dark_mask           <= {dark_mask[0], dark_mask[1023:1]};
-                3'd5: dark_mask[1023:640] <= cmd_arg[439:56];
-                3'd6: dark_mask[639:256]  <= cmd_arg[439:56];
-                3'd7: dark_mask[255:0]    <= cmd_arg[439:184];
+                3'd1: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= 1024'd0;
+                3'd2: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {1'b0, dark_mask[1023:1]};
+                3'd3: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {1'b1, dark_mask[1023:1]};
+                3'd4: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {dark_mask[0], dark_mask[1023:1]};
+                3'd5: {sess_enc_a, sess_enc_b[255:128]}                <= cmd_arg[439:56];
+                3'd6: {sess_enc_b[127:0], sess_mac_a}                  <= cmd_arg[439:56];
+                3'd7: sess_mac_b                                       <= cmd_arg[439:184];
                 default: ;
             endcase
 
@@ -1572,6 +1659,8 @@ module ironse03_vault_lockstep #(
                 IO_PUB_B:  io_buf <= {pub_recomb, b_m, 16'h010A};
                 IO_PUB_Z:  io_buf <= {pub_recomb, 32'd0};
                 IO_HDR48:  io_buf <= {io_hdr48, 240'd0};
+                IO_SI_NH:  io_buf <= {cmd_arg[447:320], 160'd0};
+                IO_SI_NC:  io_buf[159:32] <= hm_out[255:128];
                 default: ;
             endcase
         end
@@ -1671,7 +1760,6 @@ module ironse03_vault_lockstep #(
             if ($past(fault_trigger)) begin
                 assert(fsm_m == S_TAMPER);
                 assert(k_puf_a == 256'd0 && k_puf_b == 256'd0);
-                assert(pair_key_a == 256'd0 && pair_key_b == 256'd0);
                 assert(sess_enc_a == 256'd0 && sess_enc_b == 256'd0);
                 assert(sess_mac_a == 256'd0 && sess_mac_b == 256'd0);
                 assert(mkey_a == 256'd0 && mkey_b == 256'd0);

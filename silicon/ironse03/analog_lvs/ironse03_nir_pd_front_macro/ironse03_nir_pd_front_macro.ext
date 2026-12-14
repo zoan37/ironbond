@@ -1,0 +1,68 @@
+timestamp 1797258432
+version 8.3
+tech gf180mcuD
+style ngspice()
+scale 1000 1 0.5
+resistclasses 1000000 3250000 6300 7000 6300 7000 7300 1000000 60000 185000 60000 185000 6300 7000 6300 7000 6800 7300 350000 310000 1000000 90 90 90 90 40
+use ironse03_pseudores_cell u_pr 1 0 0 0 1 3600
+use ironse03_sense_cmp_cell u_cmp 1 0 0 0 1 0
+port "ALARM_B" 5 594 1320 670 1480 m2
+port "VSS" 6 840 -23 1040 23 m1
+port "VBIAS" 4 1450 973 1540 1019 m1
+port "VREF_LASER" 3 476 973 546 1019 m1
+port "PD_NODE" 2 1022 2000 1098 2400 m3
+port "VDD" 1 160 2905 440 2951 m1
+node "ALARM_B" 0 84.6585 594 1320 m2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 12160 472 0 0 0 0 0 0
+node "VSS" 0 105.145 840 -23 m1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 9200 492 0 0 0 0 0 0 0 0
+node "VBIAS" 0 55.3213 1450 973 m1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 4140 272 0 0 0 0 0 0 0 0
+node "VREF_LASER" 0 43.2015 476 973 m1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 3220 232 0 0 0 0 0 0 0 0
+node "PD_NODE" 5 1424.94 1022 2000 m3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 11600 624 11552 608 275272 7396 0 0 0 0
+node "VDD" 3 614.951 160 2905 m1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 63572 2856 0 0 0 0 0 0 0 0
+substrate "VSUBS" 0 0 -1073741817 -1073741817 space 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+cap "VDD" "PD_NODE" 7.30103
+cap "VREF_LASER" "VBIAS" 1.71192
+cap "VREF_LASER" "PD_NODE" 10.3583
+cap "VSS" "PD_NODE" 0.941913
+cap "VBIAS" "PD_NODE" 1.35663
+cap "ALARM_B" "PD_NODE" 6.49954
+cap "u_cmp/VDD" "u_cmp/IN_N" 15.5517
+cap "u_cmp/VDD" "u_cmp/a_336_140#" -4.70195
+cap "u_cmp/VSS" "u_cmp/a_108_140#" -0.111779
+cap "u_cmp/VSS" "u_cmp/IN_N" 70.5427
+cap "u_cmp/VSS" "u_cmp/a_336_140#" -3.4925
+cap "u_cmp/VSS" "u_cmp/IN_P" -0.194042
+cap "u_cmp/VSS" "u_cmp/OUT_B" -0.111779
+cap "u_cmp/a_108_140#" "u_cmp/IN_N" 50.672
+cap "u_cmp/a_108_140#" "u_cmp/a_336_140#" -1.19798
+cap "u_cmp/a_108_140#" "u_cmp/IN_P" -1.20171
+cap "u_cmp/a_108_140#" "u_cmp/OUT_B" -7.99642
+cap "u_cmp/IN_N" "u_cmp/a_336_140#" 98.2788
+cap "u_cmp/IN_N" "u_cmp/IN_P" 4.26556
+cap "u_cmp/IN_N" "u_cmp/OUT_B" 74.1563
+cap "u_cmp/IN_N" "u_cmp/VBIAS" 0.715722
+cap "u_cmp/a_336_140#" "u_cmp/IN_P" -0.79305
+cap "u_cmp/a_336_140#" "u_cmp/OUT_B" -3.51545
+cap "u_cmp/IN_P" "u_cmp/OUT_B" 2.84217e-14
+cap "u_cmp/IN_P" "u_cmp/VBIAS" -0.85596
+cap "u_cmp/IN_N" "u_cmp/VBIAS" -0.576712
+cap "u_cmp/IN_P" "u_cmp/VBIAS" -0.85596
+cap "u_pr/A" "u_pr/B" 80.1436
+cap "u_pr/A" "u_cmp/a_336_140#" -0.475556
+cap "u_pr/A" "u_cmp/OUT_B" 0.0933126
+cap "u_cmp/a_108_140#" "u_pr/B" 17.6841
+cap "u_pr/B" "u_cmp/OUT_B" 22.0245
+cap "u_pr/A" "u_cmp/a_108_140#" 17.1554
+cap "u_pr/A" "u_cmp/OUT_B" 0.25945
+cap "u_pr/A" "u_pr/B" 99.6585
+cap "u_cmp/a_108_140#" "u_pr/B" 2.11067
+cap "u_cmp/OUT_B" "u_pr/B" 0.0795605
+merge "u_pr/VSUBS" "u_cmp/VSS" -108.57 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -9200 -492 0 0 0 0 0 0 0 0
+merge "u_cmp/VSS" "VSUBS"
+merge "VSUBS" "VSS"
+merge "u_pr/A" "u_cmp/VDD" -603.935 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -34776 -1696 0 0 0 0 0 0 0 0
+merge "u_cmp/VDD" "VDD"
+merge "u_pr/B" "u_cmp/IN_N" -500.362 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -7332 -536 0 0 0 0 0 0 0 0
+merge "u_cmp/IN_N" "PD_NODE"
+merge "u_cmp/OUT_B" "ALARM_B" -85.4271 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -12160 -472 0 0 0 0 0 0
+merge "u_cmp/IN_P" "VREF_LASER" -43.2015 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -3220 -232 0 0 0 0 0 0 0 0
+merge "u_cmp/VBIAS" "VBIAS" -55.3213 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -4140 -272 0 0 0 0 0 0 0 0

@@ -1,0 +1,82 @@
+
+Circuit 1 cell cap_mim_2f0_m4m5_noshield and Circuit 2 cell cap_mim_2f0_m4m5_noshield are black boxes.
+Warning: Equate pins:  cell cap_mim_2f0_m4m5_noshield is a placeholder, treated as a black box.
+Warning: Equate pins:  cell cap_mim_2f0_m4m5_noshield is a placeholder, treated as a black box.
+
+Subcircuit pins:
+Circuit 1: cap_mim_2f0_m4m5_noshield       |Circuit 2: cap_mim_2f0_m4m5_noshield       
+-------------------------------------------|-------------------------------------------
+1                                          |1                                          
+2                                          |2                                          
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes cap_mim_2f0_m4m5_noshield and cap_mim_2f0_m4m5_noshield are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_cp_cap_3pf             |Circuit 2: ironse03_cp_cap_3pf             
+-------------------------------------------|-------------------------------------------
+cap_mim_2f0_m4m5_noshield (1)              |cap_mim_2f0_m4m5_noshield (1)              
+Number of devices: 1                       |Number of devices: 1                       
+Number of nets: 2                          |Number of nets: 2                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_cp_cap_3pf             |Circuit 2: ironse03_cp_cap_3pf             
+-------------------------------------------|-------------------------------------------
+TOP                                        |TOP                                        
+BOT                                        |BOT                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_cp_cap_3pf and ironse03_cp_cap_3pf are equivalent.
+
+Cell ironse03_cp_stage_cell (0) disconnected node: SUB
+Cell ironse03_cp_stage_cell (1) disconnected node: SUB
+Subcircuit summary:
+Circuit 1: ironse03_cp_stage_cell          |Circuit 2: ironse03_cp_stage_cell          
+-------------------------------------------|-------------------------------------------
+pfet_06v0 (2)                              |pfet_06v0 (2)                              
+nfet_06v0 (2)                              |nfet_06v0 (2)                              
+Number of devices: 4                       |Number of devices: 4                       
+Number of nets: 4                          |Number of nets: 4                          
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_cp_stage_cell          |Circuit 2: ironse03_cp_stage_cell          
+-------------------------------------------|-------------------------------------------
+NA                                         |NA                                         
+NB                                         |NB                                         
+VIN                                        |VIN                                        
+VOUT                                       |VOUT                                       
+SUB                                        |SUB                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_cp_stage_cell and ironse03_cp_stage_cell are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_cp2_macro              |Circuit 2: ironse03_cp2_macro              
+-------------------------------------------|-------------------------------------------
+ironse03_cp_cap_3pf (4)                    |ironse03_cp_cap_3pf (4)                    
+ironse03_cp_stage_cell (2)                 |ironse03_cp_stage_cell (2)                 
+Number of devices: 6                       |Number of devices: 6                       
+Number of nets: 10                         |Number of nets: 10                         
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_cp2_macro              |Circuit 2: ironse03_cp2_macro              
+-------------------------------------------|-------------------------------------------
+VIN                                        |VIN                                        
+VOUT                                       |VOUT                                       
+VSS                                        |VSS                                        
+CLK1                                       |CLK1                                       
+CLK2                                       |CLK2                                       
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_cp2_macro and ironse03_cp2_macro are equivalent.
+
+Final result: Circuits match uniquely.
+.

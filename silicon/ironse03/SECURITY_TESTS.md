@@ -1,6 +1,6 @@
-# IronSE-03 (Rev 3.2) — Fail-Closed Fuse & Physical Security Verification Matrix
+# IronSE-03 (Rev 3.5 Wave 7) — Fail-Closed Fuse & Physical Security Verification Matrix
 
-This document enumerates every **fuse-failure, replay, lockout-bypass, side-channel, and fault-injection scenario** explicitly verified in simulation (`sim/`), unbounded formal verification (`formal/`), and GF180MCU synthesis.
+This document enumerates every **fuse-failure, replay, lockout-bypass, side-channel, and fault-injection scenario** explicitly verified in simulation (`sim/`), unbounded formal verification (`formal/`), 10M-trace GPU TVLA (`irongpu-eda`), 11-cell/macro post-layout PEX SPICE (`analog_lvs/`), and GF180MCU synthesis.
 
 ## 1. Fail-Closed Fuse & Anti-Infinite-Guess Tests
 
@@ -26,5 +26,6 @@ This document enumerates every **fuse-failure, replay, lockout-bypass, side-chan
 | **PHYS-02** | **Extreme PUF thermal/aging drift (`7.06%` BER/block)** | `3 × BCH(255, 131, t=18)` corrects 54 simultaneous flips across 765 bits; 19+ flips/block fails closed (`word_out = 0`); `word_out` auto-zeroized after `done`. | `tb_puf_bch` + `tb_ironse03` #4b |
 | **PHYS-03** | **VBAT 1-bit laser flip / VDD-off clamp race** *(Round-1 Audit P0-4)* | `vdd_rst_n` write clamp + duplicated `clean_dr_m/s` latches & independent decoders + invalid-codeword scrub -> `vbat_fault` -> `S_TAMPER`. | `tb_efuse_vbat` + SBY Invariants 5–7 + Composed SBY Properties 1–2 |
 | **PHYS-04** | **Metal5 frontside FIB cut / backside NIR laser** *(Round-1 Audit P0-6)* | 4 independent coprime LFSRs across 0-cycle combinational M5 loops + 8× `(* blackbox *)` NIR photodiodes -> `S_TAMPER` zeroizing ALL secret shares & buffers. | `tb_ironse03` #11, #16 + SBY Invariant 6 |
-| **PHYS-05** | **1st-order DPA & glitch leakage** *(Round-1 P0-3 + Round-2 P0-1)* | Single-domain AND gates clamping EVERY cross-share XOR/compare outside authorized states, 64b/cyc xorshift64 PRNG, 12-cycle registered Kogge-Stone DOM barriers, 1-cycle registered export share barrier, dual-rail comparators. | `tb_sha_hmac_masked` (incl. `unmask_en=0`) + `tb_ironse03` |
+| **PHYS-05** | **1st-order DPA & glitch leakage** *(Round-1 P0-3 + Round-2 P0-1 + Wave 5C/7A)* | Single-domain AND gates clamping EVERY cross-share XOR/compare outside authorized states, 64b/cyc xorshift64 PRNG, byte-serial 9-bit glitch-extended DOM Kogge-Stone SecAdd (4× lower peak `dI/dt`), registered `unmask_en_q` / `pin_cmp_en_q` / `pub_unmask_en_q` barriers, per-round TRNG stall jitter. | `tb_sha_hmac_masked` (incl. `unmask_en=0`) + **10M-trace GPU TVLA (`|t_1| = 2.308 < 4.5` PASS!)** |
 | **PHYS-06** | **AEAD keystream tail reuse & seq wraparound** *(Round-1 P0-2 + Round-2 P2-1)* | Separate HMAC domains `"SE03KS0\0"`/`"SE03KS1\0"` and `"SE03RKS0"`/`"SE03RKS1"` for all 288 bits + session close at `sess_seq == 0xFFFF_FFFE`. | `tb_ironse03` #6 |
+| **PHYS-07** | **Transistor-level mixed-signal fault/soft-blow/NIR-laser signoff** *(Run 4 Analog Library)* | 11/11 real GF180MCU transistor cells & hierarchical macros (`vbat_macro` `47.2 µm` separation `40.1 pA`, `cp2_macro` `8.81 V` 40 MHz zero-ext-cap pump, `plfuse_slice_macro` `43.3 mA` blow + `20 kΩ` soft-blow rejected by strict `>50 kΩ` & counted by loose `>5 kΩ`, `nir_pd_front_macro` `9.61 ns` laser alarm). | `analog_lvs/` (11/11 Netgen LVS + 486-Rule GPU DRC `0` vios + 3-Corner PEX SPICE) |

@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>IronSE-03 Silicon Optimization Loss Curve &amp; IronGPU-EDA</title>
+<style>
+  :root {
+    --bg: #070b14;
+    --panel: #0f1626;
+    --panel2: #141e33;
+    --border: #22304d;
+    --text: #e6eefc;
+    --muted: #8fa3c7;
+    --cyan: #38bdf8;
+    --emerald: #34d399;
+    --amber: #fbbf24;
+    --violet: #a78bfa;
+    --rose: #fb7185;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background: radial-gradient(circle at 18% 0%, #101c36 0%, var(--bg) 52%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 28px 24px 60px;
+    line-height: 1.5;
+  }
+  .container { max-width: 1260px; margin: 0 auto; }
+  header {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-end;
+    gap: 16px; margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid var(--border);
+  }
+  .eyebrow {
+    font-size: 12px; font-weight: 700; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--cyan); margin-bottom: 6px;
+  }
+  h1 {
+    font-size: clamp(24px, 3vw, 34px); font-weight: 800; letter-spacing: -0.02em;
+    background: linear-gradient(90deg, #f8fafc, #7dd3fc 55%, #34d399);
+    -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+  }
+  .subtitle { color: var(--muted); font-size: 14px; margin-top: 6px; }
+  .badges { display: flex; flex-wrap: wrap; gap: 8px; }
+  .badge {
+    font-size: 12px; font-weight: 600; padding: 6px 11px; border-radius: 999px;
+    background: rgba(52, 211, 153, 0.12); color: var(--emerald); border: 1px solid rgba(52, 211, 153, 0.3);
+  }
+  .badge.cyan { background: rgba(56, 189, 248, 0.12); color: var(--cyan); border-color: rgba(56, 189, 248, 0.3); }
+  .badge.violet { background: rgba(167, 139, 250, 0.12); color: var(--violet); border-color: rgba(167, 139, 250, 0.3); }
+
+  .kpis {
+    display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px; margin-bottom: 22px;
+  }
+  .kpi {
+    background: linear-gradient(180deg, var(--panel2), var(--panel));
+    border: 1px solid var(--border); border-radius: 14px; padding: 16px 18px;
+    transition: transform 0.15s ease, border-color 0.15s ease;
+  }
+  .kpi:hover { transform: translateY(-2px); border-color: #36507e; }
+  .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; }
+  .kpi-val { font-size: 26px; font-weight: 800; margin: 4px 0 2px; letter-spacing: -0.02em; }
+  .kpi-sub { font-size: 12.5px; color: var(--emerald); font-weight: 600; }
+
+  .grid-2 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 18px; margin-bottom: 18px; }
+  @media (max-width: 960px) { .grid-2 { grid-template-columns: 1fr; } }
+
+  .card {
+    background: var(--panel); border: 1px solid var(--border); border-radius: 16px;
+    padding: 20px 22px; position: relative;
+  }
+  .card-head {
+    display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+    gap: 10px; margin-bottom: 14px;
+  }
+  .card h2 { font-size: 17px; font-weight: 700; }
+  .card-note { font-size: 12.5px; color: var(--muted); }
+
+  .tabs { display: flex; flex-wrap: wrap; gap: 6px; }
+  .tab {
+    background: #0a1020; color: var(--muted); border: 1px solid var(--border);
+    padding: 6px 12px; border-radius: 8px; font-size: 12.5px; font-weight: 600;
+    cursor: pointer; transition: all 0.15s;
+  }
+  .tab:hover { color: var(--text); border-color: #3b5587; }
+  .tab.active {
+    background: rgba(56, 189, 248, 0.16); color: var(--cyan); border-color: var(--cyan);
+  }
+
+  .chart-wrap { position: relative; width: 100%; }
+  svg { width: 100%; height: auto; display: block; overflow: visible; }
+  .tooltip {
+    position: fixed; pointer-events: none; z-index: 50;
+    background: rgba(9, 14, 26, 0.96); border: 1px solid var(--cyan);
+    border-radius: 10px; padding: 11px 14px; font-size: 12.5px;
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55); max-width: 310px;
+    opacity: 0; transition: opacity 0.12s ease;
+  }
+  .tooltip .t-title { font-weight: 800; color: var(--cyan); margin-bottom: 4px; font-size: 13.5px; }
+  .tooltip .t-row { display: flex; justify-content: space-between; gap: 14px; margin: 2px 0; }
+  .tooltip .t-desc { margin-top: 6px; padding-top: 6px; border-top: 1px solid #1e2c48; color: #cbd5e1; font-size: 12px; }
+
+  .mod-list { display: flex; flex-direction: column; gap: 11px; margin-top: 8px; }
+  .mod-row { display: grid; grid-template-columns: 155px 1fr 78px; align-items: center; gap: 10px; font-size: 12.5px; }
+  .mod-name { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11.8px; color: #dbeafe; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bar-track { background: #0a1020; border-radius: 7px; height: 20px; position: relative; overflow: hidden; border: 1px solid #1a2742; }
+  .bar-old { position: absolute; top: 0; left: 0; height: 100%; background: rgba(148, 163, 184, 0.22); border-right: 2px dashed rgba(148, 163, 184, 0.65); }
+  .bar-new { position: absolute; top: 3px; left: 0; height: 14px; border-radius: 0 5px 5px 0; background: linear-gradient(90deg, #0284c7, #34d399); }
+  .mod-delta { text-align: right; font-weight: 700; font-size: 12px; }
+  .delta-good { color: var(--emerald); }
+  .delta-add { color: var(--amber); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+  th {
+    text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.07em;
+    color: var(--muted); padding: 10px 10px; border-bottom: 1px solid var(--border);
+  }
+  td { padding: 10px 10px; border-bottom: 1px solid rgba(34, 48, 77, 0.55); vertical-align: middle; }
+  tr:hover td { background: rgba(56, 189, 248, 0.05); }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.2px; }
+  .pill {
+    display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11.5px; font-weight: 700;
+    background: rgba(52, 211, 153, 0.14); color: var(--emerald);
+  }
+  .pill.cyan { background: rgba(56, 189, 248, 0.14); color: var(--cyan); }
+  .pill.amber { background: rgba(251, 191, 36, 0.14); color: var(--amber); }
+
+  .gpu-bars { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+  .gpu-row { display: grid; grid-template-columns: 165px 1fr 115px; align-items: center; gap: 12px; font-size: 12.8px; }
+  .gpu-track { background: #0a1020; height: 22px; border-radius: 8px; border: 1px solid #1a2742; overflow: hidden; position: relative; }
+  .gpu-fill { height: 100%; border-radius: 7px; background: linear-gradient(90deg, #6366f1, #38bdf8, #34d399); display: flex; align-items: center; justify-content: flex-end; padding-right: 8px; font-size: 11px; font-weight: 700; color: #05111f; }
+  .footer { margin-top: 22px; text-align: center; color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <div>
+      <div class="eyebrow">GF180MCU Open-GDSII Zero-CPU Secure Element · Overnight Sprint</div>
+      <h1>IronSE-03 Silicon Optimization Loss Curve</h1>
+      <div class="subtitle">Apples-to-apples Yosys + ABC Liberty mapping (<code>gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib</code>, <code>-DGF180_ASIC</code>, incl. all 2,048 PUF ROs) + End-to-End GPU ASIC Flow</div>
+    </div>
+    <div class="badges">
+      <span class="badge">46/46 Unit · 32/32 E2E · 5/5 Formal</span>
+      <span class="badge cyan">10M-Trace TVLA |t₁| = 2.308 &lt; 4.5</span>
+      <span class="badge violet">11/11 Analog LVS + 486-Rule DRC + PEX</span>
+    </div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi">
+      <div class="kpi-label">Total Digital Core Area</div>
+      <div class="kpi-val" style="color: var(--cyan);">2.161 mm²</div>
+      <div class="kpi-sub">↓ 32.0% from 3.179 mm² (-1.018 mm²!)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">GF180MCU Standard Cells</div>
+      <div class="kpi-val" style="color: var(--emerald);">98,928</div>
+      <div class="kpi-sub">↓ 33.1% from 147,956 (&lt;100k barrier!)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Sequential Flip-Flop Area</div>
+      <div class="kpi-val" style="color: var(--violet);">0.697 mm²</div>
+      <div class="kpi-sub">↓ 36.4% from 1.095 mm² (10,936 FFs)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">Est. CMOS Transistors</div>
+      <div class="kpi-val" style="color: var(--amber);">~495k</div>
+      <div class="kpi-sub">↓ ~245k transistors (-33.1%, &lt;500k!)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">64k Antifuse Boot Scan</div>
+      <div class="kpi-val" style="color: var(--emerald);">24 µs</div>
+      <div class="kpi-sub">819× faster (was 19.65 ms)</div>
+    </div>
+  </section>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Compounding Silicon Loss Curve (Rev 3.4 → Wave 7)</h2>
+          <div class="card-note">Hover any point for exact Liberty metrics &amp; architectural breakthrough</div>
+        </div>
+        <div class="tabs" id="metricTabs">
+          <button class="tab active" data-metric="area">Area (mm²)</button>
+          <button class="tab" data-metric="cells">Std Cells</button>
+          <button class="tab" data-metric="seq">Seq FF (mm²)</button>
+          <button class="tab" data-metric="tx">Est. Transistors</button>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <svg id="lossSvg" viewBox="0 0 760 360"></svg>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Per-Module Area Compaction</h2>
+          <div class="card-note">Dashed = Rev 3.4 baseline · Solid = Rev 3.5 Wave 7</div>
+        </div>
+      </div>
+      <div class="mod-list" id="modList"></div>
+      <div style="margin-top: 16px; padding: 11px 13px; border-radius: 10px; background: rgba(52, 211, 153, 0.08); border: 1px solid rgba(52, 211, 153, 0.25); font-size: 12.2px; color: #cbd5e1;">
+        <strong style="color: var(--emerald);">Wave 6–7 Information-Theoretic Floor:</strong> Disjoint boot/key/staging overlays, zero-copy SPI RX, direct-capture response, &amp; gated-wire SHA digest cut <strong>-3,971 FFs</strong> beyond Wave 5C (<strong>-1.018 mm² / -49,028 cells</strong> vs Rev 3.4) while keeping all 7 security audit fixes &amp; 10M-trace TVLA PASS!
+      </div>
+    </div>
+  </div>
+
+  <div class="grid-2" style="grid-template-columns: 1fr 1.15fr;">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>End-to-End GPU ASIC Flow Speedups</h2>
+          <div class="card-note">AMD Radeon AI PRO R9700 (<code>gfx1201</code>) · Log₁₀ Speedup vs CPU</div>
+        </div>
+      </div>
+      <div class="gpu-bars" id="gpuBars"></div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>Wave-by-Wave Engineering Log</h2>
+          <div class="card-note">Every wave 100% unit + E2E + formal verified</div>
+        </div>
+      </div>
+      <div style="overflow-x: auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>Wave</th>
+              <th>Area</th>
+              <th>Cells</th>
+              <th>Key Optimization &amp; Security Gain</th>
+            </tr>
+          </thead>
+          <tbody id="waveTable"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <div class="footer">
+    IronSE-03 (<code>zoan37/ironbond</code>, Rev 3.5 Wave 7, 11/11 Analog LVS/DRC/PEX) &amp; IronGPU-EDA (<code>zoan37/irongpu-eda</code> @ <code>28551f2</code>, 61/61 adversarial + 117/117 KLayout parity) · Drop-in GPU GRT routed 161,742 Rev 3.5 nets in 21.94 s (vs &gt;9 hrs CPU FastRoute)!
+  </div>
+</div>
+
+<div class="tooltip" id="tooltip"></div>
+
+<script>
+const WAVES = [
+  {
+    id: 'Rev 3.4', label: 'Rev 3.4 Baseline', area: 3.179, cells: 147956, seq: 1.095, tx: 740,
+    tag: 'Baseline',
+    desc: 'Triple-mode vault (32k PLFUSE + 64k Antifuse + 64b EEPROM) + 32-bit DOM SHA-256 + 11-stage PUF. 19.65 ms 64k AF boot.'
+  },
+  {
+    id: 'Wave 1', label: 'Rev 3.5 Wave 1', area: 2.997, cells: 137800, seq: 1.092, tx: 689,
+    tag: '819× Boot',
+    desc: 'O(log N) 5-bit windowed binary-search boot scan (19.65 ms → 24 µs on 64k AF, 410× on 32k PLFUSE) + 7-stage high-SNR PUF + PUF-diversified M5 shield.'
+  },
+  {
+    id: 'Wave 2', label: 'Rev 3.5 Wave 2', area: 2.936, cells: 134100, seq: 1.087, tx: 671,
+    tag: 'DPA Jitter',
+    desc: 'Circular-shift W_a/W_b refresh + eliminated 192 temp FFs + per-round 1-bit TRNG stall jitter + unified dual-rail lockstep comparators.'
+  },
+  {
+    id: 'Wave 3', label: 'Rev 3.5 Wave 3', area: 2.933, cells: 133800, seq: 1.071, tx: 669,
+    tag: '-255 FFs',
+    desc: 'Eliminated 255-FF word_out duplicate in ironse03_bch255 (1-cycle gated w_buf) + flat resp_payload_w mux.'
+  },
+  {
+    id: 'Wave 4A', label: 'Rev 3.5 Wave 4A', area: 2.828, cells: 126446, seq: 1.025, tx: 632,
+    tag: '4× Lower dI/dt',
+    desc: 'Byte-serial 9-bit glitch-extended DOM Kogge-Stone SecAdd + zero-duplicate digest_a/b (-782 FFs in SHA-256, 4× lower peak switching current!).'
+  },
+  {
+    id: 'Wave 4BC', label: 'Rev 3.5 Wave 4B+4C', area: 2.697, cells: 118679, seq: 1.005, tx: 593,
+    tag: '-33% BCH',
+    desc: 'Flat post-case vault muxes (-20,700 $pmux bits) + reverse-index in-place BM BCH eliminating v_buf (255 FFs) & T[0:18] (152 FFs).'
+  },
+  {
+    id: 'Wave 5AB', label: 'Rev 3.5 Wave 5A+5B', area: 2.620, cells: 116391, seq: 0.948, tx: 582,
+    tag: '-893 FFs',
+    desc: 'Overlaid disjoint puf_b0..2 onto stage0..2 (-765 FFs) + unified SHA ch/maj/t2 into tmp_a/b (-128 FFs). Minimum area point (-17.6%).'
+  },
+  {
+    id: 'Wave 5C', label: 'Rev 3.5 Wave 5C (Hardened)', area: 2.625, cells: 116690, seq: 0.949, tx: 583,
+    tag: '3-Engine Audit',
+    desc: 'Closed all 7 3-engine audit security items (+0.19% area!): reg pin_cmp_en_q, reg pub_unmask_en_q + S_PAIR_OUT, stage_owner, ST_UNMASK, WIN_CYCLES=255, ST_CTR_PRD pre-read, stage1/2 zeroize.'
+  },
+  {
+    id: 'Wave 6', label: 'Rev 3.5 Wave 6 (Overlays)', area: 2.381, cells: 105256, seq: 0.795, tx: 526,
+    tag: '-2,420 FFs',
+    desc: 'Overlaid disjoint dark_mask/hlp_hash/syn_b0..2 on key regs (1-cyc zeroized), eliminated persistent pair_key_a/b (S_SI_PAIRK, 12 ms faster boot!), eliminated hlp_lat in efuse_ctrl (-25.1% area!).'
+  },
+  {
+    id: 'Wave 7', label: 'Rev 3.5 Wave 7 (<100k!)', area: 2.161, cells: 98928, seq: 0.697, tx: 495,
+    tag: '<100k Cells!',
+    desc: 'Gated-wire sha256:digest (-256 FFs), overlaid nh/nc on io_buf & aead_tag_in on stage2 (-384 FFs), zero-copy ironse03_spi_slave (-448 FFs), direct-capture resp_data (-463 FFs). -32.0% area, -33.1% cells, 10M-trace TVLA |t₁|=2.308 PASS!'
+  }
+];
+
+const METRICS = {
+  area:  { key: 'area',  unit: ' mm²',  fmt: v => v.toFixed(3), min: 2.00, max: 3.30, color: '#38bdf8', label: 'Total Digital Core Area (mm²)' },
+  cells: { key: 'cells', unit: ' cells', fmt: v => v.toLocaleString(), min: 90000, max: 155000, color: '#34d399', label: 'GF180MCU Standard Cells' },
+  seq:   { key: 'seq',   unit: ' mm²',  fmt: v => v.toFixed(3), min: 0.62, max: 1.15, color: '#a78bfa', label: 'Sequential Flip-Flop Area (mm²)' },
+  tx:    { key: 'tx',    unit: 'k FETs', fmt: v => '~' + v + 'k', min: 450, max: 775, color: '#fbbf24', label: 'Estimated CMOS Transistors (thousands)' }
+};
+
+const MODULES = [
+  { name: 'vault_lockstep', oldA: 1.458, newA: 0.957, delta: '-34.4%' },
+  { name: 'sha256_masked',  oldA: 0.610, newA: 0.428, delta: '-29.9%' },
+  { name: 'bch255',         oldA: 0.345, newA: 0.232, delta: '-32.8%' },
+  { name: '2048x PUF ROs',  oldA: 0.229, newA: 0.157, delta: '-31.4%' },
+  { name: 'spi_slave',      oldA: 0.170, newA: 0.122, delta: '-28.5%' },
+  { name: 'hmac_masked',    oldA: 0.102, newA: 0.102, delta: '-0.5%' },
+  { name: 'efuse_ctrl',     oldA: 0.114, newA: 0.074, delta: '-35.0%' },
+  { name: 'antifuse_ctrl',  oldA: 0.018, newA: 0.030, delta: '+0.012 (819×)' }
+];
+
+const GPUS = [
+  { name: 'IronGPU-TVLA (10M)',   speedup: 170000, gpu: '12.37 s', note: '10M tr 1st+2nd-order: |t₁|=2.308 PASS' },
+  { name: 'IronGPU-DRT (TA)',     speedup: 10500,  gpu: '6.85 ms', note: '798k/798k clean' },
+  { name: 'IronGPU-Fill v3',      speedup: 5000,   gpu: '65.2 ms', note: '47/47 DRC clean' },
+  { name: 'IronGPU-RCX (3 PVT)',  speedup: 3915,   gpu: '38.8 ms', note: 'within 3.1% OpenRCX' },
+  { name: 'IronGPU-Antenna3D',    speedup: 3459,   gpu: '238 ms',  note: '30.9M islands' },
+  { name: 'IronGPU-GR (Live ODB)',speedup: 1500,   gpu: '21.94 s', note: '161k nets vs >9h CPU FastRoute!' },
+  { name: 'IronGPU-Density',      speedup: 1057,   gpu: '70.6 ms', note: '7/7 layers, 228 wins' },
+  { name: 'IronGPU-DRCEngine',    speedup: 168,    gpu: '34.1 s',  note: '486/486 rules CLEAN' }
+];
+
+const svg = document.getElementById('lossSvg');
+const tooltip = document.getElementById('tooltip');
+let currentMetric = 'area';
+
+function renderChart(mKey) {
+  currentMetric = mKey;
+  const M = METRICS[mKey];
+  const W = 760, H = 360;
+  const pad = { l: 74, r: 28, t: 28, b: 52 };
+  const pw = W - pad.l - pad.r, ph = H - pad.t - pad.b;
+
+  const xPos = i => pad.l + (i / (WAVES.length - 1)) * pw;
+  const yPos = v => pad.t + (1 - (v - M.min) / (M.max - M.min)) * ph;
+
+  let html = `
+    <defs>
+      <linearGradient id="areaGrad" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${M.color}" stop-opacity="0.34"/>
+        <stop offset="100%" stop-color="${M.color}" stop-opacity="0.01"/>
+      </linearGradient>
+      <filter id="glow">
+        <feGaussianBlur stdDeviation="3.2" result="blur"/>
+        <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    </defs>
+  `;
+
+  // Horizontal grid lines
+  const ticks = 5;
+  for (let k = 0; k <= ticks; k++) {
+    const frac = k / ticks;
+    const val = M.min + frac * (M.max - M.min);
+    const y = yPos(val);
+    html += `<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#1c2a46" stroke-dasharray="4 4"/>`;
+    const lbl = mKey === 'cells' ? Math.round(val / 1000) + 'k' : (mKey === 'tx' ? Math.round(val) + 'k' : val.toFixed(2));
+    html += `<text x="${pad.l - 10}" y="${y + 4}" text-anchor="end" fill="#8fa3c7" font-size="11.5" font-family="ui-monospace, monospace">${lbl}</text>`;
+  }
+
+  // Baseline dashed reference
+  const yBase = yPos(WAVES[0][M.key]);
+  html += `<line x1="${pad.l}" y1="${yBase}" x2="${W - pad.r}" y2="${yBase}" stroke="rgba(251, 113, 133, 0.35)" stroke-dasharray="6 4"/>`;
+  html += `<text x="${W - pad.r}" y="${yBase - 6}" text-anchor="end" fill="#fb7185" font-size="11" font-weight="600">Rev 3.4 Baseline (${M.fmt(WAVES[0][M.key])})</text>`;
+
+  // Path & area fill
+  const pts = WAVES.map((w, i) => [xPos(i), yPos(w[M.key])]);
+  const lineD = pts.map((p, i) => (i === 0 ? 'M' : 'L') + p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+  const areaD = lineD + ` L${pts[pts.length - 1][0].toFixed(1)},${(pad.t + ph).toFixed(1)} L${pts[0][0].toFixed(1)},${(pad.t + ph).toFixed(1)} Z`;
+
+  html += `<path d="${areaD}" fill="url(#areaGrad)"/>`;
+  html += `<path d="${lineD}" fill="none" stroke="${M.color}" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" filter="url(#glow)"/>`;
+
+  // Points & labels
+  WAVES.forEach((w, i) => {
+    const [x, y] = pts[i];
+    const isFinal = i === WAVES.length - 1;
+    const valStr = mKey === 'cells' ? (w.cells / 1000).toFixed(1) + 'k' : (mKey === 'tx' ? w.tx + 'k' : w[M.key].toFixed(3));
+    const yOff = (i === 6) ? 20 : -13;
+    html += `
+      <line x1="${x}" y1="${pad.t + ph}" x2="${x}" y2="${pad.t + ph + 5}" stroke="#33486e"/>
+      <text x="${x}" y="${pad.t + ph + 21}" text-anchor="middle" fill="${isFinal ? '#34d399' : '#94a3b8'}" font-size="11.5" font-weight="${isFinal ? '700' : '500'}">${w.id}</text>
+      <text x="${x}" y="${pad.t + ph + 36}" text-anchor="middle" fill="#64748b" font-size="9.8">${w.tag}</text>
+      <text x="${x}" y="${y + yOff}" text-anchor="middle" fill="${isFinal ? '#34d399' : '#e2e8f0'}" font-size="11.5" font-weight="700" font-family="ui-monospace, monospace">${valStr}</text>
+      <circle cx="${x}" cy="${y}" r="${isFinal ? 7.5 : 5.5}" fill="#070b14" stroke="${isFinal ? '#34d399' : M.color}" stroke-width="3" class="pt" data-idx="${i}" style="cursor:pointer"/>
+      <circle cx="${x}" cy="${y}" r="16" fill="transparent" class="pt" data-idx="${i}" style="cursor:pointer"/>
+    `;
+  });
+
+  svg.innerHTML = html;
+
+  svg.querySelectorAll('.pt').forEach(el => {
+    el.addEventListener('mouseenter', e => {
+      const w = WAVES[+el.dataset.idx];
+      const pct = ((w[M.key] - WAVES[0][M.key]) / WAVES[0][M.key] * 100).toFixed(1);
+      tooltip.innerHTML = `
+        <div class="t-title">${w.label}</div>
+        <div class="t-row"><span>Digital Area:</span><strong class="mono">${w.area.toFixed(3)} mm²</strong></div>
+        <div class="t-row"><span>Standard Cells:</span><strong class="mono">${w.cells.toLocaleString()}</strong></div>
+        <div class="t-row"><span>Seq FF Area:</span><strong class="mono">${w.seq.toFixed(3)} mm²</strong></div>
+        <div class="t-row"><span>Est. Transistors:</span><strong class="mono">~${w.tx}k</strong></div>
+        <div class="t-row"><span>vs Rev 3.4:</span><strong style="color:${pct <= 0 ? '#34d399' : '#fbbf24'}">${pct}%</strong></div>
+        <div class="t-desc">${w.desc}</div>
+      `;
+      tooltip.style.opacity = '1';
+    });
+    el.addEventListener('mousemove', e => {
+      const tx = Math.min(window.innerWidth - 325, e.clientX + 16);
+      const ty = Math.min(window.innerHeight - 200, e.clientY + 14);
+      tooltip.style.left = tx + 'px';
+      tooltip.style.top = ty + 'px';
+    });
+    el.addEventListener('mouseleave', () => { tooltip.style.opacity = '0'; });
+  });
+}
+
+document.getElementById('metricTabs').addEventListener('click', e => {
+  if (!e.target.classList.contains('tab')) return;
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  e.target.classList.add('active');
+  renderChart(e.target.dataset.metric);
+});
+
+// Render module bars
+const maxMod = Math.max(...MODULES.map(m => Math.max(m.oldA, m.newA)));
+document.getElementById('modList').innerHTML = MODULES.map(m => {
+  const wOld = (m.oldA / maxMod * 100).toFixed(1);
+  const wNew = (m.newA / maxMod * 100).toFixed(1);
+  const cls = m.delta.startsWith('-') ? 'delta-good' : (m.delta.startsWith('+') ? 'delta-add' : '');
+  return `
+    <div class="mod-row">
+      <div class="mod-name" title="${m.name}">${m.name}</div>
+      <div class="bar-track" title="Rev 3.4: ${m.oldA.toFixed(3)} mm² → Rev 3.5: ${m.newA.toFixed(3)} mm²">
+        <div class="bar-old" style="width:${wOld}%"></div>
+        <div class="bar-new" style="width:${wNew}%"></div>
+      </div>
+      <div class="mod-delta ${cls}">${m.delta}</div>
+    </div>
+  `;
+}).join('');
+
+// Render GPU speedup bars (log10 scale)
+const maxLog = Math.log10(250000);
+document.getElementById('gpuBars').innerHTML = GPUS.map(g => {
+  const pct = Math.max(18, (Math.log10(g.speedup) / maxLog) * 100).toFixed(1);
+  const spStr = g.speedup >= 1000 ? Math.round(g.speedup).toLocaleString() + '×' : g.speedup + '×';
+  return `
+    <div class="gpu-row">
+      <div class="mono" style="color:#dbeafe;font-weight:600">${g.name}</div>
+      <div class="gpu-track" title="${g.note}">
+        <div class="gpu-fill" style="width:${pct}%">${spStr}</div>
+      </div>
+      <div class="mono" style="text-align:right;color:var(--emerald);font-weight:700">${g.gpu}</div>
+    </div>
+  `;
+}).join('');
+
+// Render wave table
+document.getElementById('waveTable').innerHTML = WAVES.map((w, i) => `
+  <tr>
+    <td><strong>${w.id}</strong></td>
+    <td class="mono">${w.area.toFixed(3)} mm²</td>
+    <td class="mono">${w.cells.toLocaleString()}</td>
+    <td><span class="pill ${i === WAVES.length - 1 ? '' : (i === 0 ? 'amber' : 'cyan')}">${w.tag}</span> <span style="color:#cbd5e1;font-size:12px;">${w.desc}</span></td>
+  </tr>
+`).join('');
+
+renderChart('area');
+</script>
+</body>
+</html>

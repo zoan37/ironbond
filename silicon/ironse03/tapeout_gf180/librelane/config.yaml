@@ -18,9 +18,9 @@ DESIGN_NAME: chip_top
 VERILOG_FILES:
 - dir::../src/chip_top.sv
 - dir::../src/chip_core.sv
-- dir::../../../ironse02/rtl/ironse02_spi_slave.v
 - dir::../../../ironse02/rtl/ironse02_ro_trng.v
 - dir::../../../ironse02/rtl/ironse02_glitch_canary.v
+- dir::../../rtl/ironse03_spi_slave.v
 - dir::../../rtl/ironse03_puf_1024.v
 - dir::../../rtl/ironse03_bch255.v
 - dir::../../rtl/ironse03_efuse_ctrl.v

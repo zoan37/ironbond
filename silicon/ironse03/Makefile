@@ -1,11 +1,11 @@
 # IronSE-03 (Rev 3.2 Hardened) — Self-Contained Verification & Synthesis Makefile
 # Reuses battle-tested IronSE-02 SPI slave, 8-RO TRNG, and glitch canary from ../ironse02/rtl/
 
-IRONSE02_RTL := ../ironse02/rtl/ironse02_spi_slave.v \
-                ../ironse02/rtl/ironse02_ro_trng.v \
+IRONSE02_RTL := ../ironse02/rtl/ironse02_ro_trng.v \
                 ../ironse02/rtl/ironse02_glitch_canary.v
 
-IRONSE03_RTL := rtl/ironse03_puf_1024.v \
+IRONSE03_RTL := rtl/ironse03_spi_slave.v \
+                rtl/ironse03_puf_1024.v \
                 rtl/ironse03_bch255.v \
                 rtl/ironse03_efuse_ctrl.v \
                 rtl/ironse03_antifuse_ctrl.v \

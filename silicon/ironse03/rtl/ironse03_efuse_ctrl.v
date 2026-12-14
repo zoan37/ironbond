@@ -128,7 +128,6 @@ module ironse03_efuse_ctrl #(
     reg [10:0]  pulse_cnt;
     reg [3:0]   dud_retries;
     reg [8:0]   hlp_idx;
-    reg [255:0] hlp_lat;
     reg         req_ee_lat;
     reg         req_af_lat;
 
@@ -185,7 +184,6 @@ module ironse03_efuse_ctrl #(
             pulse_cnt           <= 11'd0;
             dud_retries         <= 4'd0;
             hlp_idx             <= 9'd0;
-            hlp_lat             <= 256'd0;
             req_ee_lat          <= 1'b0;
             req_af_lat          <= 1'b0;
             bs_lo               <= 16'd0;
@@ -202,7 +200,6 @@ module ironse03_efuse_ctrl #(
             op_done           <= 1'b0;
             op_ok             <= 1'b0;
             op_err            <= 1'b0;
-            hlp_lat           <= 256'd0;
             st                <= ST_IDLE;
         end else begin
             op_done     <= 1'b0;
@@ -346,7 +343,6 @@ module ironse03_efuse_ctrl #(
                                     op_done <= 1'b1;
                                 end else begin
                                     op_busy    <= 1'b1;
-                                    hlp_lat    <= helper_hash_in;
                                     req_ee_lat <= req_mode_eeprom;
                                     req_af_lat <= req_mode_antifuse;
                                     hlp_idx    <= 9'd0;
@@ -363,7 +359,7 @@ module ironse03_efuse_ctrl #(
                 ST_BLOW_PRE: begin
                     if (hlp_idx < 9'd256) begin
                         target_addr <= 16'd32 + {7'd0, hlp_idx};
-                        if (hlp_lat[0]) begin
+                        if (helper_hash_in[hlp_idx[7:0]]) begin
                             pulse_cnt <= active_pulse_cycles;
                             st        <= ST_BLOW_PLS;
                         end else begin
@@ -428,7 +424,6 @@ module ironse03_efuse_ctrl #(
                         st      <= ST_IDLE;
                     end else begin
                         helper_hash_out <= {1'b0, helper_hash_out[255:1]};
-                        hlp_lat         <= {1'b0, hlp_lat[255:1]};
                         hlp_idx         <= hlp_idx + 9'd1;
                         st              <= ST_BLOW_PRE;
                     end
@@ -484,7 +479,6 @@ module ironse03_efuse_ctrl #(
                             if (hlp_idx < 9'd256) begin
                                 if (phy_sense_out) begin
                                     helper_hash_out <= {1'b1, helper_hash_out[255:1]};
-                                    hlp_lat         <= {1'b0, hlp_lat[255:1]};
                                     hlp_idx         <= hlp_idx + 9'd1;
                                     st              <= ST_BLOW_PRE;
                                 end else begin

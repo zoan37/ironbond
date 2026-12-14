@@ -1,0 +1,64 @@
+
+Subcircuit summary:
+Circuit 1: ironse03_vbat_latch_cell        |Circuit 2: ironse03_vbat_latch_cell        
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (4)                              |nfet_06v0 (4)                              
+pfet_06v0 (2)                              |pfet_06v0 (2)                              
+Number of devices: 6                       |Number of devices: 6                       
+Number of nets: 6                          |Number of nets: 6                          
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_vbat_latch_cell        |Circuit 2: ironse03_vbat_latch_cell        
+-------------------------------------------|-------------------------------------------
+VBAT                                       |VBAT                                       
+QB                                         |QB                                         
+Q                                          |Q                                          
+SET_DIRTY                                  |SET_DIRTY                                  
+SET_CLEAN                                  |SET_CLEAN                                  
+VSS                                        |VSS                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_vbat_latch_cell and ironse03_vbat_latch_cell are equivalent.
+
+Subcircuit summary:
+Circuit 1: ironse03_vbat_macro             |Circuit 2: ironse03_vbat_macro             
+-------------------------------------------|-------------------------------------------
+ironse03_vbat_latch_cell (4)               |ironse03_vbat_latch_cell (4)               
+Number of devices: 4                       |Number of devices: 4                       
+Number of nets: 18                         |Number of nets: 18                         
+---------------------------------------------------------------------------------------
+Resolving symmetries by property value.
+Resolving symmetries by pin name.
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_vbat_macro             |Circuit 2: ironse03_vbat_macro             
+-------------------------------------------|-------------------------------------------
+QS_CLEAN                                   |QS_CLEAN                                   
+QM_CLEAN                                   |QM_CLEAN                                   
+QS_POR                                     |QS_POR                                     
+QM_POR                                     |QM_POR                                     
+QBS_CLEAN                                  |QBS_CLEAN                                  
+QBM_CLEAN                                  |QBM_CLEAN                                  
+QBS_POR                                    |QBS_POR                                    
+QBM_POR                                    |QBM_POR                                    
+SET_CLEAN_S                                |SET_CLEAN_S                                
+SET_CLEAN_M                                |SET_CLEAN_M                                
+CLR_POR_S                                  |CLR_POR_S                                  
+CLR_POR_M                                  |CLR_POR_M                                  
+SET_DIRTY_S                                |SET_DIRTY_S                                
+SET_DIRTY_M                                |SET_DIRTY_M                                
+SET_POR_S                                  |SET_POR_S                                  
+SET_POR_M                                  |SET_POR_M                                  
+VBAT                                       |VBAT                                       
+VSS                                        |VSS                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_vbat_macro and ironse03_vbat_macro are equivalent.
+
+Final result: Circuits match uniquely.
+.

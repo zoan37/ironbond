@@ -1,0 +1,65 @@
+* NGSPICE file created from ironse03_cp2_macro.ext - technology: gf180mcuD
+
+.subckt ironse03_cp_cap_3pf TOP BOT VSUBS
+X0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
+C0 BOT TOP 4.49508f
+C1 TOP VSUBS 14.4946f
+C2 BOT VSUBS 6.91499f
+.ends
+
+.subckt ironse03_cp_stage_cell SUB VIN VOUT NA NB
+M0 VOUT NB NA VOUT pfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+M1 NB NA VOUT VOUT pfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+M2 VIN NB NA VIN nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+M3 NB NA VIN VIN nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+C0 VOUT VIN 0.52594f
+C1 VOUT NB 2.46024f
+C2 VOUT NA 2.45055f
+C3 VIN NB 1.71119f
+C4 VIN NA 1.7136f
+C5 NB NA 5.71668f
+C6 NA SUB 1.27072f
+C7 NB SUB 1.26285f
+C8 VIN SUB 1.37975f
+C9 VOUT SUB 12.0775f
+.ends
+
+.subckt ironse03_cp2_macro VSS VIN VOUT CLK1 CLK2
+Xu_c2a u_st2/NA CLK2 VSS ironse03_cp_cap_3pf
+Xu_c1a u_st1/NA CLK1 VSS ironse03_cp_cap_3pf
+Xu_c1b u_st1/NB CLK2 VSS ironse03_cp_cap_3pf
+Xu_c2b u_st2/NB CLK1 VSS ironse03_cp_cap_3pf
+Xu_st1 VSS VIN u_st2/VIN u_st1/NA u_st1/NB ironse03_cp_stage_cell
+Xu_st2 VSS u_st2/VIN VOUT u_st2/NA u_st2/NB ironse03_cp_stage_cell
+C0 u_st2/VIN u_st1/NB 0.10924f
+C1 u_st2/VIN u_st1/NA 0.07742f
+C2 u_st2/VIN VOUT 0.07194f
+C3 u_st2/VIN u_st2/NB 0.00797f
+C4 u_st2/VIN u_st2/NA 0.0129f
+C5 u_st2/VIN VIN 0.09755f
+C6 u_st1/NB u_st1/NA 4.37115f
+C7 u_st1/NB CLK2 0.28282f
+C8 u_st1/NB CLK1 0.95097f
+C9 u_st1/NB VIN 0.00153f
+C10 u_st1/NA CLK2 0.16827f
+C11 u_st1/NA CLK1 0.12762f
+C12 u_st1/NA VIN 0.00646f
+C13 VOUT u_st2/NB 0.10924f
+C14 VOUT u_st2/NA 0.08055f
+C15 u_st2/NB u_st2/NA 4.37115f
+C16 u_st2/NB CLK2 0.97965f
+C17 u_st2/NB CLK1 0.14019f
+C18 u_st2/NA CLK2 0.18306f
+C19 u_st2/NA CLK1 0
+C20 CLK2 CLK1 2.21859f
+C21 VIN VSS 0.48775f
+C22 CLK1 VSS -1.39997f
+C23 CLK2 VSS 0.61161f
+C24 u_st2/NA VSS 0.69332f
+C25 u_st2/NB VSS 0.63549f
+C26 VOUT VSS 0.2154f
+C27 u_st1/NA VSS 0.69274f
+C28 u_st1/NB VSS 0.63687f
+C29 u_st2/VIN VSS 0.78706f
+.ends
+

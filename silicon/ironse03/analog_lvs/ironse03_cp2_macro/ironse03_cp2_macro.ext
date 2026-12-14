@@ -1,0 +1,268 @@
+timestamp 1797257927
+version 8.3
+tech gf180mcuD
+style ngspice()
+scale 1000 1 0.5
+resistclasses 1000000 3250000 6300 7000 6300 7000 7300 1000000 60000 185000 60000 185000 6300 7000 6300 7000 6800 7300 350000 310000 1000000 90 90 90 90 40
+use ironse03_cp_cap_3pf u_c2b 1 0 13200 0 1 9600
+use ironse03_cp_cap_3pf u_c2a 1 0 4000 0 1 9600
+use ironse03_cp_cap_3pf u_c1b 1 0 13200 0 1 0
+use ironse03_cp_cap_3pf u_c1a 1 0 4000 0 1 0
+use ironse03_cp_stage_cell u_st2 1 0 0 0 1 10000
+use ironse03_cp_stage_cell u_st1 1 0 0 0 1 0
+port "CLK2" 5 14000 -600 14400 -200 m4
+port "CLK1" 4 4800 -600 5200 -200 m4
+port "VOUT" 3 350 17100 510 17400 m3
+port "VIN" 2 350 -2000 426 -1700 m2
+port "VSS" 1 -1500 5800 -1420 6600 m1
+node "CLK2" 0 357.103 14000 -600 m4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 268000 2140 0 0
+node "CLK1" 0 357.103 4800 -600 m4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 268000 2140 0 0
+node "m4_11700_7870#" 1 1290.6 11700 7870 m4 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1400000 7800 0 0
+node "m3_260_3240#" 2 1633.99 260 3240 m3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 14400 480 14400 480 544800 9320
+node "m3_590_3450#" 12 4661.33 590 3450 m3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 993400 20260 250400 5400 175200 3160
+node "m3_7900_8400#" 4 3891.51 7900 8400 m3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1640000 16800 800000 5600 0 0
+node "m3_260_13240#" 2 1633.99 260 13240 m3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 14400 480 14400 480 544800 9320
+node "m3_590_13450#" 12 4661.33 590 13450 m3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 993400 20260 250400 5400 175200 3160
+node "VOUT" 1 569.697 350 17100 m3 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 176768 3420 0 0 0 0
+node "VIN" 2 775.594 350 -2000 m2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 154888 4228 0 0 0 0 0 0
+node "m2_350_10242#" 4 1257.31 350 10242 m2 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 5776 304 275272 7396 0 0 0 0
+node "VSS" 5 2233.42 -1500 5800 m1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 384000 9760 0 0 0 0 0 0 0 0
+node "w_n840_n840#" 5285 0 -840 -840 pw 0 0 9840000 12920 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+node "w_n840_9160#" 5285 0 -840 9160 pw 0 0 9840000 12920 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+substrate "VSUBS" 0 0 -1073741817 -1073741817 space 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+cap "m3_260_3240#" "m3_590_3450#" 282.294
+cap "m3_260_13240#" "m3_590_13450#" 282.294
+cap "m3_7900_8400#" "m4_11700_7870#" 967.608
+cap "u_st1/VOUT" "u_st1/VIN" 7.94803
+cap "u_st1/VIN" "u_st1/SUB" 76.8882
+cap "u_st1/VOUT" "u_st1/VIN" 0.763734
+cap "u_st1/VOUT" "u_st1/VIN" 88.8405
+cap "u_st1/VIN" "u_st1/SUB" -0.170615
+cap "CLK1" "u_c1a/TOP" 39.9951
+cap "u_c1a/BOT" "CLK2" 26.3782
+cap "u_c1a/BOT" "u_c1b/TOP" 24.4033
+cap "u_c1a/BOT" "CLK2" 23.0594
+cap "u_c1a/BOT" "u_c1b/TOP" 23.421
+cap "CLK2" "u_c1b/TOP" 39.9951
+cap "m3_590_3450#" "u_c1a/BOT" 55.3502
+cap "u_c1a/BOT" "u_c1b/BOT" 45.5958
+cap "m3_590_3450#" "u_c1a/BOT" 54.649
+cap "u_c1a/BOT" "u_c1b/BOT" 40.354
+cap "u_st1/VOUT" "u_st1/NA" 19.0311
+cap "u_st1/VOUT" "u_st1/NB" 13.5869
+cap "w_n840_n840#" "u_st1/NA" 3.69712
+cap "w_n840_n840#" "u_st1/NB" 1.52693
+cap "u_st1/VOUT" "u_st1/NA" 6.68456
+cap "u_st1/VOUT" "u_st1/NB" 5.71139
+cap "u_st1/SUB" "u_st1/NA" 8.09433
+cap "u_st1/SUB" "u_st1/NB" 7.51648
+cap "u_st1/NA" "u_st1/NB" 75.6116
+cap "u_st1/NA" "u_st1/NB" 1.37322
+cap "u_st1/NA" "u_st1/VIN" 2.76061
+cap "u_st1/NA" "u_st1/VOUT" 2.21276
+cap "u_st1/NA" "u_st1/NA" 1.41858
+cap "u_st1/NA" "u_st1/NB" 0.385718
+cap "u_st1/NB" "u_st1/NB" 0.361594
+cap "u_st1/VOUT" "u_st1/SUB" -7.10543e-15
+cap "u_st1/VOUT" "u_st1/NA" 49.489
+cap "u_st1/VOUT" "u_st1/NB" 88.1593
+cap "u_st1/SUB" "u_st1/NA" 29.7528
+cap "u_st1/SUB" "u_st1/NB" 37.5058
+cap "u_st1/VOUT" "m3_590_3450#" 1.78174
+cap "u_st1/SUB" "m3_590_3450#" 1.04138
+cap "m3_590_3450#" "u_c1a/BOT" 69.3416
+cap "m3_590_3450#" "u_c1a/TOP" -2.86437
+cap "u_c1a/BOT" "u_c1a/TOP" 66.6114
+cap "m3_590_3450#" "u_c1a/BOT" 20.8703
+cap "m3_590_3450#" "u_c1a/TOP" 699.941
+cap "u_c1a/BOT" "u_c1a/TOP" 16.3978
+cap "m3_590_3450#" "u_c1a/TOP" 730.459
+cap "m3_590_3450#" "u_c1a/TOP" 730.459
+cap "m3_590_3450#" "u_c1a/TOP" 730.459
+cap "m3_590_3450#" "u_c1a/TOP" 730.459
+cap "m3_590_3450#" "u_c1a/TOP" 392.239
+cap "m3_590_3450#" "u_c1a/BOT" 292.233
+cap "u_c1a/BOT" "u_c1b/BOT" 41.6876
+cap "m3_590_3450#" "u_c1a/TOP" 0.320747
+cap "m3_590_3450#" "u_c1a/BOT" 73.656
+cap "m3_590_3450#" "u_c1b/BOT" 92.5156
+cap "u_c1a/BOT" "u_c1b/BOT" 36.8951
+cap "u_st1/VOUT" "u_st1/SUB" 8.30333
+cap "u_st1/SUB" "u_st1/NA" 0.308471
+cap "u_st1/VOUT" "u_st1/SUB" 7.52144
+cap "u_st1/SUB" "u_st1/NA" 3.12865
+cap "u_st1/SUB" "u_st1/NB" 2.90785
+cap "u_st1/NA" "u_st1/NB" 0.0136882
+cap "u_st1/SUB" "u_st1/NA" 2.29696
+cap "u_st1/SUB" "u_st1/NB" 3.99721
+cap "m3_590_3450#" "u_c1a/BOT" 55.3502
+cap "u_c1a/BOT" "u_c1b/BOT" 45.5958
+cap "m3_590_3450#" "u_c1a/BOT" 54.649
+cap "u_c1a/BOT" "u_c1b/BOT" 40.354
+cap "u_st1/VOUT" "u_st1/SUB" 18.2017
+cap "u_st1/VOUT" "u_st1/SUB" 16.9021
+cap "u_st1/SUB" "u_st1/NA" 0.465894
+cap "m3_590_3450#" "u_c1a/BOT" 55.3502
+cap "u_c1a/BOT" "u_c1b/BOT" 45.5958
+cap "m3_590_3450#" "u_c1a/BOT" 54.649
+cap "u_c1a/BOT" "u_c1b/BOT" 40.354
+cap "u_st1/VOUT" "u_st2/SUB" 4.76701
+cap "u_st1/VOUT" "u_st2/SUB" 4.2376
+cap "m3_7900_8400#" "u_c1a/TOP" 20.4911
+cap "m3_7900_8400#" "u_c1a/TOP" 23.6069
+cap "m3_7900_8400#" "u_c1a/TOP" 23.6069
+cap "m3_7900_8400#" "u_c1a/TOP" 11.129
+cap "u_c1a/TOP" "u_c1a/BOT" 4.61581
+cap "u_c1a/BOT" "u_c1b/BOT" 45.5958
+cap "u_c1a/BOT" "u_c1b/TOP" 53.4894
+cap "m3_7900_8400#" "u_c1b/TOP" 8.09379
+cap "u_c1a/BOT" "u_c1b/BOT" 40.354
+cap "u_c1a/BOT" "u_c1b/TOP" 63.3828
+cap "u_c1b/BOT" "u_c1b/TOP" 23.6069
+cap "u_c1b/BOT" "u_c1b/TOP" 55.1804
+cap "u_st2/VIN" "u_st2/SUB" 45.1648
+cap "m3_7900_8400#" "u_c1a/TOP" 8.67026
+cap "m3_7900_8400#" "u_c1a/BOT" 52.9796
+cap "m3_7900_8400#" "u_c2a/TOP" 2.16561
+cap "m3_7900_8400#" "u_c1a/TOP" 31.9431
+cap "m3_7900_8400#" "u_c1a/BOT" 34.4553
+cap "m3_7900_8400#" "u_c2a/TOP" 7.97855
+cap "m3_7900_8400#" "u_c1a/TOP" 31.9431
+cap "m3_7900_8400#" "u_c1a/BOT" 34.4553
+cap "m3_7900_8400#" "m3_7900_8400#" 3.16329
+cap "m3_7900_8400#" "u_c2a/TOP" 7.97855
+cap "m3_7900_8400#" "u_c1a/TOP" 16.8842
+cap "m3_7900_8400#" "u_c1a/BOT" 26.4084
+cap "m3_7900_8400#" "u_c2a/BOT" 4.53707
+cap "m3_7900_8400#" "u_c2a/TOP" 4.21723
+cap "u_c1a/BOT" "u_c2a/BOT" 19.7389
+cap "u_c1a/BOT" "u_c1b/BOT" 4.88307
+cap "u_c1a/BOT" "u_c1b/TOP" 0.170447
+cap "m3_7900_8400#" "u_c1a/BOT" 1.66909
+cap "m3_7900_8400#" "u_c1b/BOT" 15.4974
+cap "m3_7900_8400#" "u_c1b/TOP" 12.7772
+cap "m3_7900_8400#" "u_c2b/TOP" 3.19142
+cap "u_c1a/BOT" "u_c1b/BOT" 64.7082
+cap "u_c1b/BOT" "m4_11700_7870#" 3.16329
+cap "u_c1b/BOT" "u_c1b/TOP" 31.9431
+cap "u_c1b/BOT" "u_c2b/TOP" 7.97855
+cap "u_c1b/BOT" "u_c1b/TOP" 18.7095
+cap "u_c1b/BOT" "m4_11700_7870#" 13.6021
+cap "u_c1b/BOT" "u_c2b/TOP" 4.67315
+cap "u_st2/VOUT" "u_st2/VIN" 0.976709
+cap "u_st2/VOUT" "u_st2/VIN" 70.9609
+cap "u_st2/VIN" "u_st2/NA" 2.71294
+cap "u_st2/VIN" "u_st2/NB" 3.73319
+cap "u_st2/VIN" "u_st2/NA" 3.73319
+cap "u_st2/VIN" "u_st2/NB" 2.71294
+cap "m3_7900_8400#" "u_c2a/TOP" 51.4618
+cap "m3_7900_8400#" "u_c2a/TOP" 10.6209
+cap "m3_7900_8400#" "m3_7900_8400#" 6.01688
+cap "m3_7900_8400#" "u_c2a/TOP" 10.6209
+cap "m3_7900_8400#" "u_c2a/BOT" 2.74156
+cap "m3_7900_8400#" "u_c2a/TOP" 5.00698
+cap "u_c1a/BOT" "u_c2a/BOT" 54.908
+cap "u_c1a/BOT" "u_c2a/TOP" 0.789135
+cap "u_c2a/BOT" "u_c2b/TOP" 32.3105
+cap "m3_7900_8400#" "u_c1a/BOT" 0.343821
+cap "m3_7900_8400#" "u_c2b/TOP" 3.64144
+cap "u_c1a/BOT" "u_c2a/BOT" 28.8243
+cap "u_c1a/BOT" "u_c2b/TOP" 47.6749
+cap "u_c2a/BOT" "u_c2b/TOP" 31.228
+cap "u_c1b/BOT" "m4_11700_7870#" 6.01688
+cap "u_c1b/BOT" "u_c2b/TOP" 10.6209
+cap "u_c1b/BOT" "m4_11700_7870#" 13.9842
+cap "u_c1b/BOT" "u_c2b/TOP" 9.65236
+cap "m3_590_13450#" "u_c2a/BOT" 55.3502
+cap "u_c2a/BOT" "u_c2b/BOT" 45.5958
+cap "m3_590_13450#" "u_c2a/BOT" 54.649
+cap "u_c2a/BOT" "u_c2b/BOT" 40.354
+cap "u_st2/VOUT" "u_st2/NA" 19.0311
+cap "u_st2/VOUT" "u_st2/NB" 2.08199
+cap "w_n840_9160#" "u_st2/NA" 3.69712
+cap "u_st2/VOUT" "u_st2/NA" 6.68456
+cap "u_st2/SUB" "u_st2/NA" 8.09433
+cap "u_st2/NA" "u_st2/NB" 68.6502
+cap "u_st2/NA" "u_st2/NB" 1.37322
+cap "u_st2/NA" "u_st2/VIN" 2.76061
+cap "u_st2/NA" "u_st2/VOUT" 2.21276
+cap "u_st2/NA" "u_st2/NA" 1.41858
+cap "u_st2/NA" "u_st2/NB" 0.385718
+cap "u_st2/VOUT" "u_st2/NA" 49.5816
+cap "u_st2/VOUT" "u_st2/NB" 0.0208637
+cap "u_st2/SUB" "u_st2/NA" 29.7528
+cap "m3_590_13450#" "u_c2a/TOP" -1.72289
+cap "u_c2a/BOT" "u_c2a/TOP" 66.6114
+cap "m3_590_13450#" "u_c2a/TOP" -15.506
+cap "u_c2a/BOT" "u_c2a/TOP" 16.3978
+cap "m3_590_13450#" "u_c2a/BOT" 55.3502
+cap "u_c2a/BOT" "u_c2b/BOT" 45.5958
+cap "m3_590_13450#" "u_c2a/BOT" 54.649
+cap "u_c2a/BOT" "u_c2b/BOT" 40.354
+cap "u_st2/VOUT" "u_st2/NB" 11.5049
+cap "w_n840_9160#" "u_st2/NB" 1.52693
+cap "u_st2/VOUT" "u_st2/NB" 5.71139
+cap "u_st2/SUB" "u_st2/NA" 2.14858
+cap "u_st2/SUB" "u_st2/NB" 10.4243
+cap "u_st2/NA" "u_st2/NB" 6.96136
+cap "u_st2/NA" "u_st2/NB" 0.0136882
+cap "u_st2/NA" "u_st2/NA" 0.0266432
+cap "u_st2/NB" "u_st2/NB" 0.152693
+cap "u_st2/VOUT" "u_st2/SUB" -1.42109e-14
+cap "u_st2/VOUT" "u_st2/NA" -0.0926328
+cap "u_st2/VOUT" "u_st2/NB" 88.1384
+cap "u_st2/SUB" "u_st2/NA" 2.29696
+cap "u_st2/SUB" "u_st2/NB" 41.503
+cap "u_st2/VOUT" "m3_590_13450#" 1.78174
+cap "u_st2/SUB" "m3_590_13450#" 1.04138
+cap "m3_590_13450#" "u_c2a/BOT" 69.3416
+cap "m3_590_13450#" "u_c2a/TOP" -1.14148
+cap "m3_590_13450#" "u_c2a/BOT" 20.8703
+cap "m3_590_13450#" "u_c2a/TOP" 715.447
+cap "m3_590_13450#" "u_c2a/TOP" 730.459
+cap "m3_590_13450#" "u_c2a/TOP" 730.459
+cap "m3_590_13450#" "u_c2a/TOP" 730.459
+cap "m3_590_13450#" "u_c2a/TOP" 730.459
+cap "m3_590_13450#" "u_c2a/TOP" 392.239
+cap "m3_590_13450#" "u_c2a/BOT" 292.233
+cap "u_c2a/BOT" "u_c2b/BOT" 41.6876
+cap "m3_590_13450#" "u_c2a/TOP" 0.320747
+cap "m3_590_13450#" "u_c2a/BOT" 73.656
+cap "m3_590_13450#" "u_c2b/BOT" 92.5156
+cap "u_c2a/BOT" "u_c2b/BOT" 36.8951
+cap "m3_590_13450#" "u_c2a/BOT" 55.3502
+cap "u_c2a/BOT" "u_c2b/BOT" 45.5958
+cap "m3_590_13450#" "u_c2a/BOT" 54.649
+cap "u_c2a/BOT" "u_c2b/BOT" 40.354
+cap "u_st2/VOUT" "u_st2/NA" 3.12969
+cap "u_c2a/BOT" "u_c2b/BOT" 43.9652
+cap "u_c2a/BOT" "u_c2b/TOP" 45.7527
+cap "u_c2a/BOT" "u_c2b/BOT" 38.6246
+cap "u_c2a/BOT" "u_c2b/TOP" 44.4999
+merge "u_c2b/VSUBS" "u_c2a/VSUBS" -200.248 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -9600 -560 0 0 0 0 0 0 0 0
+merge "u_c2a/VSUBS" "u_st2/SUB"
+merge "u_st2/SUB" "u_c1b/VSUBS"
+merge "u_c1b/VSUBS" "VSS"
+merge "VSS" "u_c1a/VSUBS"
+merge "u_c1a/VSUBS" "u_st1/SUB"
+merge "u_st1/SUB" "VSUBS"
+merge "u_st2/VIN" "w_n840_9160#" -575.353 0 0 -12693600 -17700 0 0 0 0 0 0 -103104 -2864 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -65872 -2864 -5776 -304 -5776 -304 0 0 0 0
+merge "w_n840_9160#" "u_st1/VOUT"
+merge "u_st1/VOUT" "m2_350_10242#"
+merge "u_c1a/TOP" "u_st1/NA" -985.294 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -9120 -392 0 0 -254400 -4360
+merge "u_st1/NA" "m3_260_3240#"
+merge "u_c2b/BOT" "u_c1a/BOT" -3047.67 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -1087200 -10900 0 0
+merge "u_c1a/BOT" "m4_11700_7870#"
+merge "m4_11700_7870#" "CLK1"
+merge "u_c1b/TOP" "u_st1/NB" -4077.43 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -990392 -20196 -41400 -1120 -175200 -3160
+merge "u_st1/NB" "m3_590_3450#"
+merge "u_st2/VOUT" "VOUT" -354.295 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -76608 -2168 0 0 0 0
+merge "u_c2b/TOP" "u_st2/NB" -4078.81 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -990392 -20196 -41400 -1120 -175200 -3160
+merge "u_st2/NB" "m3_590_13450#"
+merge "u_c2a/BOT" "u_c1b/BOT" -3637 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -840000 -8400 -909720 -9541 0 0
+merge "u_c1b/BOT" "m3_7900_8400#"
+merge "m3_7900_8400#" "CLK2"
+merge "u_st1/VIN" "VIN" -364.565 0 0 -12201600 -17300 0 0 0 0 0 0 -74304 -2064 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -47472 -2064 -5776 -304 0 0 0 0 0 0
+merge "VIN" "w_n840_n840#"
+merge "u_c2a/TOP" "u_st2/NA" -982.958 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 -9120 -392 0 0 -254400 -4360
+merge "u_st2/NA" "m3_260_13240#"

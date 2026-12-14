@@ -332,7 +332,7 @@ module ironse03_top #(
     wire [5:0]   v_resp_len;
     wire [447:0] v_resp_data;
 
-    ironse02_spi_slave u_spi (
+    ironse03_spi_slave u_spi (
         .clk         (clk),
         .rst_n       (rst_n),
         .wipe        (tamper_alarm),

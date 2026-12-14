@@ -1,0 +1,16 @@
+* Golden Hierarchical Schematic: IronSE-03 24-Transistor Laser-Separated Dual-Rail VBAT Macro
+.subckt ironse03_vbat_latch_cell Q QB SET_CLEAN SET_DIRTY VBAT VSS
+Mpa  Q  QB        VBAT VBAT pfet_06v0 w=1.0u l=1.0u
+Mna  Q  QB        VSS  VSS  nfet_06v0 w=0.6u l=1.0u
+Mpb  QB Q         VBAT VBAT pfet_06v0 w=1.0u l=1.0u
+Mnb  QB Q         VSS  VSS  nfet_06v0 w=0.6u l=1.0u
+Mnsc Q  SET_CLEAN VSS  VSS  nfet_06v0 w=1.2u l=1.0u
+Mnsd QB SET_DIRTY VSS  VSS  nfet_06v0 w=1.2u l=1.0u
+.ends
+
+.subckt ironse03_vbat_macro QM_CLEAN QBM_CLEAN SET_CLEAN_M SET_DIRTY_M QS_CLEAN QBS_CLEAN SET_CLEAN_S SET_DIRTY_S QM_POR QBM_POR CLR_POR_M SET_POR_M QS_POR QBS_POR CLR_POR_S SET_POR_S VBAT VSS
+Xclean_m QM_CLEAN QBM_CLEAN SET_CLEAN_M SET_DIRTY_M VBAT VSS ironse03_vbat_latch_cell
+Xclean_s QS_CLEAN QBS_CLEAN SET_CLEAN_S SET_DIRTY_S VBAT VSS ironse03_vbat_latch_cell
+Xpor_m   QM_POR   QBM_POR   CLR_POR_M   SET_POR_M   VBAT VSS ironse03_vbat_latch_cell
+Xpor_s   QS_POR   QBS_POR   CLR_POR_S   SET_POR_S   VBAT VSS ironse03_vbat_latch_cell
+.ends

@@ -30,7 +30,7 @@ module ironse03_sha256_masked (
     input  wire [2:0]   jitter_bits,  // TRNG start jitter (0..7 cycles)
     output wire [255:0] digest_a,     // Share A of 256-bit digest (directly from h0_a..h7_a!)
     output wire [255:0] digest_b,     // Share B of 256-bit digest (directly from h0_b..h7_b!)
-    output reg  [255:0] digest,       // Registered recombined digest (ONLY updated when unmask_en==1!)
+    output wire [255:0] digest,       // Wave 7A: Gated wire driven by registered unmask_en_q (-256 FFs!)
     output reg          done,
     output wire         busy
 );
@@ -200,7 +200,6 @@ module ironse03_sha256_masked (
     localparam [4:0] ST_ADD_W2     = 5'd16;
     localparam [4:0] ST_ADD_W3     = 5'd17;
     localparam [4:0] ST_FINAL_ADD  = 5'd18;
-    localparam [4:0] ST_UNMASK     = 5'd19; // Registered 1-cycle unmask barrier (immune to fin_idx glitch!)
 
     reg [4:0]  st;
     reg [5:0]  round;
@@ -264,10 +263,12 @@ module ironse03_sha256_masked (
                         (st == ST_FINAL_ADD);
 
     integer i;
-    // Audit Wave 5C P1-2 FIX: Registered 1-bit unmask_en_q eliminates fin_idx 3->4 / 5->6 glitch leak!
+    // Audit Wave 5C P1-2 + Wave 7A FIX: Registered 1-bit unmask_en_q eliminates BOTH fin_idx glitch leak
+    // AND the redundant 256-FF output `digest` register (h0..h7 are stationary in ST_IDLE when unmask_en_q==1!)
     (* keep = "true", dont_touch = "true" *) reg unmask_en_q;
     (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_a = {h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, h7_a} & {256{unmask_en_q}};
     (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_b = {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b} & {256{unmask_en_q}};
+    assign digest = u_dig_a ^ u_dig_b;
 
     always @(posedge clk) begin
         if (!rst_n || wipe) begin
@@ -283,7 +284,6 @@ module ironse03_sha256_masked (
             unmask_lat  <= 1'b0;
             unmask_en_q <= 1'b0;
             done        <= 1'b0;
-            digest     <= 256'd0;
             prng_s     <= 64'hA5C3_96F0_5A3C_690F;
             decoy_reg  <= 32'd0;
             d0_00 <= 9'd0; d0_01 <= 9'd0; d0_10 <= 9'd0; d0_11 <= 9'd0;
@@ -353,7 +353,8 @@ module ironse03_sha256_masked (
 
             case (st)
                 ST_IDLE: if (start) begin
-                    unmask_lat <= unmask_en;
+                    unmask_lat  <= unmask_en;
+                    unmask_en_q <= 1'b0;
                     if (init_iv) begin
                         h0_a <= 32'h6a09e667; h0_b <= 32'd0;
                         h1_a <= 32'hbb67ae85; h1_b <= 32'd0;
@@ -538,26 +539,14 @@ module ironse03_sha256_masked (
                         3'd5: begin h5_a <= add_sum_a; h5_b <= add_sum_b; end
                         3'd6: begin h6_a <= add_sum_a; h6_b <= add_sum_b; end
                         3'd7: begin
-                            h7_a <= add_sum_a;
-                            h7_b <= add_sum_b;
-                            if (unmask_lat) begin
-                                unmask_en_q <= 1'b1;
-                                st          <= ST_UNMASK;
-                            end else begin
-                                digest <= 256'd0;
-                                done   <= 1'b1;
-                                st     <= ST_IDLE;
-                            end
+                            h7_a        <= add_sum_a;
+                            h7_b        <= add_sum_b;
+                            unmask_en_q <= unmask_lat;
+                            done        <= 1'b1;
+                            st          <= ST_IDLE;
                         end
                     endcase
                     if (fin_idx < 3'd7) fin_idx <= fin_idx + 3'd1;
-                end
-
-                ST_UNMASK: begin
-                    unmask_en_q <= 1'b0;
-                    digest      <= u_dig_a ^ u_dig_b;
-                    done        <= 1'b1;
-                    st          <= ST_IDLE;
                 end
 
                 default: st <= ST_IDLE;

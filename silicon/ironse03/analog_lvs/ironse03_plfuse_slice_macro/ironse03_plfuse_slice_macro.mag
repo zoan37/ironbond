@@ -1,0 +1,77 @@
+magic
+tech gf180mcuD
+magscale 1 10
+timestamp 1797258294
+<< checkpaint >>
+rect 3522 4406 9470 5006
+rect -2078 -2078 9470 4406
+rect 2940 -2330 7710 -2078
+<< metal1 >>
+rect 5880 2905 6080 2951
+rect 4680 2305 5050 2351
+rect 2000 2187 2600 2244
+rect 4950 962 5050 2305
+rect 6006 1050 6146 1052
+rect 5830 973 5900 1019
+rect 6006 998 6024 1050
+rect 6076 998 6146 1050
+rect 6006 996 6146 998
+rect 7050 973 7140 1019
+rect 4950 910 4974 962
+rect 5026 910 5050 962
+rect 4950 -220 5050 910
+rect 5600 -220 5700 23
+rect 4950 -320 5700 -220
+<< via1 >>
+rect 6024 998 6076 1050
+rect 4974 910 5026 962
+<< metal2 >>
+rect 4362 1726 4438 1738
+rect 4362 1674 4374 1726
+rect 4426 1674 4438 1726
+rect 4362 1662 4438 1674
+rect 6194 1320 6270 1480
+rect 6012 1050 6088 1062
+rect 4560 962 5060 1020
+rect 6012 998 6024 1050
+rect 6076 998 6088 1050
+rect 6012 986 6088 998
+rect 4560 910 4974 962
+rect 5026 910 5060 962
+rect 4560 850 5060 910
+<< via2 >>
+rect 4374 1674 4426 1726
+rect 6024 998 6076 1050
+<< metal3 >>
+rect 4362 1726 4438 1738
+rect 4362 1674 4374 1726
+rect 4426 1674 4438 1726
+rect 4362 1062 4438 1674
+rect 4362 1050 6088 1062
+rect 4362 998 6024 1050
+rect 6076 998 6088 1050
+rect 4362 986 6088 998
+use ironse03_sense_cmp_cell  u_cmp /work/ironse03_sense_cmp_cell
+timestamp 1797215019
+transform 1 0 5600 0 1 0
+box -68 -68 1860 2996
+use ironse03_plfuse_blow_driver  u_drv /work/ironse03_plfuse_blow_driver
+timestamp 1797215016
+transform 1 0 0 0 1 0
+box -68 -68 4748 2396
+<< labels >>
+rlabel metal2 4362 1662 4438 1738 0 FUSE_BOT
+port 1 nsew
+rlabel metal1 5100 -320 5560 -220 0 VSS
+port 2 nsew
+rlabel metal1 2000 2187 2600 2244 0 PROG_EN
+port 3 nsew
+rlabel metal1 5830 973 5900 1019 0 VREF_MARGIN
+port 4 nsew
+rlabel metal1 7050 973 7140 1019 0 VBIAS
+port 5 nsew
+rlabel metal2 6194 1320 6270 1480 0 OUT_B
+port 6 nsew
+rlabel metal1 5880 2905 6080 2951 0 VDD
+port 7 nsew
+<< end >>
