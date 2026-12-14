@@ -57,10 +57,20 @@ module ironse03_bch255 (
         end
     endfunction
 
+    // Wave 10B: Pure 12-XOR linear GF(2^8) squaring matrix mod 0x11D (Bitwuzla-verified!)
     function [7:0] gf_sq;
         input [7:0] a;
         begin
-            gf_sq = gf_mul(a, a);
+            gf_sq = {
+                a[6],
+                a[3] ^ a[5] ^ a[6],
+                a[5],
+                a[2] ^ a[4] ^ a[5] ^ a[7],
+                a[4] ^ a[6],
+                a[1] ^ a[4] ^ a[5] ^ a[6],
+                a[7],
+                a[0] ^ a[4] ^ a[6] ^ a[7]
+            };
         end
     endfunction
 
@@ -144,14 +154,22 @@ module ironse03_bch255 (
     reg [7:0]   chien_xp;        // (alpha^{-i})^k
     reg [7:0]   chien_val;
     reg [4:0]   chien_k;
+    reg         chien_sub;       // Wave 10B: 2-phase Chien tap shares ONE single gf_mul!
     reg [4:0]   nerr_q;
 
     // alpha^{-1} in GF(2^8) mod 0x11D: 2 * 0x8E = 0x11C ^ 0x11D = 0x01!
     localparam [7:0] ALPHA_INV = 8'h8E;
 
-    // Shared GF multiplier inputs (1 single multiplier for the entire core!)
+    // Wave 10B: Single shared S[0:35] & C[0:18] read muxes + SINGLE gf_mul for entire BCH core!
     wire        bm_upd_hit = ({1'b0, bm_i} >= m_reg);
     wire [4:0]  bm_b_idx   = bm_i - m_reg[4:0];
+    wire [5:0]  s_rd_idx   = (st == ST_SYN_EVEN) ? syn_j :
+                             (st == ST_BM_DISC && bm_i <= L_reg) ? (bm_n - {1'b0, bm_i}) :
+                                                                   (bm_n + 6'd1);
+    wire [7:0]  s_rd_val   = (s_rd_idx < 6'd36) ? S[s_rd_idx] : 8'd0;
+    wire [4:0]  c_rd_idx   = (st == ST_CHIEN_EVAL) ? chien_k : bm_i;
+    wire [7:0]  c_rd_val   = (c_rd_idx < 5'd19) ? C[c_rd_idx] : 8'd0;
+
     reg [7:0] mul_a, mul_b;
     wire [7:0] mul_p = gf_mul(mul_a, mul_b);
 
@@ -160,19 +178,21 @@ module ironse03_bch255 (
         mul_b = 8'd0;
         case (st)
             ST_SYN_ODD:    begin mul_a = syn_acc; mul_b = alpha_odd(syn_j[4:0]); end
-            ST_BM_DISC:    if (bm_i <= L_reg) begin mul_a = C[bm_i]; mul_b = S[bm_n - {1'b0, bm_i}]; end
+            ST_BM_DISC:    if (bm_i <= L_reg) begin mul_a = c_rd_val; mul_b = s_rd_val; end
             ST_BM_INV:     begin mul_a = (inv_step == 3'd7) ? d_reg : inv_acc; mul_b = (inv_step == 3'd7) ? inv_acc : inv_pow; end
             ST_BM_UPD:     if (bm_upd_hit) begin mul_a = coef_reg; mul_b = B[bm_b_idx]; end
             ST_CHIEN_EVAL: begin
-                if (chien_k <= L_reg) begin mul_a = C[chien_k]; mul_b = chien_xp; end
-                else                  begin mul_a = chien_alpha_inv; mul_b = ALPHA_INV; end
+                if (chien_k <= L_reg) begin
+                    if (!chien_sub) begin mul_a = c_rd_val; mul_b = chien_xp; end
+                    else            begin mul_a = chien_xp; mul_b = chien_alpha_inv; end
+                end else begin
+                    mul_a = chien_alpha_inv; mul_b = ALPHA_INV;
+                end
             end
             default: ;
         endcase
     end
 
-    // Second tiny GF multiply for Chien xp *= alpha_inv
-    wire [7:0] chien_xp_next = gf_mul(chien_xp, chien_alpha_inv);
     wire [5:0] bm_l_new      = bm_n + 6'd1 - {1'b0, L_reg};
 
     integer ii;
@@ -210,6 +230,7 @@ module ironse03_bch255 (
             chien_xp        <= 8'd1;
             chien_val       <= 8'd0;
             chien_k         <= 5'd0;
+            chien_sub       <= 1'b0;
             nerr_q          <= 5'd0;
             for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
             for (ii = 0; ii < 19; ii = ii + 1) begin
@@ -278,7 +299,7 @@ module ironse03_bch255 (
                 // Derive all 18 even syndromes via binary property S[2k] = S[k]^2 (18 cycles!)
                 ST_SYN_EVEN: begin
                     // S_math[2k] = S[2k - 1] = gf_sq(S[k - 1]), for k = syn_j + 1 (1..18)
-                    S[{syn_j[4:0], 1'b1}] <= gf_sq(S[syn_j[4:0]]);
+                    S[{syn_j[4:0], 1'b1}] <= gf_sq(s_rd_val);
                     if (syn_j == 6'd17) begin
                         // Initialize Berlekamp-Massey polynomials
                         for (ii = 0; ii < 19; ii = ii + 1) begin
@@ -311,13 +332,14 @@ module ironse03_bch255 (
                                 chien_xp        <= 8'd1;
                                 chien_val       <= 8'd0;
                                 chien_k         <= 5'd0;
+                                chien_sub       <= 1'b0;
                                 bit_pos         <= 8'd0;
                                 nerr_q          <= 5'd0;
                                 st              <= ST_CHIEN_EVAL;
                             end else begin
                                 bm_n  <= bm_n + 6'd1;
                                 bm_i  <= 5'd1;
-                                d_reg <= S[bm_n + 6'd1];
+                                d_reg <= s_rd_val;
                             end
                         end else if (({1'b0, L_reg, 1'b0} <= {1'b0, bm_n}) && (bm_l_new > 6'd18)) begin
                             // L_new = n + 1 - L exceeds t=18 -> immediate fail-closed zeroization!
@@ -357,8 +379,8 @@ module ironse03_bch255 (
                 // Since m_reg >= 1, B[j - m_reg] is strictly below j (unmodified!), so we can
                 // simultaneously update C[j] ^= coef*B[j-m] AND copy old C[j] -> B[j] (zero T[0:18]!)
                 ST_BM_UPD: begin
-                    if (bm_upd_hit) C[bm_i] <= C[bm_i] ^ mul_p;
-                    if (bm_branch)  B[bm_i] <= C[bm_i];
+                    if (bm_upd_hit) C[bm_i] <= c_rd_val ^ mul_p;
+                    if (bm_branch)  B[bm_i] <= c_rd_val;
                     if (bm_i == 5'd0) begin
                         if (bm_branch) begin
                             L_reg <= bm_l_new[4:0];
@@ -372,13 +394,14 @@ module ironse03_bch255 (
                             chien_xp        <= 8'd1;
                             chien_val       <= 8'd0;
                             chien_k         <= 5'd0;
+                            chien_sub       <= 1'b0;
                             bit_pos         <= 8'd0;
                             nerr_q          <= 5'd0;
                             st              <= ST_CHIEN_EVAL;
                         end else begin
                             bm_n  <= bm_n + 6'd1;
                             bm_i  <= 5'd1;
-                            d_reg <= S[bm_n + 6'd1];
+                            d_reg <= s_rd_val;
                             st    <= ST_BM_DISC;
                         end
                     end else begin
@@ -386,12 +409,17 @@ module ironse03_bch255 (
                     end
                 end
 
-                // Chien search: evaluate C(alpha^{-i}) for i = 0..254 (cyclic right-rotate flips bit[0] -> bit[254]!)
+                // Chien search: evaluate C(alpha^{-i}) for i = 0..254 (2-phase shared single gf_mul!)
                 ST_CHIEN_EVAL: begin
                     if (chien_k <= L_reg) begin
-                        chien_val <= chien_val ^ mul_p;
-                        chien_xp  <= chien_xp_next;
-                        chien_k   <= chien_k + 5'd1;
+                        if (!chien_sub) begin
+                            chien_val <= chien_val ^ mul_p;
+                            chien_sub <= 1'b1;
+                        end else begin
+                            chien_xp  <= mul_p;
+                            chien_k   <= chien_k + 5'd1;
+                            chien_sub <= 1'b0;
+                        end
                     end else begin
                         if (chien_val == 8'd0 && L_reg != 5'd0) begin
                             w_buf  <= {~w_buf[0], w_buf[254:1]};
@@ -410,6 +438,7 @@ module ironse03_bch255 (
                             chien_xp        <= 8'd1;
                             chien_val       <= 8'd0;
                             chien_k         <= 5'd0;
+                            chien_sub       <= 1'b0;
                         end
                     end
                 end

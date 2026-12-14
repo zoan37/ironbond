@@ -1,0 +1,21 @@
+[tasks]
+bmc
+cover
+
+[options]
+bmc: mode bmc
+bmc: depth 24
+cover: mode cover
+cover: depth 96
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+read -formal ironse03_spi_slave.v
+read -formal ironse03_spi.v
+prep -top ironse03_spi_formal
+
+[files]
+../rtl/ironse03_spi_slave.v
+ironse03_spi.v

@@ -201,7 +201,7 @@ module ironse03_vault_ift_formal (
     wire          v0_pin_cmp, v1_pin_cmp, v0_eq_pm, v1_eq_pm, v0_eq_ps, v1_eq_ps;
     wire [255:0]  v0_mkey, v1_mkey, v0_pinh, v1_pinh, v0_pguess, v1_pguess;
     wire [511:0]  v0_mkey_sh, v1_mkey_sh, v0_pinh_sh, v1_pinh_sh;
-    wire [239:0]  v0_ctrl, v1_ctrl;
+    wire [244:0]  v0_ctrl, v1_ctrl;
     wire [1055:0] v0_buf, v1_buf;
     wire [2303:0] v0_key, v1_key;
     wire [168:0]  v0_hm_in, v1_hm_in;

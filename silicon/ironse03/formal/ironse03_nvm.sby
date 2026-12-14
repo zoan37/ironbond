@@ -1,0 +1,45 @@
+[tasks]
+efuse_bmc
+efuse_cover
+bsearch_bmc
+bsearch_cover
+
+[options]
+efuse_bmc: mode bmc
+efuse_bmc: depth 28
+efuse_cover: mode cover
+efuse_cover: depth 26
+bsearch_bmc: mode bmc
+bsearch_bmc: depth 85
+bsearch_cover: mode cover
+bsearch_cover: depth 85
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+efuse_bmc:
+read -formal ironse03_efuse_ctrl.v
+read -formal ironse03_nvm.v
+prep -top ironse03_efuse_ctrl_formal
+--
+efuse_cover:
+read -formal ironse03_efuse_ctrl.v
+read -formal ironse03_nvm.v
+prep -top ironse03_efuse_ctrl_formal
+--
+bsearch_bmc:
+read -formal ironse03_antifuse_ctrl.v
+read -formal ironse03_nvm.v
+prep -top ironse03_bsearch_formal
+--
+bsearch_cover:
+read -formal ironse03_antifuse_ctrl.v
+read -formal ironse03_nvm.v
+prep -top ironse03_bsearch_formal
+--
+
+[files]
+../rtl/ironse03_efuse_ctrl.v
+../rtl/ironse03_antifuse_ctrl.v
+ironse03_nvm.v

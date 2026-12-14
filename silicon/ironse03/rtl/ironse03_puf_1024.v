@@ -155,24 +155,26 @@ module ironse03_puf_1024 #(
     reg [2:0]  vote_ones;
     reg [15:0] min_margin_q;
 
-    // 32 rows x 32 cols = 1,024 matched 11-stage RO pairs (compact ~0.20 mm^2 on GF180MCU!)
+    // 32 rows x 32 cols = 1,024 matched 7-stage RO pairs (Wave 10A: quiescent-0 inv_1 isolation
+    // eliminates 2,112 redundant output-gating ANDs + 1,024 3-input enable legs + 4,096 iso transistors!)
     wire [31:0] row_out_a, row_out_b;
     genvar r, c;
     generate
         for (r = 0; r < 32; r = r + 1) begin : gen_row
+            wire        row_en = ro_run_q & row_sel_q[r];
             wire [31:0] col_a, col_b;
             for (c = 0; c < 32; c = c + 1) begin : gen_col
-                wire en_rc = ro_run_q & row_sel_q[r] & col_sel_q[c];
+                wire en_rc = row_en & col_sel_q[c];
                 ironse03_ro_ring11 u_a (.en(en_rc), .osc_out(col_a[c]));
                 ironse03_ro_ring11 u_b (.en(en_rc), .osc_out(col_b[c]));
             end
-            assign row_out_a[r] = |(col_a & col_sel_q);
-            assign row_out_b[r] = |(col_b & col_sel_q);
+            assign row_out_a[r] = |col_a;
+            assign row_out_b[r] = |col_b;
         end
     endgenerate
 
-    wire cur_a = |(row_out_a & row_sel_q);
-    wire cur_b = |(row_out_b & row_sel_q);
+    wire cur_a = |row_out_a;
+    wire cur_b = |row_out_b;
 
     // 16-bit raw RO async ripple counters (read strictly static after 6 settle clks!)
     wire [15:0] cnt_a_raw, cnt_b_raw;
@@ -334,7 +336,7 @@ module ironse03_ro_ring11 (
             (* keep = "true", dont_touch = "true" *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_inv (.I(n[i]), .ZN(n[i+1]));
         end
     endgenerate
-    (* keep = "true", dont_touch = "true" *) gf180mcu_fd_sc_mcu7t5v0__buf_1 u_iso (.I(n[6]), .Z(osc_out));
+    (* keep = "true", dont_touch = "true" *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_iso (.I(n[6]), .ZN(osc_out));
 `else
     (* keep = "true", dont_touch = "true" *) wire [6:0] n;
     assign n[0] = ~(en & n[6]);
@@ -344,7 +346,7 @@ module ironse03_ro_ring11 (
             assign n[i+1] = ~n[i];
         end
     endgenerate
-    assign osc_out = n[6];
+    assign osc_out = ~n[6];
 `endif
 endmodule
 

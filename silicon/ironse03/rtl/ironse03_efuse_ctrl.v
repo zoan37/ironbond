@@ -76,6 +76,7 @@ module ironse03_efuse_ctrl #(
 `endif
 
     reg [7:0] lock_bits_q;
+    reg       paired_lock_sticky;
     reg [3:0] mode_ee_bits_q;
     reg [3:0] mode_af_bits_q;
 
@@ -88,7 +89,7 @@ module ironse03_efuse_ctrl #(
     wire [2:0] af_pop   = {2'd0, mode_af_bits_q[0]} + {2'd0, mode_af_bits_q[1]} +
                           {2'd0, mode_af_bits_q[2]} + {2'd0, mode_af_bits_q[3]};
 
-    assign paired_lock     = (lock_pop >= 4'd2);
+    assign paired_lock     = paired_lock_sticky | (lock_pop >= 4'd2);
     assign mode_eeprom     = (mode_pop >= 3'd2);
     assign mode_antifuse   = (af_pop   >= 3'd2);
     assign fuses_remaining = (fuse_F >= CTR_LIMIT) ? 16'd0 : (CTR_LIMIT - fuse_F);
@@ -166,6 +167,7 @@ module ironse03_efuse_ctrl #(
             qa_strict_out       <= 1'b0;
             helper_hash_out     <= 256'd0;
             lock_bits_q         <= 8'd0;
+            paired_lock_sticky  <= 1'b0;
             mode_ee_bits_q      <= 4'd0;
             mode_af_bits_q      <= 4'd0;
             fuse_F              <= 16'd0;
@@ -203,6 +205,7 @@ module ironse03_efuse_ctrl #(
             op_err            <= 1'b0;
             st                <= ST_IDLE;
         end else begin
+            if (lock_pop >= 4'd2) paired_lock_sticky <= 1'b1;
             op_done     <= 1'b0;
             phy_prog_en <= 1'b0;
             phy_read_en <= 1'b0;
@@ -305,7 +308,6 @@ module ironse03_efuse_ctrl #(
                             OP_RESCAN: begin
                                 op_busy         <= 1'b1;
                                 scan_addr       <= 16'd32;
-                                fuse_F          <= 16'd0;
                                 helper_hash_out <= 256'd0;
                                 lock_bits_q     <= 8'd0;
                                 mode_ee_bits_q  <= 4'd0;

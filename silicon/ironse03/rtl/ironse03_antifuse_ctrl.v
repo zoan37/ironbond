@@ -220,7 +220,6 @@ module ironse03_antifuse_ctrl #(
                         case (op_code)
                             OP_RESCAN: begin
                                 op_busy   <= 1'b1;
-                                af_fuse_F <= 16'd0;
                                 bs_lo     <= 16'd0;
                                 bs_hi     <= CTR_LIMIT;
                                 st        <= ST_BS_STEP;

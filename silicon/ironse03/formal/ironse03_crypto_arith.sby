@@ -1,0 +1,53 @@
+[tasks]
+sha_d2_arith
+sha_d2_cover
+bch_gf256
+bch_gf256_cover
+bch_fermat_inv
+bch_fermat_cover
+
+[options]
+sha_d2_arith: mode bmc
+sha_d2_arith: depth 1
+sha_d2_cover: mode cover
+sha_d2_cover: depth 1
+bch_gf256: mode bmc
+bch_gf256: depth 1
+bch_gf256_cover: mode cover
+bch_gf256_cover: depth 1
+bch_fermat_inv: mode bmc
+bch_fermat_inv: depth 10
+bch_fermat_cover: mode cover
+bch_fermat_cover: depth 10
+
+[engines]
+smtbmc bitwuzla
+
+[script]
+sha_d2_arith:
+read -formal ironse03_crypto_arith.v
+prep -top ironse03_sha_d2_arith_formal
+--
+sha_d2_cover:
+read -formal ironse03_crypto_arith.v
+prep -top ironse03_sha_d2_arith_formal
+--
+bch_gf256:
+read -formal ironse03_crypto_arith.v
+prep -top ironse03_bch_gf256_formal
+--
+bch_gf256_cover:
+read -formal ironse03_crypto_arith.v
+prep -top ironse03_bch_gf256_formal
+--
+bch_fermat_inv:
+read -formal ironse03_crypto_arith.v
+prep -top ironse03_bch_fermat_inv_formal
+--
+bch_fermat_cover:
+read -formal ironse03_crypto_arith.v
+prep -top ironse03_bch_fermat_inv_formal
+--
+
+[files]
+ironse03_crypto_arith.v
