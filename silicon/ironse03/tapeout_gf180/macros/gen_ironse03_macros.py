@@ -150,7 +150,22 @@ def write_lef(path, name, w, h, pin_rects, pwr_rects):
         f.write("\n".join(lines))
 
 def write_lib(path, name, pins, clk_pin="clk", out_delay_ns=3.5):
-    """Write a clean NLDM-compatible Liberty timing file for OpenSTA across all GF180 corners."""
+    """Write a clean IEEE Liberty timing file with proper type()/bus() groups for OpenSTA/Yosys."""
+    import re
+    from collections import OrderedDict
+
+    # Group vector pins (e.g. addr[0]..addr[14]) into proper Liberty bus() declarations
+    # while preserving scalar pins cleanly — fixes [ORD-2001] and prevents Yosys stripping bus ports!
+    scalars = []
+    buses = OrderedDict()
+    for pname, pdir in pins:
+        m = re.match(r"^([A-Za-z0-9_]+)\[(\d+)\]$", pname)
+        if m:
+            bname, bidx = m.group(1), int(m.group(2))
+            buses.setdefault(bname, []).append((bidx, pname, pdir))
+        else:
+            scalars.append((pname, pdir))
+
     lines = [
         f"library ({name}_lib) {{",
         "  delay_model : table_lookup;",
@@ -171,6 +186,9 @@ def write_lib(path, name, pins, clk_pin="clk", out_delay_ns=3.5):
         "  slew_upper_threshold_pct_fall : 80.0;",
         "  slew_upper_threshold_pct_rise : 80.0;",
         "  default_max_transition : 6.0;",
+        '  bus_naming_style : "%s[%d]";',
+        "  voltage_map (VDD, 3.3);",
+        "  voltage_map (VSS, 0.0);",
         "  lu_table_template (del_1x1) {",
         "    variable_1 : input_net_transition;",
         "    variable_2 : total_output_net_capacitance;",
@@ -183,61 +201,87 @@ def write_lib(path, name, pins, clk_pin="clk", out_delay_ns=3.5):
         '    index_1 ("0.1, 2.0");',
         '    index_2 ("0.1, 2.0");',
         "  }",
+    ]
+    for bname, items in buses.items():
+        idxs = [x[0] for x in items]
+        hi, lo = max(idxs), min(idxs)
+        w = hi - lo + 1
+        lines += [
+            f"  type ({bname}_bus_t) {{",
+            "    base_type : array;",
+            "    data_type : bit;",
+            f"    bit_width : {w};",
+            f"    bit_from : {hi};",
+            f"    bit_to : {lo};",
+            "    downto : true;",
+            "  }",
+        ]
+    lines += [
         f"  cell ({name}) {{",
         "    dont_touch : true;",
         "    dont_use : true;",
         "    pg_pin (VDD) { pg_type : primary_power; voltage_name : VDD; }",
         "    pg_pin (VSS) { pg_type : primary_ground; voltage_name : VSS; }",
     ]
-    for pname, pdir in pins:
-        if pname == clk_pin:
-            lines += [
-                f"    pin ({pname}) {{",
-                "      direction : input;",
-                "      clock : true;",
-                "      capacitance : 0.05;",
-                "      related_power_pin : VDD; related_ground_pin : VSS;",
-                "    }",
+
+    def emit_pin_body(indent, pdir, is_clk=False):
+        out = []
+        if is_clk:
+            out += [
+                f"{indent}direction : input;",
+                f"{indent}clock : true;",
+                f"{indent}capacitance : 0.05;",
+                f"{indent}related_power_pin : VDD; related_ground_pin : VSS;",
             ]
         elif pdir == "INPUT":
-            lines += [
-                f"    pin ({pname}) {{",
-                "      direction : input;",
-                "      capacitance : 0.02;",
-                "      related_power_pin : VDD; related_ground_pin : VSS;",
-                "      timing () {",
-                f'        related_pin : "{clk_pin}";',
-                "        timing_type : setup_rising;",
-                '        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }',
-                '        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }',
-                "      }",
-                "      timing () {",
-                f'        related_pin : "{clk_pin}";',
-                "        timing_type : hold_rising;",
-                '        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }',
-                '        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }',
-                "      }",
-                "    }",
+            out += [
+                f"{indent}direction : input;",
+                f"{indent}capacitance : 0.02;",
+                f"{indent}related_power_pin : VDD; related_ground_pin : VSS;",
+                f"{indent}timing () {{",
+                f'{indent}  related_pin : "{clk_pin}";',
+                f"{indent}  timing_type : setup_rising;",
+                f'{indent}  rise_constraint (con_1x1) {{ values ("0.8, 0.9", "0.9, 1.0"); }}',
+                f'{indent}  fall_constraint (con_1x1) {{ values ("0.8, 0.9", "0.9, 1.0"); }}',
+                f"{indent}}}",
+                f"{indent}timing () {{",
+                f'{indent}  related_pin : "{clk_pin}";',
+                f"{indent}  timing_type : hold_rising;",
+                f'{indent}  rise_constraint (con_1x1) {{ values ("0.1, 0.1", "0.1, 0.1"); }}',
+                f'{indent}  fall_constraint (con_1x1) {{ values ("0.1, 0.1", "0.1, 0.1"); }}',
+                f"{indent}}}",
             ]
         else:
             d0 = out_delay_ns
             d1 = out_delay_ns + 0.8
-            lines += [
-                f"    pin ({pname}) {{",
-                "      direction : output;",
-                "      max_capacitance : 0.5;",
-                "      related_power_pin : VDD; related_ground_pin : VSS;",
-                "      timing () {",
-                f'        related_pin : "{clk_pin}";',
-                "        timing_type : rising_edge;",
-                "        timing_sense : non_unate;",
-                f'        cell_rise (del_1x1) {{ values ("{d0:.2f}, {d1:.2f}", "{d0+0.3:.2f}, {d1+0.3:.2f}"); }}',
-                f'        cell_fall (del_1x1) {{ values ("{d0:.2f}, {d1:.2f}", "{d0+0.3:.2f}, {d1+0.3:.2f}"); }}',
-                '        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }',
-                '        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }',
-                "      }",
-                "    }",
+            out += [
+                f"{indent}direction : output;",
+                f"{indent}max_capacitance : 0.5;",
+                f"{indent}related_power_pin : VDD; related_ground_pin : VSS;",
+                f"{indent}timing () {{",
+                f'{indent}  related_pin : "{clk_pin}";',
+                f"{indent}  timing_type : rising_edge;",
+                f"{indent}  timing_sense : non_unate;",
+                f'{indent}  cell_rise (del_1x1) {{ values ("{d0:.2f}, {d1:.2f}", "{d0+0.3:.2f}, {d1+0.3:.2f}"); }}',
+                f'{indent}  cell_fall (del_1x1) {{ values ("{d0:.2f}, {d1:.2f}", "{d0+0.3:.2f}, {d1+0.3:.2f}"); }}',
+                f'{indent}  rise_transition (del_1x1) {{ values ("0.3, 0.8", "0.4, 0.9"); }}',
+                f'{indent}  fall_transition (del_1x1) {{ values ("0.3, 0.8", "0.4, 0.9"); }}',
+                f"{indent}}}",
             ]
+        return out
+
+    for pname, pdir in scalars:
+        lines.append(f"    pin ({pname}) {{")
+        lines += emit_pin_body("      ", pdir, is_clk=(pname == clk_pin))
+        lines.append("    }")
+
+    for bname, items in buses.items():
+        bdir = items[0][2]
+        lines.append(f"    bus ({bname}) {{")
+        lines.append(f"      bus_type : {bname}_bus_t;")
+        lines += emit_pin_body("      ", bdir, is_clk=False)
+        lines.append("    }")
+
     lines += ["  }", "}", ""]
     with open(path, "w") as f:
         f.write("\n".join(lines))

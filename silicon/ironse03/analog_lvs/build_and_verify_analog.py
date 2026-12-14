@@ -1130,6 +1130,228 @@ Rload vout 0 30k
     return lvs_ok and (rules == 486) and (vios == 0) and pex_ok
 
 
+def build_and_verify_mim_cap_3pf():
+    """Cell 6 (Rev 3.5): Compact 3 pF MIM Cap (38.5x38.5 um = 4x smaller!) for 40 MHz Micro-Pump."""
+    cell = "ironse03_cp_cap_3pf"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+    tcl = f"""
+gds flatglob *
+drc off
+cellname create wrap_{cell}
+load wrap_{cell}
+box 0 0 0 0
+magic::gencell gf180mcu::cap_mim_2p0fF cap1 w 38.5 l 38.5 nx 1 ny 1 bconnect 0 tconnect 0
+select top cell
+expand
+flatten -nolabels {cell}
+load {cell}
+
+select top cell
+set bb [box values]
+set x0 [expr {{[lindex $bb 0] * 0.005}}]
+set y0 [expr {{[lindex $bb 1] * 0.005}}]
+set x1 [expr {{[lindex $bb 2] * 0.005}}]
+set y1 [expr {{[lindex $bb 3] * 0.005}}]
+puts "BBOX_UM: $x0 $y0 $x1 $y1"
+
+set cx [expr {{($x0 + $x1) * 0.5}}]
+set cy [expr {{($y0 + $y1) * 0.5}}]
+box [expr {{$cx - 2.0}}]um [expr {{$cy - 2.0}}]um [expr {{$cx + 2.0}}]um [expr {{$cy + 2.0}}]um
+label TOP center metal5
+port make
+box [expr {{$x0 + 0.15}}]um [expr {{$cy - 2.0}}]um [expr {{$x0 + 0.55}}]um [expr {{$cy + 2.0}}]um
+label BOT center metal4
+port make
+
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    sch = f"""* Golden Schematic: GF180MCU 3 pF MIM Capacitor (40 MHz Micro-Pump)
+.subckt {cell} TOP BOT
+XC0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
+.ends
+"""
+    with open(f"{cdir}/{cell}_sch.spice", "w") as f:
+        f.write(sch)
+
+    print(f"\n=== [Cell 6] {cell} (Rev 3.5 40 MHz Micro-Pump 3 pF MIM Cap, 38.5x38.5 um = 4x smaller!) ===")
+    m_out = run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    for ln in m_out.splitlines():
+        if "BBOX_UM" in ln:
+            print(f"  {ln.strip()}")
+
+    run_podman(
+        f"cd /work/{cell} && netgen -batch lvs '{cell}_lvs.spice {cell}' "
+        f"'{cell}_sch.spice {cell}' "
+        f"/pdk/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl lvs_report.txt"
+    )
+    lvs_rep = open(f"{cdir}/lvs_report.txt").read()
+    lvs_ok = "Circuits match uniquely." in lvs_rep
+    print(f"  Netgen Official LVS:   {'PASS (Circuits match uniquely.)' if lvs_ok else 'FAIL!'}")
+
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA 486-Rule DRC: {rules} rules, {vios} violations -> {'PASS' if (rules == 486 and vios == 0) else 'FAIL!'}")
+    return lvs_ok and (rules == 486) and (vios == 0)
+
+
+def build_and_verify_pseudores():
+    """Cell 7 (Rev 3.5): Sub-Threshold pfet_06v0 Pseudo-Resistor (W=0.6u, L=4.0u, >160x smaller than poly R!)."""
+    cell = "ironse03_pseudores_cell"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+
+    # Zero-Vgs sub-threshold pfet_06v0 pseudo-resistor (G=S=Bulk=A_hi, D=B_lo):
+    # With V_A > V_B, V_GS = 0V (deep sub-threshold, >10 GOhm!) and P+/Nwell
+    # drain-bulk junction is reverse-biased -> picoamp quiescent balance current!
+    tcl = f"""
+gds flatglob *
+drc off
+cellname create wrap_{cell}
+load wrap_{cell}
+box 0 0 0 0
+magic::gencell gf180mcu::pfet_06v0 p1 w 0.60 l 4.00 nf 1 m 1 guard 1 glc 1 grc 1 gtc 1 gbc 1 topc 1 botc 0 full_metal 1 doports 0
+select top cell
+expand
+flatten -nolabels {cell}
+load {cell}
+
+select top cell
+set bb [box values]
+set x0 [expr {{[lindex $bb 0] * 0.005}}]
+set y0 [expr {{[lindex $bb 1] * 0.005}}]
+set x1 [expr {{[lindex $bb 2] * 0.005}}]
+set y1 [expr {{[lindex $bb 3] * 0.005}}]
+puts "BBOX_UM: $x0 $y0 $x1 $y1"
+
+# Exact coordinates from pfet_06v0 (w=0.60, l=4.00, guard=1, topc=1, botc=0, full_metal=1):
+#   Left Ntap M1:   x = -0.115..+0.115 um, y = 0.40..1.84 um
+#   Left Source M1: x =  0.605.. 0.835 um, y = 0.71..1.29 um
+#   Top Gate M1:    x =  0.990.. 4.970 um, y = 1.465..1.695 um
+#   Right Drain M1: x =  5.125.. 5.355 um, y = 0.71..1.29 um (isolated -> terminal B!)
+
+# Bridge Left Ntap + Left Source + Top Gate on Metal1 -> terminal A (S=G=Bulk, higher-V node)
+box 0.00um 0.85um 0.75um 1.15um
+paint metal1
+box 0.605um 1.15um 0.835um 1.695um
+paint metal1
+box 0.605um 1.465um 1.15um 1.695um
+paint metal1
+label A center metal1
+port make
+
+# Isolated Right Drain Metal1 -> terminal B (D, lower-V node)
+# Widen right edge to x=5.45um so M1 area = 0.325 x 0.58 = 0.189 um^2 >= 0.1444 um^2 (M1.3)
+# while keeping left edge at 5.125um (0.234um from gate) and 0.395um from right Ntap!
+box 5.125um 0.71um 5.45um 1.29um
+paint metal1
+box 5.125um 0.80um 5.45um 1.20um
+label B center metal1
+port make
+
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+ext2spice cthresh 0
+ext2spice rthresh inf
+ext2spice -o {cell}_pex.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    sch = f"""* Golden Schematic: Zero-Vgs Sub-Threshold pfet_06v0 Pseudo-Resistor (G=S=Bulk=A, D=B)
+.subckt {cell} A B
+XM0 B A A A pfet_06v0 W=0.6u L=4.0u
+.ends
+"""
+    with open(f"{cdir}/{cell}_sch.spice", "w") as f:
+        f.write(sch)
+
+    print(f"\n=== [Cell 7] {cell} (Rev 3.5 Sub-Threshold pfet_06v0 Pseudo-Resistor, W=0.6u L=4.0u) ===")
+    m_out = run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    for ln in m_out.splitlines():
+        if "BBOX_UM" in ln:
+            print(f"  {ln.strip()}")
+    ext_txt = open(f"{cdir}/{cell}_lvs.spice").read()
+    print("  Magic Extracted Netlist:\n" + "\n".join("    " + l for l in ext_txt.strip().splitlines()[:10]))
+
+    run_podman(
+        f"cd /work/{cell} && netgen -batch lvs '{cell}_lvs.spice {cell}' "
+        f"'{cell}_sch.spice {cell}' "
+        f"/pdk/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl lvs_report.txt"
+    )
+    lvs_rep = open(f"{cdir}/lvs_report.txt").read()
+    lvs_ok = "Circuits match uniquely." in lvs_rep
+    print(f"  Netgen Official LVS:   {'PASS (Circuits match uniquely.)' if lvs_ok else 'FAIL!'}")
+    if not lvs_ok:
+        print(lvs_rep[-800:])
+
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA 486-Rule DRC: {rules} rules, {vios} violations -> {'PASS' if (rules == 486 and vios == 0) else 'FAIL!'}")
+
+    # Post-layout PEX SPICE check: verify symmetric DC divider mid-point (3.5V from 7.0V) with <1 uA quiescent current!
+    pex_raw = open(f"{cdir}/{cell}_pex.spice").read()
+    pex_ng = re.sub(r"^\s*M(\S+)", r"XM\1", pex_raw, flags=re.M)
+    with open(f"{cdir}/{cell}_pex_ng.spice", "w") as f:
+        f.write(pex_ng)
+    m_sub = re.search(rf"^\.subckt\s+{cell}\s+(.*)$", pex_ng, re.M)
+    pins = m_sub.group(1).strip().split() if m_sub else ["A", "B"]
+    def pr_inst(name, na, nb):
+        mp = {"A": na, "B": nb}
+        return f"X{name} " + " ".join(mp.get(p, "0") for p in pins) + f" {cell}"
+
+    tb = f"""* Post-Layout PEX SPICE: Stacked Pseudo-Resistor Divider (7.0V -> 3.5V midpoint)
+.include "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/design.ngspice"
+.lib "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" typical
+.include "{cdir}/{cell}_pex_ng.spice"
+.temp 25
+Vhi vhi 0 7.0
+{pr_inst("pr1", "vhi", "vmid")}
+{pr_inst("pr2", "vmid", "0")}
+.op
+.control
+run
+let vm = v(vmid)
+let iq = -i(Vhi)
+print vm iq
+.endc
+.end
+"""
+    with open(f"{cdir}/pex_tb.cir", "w") as f:
+        f.write(tb)
+    with open(f"{cdir}/.spiceinit", "w") as f:
+        f.write("set ngbehavior=hsa\nset ng_nomodcheck\n")
+    res = subprocess.run(["ngspice", "-b", "pex_tb.cir"], cwd=cdir, capture_output=True, text=True)
+    out = res.stdout + res.stderr
+    m_vm = re.search(r"vm\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+    m_iq = re.search(r"iq\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+    vm = float(m_vm.group(1)) if m_vm else 0.0
+    iq = float(m_iq.group(1)) if m_iq else 1.0
+    pex_ok = (3.3 <= vm <= 3.7) and (iq < 1e-6)
+    print(f"  PEX Divider [TT_25C]: V_mid = {vm:.3f} V (target 3.50V), I_q = {iq*1e12:.2f} pA {'PASS' if pex_ok else 'FAIL'}")
+    return lvs_ok and (rules == 486) and (vios == 0) and pex_ok
+
+
 def main():
     os.makedirs(WORK_DIR, exist_ok=True)
     ok1 = build_and_verify_plfuse_blow_driver()
@@ -1137,9 +1359,11 @@ def main():
     ok3 = build_and_verify_vbat_latch()
     ok4 = build_and_verify_sense_cmp()
     ok5 = build_and_verify_cp_stage()
+    ok6 = build_and_verify_mim_cap_3pf()
+    ok7 = build_and_verify_pseudores()
     print("\n======================================================================")
-    print(f"ANALOG SILICON LVS + PEX + 486-RULE GPU DRC SUMMARY: driver={ok1}, mim_cap={ok2}, vbat_latch={ok3}, sense_cmp={ok4}, cp_stage={ok5}")
-    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5) else 1
+    print(f"ANALOG SILICON LVS + PEX + 486-RULE GPU DRC SUMMARY: driver={ok1}, mim12p={ok2}, vbat={ok3}, cmp={ok4}, cp_stage={ok5}, mim3p={ok6}, pseudores={ok7}")
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5 and ok6 and ok7) else 1
 
 
 if __name__ == "__main__":

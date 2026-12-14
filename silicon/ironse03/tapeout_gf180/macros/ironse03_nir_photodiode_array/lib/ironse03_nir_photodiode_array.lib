@@ -17,6 +17,9 @@ library (ironse03_nir_photodiode_array_lib) {
   slew_upper_threshold_pct_fall : 80.0;
   slew_upper_threshold_pct_rise : 80.0;
   default_max_transition : 6.0;
+  bus_naming_style : "%s[%d]";
+  voltage_map (VDD, 3.3);
+  voltage_map (VSS, 0.0);
   lu_table_template (del_1x1) {
     variable_1 : input_net_transition;
     variable_2 : total_output_net_capacitance;
@@ -28,6 +31,14 @@ library (ironse03_nir_photodiode_array_lib) {
     variable_2 : related_pin_transition;
     index_1 ("0.1, 2.0");
     index_2 ("0.1, 2.0");
+  }
+  type (pd_alarm_out_bus_t) {
+    base_type : array;
+    data_type : bit;
+    bit_width : 8;
+    bit_from : 7;
+    bit_to : 0;
+    downto : true;
   }
   cell (ironse03_nir_photodiode_array) {
     dont_touch : true;
@@ -57,105 +68,8 @@ library (ironse03_nir_photodiode_array_lib) {
         fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
       }
     }
-    pin (pd_alarm_out[0]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        cell_fall (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (pd_alarm_out[1]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        cell_fall (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (pd_alarm_out[2]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        cell_fall (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (pd_alarm_out[3]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        cell_fall (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (pd_alarm_out[4]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        cell_fall (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (pd_alarm_out[5]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        cell_fall (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (pd_alarm_out[6]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        cell_fall (del_1x1) { values ("2.50, 3.30", "2.80, 3.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (pd_alarm_out[7]) {
+    bus (pd_alarm_out) {
+      bus_type : pd_alarm_out_bus_t;
       direction : output;
       max_capacitance : 0.5;
       related_power_pin : VDD; related_ground_pin : VSS;

@@ -12,8 +12,7 @@
 //   4. Note: This is an RTL Hamming-distance switching proxy (does not model post-PNR
 //      CMOS combinational glitches); physical ChipWhisperer TVLA on silicon is still
 //      required for final physical signoff.
-module tb_tvla_sha256;
-    localparam integer N_TRACES = 2000;
+module tb_tvla_sha256 #(parameter integer N_TRACES = 2000);
     reg          clk = 0;
     always #5 clk = ~clk;
 
@@ -72,11 +71,11 @@ module tb_tvla_sha256;
         end
     endfunction
 
-    // Monitor 512 bits per share (1,024 physical bits total): a..h + ch + maj + t1 + t2 + en + an + wt + W[0]!
+    // Monitor 512 bits per share (1,024 physical bits total): a..h + t1 + tmp + W[0..5]!
     wire [511:0] cur_sa = {dut.a_a, dut.b_a, dut.c_a, dut.d_a, dut.e_a, dut.f_a, dut.g_a, dut.h_a,
-                           dut.ch_a, dut.maj_a, dut.t1_a, dut.t2_a, dut.en_a, dut.an_a, dut.wt_a, dut.W_a[0]};
+                           dut.t1_a, dut.tmp_a, dut.W_a[0], dut.W_a[1], dut.W_a[2], dut.W_a[3], dut.W_a[4], dut.W_a[5]};
     wire [511:0] cur_sb = {dut.a_b, dut.b_b, dut.c_b, dut.d_b, dut.e_b, dut.f_b, dut.g_b, dut.h_b,
-                           dut.ch_b, dut.maj_b, dut.t1_b, dut.t2_b, dut.en_b, dut.an_b, dut.wt_b, dut.W_b[0]};
+                           dut.t1_b, dut.tmp_b, dut.W_b[0], dut.W_b[1], dut.W_b[2], dut.W_b[3], dut.W_b[4], dut.W_b[5]};
     wire [511:0] cur_logical = cur_sa ^ cur_sb;
 
     real sum_f[0:1][0:63], sum2_f[0:1][0:63];
@@ -144,8 +143,8 @@ module tb_tvla_sha256;
             while (!done) begin
                 @(posedge clk);
                 #1;
-                // Audit Fix (P1-3): Sample right at ST_ADD_W3 (5'd15) commit across ALL 64 rounds (0..63)!
-                if (dut.st == 5'd15 && dut.round != last_round[5:0]) begin
+                // Audit Fix (P1-3): Sample right at ST_ADD_W3 commit across ALL 64 rounds (0..63)!
+                if (dut.st == dut.ST_ADD_W3 && dut.round != last_round[5:0]) begin
                     last_round  = dut.round;
                     hd_unmasked = popcount512(cur_logical ^ prev_log);
                     hd_masked   = popcount512(cur_sa ^ prev_sa) + popcount512(cur_sb ^ prev_sb);

@@ -1,0 +1,8 @@
+* NGSPICE file created from ironse03_pseudores_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_pseudores_cell A B
+X0 B A A A pfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=4u
+C0 A B 0.129f
+C1 A VSUBS 2.90134f
+.ends
+

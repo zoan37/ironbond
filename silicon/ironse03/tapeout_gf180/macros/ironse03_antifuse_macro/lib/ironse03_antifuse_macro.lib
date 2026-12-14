@@ -17,6 +17,9 @@ library (ironse03_antifuse_macro_lib) {
   slew_upper_threshold_pct_fall : 80.0;
   slew_upper_threshold_pct_rise : 80.0;
   default_max_transition : 6.0;
+  bus_naming_style : "%s[%d]";
+  voltage_map (VDD, 3.3);
+  voltage_map (VSS, 0.0);
   lu_table_template (del_1x1) {
     variable_1 : input_net_transition;
     variable_2 : total_output_net_capacitance;
@@ -29,6 +32,14 @@ library (ironse03_antifuse_macro_lib) {
     index_1 ("0.1, 2.0");
     index_2 ("0.1, 2.0");
   }
+  type (addr_bus_t) {
+    base_type : array;
+    data_type : bit;
+    bit_width : 16;
+    bit_from : 15;
+    bit_to : 0;
+    downto : true;
+  }
   cell (ironse03_antifuse_macro) {
     dont_touch : true;
     dont_use : true;
@@ -39,278 +50,6 @@ library (ironse03_antifuse_macro_lib) {
       clock : true;
       capacitance : 0.05;
       related_power_pin : VDD; related_ground_pin : VSS;
-    }
-    pin (addr[0]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[1]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[2]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[3]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[4]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[5]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[6]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[7]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[8]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[9]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[10]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[11]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[12]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[13]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[14]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (addr[15]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
     }
     pin (prog_en) {
       direction : input;
@@ -375,6 +114,24 @@ library (ironse03_antifuse_macro_lib) {
         cell_fall (del_1x1) { values ("4.00, 4.80", "4.30, 5.10"); }
         rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
         fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
+      }
+    }
+    bus (addr) {
+      bus_type : addr_bus_t;
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VDD; related_ground_pin : VSS;
+      timing () {
+        related_pin : "clk";
+        timing_type : setup_rising;
+        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
+        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
+      }
+      timing () {
+        related_pin : "clk";
+        timing_type : hold_rising;
+        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
+        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
       }
     }
   }

@@ -167,6 +167,10 @@ MACRO ironse03_sp_eeprom_phy64
         RECT 1.000 1.000 179.000 179.000 ;
       LAYER Metal2 ;
         RECT 1.000 2.000 179.000 179.000 ;
+      LAYER Metal3 ;
+        RECT 1.000 2.000 179.000 26.000 ;
+        RECT 1.000 34.000 179.000 146.000 ;
+        RECT 1.000 154.000 179.000 178.000 ;
   END
 END ironse03_sp_eeprom_phy64
 END LIBRARY

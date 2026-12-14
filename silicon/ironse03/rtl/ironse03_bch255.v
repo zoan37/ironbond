@@ -32,7 +32,7 @@ module ironse03_bch255 (
     output reg          decode_fail, // 1 iff >18 errors or uncorrectable/miscorrected codeword
     output reg  [4:0]   err_count,   // Number of corrected bit flips (0..18)
     output reg  [123:0] syn_out,     // Computed 124-bit syndrome (mode_decode == 0)
-    output reg  [254:0] word_out     // Reconstructed 255-bit PUF block (mode_decode == 1)
+    output wire [254:0] word_out     // Reconstructed 255-bit PUF block (mode_decode == 1, 1-cycle gated!)
 );
 
     localparam [124:0] GEN_POLY = 125'h11BCB6CCE6906958AA17F2231050EB39;
@@ -105,8 +105,15 @@ module ironse03_bch255 (
     localparam [3:0] ST_VERIFY     = 4'd8;
 
     reg [3:0]   st;
+    reg         mode_dec_q;
     reg [254:0] w_buf;
-    reg [254:0] v_buf;
+
+    // Rev 3.5 Wave 3B+4C: Eliminate BOTH 255-FF word_out AND 255-FF v_buf registers!
+    // Expose w_buf ONLY during the 1-cycle done pulse on verified decode success;
+    // w_buf itself is zeroized immediately on the cycle after done (preserves P2-2!).
+    // During DECODE, syn_out[123:0] holds syn_in (otherwise idle during decode) and
+    // streams v_msb = w_buf[254] ^ syn_out[123] on-the-fly!
+    assign word_out = (done && !decode_fail && mode_dec_q) ? w_buf : 255'd0;
     reg [124:0] enc_rem;
     reg [7:0]   bit_pos; // 0..254
 
@@ -115,10 +122,9 @@ module ironse03_bch255 (
     reg [5:0]   syn_j;      // 0..17 for odd; 0..35 for even/BM
     reg [7:0]   syn_acc;
 
-    // Berlekamp-Massey state (degrees 0..18 -> 19 elements)
+    // Berlekamp-Massey state (degrees 0..18 -> 19 elements; Wave 4C: reverse-index update eliminates T[0:18]!)
     reg [7:0]   C [0:18];
     reg [7:0]   B [0:18];
-    reg [7:0]   T [0:18];
     reg [4:0]   L_reg;
     reg [5:0]   m_reg;
     reg [5:0]   bm_n;       // 0..35
@@ -144,6 +150,8 @@ module ironse03_bch255 (
     localparam [7:0] ALPHA_INV = 8'h8E;
 
     // Shared GF multiplier inputs (1 single multiplier for the entire core!)
+    wire        bm_upd_hit = ({1'b0, bm_i} >= m_reg);
+    wire [4:0]  bm_b_idx   = bm_i - m_reg[4:0];
     reg [7:0] mul_a, mul_b;
     wire [7:0] mul_p = gf_mul(mul_a, mul_b);
 
@@ -154,7 +162,7 @@ module ironse03_bch255 (
             ST_SYN_ODD:    begin mul_a = syn_acc; mul_b = alpha_odd(syn_j[4:0]); end
             ST_BM_DISC:    if (bm_i <= L_reg) begin mul_a = C[bm_i]; mul_b = S[bm_n - {1'b0, bm_i}]; end
             ST_BM_INV:     begin mul_a = (inv_step == 3'd7) ? d_reg : inv_acc; mul_b = (inv_step == 3'd7) ? inv_acc : inv_pow; end
-            ST_BM_UPD:     begin mul_a = coef_reg; mul_b = B[bm_i]; end
+            ST_BM_UPD:     if (bm_upd_hit) begin mul_a = coef_reg; mul_b = B[bm_b_idx]; end
             ST_CHIEN_EVAL: begin
                 if (chien_k <= L_reg) begin mul_a = C[chien_k]; mul_b = chien_xp; end
                 else                  begin mul_a = chien_alpha_inv; mul_b = ALPHA_INV; end
@@ -168,20 +176,21 @@ module ironse03_bch255 (
     wire [5:0] bm_l_new      = bm_n + 6'd1 - {1'b0, L_reg};
 
     integer ii;
-    wire [124:0] enc_shift = {enc_rem[123:0], (st == ST_ENCODE ? w_buf[bit_pos] : v_buf[bit_pos])};
+    // Rev 3.5 Wave 4C: Pure cyclic shift-register feeds WITHOUT v_buf (v_msb = w_buf[254] ^ syn_out[123] for bit<=123!)
+    wire         v_msb     = w_buf[254] ^ ((bit_pos <= 8'd123) ? syn_out[123] : 1'b0);
+    wire [124:0] enc_shift = {enc_rem[123:0], (st == ST_ENCODE ? w_buf[254] : v_msb)};
     wire [124:0] enc_next  = enc_shift[124] ? (enc_shift ^ GEN_POLY) : enc_shift;
 
     always @(posedge clk) begin
         if (!rst_n || wipe) begin
             st              <= ST_IDLE;
+            mode_dec_q      <= 1'b0;
             busy            <= 1'b0;
             done            <= 1'b0;
             decode_fail     <= 1'b0;
             err_count       <= 5'd0;
             syn_out         <= 124'd0;
-            word_out        <= 255'd0;
             w_buf           <= 255'd0;
-            v_buf           <= 255'd0;
             enc_rem         <= 125'd0;
             bit_pos         <= 8'd0;
             syn_j           <= 6'd0;
@@ -204,25 +213,26 @@ module ironse03_bch255 (
             nerr_q          <= 5'd0;
             for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
             for (ii = 0; ii < 19; ii = ii + 1) begin
-                C[ii] <= 8'd0; B[ii] <= 8'd0; T[ii] <= 8'd0;
+                C[ii] <= 8'd0; B[ii] <= 8'd0;
             end
         end else begin
             done <= 1'b0;
-            // Round-2 P2-2 FIX: Zeroize raw unmasked PUF word_out on the cycle after done!
-            if (done) word_out <= 255'd0;
+            // Round-2 P2-2 FIX: Zeroize raw unmasked PUF w_buf on the cycle after done!
+            if (done) w_buf <= 255'd0;
             case (st)
                 ST_IDLE: begin
                     if (start) begin
+                        mode_dec_q  <= mode_decode;
                         busy        <= 1'b1;
                         decode_fail <= 1'b0;
                         err_count   <= 5'd0;
                         w_buf       <= word_in;
-                        v_buf       <= word_in ^ {131'd0, syn_in};
                         enc_rem     <= 125'd0;
                         bit_pos     <= 8'd254;
                         if (!mode_decode) begin
                             st <= ST_ENCODE;
                         end else begin
+                            syn_out <= syn_in; // Reuse syn_out during decode (0 extra FFs!)
                             syn_j   <= 6'd0;
                             syn_acc <= 8'd0;
                             st      <= ST_SYN_ODD;
@@ -230,14 +240,13 @@ module ironse03_bch255 (
                     end
                 end
 
-                // Compute exact remainder w(x) mod g(x) (255 cycles, MSB-first!)
+                // Compute exact remainder w(x) mod g(x) (255 cycles, MSB-first via shift register!)
                 ST_ENCODE: begin
                     enc_rem <= enc_next;
+                    w_buf   <= {w_buf[253:0], 1'b0};
                     if (bit_pos == 8'd0) begin
                         syn_out  <= enc_next[123:0];
-                        word_out <= 255'd0; // Never expose raw PUF word on encode!
                         w_buf    <= 255'd0;
-                        v_buf    <= 255'd0;
                         busy     <= 1'b0;
                         done     <= 1'b1;
                         st       <= ST_IDLE;
@@ -246,10 +255,12 @@ module ironse03_bch255 (
                     end
                 end
 
-                // Compute 18 odd syndromes S[1], S[3], ..., S[35] (stored at S[0], S[2], ..., S[34])
+                // Compute 18 odd syndromes S[1], S[3], ..., S[35] (cyclic left-rotate restores w_buf & syn_out!)
                 ST_SYN_ODD: begin
+                    w_buf <= {w_buf[253:0], w_buf[254]};
+                    if (bit_pos <= 8'd123) syn_out <= {syn_out[122:0], syn_out[123]};
                     if (bit_pos == 8'd0) begin
-                        S[{syn_j[4:0], 1'b0}] <= mul_p ^ {7'd0, v_buf[0]};
+                        S[{syn_j[4:0], 1'b0}] <= mul_p ^ {7'd0, v_msb};
                         syn_acc <= 8'd0;
                         bit_pos <= 8'd254;
                         if (syn_j == 6'd17) begin
@@ -259,7 +270,7 @@ module ironse03_bch255 (
                             syn_j <= syn_j + 6'd1;
                         end
                     end else begin
-                        syn_acc <= mul_p ^ {7'd0, v_buf[bit_pos]};
+                        syn_acc <= mul_p ^ {7'd0, v_msb};
                         bit_pos <= bit_pos - 8'd1;
                     end
                 end
@@ -273,7 +284,6 @@ module ironse03_bch255 (
                         for (ii = 0; ii < 19; ii = ii + 1) begin
                             C[ii] <= (ii == 0) ? 8'd1 : 8'd0;
                             B[ii] <= (ii == 0) ? 8'd1 : 8'd0;
-                            T[ii] <= 8'd0;
                         end
                         L_reg <= 5'd0;
                         m_reg <= 6'd1;
@@ -309,16 +319,23 @@ module ironse03_bch255 (
                                 bm_i  <= 5'd1;
                                 d_reg <= S[bm_n + 6'd1];
                             end
+                        end else if (({1'b0, L_reg, 1'b0} <= {1'b0, bm_n}) && (bm_l_new > 6'd18)) begin
+                            // L_new = n + 1 - L exceeds t=18 -> immediate fail-closed zeroization!
+                            decode_fail <= 1'b1;
+                            w_buf       <= 255'd0;
+                            syn_out     <= 124'd0;
+                            for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
+                            for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= 8'd0; B[ii] <= 8'd0; end
+                            busy        <= 1'b0;
+                            done        <= 1'b1;
+                            st          <= ST_IDLE;
                         end else begin
                             // Need inv(b_reg) * d_reg via 7-cycle Fermat a^254!
                             bm_branch <= ({1'b0, L_reg, 1'b0} <= {1'b0, bm_n});
-                            if ({1'b0, L_reg, 1'b0} <= {1'b0, bm_n}) begin
-                                for (ii = 0; ii < 19; ii = ii + 1) T[ii] <= C[ii];
-                            end
-                            inv_pow  <= gf_sq(b_reg); // b^2
-                            inv_acc  <= 8'd1;
-                            inv_step <= 3'd0;
-                            st       <= ST_BM_INV;
+                            inv_pow   <= gf_sq(b_reg); // b^2
+                            inv_acc   <= 8'd1;
+                            inv_step  <= 3'd0;
+                            st        <= ST_BM_INV;
                         end
                     end
                 end
@@ -331,72 +348,45 @@ module ironse03_bch255 (
                         inv_step <= inv_step + 3'd1;
                     end else begin
                         coef_reg <= mul_p; // d_reg * inv_acc
-                        bm_i     <= 5'd0;
+                        bm_i     <= 5'd18; // Reverse-index 18..0 updates C[j] & copies old C[j]->B[j] in-place!
                         st       <= ST_BM_UPD;
                     end
                 end
 
-                // Update C[i + m] ^= coef * B[i] (for i = 0..18 while i + m <= 18)
+                // In-place reverse-index BM update (j = 18 down to 0):
+                // Since m_reg >= 1, B[j - m_reg] is strictly below j (unmodified!), so we can
+                // simultaneously update C[j] ^= coef*B[j-m] AND copy old C[j] -> B[j] (zero T[0:18]!)
                 ST_BM_UPD: begin
-                    if (({1'b0, bm_i} + m_reg) <= 6'd18) begin
-                        C[{1'b0, bm_i} + m_reg] <= C[{1'b0, bm_i} + m_reg] ^ mul_p;
-                    end
-                    if (bm_i == 5'd18) begin
+                    if (bm_upd_hit) C[bm_i] <= C[bm_i] ^ mul_p;
+                    if (bm_branch)  B[bm_i] <= C[bm_i];
+                    if (bm_i == 5'd0) begin
                         if (bm_branch) begin
-                            // Check if L_new = n + 1 - L exceeds t=18 -> fail-closed!
-                            if (bm_l_new > 6'd18) begin
-                                decode_fail <= 1'b1;
-                                word_out    <= 255'd0;
-                                w_buf       <= 255'd0;
-                                v_buf       <= 255'd0;
-                                for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
-                                for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= 8'd0; B[ii] <= 8'd0; T[ii] <= 8'd0; end
-                                busy        <= 1'b0;
-                                done        <= 1'b1;
-                                st          <= ST_IDLE;
-                            end else begin
-                                L_reg <= bm_l_new[4:0];
-                                for (ii = 0; ii < 19; ii = ii + 1) B[ii] <= T[ii];
-                                b_reg <= d_reg;
-                                m_reg <= 6'd1;
-                                if (bm_n == 6'd35) begin
-                                    chien_alpha_inv <= 8'd1;
-                                    chien_xp        <= 8'd1;
-                                    chien_val       <= 8'd0;
-                                    chien_k         <= 5'd0;
-                                    bit_pos         <= 8'd0;
-                                    nerr_q          <= 5'd0;
-                                    st              <= ST_CHIEN_EVAL;
-                                end else begin
-                                    bm_n  <= bm_n + 6'd1;
-                                    bm_i  <= 5'd1;
-                                    d_reg <= S[bm_n + 6'd1];
-                                    st    <= ST_BM_DISC;
-                                end
-                            end
+                            L_reg <= bm_l_new[4:0];
+                            b_reg <= d_reg;
+                            m_reg <= 6'd1;
                         end else begin
                             m_reg <= m_reg + 6'd1;
-                            if (bm_n == 6'd35) begin
-                                chien_alpha_inv <= 8'd1;
-                                chien_xp        <= 8'd1;
-                                chien_val       <= 8'd0;
-                                chien_k         <= 5'd0;
-                                bit_pos         <= 8'd0;
-                                nerr_q          <= 5'd0;
-                                st              <= ST_CHIEN_EVAL;
-                            end else begin
-                                bm_n  <= bm_n + 6'd1;
-                                bm_i  <= 5'd1;
-                                d_reg <= S[bm_n + 6'd1];
-                                st    <= ST_BM_DISC;
-                            end
+                        end
+                        if (bm_n == 6'd35) begin
+                            chien_alpha_inv <= 8'd1;
+                            chien_xp        <= 8'd1;
+                            chien_val       <= 8'd0;
+                            chien_k         <= 5'd0;
+                            bit_pos         <= 8'd0;
+                            nerr_q          <= 5'd0;
+                            st              <= ST_CHIEN_EVAL;
+                        end else begin
+                            bm_n  <= bm_n + 6'd1;
+                            bm_i  <= 5'd1;
+                            d_reg <= S[bm_n + 6'd1];
+                            st    <= ST_BM_DISC;
                         end
                     end else begin
-                        bm_i <= bm_i + 5'd1;
+                        bm_i <= bm_i - 5'd1;
                     end
                 end
 
-                // Chien search: evaluate C(alpha^{-i}) for i = 0..254
+                // Chien search: evaluate C(alpha^{-i}) for i = 0..254 (cyclic right-rotate flips bit[0] -> bit[254]!)
                 ST_CHIEN_EVAL: begin
                     if (chien_k <= L_reg) begin
                         chien_val <= chien_val ^ mul_p;
@@ -404,12 +394,13 @@ module ironse03_bch255 (
                         chien_k   <= chien_k + 5'd1;
                     end else begin
                         if (chien_val == 8'd0 && L_reg != 5'd0) begin
-                            w_buf[bit_pos] <= ~w_buf[bit_pos];
-                            v_buf[bit_pos] <= ~v_buf[bit_pos];
-                            nerr_q         <= nerr_q + 5'd1;
+                            w_buf  <= {~w_buf[0], w_buf[254:1]};
+                            nerr_q <= nerr_q + 5'd1;
+                        end else begin
+                            w_buf  <= {w_buf[0], w_buf[254:1]};
                         end
                         if (bit_pos == 8'd254) begin
-                            // Final fail-closed check: verify corrected v_buf mod g(x) == 0!
+                            // Final fail-closed check: verify corrected (w_buf ^ syn_out) mod g(x) == 0!
                             enc_rem <= 125'd0;
                             bit_pos <= 8'd254;
                             st      <= ST_VERIFY;
@@ -423,22 +414,23 @@ module ironse03_bch255 (
                     end
                 end
 
-                // Verify corrected codeword v_buf(x) mod g(x) == 0 AND nerr == L_reg!
+                // Verify corrected codeword (w_buf ^ syn_out) mod g(x) == 0 AND nerr == L_reg!
                 ST_VERIFY: begin
                     enc_rem <= enc_next;
+                    w_buf   <= {w_buf[253:0], w_buf[254]};
+                    if (bit_pos <= 8'd123) syn_out <= {syn_out[122:0], 1'b0};
                     if (bit_pos == 8'd0) begin
                         if ((enc_next[123:0] != 124'd0) || (nerr_q != L_reg) || (L_reg > 5'd18)) begin
                             decode_fail <= 1'b1;
-                            word_out    <= 255'd0;
+                            w_buf       <= 255'd0;
                         end else begin
                             decode_fail <= 1'b0;
-                            word_out    <= w_buf;
+                            // w_buf just completed its 255th cyclic left-rotate -> exact corrected word for 1-cycle done pulse!
                         end
-                        // Auto-zeroize internal PUF/syndrome/BM registers immediately on completion!
-                        w_buf     <= 255'd0;
-                        v_buf     <= 255'd0;
+                        // Auto-zeroize internal syndrome/BM registers immediately on completion!
+                        syn_out   <= 124'd0;
                         for (ii = 0; ii < 36; ii = ii + 1) S[ii] <= 8'd0;
-                        for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= 8'd0; B[ii] <= 8'd0; T[ii] <= 8'd0; end
+                        for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= 8'd0; B[ii] <= 8'd0; end
                         err_count <= nerr_q;
                         busy      <= 1'b0;
                         done      <= 1'b1;

@@ -1,0 +1,30 @@
+magic
+tech gf180mcuD
+magscale 1 10
+timestamp 1797221335
+<< mimcap >>
+rect 120 7740 7820 7820
+rect 120 200 200 7740
+rect 7740 200 7820 7740
+rect 120 120 7820 200
+<< mimcapcontact >>
+rect 200 200 7740 7740
+<< metal4 >>
+rect 0 7873 8180 7940
+rect 0 7820 8030 7873
+rect 0 120 120 7820
+rect 7820 120 8030 7820
+rect 0 67 8030 120
+rect 8118 67 8180 7873
+rect 0 0 8180 67
+<< via4 >>
+rect 8030 67 8118 7873
+<< metal5 >>
+rect 8030 7873 8118 7883
+rect 8030 57 8118 67
+<< labels >>
+rlabel metal5 3690 3570 4490 4370 0 TOP
+port 1 nsew
+rlabel metal4 30 3570 110 4370 0 BOT
+port 2 nsew
+<< end >>

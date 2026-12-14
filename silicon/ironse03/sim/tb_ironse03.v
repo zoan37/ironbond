@@ -256,7 +256,7 @@ module tb_ironse03;
         repeat(6) @(posedge clk); vbat_rst_n <= 1; rst_n <= 1; wait_boot();
 
         spi_cmd(8'h01, 6'd0, 448'd0);
-        check(rx_status == 8'h00 && rx_data[447:384] == 64'h4952_4F4E_5345_3033 && rx_data[383:376] == 8'h34 &&
+        check(rx_status == 8'h00 && rx_data[447:384] == 64'h4952_4F4E_5345_3033 && rx_data[383:376] == 8'h35 &&
               tamper_alarm == 0 && paired_lock_out == 0 && mode_antifuse_out == 0,
               "1. Fresh die CMD_INFO Rev 3.4 OK with real 0-cycle combinational M5 shield!");
 

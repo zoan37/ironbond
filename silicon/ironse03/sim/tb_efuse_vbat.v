@@ -134,12 +134,36 @@ module tb_efuse_vbat;
         sim_soft_blow <= 0; sim_force_dud <= 1; run_ef_op(2'd1, 5'd0); check(op_err == 1 && fuse_F == 16'd6, "5 hard duds FAIL-CLOSED (F=6 unchanged)");
         sim_force_dud <= 0;
 
-        // Verify highest legal 32k address (32767)!
-        u_phy.fuse_state[32767] = 2'b11;
+        // Verify 5-bit windowed binary-search boot scan at highest legal 32k address (32767)
+        // WITH realistic 1..4 consecutive dud holes scattered throughout (including 4 duds right at 32763..32766)!
+        begin : fill_32k_duds
+            integer fi;
+            for (fi = 320; fi < 32768; fi = fi + 1) begin
+                // Leave periodic 4-consecutive-dud holes (e.g. fi%256 in 10..13, and 32763..32766)
+                if (((fi % 256) >= 10 && (fi % 256) <= 13) || (fi >= 32763 && fi <= 32766))
+                    u_phy.fuse_state[fi] = 2'b00;
+                else
+                    u_phy.fuse_state[fi] = 2'b11;
+            end
+        end
         @(posedge clk); rst_n <= 0; repeat(3) @(posedge clk); rst_n <= 1;
         while (!boot_ready) @(posedge clk);
         check(paired_lock == 1 && hlp_out == hlp_in && fuse_F == 16'd32448 && fuses_rem == 16'd0,
-              "32768-bit highest legal address (32767) scanned accurately (F=32448, rem=0)");
+              "32768-bit binary-search highest address (32767) w/ 4-dud holes scanned accurately (F=32448, rem=0)");
+
+        // Verify mid-array 4-consecutive-dud binary search (F = 12345 with duds at 12340..12343!)
+        begin : fill_32k_mid
+            integer fi;
+            for (fi = 320; fi < 32768; fi = fi + 1) begin
+                if (fi < 320 + 12345 && !(fi >= 320 + 12340 && fi <= 320 + 12343))
+                    u_phy.fuse_state[fi] = 2'b11;
+                else
+                    u_phy.fuse_state[fi] = 2'b00;
+            end
+        end
+        run_ef_op(2'd0, 5'd0); // OP_RESCAN
+        check(op_ok == 1 && fuse_F == 16'd12345 && fuses_rem == (16'd32448 - 16'd12345),
+              "32768-bit binary-search mid-array F=12345 w/ 4 consecutive duds exact!");
 
         // Hardened VBAT Latch tests (incl. vdd_rst_n power-off clamp immunity & vbat_fault!)
         vbat_rst_n <= 0; @(posedge clk); vbat_rst_n <= 1; @(posedge clk);
@@ -174,9 +198,32 @@ module tb_efuse_vbat;
         sim_af_weak <= 0; sim_af_dud <= 1; run_af_op(2'd1, 5'd0);
         check(af_op_err == 1 && af_F == 16'd6, "Antifuse 5 hard duds FAIL-CLOSED (af_F=6 unchanged)");
         sim_af_dud <= 0;
-        u_af_phy.af_state[65535] = 2'b11;
+        // Verify 65536-bit 5-bit windowed binary-search at highest legal address (65535) w/ 4-dud holes!
+        begin : fill_64k_duds
+            integer fi;
+            for (fi = 32; fi < 65536; fi = fi + 1) begin
+                if (((fi % 512) >= 20 && (fi % 512) <= 23) || (fi >= 65531 && fi <= 65534))
+                    u_af_phy.af_state[fi] = 2'b00;
+                else
+                    u_af_phy.af_state[fi] = 2'b11;
+            end
+        end
         run_af_op(2'd0, 5'd0);
-        check(af_F == 16'd65504 && af_rem == 16'd0, "65536-bit Antifuse highest address (65535) scanned accurately!");
+        check(af_F == 16'd65504 && af_rem == 16'd0, "65536-bit Antifuse binary-search highest address (65535) w/ 4-dud holes exact!");
+
+        // Verify mid-array 64k Antifuse binary-search (F = 41999 with 4 duds at 41994..41997!)
+        begin : fill_64k_mid
+            integer fi;
+            for (fi = 32; fi < 65536; fi = fi + 1) begin
+                if (fi < 32 + 41999 && !(fi >= 32 + 41994 && fi <= 32 + 41997))
+                    u_af_phy.af_state[fi] = 2'b11;
+                else
+                    u_af_phy.af_state[fi] = 2'b00;
+            end
+        end
+        run_af_op(2'd0, 5'd0);
+        check(af_F == 16'd41999 && af_rem == (16'd65504 - 16'd41999),
+              "65536-bit Antifuse binary-search mid-array F=41999 w/ 4 consecutive duds exact!");
 
         $display("============================================================");
         $display("TB_EFUSE_VBAT REV 3.3 (32k PLFUSE + 64k ANTIFUSE + VBAT): %0d PASS, %0d FAIL", pass_cnt, fail_cnt);

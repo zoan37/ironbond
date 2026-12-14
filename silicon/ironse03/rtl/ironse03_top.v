@@ -112,11 +112,12 @@ module ironse03_top #(
         .pd_alarm_out (nir_pd_alarm)
     );
 
+    wire [255:0] ef_helper_hash;
     wire shield_alarm;
     ironse03_shield_prng u_shield (
         .clk          (clk),
         .rst_n        (rst_n),
-        .trng_seed    (trng_pool[63:32]),
+        .trng_seed    (trng_pool[63:32] ^ ef_helper_hash[31:0]),
         .shield_rx    (m5_shield_rx),
         .nir_pd_alarm (nir_pd_alarm),
         .shield_tx    (m5_shield_tx),
@@ -170,7 +171,7 @@ module ironse03_top #(
     wire [10:0]  ef_cfg_pulse_cycles;
     wire [1:0]   ef_op_code;
     wire [4:0]   ef_qa_bit_idx;
-    wire [255:0] ef_helper_hash_in, ef_helper_hash;
+    wire [255:0] ef_helper_hash_in;
     wire [15:0]  ef_fuse_F, ef_fuses_remaining;
     wire [15:0]  phy_addr;
     wire         phy_prog_en, phy_read_en, phy_margin_strict, phy_sense_out;

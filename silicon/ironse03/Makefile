@@ -29,7 +29,7 @@ unit:
 	iverilog -g2012 -DSIMULATION -o /tmp/tb_sha_hmac rtl/ironse03_sha256_masked.v rtl/ironse03_hmac_masked.v sim/tb_sha_hmac_masked.v && vvp /tmp/tb_sha_hmac
 
 e2e:
-	verilator --binary --timing -DSIMULATION --Wno-fatal --top-module tb_ironse03 -Mdir /tmp/obj_tb_ironse03 $(ALL_RTL) sim/tb_ironse03.v
+	verilator --binary --timing -j 0 -DSIMULATION --Wno-fatal --top-module tb_ironse03 -Mdir /tmp/obj_tb_ironse03 $(ALL_RTL) sim/tb_ironse03.v
 	/tmp/obj_tb_ironse03/Vtb_ironse03
 
 e2e-iverilog:

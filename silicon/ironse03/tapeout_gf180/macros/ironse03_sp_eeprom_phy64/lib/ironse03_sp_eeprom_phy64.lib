@@ -17,6 +17,9 @@ library (ironse03_sp_eeprom_phy64_lib) {
   slew_upper_threshold_pct_fall : 80.0;
   slew_upper_threshold_pct_rise : 80.0;
   default_max_transition : 6.0;
+  bus_naming_style : "%s[%d]";
+  voltage_map (VDD, 3.3);
+  voltage_map (VSS, 0.0);
   lu_table_template (del_1x1) {
     variable_1 : input_net_transition;
     variable_2 : total_output_net_capacitance;
@@ -28,6 +31,22 @@ library (ironse03_sp_eeprom_phy64_lib) {
     variable_2 : related_pin_transition;
     index_1 ("0.1, 2.0");
     index_2 ("0.1, 2.0");
+  }
+  type (discharge_bit_bus_t) {
+    base_type : array;
+    data_type : bit;
+    bit_width : 4;
+    bit_from : 3;
+    bit_to : 0;
+    downto : true;
+  }
+  type (cells_out_bus_t) {
+    base_type : array;
+    data_type : bit;
+    bit_width : 10;
+    bit_from : 9;
+    bit_to : 0;
+    downto : true;
   }
   cell (ironse03_sp_eeprom_phy64) {
     dont_touch : true;
@@ -41,74 +60,6 @@ library (ironse03_sp_eeprom_phy64_lib) {
       related_power_pin : VDD; related_ground_pin : VSS;
     }
     pin (discharge_en) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (discharge_bit[0]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (discharge_bit[1]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (discharge_bit[2]) {
-      direction : input;
-      capacitance : 0.02;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : setup_rising;
-        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
-      }
-      timing () {
-        related_pin : "clk";
-        timing_type : hold_rising;
-        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
-      }
-    }
-    pin (discharge_bit[3]) {
       direction : input;
       capacitance : 0.02;
       related_power_pin : VDD; related_ground_pin : VSS;
@@ -142,133 +93,26 @@ library (ironse03_sp_eeprom_phy64_lib) {
         fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
       }
     }
-    pin (cells_out[0]) {
-      direction : output;
-      max_capacitance : 0.5;
+    bus (discharge_bit) {
+      bus_type : discharge_bit_bus_t;
+      direction : input;
+      capacitance : 0.02;
       related_power_pin : VDD; related_ground_pin : VSS;
       timing () {
         related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
+        timing_type : setup_rising;
+        rise_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
+        fall_constraint (con_1x1) { values ("0.8, 0.9", "0.9, 1.0"); }
       }
-    }
-    pin (cells_out[1]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
       timing () {
         related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
+        timing_type : hold_rising;
+        rise_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
+        fall_constraint (con_1x1) { values ("0.1, 0.1", "0.1, 0.1"); }
       }
     }
-    pin (cells_out[2]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (cells_out[3]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (cells_out[4]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (cells_out[5]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (cells_out[6]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (cells_out[7]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (cells_out[8]) {
-      direction : output;
-      max_capacitance : 0.5;
-      related_power_pin : VDD; related_ground_pin : VSS;
-      timing () {
-        related_pin : "clk";
-        timing_type : rising_edge;
-        timing_sense : non_unate;
-        cell_rise (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        cell_fall (del_1x1) { values ("3.50, 4.30", "3.80, 4.60"); }
-        rise_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-        fall_transition (del_1x1) { values ("0.3, 0.8", "0.4, 0.9"); }
-      }
-    }
-    pin (cells_out[9]) {
+    bus (cells_out) {
+      bus_type : cells_out_bus_t;
       direction : output;
       max_capacitance : 0.5;
       related_power_pin : VDD; related_ground_pin : VSS;

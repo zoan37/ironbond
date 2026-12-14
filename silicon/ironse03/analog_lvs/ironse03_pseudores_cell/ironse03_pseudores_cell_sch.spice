@@ -1,0 +1,4 @@
+* Golden Schematic: Zero-Vgs Sub-Threshold pfet_06v0 Pseudo-Resistor (G=S=Bulk=A, D=B)
+.subckt ironse03_pseudores_cell A B
+XM0 B A A A pfet_06v0 W=0.6u L=4.0u
+.ends

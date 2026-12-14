@@ -1,0 +1,4 @@
+* Golden Schematic: GF180MCU 3 pF MIM Capacitor (40 MHz Micro-Pump)
+.subckt ironse03_cp_cap_3pf TOP BOT
+XC0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=38.5u c_length=38.5u
+.ends

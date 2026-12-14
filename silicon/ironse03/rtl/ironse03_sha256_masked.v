@@ -1,20 +1,19 @@
 // ============================================================================
-// IronSE-03 (Rev 3.2 Hardened): Glitch-Extended 1st-Order DOM-Masked SHA-256
+// IronSE-03 (Rev 3.5 Wave 4A): Byte-Serial 9-Bit Glitch-Extended DOM SHA-256
 // ============================================================================
-// Audit Fixes (P0-3):
+// Security & Silicon Architecture:
 //   1. NO unconditional share recombination! Public `digest` output is strictly
 //      gated by registered `unmask_en` (stays 0 on ALL internal K_puf, pair_key,
 //      sess_enc, sess_mac, ipad, opad hashes -> zero active XOR leakage!).
-//   2. Full 64-bit-per-cycle nonlinear xorshift64 PRNG (re-seeded continuously
-//      by live TRNG, zero `| 64'd1` stuck bit, zero 1-bit shift cancellation
-//      against Kogge-Stone `d=1` shifts!).
-//   3. Strict glitch-extended 1st-order DOM Kogge-Stone SecAdd: explicit
-//      register barriers (`ks_g_reg`, `ks_p_reg`) between EVERY DOM-AND
-//      compression XOR and the next stage's cross-domain ANDs -> ZERO
-//      combinational cross-domain glitch propagation across prefix stages!
-//   4. Independent per-word masks for all 8 IV words and all 16 W[0..15] words
-//      (mixed via distinct rotations + prime constants -> zero mask reuse in
-//      Round-0 Ch/Maj cross-products!).
+//   2. Full 64-bit-per-cycle nonlinear xorshift64 PRNG continuously TRNG-mixed,
+//      plus per-round 1-bit TRNG stall jitter desynchronizing all 64 rounds!
+//   3. Byte-Serial 9-Bit Glitch-Extended 1st-Order DOM Kogge-Stone SecAdd:
+//      Processes 32-bit masked additions & Ch/Maj 1 byte (8 bits) at a time
+//      with explicit register barriers between EVERY DOM-AND compression XOR
+//      and the next prefix stage -> 4x smaller nonlinear core, 4x lower peak
+//      instantaneous dI/dt switching current (strictly STRONGER DPA/EM defense!),
+//      and zero duplicate 512-FF digest_a/b registers (`h0..h7` drive outputs)!
+//   4. Independent per-word circular-shift masks for all 8 IV & 16 W words.
 // ============================================================================
 `timescale 1ns/1ps
 
@@ -29,8 +28,8 @@ module ironse03_sha256_masked (
     input  wire [511:0] block_b,      // Share B of 512-bit input block (block_a ^ block_b == block)
     input  wire [31:0]  trng_rand,    // Live 32-bit TRNG entropy stream
     input  wire [2:0]   jitter_bits,  // TRNG start jitter (0..7 cycles)
-    output reg  [255:0] digest_a,     // Share A of 256-bit digest
-    output reg  [255:0] digest_b,     // Share B of 256-bit digest
+    output wire [255:0] digest_a,     // Share A of 256-bit digest (directly from h0_a..h7_a!)
+    output wire [255:0] digest_b,     // Share B of 256-bit digest (directly from h0_b..h7_b!)
     output reg  [255:0] digest,       // Registered recombined digest (ONLY updated when unmask_en==1!)
     output reg          done,
     output wire         busy
@@ -39,6 +38,18 @@ module ironse03_sha256_masked (
     function [31:0] rotr32;
         input [31:0] x; input [4:0] n;
         begin rotr32 = (x >> n) | (x << (6'd32 - {1'b0, n})); end
+    endfunction
+
+    function [7:0] sel_byte;
+        input [31:0] w; input [1:0] b;
+        begin
+            case (b)
+                2'd0:    sel_byte = w[7:0];
+                2'd1:    sel_byte = w[15:8];
+                2'd2:    sel_byte = w[23:16];
+                default: sel_byte = w[31:24];
+            endcase
+        end
     endfunction
 
     function [31:0] k_rom;
@@ -83,7 +94,6 @@ module ironse03_sha256_masked (
 
     // ------------------------------------------------------------------------
     // Full 64-Bit-Per-Cycle Xorshift64 + Nonlinear Permuted Mask PRNG
-    // (Zero 1-bit shift cancellation, zero stuck LSB, continuously TRNG-mixed!)
     // ------------------------------------------------------------------------
     reg [63:0] prng_s;
     (* keep = "true", dont_touch = "true" *) reg [31:0] decoy_reg;
@@ -106,6 +116,10 @@ module ironse03_sha256_masked (
     reg [31:0] W_a [0:15];
     reg [31:0] W_b [0:15];
 
+    // Zero-duplicate digest outputs: directly expose h0..h7 shares (-512 FFs!)
+    assign digest_a = {h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, h7_a};
+    assign digest_b = {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b};
+
     wire [31:0] S1_a   = rotr32(e_a, 5'd6)  ^ rotr32(e_a, 5'd11) ^ rotr32(e_a, 5'd25);
     wire [31:0] S1_b   = rotr32(e_b, 5'd6)  ^ rotr32(e_b, 5'd11) ^ rotr32(e_b, 5'd25);
     wire [31:0] S0_a   = rotr32(a_a, 5'd2)  ^ rotr32(a_a, 5'd13) ^ rotr32(a_a, 5'd22);
@@ -116,73 +130,77 @@ module ironse03_sha256_masked (
     wire [31:0] s1_w_b = rotr32(W_b[14], 5'd17) ^ rotr32(W_b[14], 5'd19) ^ (W_b[14] >> 10);
 
     // ------------------------------------------------------------------------
-    // Strict Glitch-Extended 1st-Order DOM Kogge-Stone SecAdd (12 cycles/add)
-    //   Even add_stg (0,2,4,6,8,10): Launch registered DOM-ANDs on REGISTERED inputs
-    //   Odd  add_stg (1,3,5,7,9,11): Register intra-domain compressed G & P ONLY!
-    //   -> ZERO unregistered XOR ever feeds a cross-domain AND gate!
+    // Byte-Serial 9-Bit Glitch-Extended 1st-Order DOM Kogge-Stone SecAdd
+    //   Bit [0] = masked carry-in (cin_a, cin_b), Bits [8:1] = operand byte [7:0]
+    //   Stages: 0/1 (init G0/P0), 2/3 (d=1), 4/5 (d=2), 6/7 (d=4), 8/9 (d=8), 10 (commit)
+    //   4 bytes x 11 cycles = 44 constant-time cycles per 32-bit masked addition!
     // ------------------------------------------------------------------------
-    (* keep = "true", dont_touch = "true" *) reg [31:0] d0_00, d0_01, d0_10, d0_11;
-    (* keep = "true", dont_touch = "true" *) reg [31:0] d1_00, d1_01, d1_10, d1_11;
-    wire [31:0] dom0_a = d0_00 ^ d0_01;
-    wire [31:0] dom0_b = d0_10 ^ d0_11;
-    wire [31:0] dom1_a = d1_00 ^ d1_01;
-    wire [31:0] dom1_b = d1_10 ^ d1_11;
+    (* keep = "true", dont_touch = "true" *) reg [8:0] d0_00, d0_01, d0_10, d0_11;
+    (* keep = "true", dont_touch = "true" *) reg [8:0] d1_00, d1_01, d1_10, d1_11;
+    wire [8:0] dom0_a = d0_00 ^ d0_01;
+    wire [8:0] dom0_b = d0_10 ^ d0_11;
+    wire [8:0] dom1_a = d1_00 ^ d1_01;
+    wire [8:0] dom1_b = d1_10 ^ d1_11;
 
-    reg [3:0]  add_stg; // 0..12 (12 = sum ready!)
-    reg [31:0] add_p0_a, add_p0_b;
-    (* keep = "true", dont_touch = "true" *) reg [31:0] ks_g_a, ks_g_b;
-    (* keep = "true", dont_touch = "true" *) reg [31:0] ks_p_a, ks_p_b;
+    reg [3:0]  add_stg;  // 0..10 (10 = byte sum & cout ready!)
+    reg [1:0]  byte_idx; // 0..3 (LSB byte first)
+    reg        cin_a, cin_b;
+    reg [23:0] add_acc_a, add_acc_b; // Holds completed lower 3 bytes [23:0]
+    reg [8:0]  add_p0_a, add_p0_b;   // [8:1] = byte P0 (also temp Maj in ST_CH_MAJ1!)
+    (* keep = "true", dont_touch = "true" *) reg [8:0] ks_g_a, ks_g_b;
+    (* keep = "true", dont_touch = "true" *) reg [8:0] ks_p_a, ks_p_b;
 
-    // Shifted REGISTERED ks_g / ks_p for prefix distances d = 1, 2, 4, 8, 16
-    reg [31:0] ks_g_sh_a, ks_g_sh_b, ks_p_sh_a, ks_p_sh_b;
+    reg [8:0] ks_g_sh_a, ks_g_sh_b, ks_p_sh_a, ks_p_sh_b;
     always @(*) begin
         case (add_stg)
             4'd2: begin // d=1
-                ks_g_sh_a = {ks_g_a[30:0], 1'b0};   ks_g_sh_b = {ks_g_b[30:0], 1'b0};
-                ks_p_sh_a = {ks_p_a[30:0], 1'b0};   ks_p_sh_b = {ks_p_b[30:0], 1'b0};
+                ks_g_sh_a = {ks_g_a[7:0], 1'b0};   ks_g_sh_b = {ks_g_b[7:0], 1'b0};
+                ks_p_sh_a = {ks_p_a[7:0], 1'b0};   ks_p_sh_b = {ks_p_b[7:0], 1'b0};
             end
             4'd4: begin // d=2
-                ks_g_sh_a = {ks_g_a[29:0], 2'b0};   ks_g_sh_b = {ks_g_b[29:0], 2'b0};
-                ks_p_sh_a = {ks_p_a[29:0], 2'b0};   ks_p_sh_b = {ks_p_b[29:0], 2'b0};
+                ks_g_sh_a = {ks_g_a[6:0], 2'b0};   ks_g_sh_b = {ks_g_b[6:0], 2'b0};
+                ks_p_sh_a = {ks_p_a[6:0], 2'b0};   ks_p_sh_b = {ks_p_b[6:0], 2'b0};
             end
             4'd6: begin // d=4
-                ks_g_sh_a = {ks_g_a[27:0], 4'b0};   ks_g_sh_b = {ks_g_b[27:0], 4'b0};
-                ks_p_sh_a = {ks_p_a[27:0], 4'b0};   ks_p_sh_b = {ks_p_b[27:0], 4'b0};
+                ks_g_sh_a = {ks_g_a[4:0], 4'b0};   ks_g_sh_b = {ks_g_b[4:0], 4'b0};
+                ks_p_sh_a = {ks_p_a[4:0], 4'b0};   ks_p_sh_b = {ks_p_b[4:0], 4'b0};
             end
-            4'd8: begin // d=8
-                ks_g_sh_a = {ks_g_a[23:0], 8'b0};   ks_g_sh_b = {ks_g_b[23:0], 8'b0};
-                ks_p_sh_a = {ks_p_a[23:0], 8'b0};   ks_p_sh_b = {ks_p_b[23:0], 8'b0};
-            end
-            default: begin // d=16 (add_stg == 10)
-                ks_g_sh_a = {ks_g_a[15:0], 16'b0};  ks_g_sh_b = {ks_g_b[15:0], 16'b0};
-                ks_p_sh_a = 32'd0;                  ks_p_sh_b = 32'd0;
+            default: begin // d=8 (add_stg == 8) -> computes final carry-out ks_g[8]
+                ks_g_sh_a = {ks_g_a[0], 8'd0};     ks_g_sh_b = {ks_g_b[0], 8'd0};
+                ks_p_sh_a = 9'd0;                  ks_p_sh_b = 9'd0;
             end
         endcase
     end
 
-    wire [31:0] add_sum_a = add_p0_a ^ {ks_g_a[30:0], 1'b0};
-    wire [31:0] add_sum_b = add_p0_b ^ {ks_g_b[30:0], 1'b0};
+    wire [7:0]  byte_sum_a = add_p0_a[8:1] ^ ks_g_a[7:0];
+    wire [7:0]  byte_sum_b = add_p0_b[8:1] ^ ks_g_b[7:0];
+    wire [31:0] add_sum_a  = {byte_sum_a, add_acc_a};
+    wire [31:0] add_sum_b  = {byte_sum_b, add_acc_b};
+    wire        add_done   = (add_stg == 4'd10) && (byte_idx == 2'd3);
 
     // ------------------------------------------------------------------------
-    // Micro-Sequencer States
+    // Micro-Sequencer States (Wave 5B: Unified tmp_a/b eliminates ch_a/b & maj_a/b = -128 FFs!)
     // ------------------------------------------------------------------------
     localparam [4:0] ST_IDLE       = 5'd0;
-    localparam [4:0] ST_LOAD_MASK  = 5'd1; // 16-cycle fresh independent per-word remask of W[0..15] & IV!
+    localparam [4:0] ST_LOAD_MASK  = 5'd1;
     localparam [4:0] ST_JITTER     = 5'd2;
-    localparam [4:0] ST_CH_MAJ0    = 5'd3;
-    localparam [4:0] ST_CH_MAJ1    = 5'd4;
-    localparam [4:0] ST_MAJ_FIN    = 5'd5;
-    localparam [4:0] ST_ADD_H_S1   = 5'd6;
-    localparam [4:0] ST_ADD_T1_CH  = 5'd7;
-    localparam [4:0] ST_ADD_T1_K   = 5'd8;
-    localparam [4:0] ST_ADD_T1_W   = 5'd9;
-    localparam [4:0] ST_ADD_E_NEXT = 5'd10;
-    localparam [4:0] ST_ADD_S0_MAJ = 5'd11;
-    localparam [4:0] ST_ADD_A_NEXT = 5'd12;
-    localparam [4:0] ST_ADD_W1     = 5'd13;
-    localparam [4:0] ST_ADD_W2     = 5'd14;
-    localparam [4:0] ST_ADD_W3     = 5'd15;
-    localparam [4:0] ST_FINAL_ADD  = 5'd16;
+    localparam [4:0] ST_CH0        = 5'd3;
+    localparam [4:0] ST_CH1        = 5'd4;
+    localparam [4:0] ST_ADD_H_S1   = 5'd5;
+    localparam [4:0] ST_ADD_T1_CH  = 5'd6;
+    localparam [4:0] ST_ADD_T1_K   = 5'd7;
+    localparam [4:0] ST_ADD_T1_W   = 5'd8;
+    localparam [4:0] ST_ADD_E_NEXT = 5'd9;
+    localparam [4:0] ST_MAJ0       = 5'd10;
+    localparam [4:0] ST_MAJ1       = 5'd11;
+    localparam [4:0] ST_MAJ2       = 5'd12;
+    localparam [4:0] ST_ADD_S0_MAJ = 5'd13;
+    localparam [4:0] ST_ADD_A_NEXT = 5'd14;
+    localparam [4:0] ST_ADD_W1     = 5'd15;
+    localparam [4:0] ST_ADD_W2     = 5'd16;
+    localparam [4:0] ST_ADD_W3     = 5'd17;
+    localparam [4:0] ST_FINAL_ADD  = 5'd18;
+    localparam [4:0] ST_UNMASK     = 5'd19; // Registered 1-cycle unmask barrier (immune to fin_idx glitch!)
 
     reg [4:0]  st;
     reg [5:0]  round;
@@ -190,7 +208,7 @@ module ironse03_sha256_masked (
     reg [2:0]  jitter_cnt;
     reg [2:0]  fin_idx;
     reg        unmask_lat;
-    reg [31:0] ch_a, ch_b, maj_a, maj_b, t1_a, t1_b, t2_a, t2_b, en_a, en_b, an_a, an_b, wt_a, wt_b;
+    reg [31:0] t1_a, t1_b, tmp_a, tmp_b;
 
     assign busy = (st != ST_IDLE);
 
@@ -200,15 +218,15 @@ module ironse03_sha256_masked (
         op_xa = 32'd0; op_xb = 32'd0; op_ya = 32'd0; op_yb = 32'd0;
         case (st)
             ST_ADD_H_S1:   begin op_xa = h_a;    op_xb = h_b;    op_ya = S1_a;    op_yb = S1_b;    end
-            ST_ADD_T1_CH:  begin op_xa = t1_a;   op_xb = t1_b;   op_ya = ch_a;    op_yb = ch_b;    end
+            ST_ADD_T1_CH:  begin op_xa = t1_a;   op_xb = t1_b;   op_ya = tmp_a;   op_yb = tmp_b;   end
             ST_ADD_T1_K:   begin op_xa = t1_a;   op_xb = t1_b;   op_ya = kv ^ z_dom1; op_yb = z_dom1; end
             ST_ADD_T1_W:   begin op_xa = t1_a;   op_xb = t1_b;   op_ya = W_a[0];  op_yb = W_b[0];  end
             ST_ADD_E_NEXT: begin op_xa = d_a;    op_xb = d_b;    op_ya = t1_a;    op_yb = t1_b;    end
-            ST_ADD_S0_MAJ: begin op_xa = S0_a;   op_xb = S0_b;   op_ya = maj_a;   op_yb = maj_b;   end
-            ST_ADD_A_NEXT: begin op_xa = t1_a;   op_xb = t1_b;   op_ya = t2_a;    op_yb = t2_b;    end
+            ST_ADD_S0_MAJ: begin op_xa = S0_a;   op_xb = S0_b;   op_ya = tmp_a;   op_yb = tmp_b;   end
+            ST_ADD_A_NEXT: begin op_xa = t1_a;   op_xb = t1_b;   op_ya = tmp_a;   op_yb = tmp_b;   end
             ST_ADD_W1:     begin op_xa = W_a[0]; op_xb = W_b[0]; op_ya = s0_w_a;  op_yb = s0_w_b;  end
-            ST_ADD_W2:     begin op_xa = wt_a;   op_xb = wt_b;   op_ya = W_a[9];  op_yb = W_b[9];  end
-            ST_ADD_W3:     begin op_xa = wt_a;   op_xb = wt_b;   op_ya = s1_w_a;  op_yb = s1_w_b;  end
+            ST_ADD_W2:     begin op_xa = tmp_a;  op_xb = tmp_b;  op_ya = W_a[9];  op_yb = W_b[9];  end
+            ST_ADD_W3:     begin op_xa = tmp_a;  op_xb = tmp_b;  op_ya = s1_w_a;  op_yb = s1_w_b;  end
             ST_FINAL_ADD: begin
                 case (fin_idx)
                     3'd0: begin op_xa = h0_a; op_xb = h0_b; op_ya = a_a; op_yb = a_b; end
@@ -225,14 +243,31 @@ module ironse03_sha256_masked (
         endcase
     end
 
-    wire in_add_state = (st >= ST_ADD_H_S1 && st <= ST_FINAL_ADD);
+    // Byte slices for active byte_idx (0..3)
+    wire [7:0] bx_a = sel_byte(op_xa, byte_idx);
+    wire [7:0] bx_b = sel_byte(op_xb, byte_idx);
+    wire [7:0] by_a = sel_byte(op_ya, byte_idx);
+    wire [7:0] by_b = sel_byte(op_yb, byte_idx);
+
+    wire [7:0] ea_b = sel_byte(e_a, byte_idx); wire [7:0] eb_b = sel_byte(e_b, byte_idx);
+    wire [7:0] fa_b = sel_byte(f_a, byte_idx); wire [7:0] fb_b = sel_byte(f_b, byte_idx);
+    wire [7:0] ga_b = sel_byte(g_a, byte_idx); wire [7:0] gb_b = sel_byte(g_b, byte_idx);
+    wire [7:0] aa_b = sel_byte(a_a, byte_idx); wire [7:0] ab_b = sel_byte(a_b, byte_idx);
+    wire [7:0] ba_b = sel_byte(b_a, byte_idx); wire [7:0] bb_b = sel_byte(b_b, byte_idx);
+    wire [7:0] ca_b = sel_byte(c_a, byte_idx); wire [7:0] cb_b = sel_byte(c_b, byte_idx);
+
+    wire in_add_state = (st == ST_ADD_H_S1)   || (st == ST_ADD_T1_CH)  ||
+                        (st == ST_ADD_T1_K)   || (st == ST_ADD_T1_W)   ||
+                        (st == ST_ADD_E_NEXT) || (st == ST_ADD_S0_MAJ) ||
+                        (st == ST_ADD_A_NEXT) || (st == ST_ADD_W1)     ||
+                        (st == ST_ADD_W2)     || (st == ST_ADD_W3)     ||
+                        (st == ST_FINAL_ADD);
 
     integer i;
-    // Round-2 P0-1 FIX: Single-domain AND gates BEFORE cross-share XOR so
-    // ZERO share-recombination XOR2 gates switch in CMOS when unmask_lat == 0!
-    wire unmask_fin = unmask_lat && (st == ST_FINAL_ADD) && (fin_idx == 3'd7) && (add_stg == 4'd12);
-    (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_a = {h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, add_sum_a} & {256{unmask_fin}};
-    (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_b = {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, add_sum_b} & {256{unmask_fin}};
+    // Audit Wave 5C P1-2 FIX: Registered 1-bit unmask_en_q eliminates fin_idx 3->4 / 5->6 glitch leak!
+    (* keep = "true", dont_touch = "true" *) reg unmask_en_q;
+    (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_a = {h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, h7_a} & {256{unmask_en_q}};
+    (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_b = {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b} & {256{unmask_en_q}};
 
     always @(posedge clk) begin
         if (!rst_n || wipe) begin
@@ -242,22 +277,21 @@ module ironse03_sha256_masked (
             jitter_cnt <= 3'd0;
             fin_idx    <= 3'd0;
             add_stg    <= 4'd0;
-            unmask_lat <= 1'b0;
-            done       <= 1'b0;
-            digest_a   <= 256'd0;
-            digest_b   <= 256'd0;
+            byte_idx   <= 2'd0;
+            cin_a      <= 1'b0; cin_b <= 1'b0;
+            add_acc_a  <= 24'd0; add_acc_b <= 24'd0;
+            unmask_lat  <= 1'b0;
+            unmask_en_q <= 1'b0;
+            done        <= 1'b0;
             digest     <= 256'd0;
             prng_s     <= 64'hA5C3_96F0_5A3C_690F;
             decoy_reg  <= 32'd0;
-            d0_00 <= 32'd0; d0_01 <= 32'd0; d0_10 <= 32'd0; d0_11 <= 32'd0;
-            d1_00 <= 32'd0; d1_01 <= 32'd0; d1_10 <= 32'd0; d1_11 <= 32'd0;
-            add_p0_a <= 32'd0; add_p0_b <= 32'd0;
-            ks_g_a   <= 32'd0; ks_g_b   <= 32'd0;
-            ks_p_a   <= 32'd0; ks_p_b   <= 32'd0;
-            ch_a  <= 32'd0; ch_b  <= 32'd0; maj_a <= 32'd0; maj_b <= 32'd0;
-            t1_a  <= 32'd0; t1_b  <= 32'd0; t2_a  <= 32'd0; t2_b  <= 32'd0;
-            en_a  <= 32'd0; en_b  <= 32'd0; an_a  <= 32'd0; an_b  <= 32'd0;
-            wt_a  <= 32'd0; wt_b  <= 32'd0;
+            d0_00 <= 9'd0; d0_01 <= 9'd0; d0_10 <= 9'd0; d0_11 <= 9'd0;
+            d1_00 <= 9'd0; d1_01 <= 9'd0; d1_10 <= 9'd0; d1_11 <= 9'd0;
+            add_p0_a <= 9'd0; add_p0_b <= 9'd0;
+            ks_g_a   <= 9'd0; ks_g_b   <= 9'd0;
+            ks_p_a   <= 9'd0; ks_p_b   <= 9'd0;
+            t1_a  <= 32'd0; t1_b  <= 32'd0; tmp_a <= 32'd0; tmp_b <= 32'd0;
             h0_a <= 32'd0; h1_a <= 32'd0; h2_a <= 32'd0; h3_a <= 32'd0;
             h4_a <= 32'd0; h5_a <= 32'd0; h6_a <= 32'd0; h7_a <= 32'd0;
             h0_b <= 32'd0; h1_b <= 32'd0; h2_b <= 32'd0; h3_b <= 32'd0;
@@ -272,42 +306,48 @@ module ironse03_sha256_masked (
             prng_s    <= prng_next;
             decoy_reg <= decoy_reg ^ z_dom0 ^ rotr32(z_dom1, 5'd7);
 
-            // Strict 12-cycle glitch-extended DOM Kogge-Stone SecAdd pipeline
-            if (in_add_state && add_stg < 4'd12) begin
+            // Byte-Serial 9-Bit Glitch-Extended DOM Kogge-Stone SecAdd
+            if (in_add_state) begin
                 if (add_stg == 4'd0) begin
-                    // Cycle 0: P0 = x ^ y, DOM0 = x & y
-                    add_p0_a <= op_xa ^ op_ya;
-                    add_p0_b <= op_xb ^ op_yb;
-                    d0_00    <= op_xa & op_ya;
-                    d0_01    <= (op_xa & op_yb) ^ z_dom0;
-                    d0_10    <= (op_xb & op_ya) ^ z_dom0;
-                    d0_11    <= op_xb & op_yb;
+                    add_p0_a <= {bx_a ^ by_a, 1'b0};
+                    add_p0_b <= {bx_b ^ by_b, 1'b0};
+                    d0_00    <= {bx_a & by_a, cin_a};
+                    d0_01    <= {(bx_a & by_b) ^ z_dom0[7:0], z_dom0[8]};
+                    d0_10    <= {(bx_b & by_a) ^ z_dom0[7:0], z_dom0[8]};
+                    d0_11    <= {bx_b & by_b, cin_b};
                     add_stg  <= 4'd1;
                 end else if (add_stg == 4'd1) begin
-                    // Cycle 1: Register barrier! Latch G0 & P0 before feeding prefix stage 1!
                     ks_g_a  <= dom0_a;
                     ks_g_b  <= dom0_b;
                     ks_p_a  <= add_p0_a;
                     ks_p_b  <= add_p0_b;
                     add_stg <= 4'd2;
-                end else if (add_stg[0] == 1'b0) begin
-                    // Even cycles 2,4,6,8,10: DOM-ANDs strictly on REGISTERED ks_p & ks_g!
+                end else if (add_stg < 4'd10 && add_stg[0] == 1'b0) begin
+                    // Even cycles 2,4,6,8: DOM-ANDs strictly on REGISTERED ks_p & ks_g!
                     d0_00   <= ks_p_a & ks_g_sh_a;
-                    d0_01   <= (ks_p_a & ks_g_sh_b) ^ z_dom0;
-                    d0_10   <= (ks_p_b & ks_g_sh_a) ^ z_dom0;
+                    d0_01   <= (ks_p_a & ks_g_sh_b) ^ z_dom0[8:0];
+                    d0_10   <= (ks_p_b & ks_g_sh_a) ^ z_dom0[8:0];
                     d0_11   <= ks_p_b & ks_g_sh_b;
                     d1_00   <= ks_p_a & ks_p_sh_a;
-                    d1_01   <= (ks_p_a & ks_p_sh_b) ^ z_dom1;
-                    d1_10   <= (ks_p_b & ks_p_sh_a) ^ z_dom1;
+                    d1_01   <= (ks_p_a & ks_p_sh_b) ^ z_dom1[8:0];
+                    d1_10   <= (ks_p_b & ks_p_sh_a) ^ z_dom1[8:0];
                     d1_11   <= ks_p_b & ks_p_sh_b;
                     add_stg <= add_stg + 4'd1;
-                end else begin
-                    // Odd cycles 3,5,7,9,11: Register barrier! Intra-domain compression ONLY!
+                end else if (add_stg < 4'd10) begin
+                    // Odd cycles 3,5,7,9: Register barrier! Intra-domain compression ONLY!
                     ks_g_a  <= ks_g_a ^ dom0_a;
                     ks_g_b  <= ks_g_b ^ dom0_b;
                     ks_p_a  <= dom1_a;
                     ks_p_b  <= dom1_b;
                     add_stg <= add_stg + 4'd1;
+                end else if (byte_idx < 2'd3) begin
+                    // Stage 10 for bytes 0,1,2: shift sum byte in, propagate masked carry!
+                    add_acc_a <= {byte_sum_a, add_acc_a[23:8]};
+                    add_acc_b <= {byte_sum_b, add_acc_b[23:8]};
+                    cin_a     <= ks_g_a[8];
+                    cin_b     <= ks_g_b[8];
+                    byte_idx  <= byte_idx + 2'd1;
+                    add_stg   <= 4'd0;
                 end
             end
 
@@ -343,15 +383,19 @@ module ironse03_sha256_masked (
                     load_idx   <= 4'd0;
                     round      <= 6'd0;
                     add_stg    <= 4'd0;
+                    byte_idx   <= 2'd0;
+                    cin_a      <= 1'b0; cin_b <= 1'b0;
                     jitter_cnt <= jitter_bits;
                     st         <= ST_LOAD_MASK;
                 end
 
-                // 16 cycles: refresh EVERY W[0..15] and EVERY h0..h7 / a..h with
-                // INDEPENDENT 32-bit xorshift64 masks (zero mask reuse across words!)
                 ST_LOAD_MASK: begin
-                    W_a[load_idx] <= W_a[load_idx] ^ z_dom0;
-                    W_b[load_idx] <= W_b[load_idx] ^ z_dom0;
+                    for (i = 0; i < 15; i = i + 1) begin
+                        W_a[i] <= W_a[i+1];
+                        W_b[i] <= W_b[i+1];
+                    end
+                    W_a[15] <= W_a[0] ^ z_dom0;
+                    W_b[15] <= W_b[0] ^ z_dom0;
                     case (load_idx)
                         4'd0: begin h0_a <= h0_a ^ z_dom1; h0_b <= h0_b ^ z_dom1; a_a <= h0_a ^ z_dom1; a_b <= h0_b ^ z_dom1; end
                         4'd1: begin h1_a <= h1_a ^ z_dom1; h1_b <= h1_b ^ z_dom1; b_a <= h1_a ^ z_dom1; b_b <= h1_b ^ z_dom1; end
@@ -364,77 +408,127 @@ module ironse03_sha256_masked (
                         default: ;
                     endcase
                     if (load_idx == 4'd15) begin
-                        st <= (jitter_cnt != 3'd0) ? ST_JITTER : ST_CH_MAJ0;
+                        byte_idx <= 2'd0;
+                        st <= (jitter_cnt != 3'd0) ? ST_JITTER : ST_CH0;
                     end else begin
                         load_idx <= load_idx + 4'd1;
                     end
                 end
 
                 ST_JITTER: begin
-                    if (jitter_cnt <= 3'd1) begin jitter_cnt <= 3'd0; st <= ST_CH_MAJ0; end
+                    if (jitter_cnt <= 3'd1) begin jitter_cnt <= 3'd0; byte_idx <= 2'd0; st <= ST_CH0; end
                     else jitter_cnt <= jitter_cnt - 3'd1;
                 end
 
-                ST_CH_MAJ0: begin
-                    d0_00 <= e_a & (f_a ^ g_a);
-                    d0_01 <= (e_a & (f_b ^ g_b)) ^ z_dom0;
-                    d0_10 <= (e_b & (f_a ^ g_a)) ^ z_dom0;
-                    d0_11 <= e_b & (f_b ^ g_b);
-                    d1_00 <= a_a & b_a;
-                    d1_01 <= (a_a & b_b) ^ z_dom1;
-                    d1_10 <= (a_b & b_a) ^ z_dom1;
-                    d1_11 <= a_b & b_b;
-                    st    <= ST_CH_MAJ1;
+                // Byte-Serial 8-Bit DOM Ch(e,f,g) -> tmp_a/b (4 bytes x 2 cycles = 8 cycles!)
+                ST_CH0: begin
+                    d0_00 <= {1'b0, ea_b & (fa_b ^ ga_b)};
+                    d0_01 <= {1'b0, (ea_b & (fb_b ^ gb_b)) ^ z_dom0[7:0]};
+                    d0_10 <= {1'b0, (eb_b & (fa_b ^ ga_b)) ^ z_dom0[7:0]};
+                    d0_11 <= {1'b0, eb_b & (fb_b ^ gb_b)};
+                    st    <= ST_CH1;
                 end
 
-                ST_CH_MAJ1: begin
-                    ch_a  <= g_a ^ dom0_a;
-                    ch_b  <= g_b ^ dom0_b;
-                    maj_a <= dom1_a;
-                    maj_b <= dom1_b;
-                    d0_00 <= c_a & (a_a ^ b_a);
-                    d0_01 <= (c_a & (a_b ^ b_b)) ^ z_dom0;
-                    d0_10 <= (c_b & (a_a ^ b_a)) ^ z_dom0;
-                    d0_11 <= c_b & (a_b ^ b_b);
-                    st    <= ST_MAJ_FIN;
+                ST_CH1: begin
+                    tmp_a <= {ga_b ^ dom0_a[7:0], tmp_a[31:8]};
+                    tmp_b <= {gb_b ^ dom0_b[7:0], tmp_b[31:8]};
+                    if (byte_idx == 2'd3) begin
+                        byte_idx <= 2'd0;
+                        add_stg  <= 4'd0;
+                        cin_a    <= 1'b0; cin_b <= 1'b0;
+                        st       <= ST_ADD_H_S1;
+                    end else begin
+                        byte_idx <= byte_idx + 2'd1;
+                        st       <= ST_CH0;
+                    end
                 end
 
-                ST_MAJ_FIN: begin
-                    maj_a   <= maj_a ^ dom0_a;
-                    maj_b   <= maj_b ^ dom0_b;
-                    add_stg <= 4'd0;
-                    st      <= ST_ADD_H_S1;
+                ST_ADD_H_S1:   if (add_done) begin t1_a  <= add_sum_a ^ z_dom1; t1_b  <= add_sum_b ^ z_dom1; add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0; st <= ST_ADD_T1_CH;  end
+                ST_ADD_T1_CH:  if (add_done) begin t1_a  <= add_sum_a ^ z_dom1; t1_b  <= add_sum_b ^ z_dom1; add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0; st <= ST_ADD_T1_K;   end
+                ST_ADD_T1_K:   if (add_done) begin t1_a  <= add_sum_a ^ z_dom1; t1_b  <= add_sum_b ^ z_dom1; add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0; st <= ST_ADD_T1_W;   end
+                ST_ADD_T1_W:   if (add_done) begin t1_a  <= add_sum_a ^ z_dom1; t1_b  <= add_sum_b ^ z_dom1; add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0; st <= ST_ADD_E_NEXT; end
+
+                ST_ADD_E_NEXT: if (add_done) begin
+                    h_a <= g_a;               h_b <= g_b;
+                    g_a <= f_a;               g_b <= f_b;
+                    f_a <= e_a;               f_b <= e_b;
+                    e_a <= add_sum_a ^ z_dom1; e_b <= add_sum_b ^ z_dom1;
+                    add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0;
+                    st <= ST_MAJ0;
                 end
 
-                ST_ADD_H_S1:   if (add_stg == 4'd12) begin t1_a <= add_sum_a ^ z_dom1; t1_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_T1_CH;  end
-                ST_ADD_T1_CH:  if (add_stg == 4'd12) begin t1_a <= add_sum_a ^ z_dom1; t1_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_T1_K;   end
-                ST_ADD_T1_K:   if (add_stg == 4'd12) begin t1_a <= add_sum_a ^ z_dom1; t1_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_T1_W;   end
-                ST_ADD_T1_W:   if (add_stg == 4'd12) begin t1_a <= add_sum_a ^ z_dom1; t1_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_E_NEXT; end
-                ST_ADD_E_NEXT: if (add_stg == 4'd12) begin en_a <= add_sum_a ^ z_dom1; en_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_S0_MAJ; end
-                ST_ADD_S0_MAJ: if (add_stg == 4'd12) begin t2_a <= add_sum_a ^ z_dom1; t2_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_A_NEXT; end
-                ST_ADD_A_NEXT: if (add_stg == 4'd12) begin an_a <= add_sum_a ^ z_dom1; an_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_W1;     end
-                ST_ADD_W1:     if (add_stg == 4'd12) begin wt_a <= add_sum_a ^ z_dom1; wt_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_W2;     end
-                ST_ADD_W2:     if (add_stg == 4'd12) begin wt_a <= add_sum_a ^ z_dom1; wt_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; st <= ST_ADD_W3;     end
+                // Byte-Serial 8-Bit DOM Maj(a,b,c) -> tmp_a/b (reuses tmp_a/b + d0 ONLY!)
+                ST_MAJ0: begin
+                    d0_00 <= {1'b0, aa_b & ba_b};
+                    d0_01 <= {1'b0, (aa_b & bb_b) ^ z_dom0[7:0]};
+                    d0_10 <= {1'b0, (ab_b & ba_b) ^ z_dom0[7:0]};
+                    d0_11 <= {1'b0, ab_b & bb_b};
+                    st    <= ST_MAJ1;
+                end
 
-                ST_ADD_W3: if (add_stg == 4'd12) begin
-                    h_a <= g_a;  h_b <= g_b;
-                    g_a <= f_a;  g_b <= f_b;
-                    f_a <= e_a;  f_b <= e_b;
-                    e_a <= en_a; e_b <= en_b;
-                    d_a <= c_a;  d_b <= c_b;
-                    c_a <= b_a;  c_b <= b_b;
-                    b_a <= a_a;  b_b <= a_b;
-                    a_a <= an_a; a_b <= an_b;
+                ST_MAJ1: begin
+                    add_p0_a[7:0] <= dom0_a[7:0];
+                    add_p0_b[7:0] <= dom0_b[7:0];
+                    d0_00 <= {1'b0, ca_b & (aa_b ^ ba_b)};
+                    d0_01 <= {1'b0, (ca_b & (ab_b ^ bb_b)) ^ z_dom0[7:0]};
+                    d0_10 <= {1'b0, (cb_b & (aa_b ^ ba_b)) ^ z_dom0[7:0]};
+                    d0_11 <= {1'b0, cb_b & (ab_b ^ bb_b)};
+                    st    <= ST_MAJ2;
+                end
+
+                ST_MAJ2: begin
+                    tmp_a <= {add_p0_a[7:0] ^ dom0_a[7:0], tmp_a[31:8]};
+                    tmp_b <= {add_p0_b[7:0] ^ dom0_b[7:0], tmp_b[31:8]};
+                    if (byte_idx == 2'd3) begin
+                        byte_idx <= 2'd0;
+                        add_stg  <= 4'd0;
+                        cin_a    <= 1'b0; cin_b <= 1'b0;
+                        st       <= ST_ADD_S0_MAJ;
+                    end else begin
+                        byte_idx <= byte_idx + 2'd1;
+                        st       <= ST_MAJ0;
+                    end
+                end
+
+                ST_ADD_S0_MAJ: if (add_done) begin tmp_a <= add_sum_a ^ z_dom1; tmp_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0; st <= ST_ADD_A_NEXT; end
+
+                ST_ADD_A_NEXT: if (add_done) begin
+                    d_a <= c_a;                d_b <= c_b;
+                    c_a <= b_a;                c_b <= b_b;
+                    b_a <= a_a;                b_b <= a_b;
+                    a_a <= add_sum_a ^ z_dom1; a_b <= add_sum_b ^ z_dom1;
+                    add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0;
+                    st <= ST_ADD_W1;
+                end
+
+                ST_ADD_W1:     if (add_done) begin tmp_a <= add_sum_a ^ z_dom1; tmp_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0; st <= ST_ADD_W2;     end
+                ST_ADD_W2:     if (add_done) begin tmp_a <= add_sum_a ^ z_dom1; tmp_b <= add_sum_b ^ z_dom1; add_stg <= 4'd0; byte_idx <= 2'd0; cin_a <= 1'b0; cin_b <= 1'b0; st <= ST_ADD_W3;     end
+
+                ST_ADD_W3: if (add_done) begin
                     for (i = 0; i < 15; i = i + 1) begin W_a[i] <= W_a[i+1]; W_b[i] <= W_b[i+1]; end
-                    W_a[15] <= add_sum_a ^ z_dom1;
-                    W_b[15] <= add_sum_b ^ z_dom1;
-                    add_stg <= 4'd0;
-                    if (round == 6'd63) begin fin_idx <= 3'd0; st <= ST_FINAL_ADD; end
-                    else begin round <= round + 6'd1; st <= ST_CH_MAJ0; end
+                    W_a[15]  <= add_sum_a ^ z_dom1;
+                    W_b[15]  <= add_sum_b ^ z_dom1;
+                    add_stg  <= 4'd0;
+                    byte_idx <= 2'd0;
+                    cin_a    <= 1'b0; cin_b <= 1'b0;
+                    if (round == 6'd63) begin
+                        fin_idx <= 3'd0;
+                        st      <= ST_FINAL_ADD;
+                    end else begin
+                        round <= round + 6'd1;
+                        if (prng_s[0] ^ trng_rand[0]) begin
+                            jitter_cnt <= 3'd1;
+                            st         <= ST_JITTER;
+                        end else begin
+                            st         <= ST_CH0;
+                        end
+                    end
                 end
 
-                ST_FINAL_ADD: if (add_stg == 4'd12) begin
-                    add_stg <= 4'd0;
+                ST_FINAL_ADD: if (add_done) begin
+                    add_stg  <= 4'd0;
+                    byte_idx <= 2'd0;
+                    cin_a    <= 1'b0; cin_b <= 1'b0;
                     case (fin_idx)
                         3'd0: begin h0_a <= add_sum_a; h0_b <= add_sum_b; end
                         3'd1: begin h1_a <= add_sum_a; h1_b <= add_sum_b; end
@@ -444,17 +538,26 @@ module ironse03_sha256_masked (
                         3'd5: begin h5_a <= add_sum_a; h5_b <= add_sum_b; end
                         3'd6: begin h6_a <= add_sum_a; h6_b <= add_sum_b; end
                         3'd7: begin
-                            h7_a     <= add_sum_a;
-                            h7_b     <= add_sum_b;
-                            digest_a <= {h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, add_sum_a};
-                            digest_b <= {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, add_sum_b};
-                            // Strictly gated recombination: inputs clamped to 0 unless unmask_fin==1!
-                            digest <= u_dig_a ^ u_dig_b;
-                            done <= 1'b1;
-                            st   <= ST_IDLE;
+                            h7_a <= add_sum_a;
+                            h7_b <= add_sum_b;
+                            if (unmask_lat) begin
+                                unmask_en_q <= 1'b1;
+                                st          <= ST_UNMASK;
+                            end else begin
+                                digest <= 256'd0;
+                                done   <= 1'b1;
+                                st     <= ST_IDLE;
+                            end
                         end
                     endcase
                     if (fin_idx < 3'd7) fin_idx <= fin_idx + 3'd1;
+                end
+
+                ST_UNMASK: begin
+                    unmask_en_q <= 1'b0;
+                    digest      <= u_dig_a ^ u_dig_b;
+                    done        <= 1'b1;
+                    st          <= ST_IDLE;
                 end
 
                 default: st <= ST_IDLE;
