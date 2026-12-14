@@ -1,0 +1,89 @@
+# IronSE-03 (Rev 3.3 Triple-Mode) wafer.space 1x1 Macros
+# CORE_AREA: [442, 442, 3490, 4680] (3048 x 4238 um = 12.92 mm^2)
+# All 4 IronSE-03 custom physical macros verified 486/486 GF180 rules CLEAN in IronGPU-EDA!
+MACROS:
+  # --- wafer.space Mandatory Chip-ID / Marker / Logo Macros ---
+  gf180mcu_ws_ip__qrcode_id:
+    gds: [dir::../ip/gf180mcu_ws_ip__qrcode_id/gds/gf180mcu_ws_ip__qrcode_id.gds]
+    lef: [dir::../ip/gf180mcu_ws_ip__qrcode_id/lef/gf180mcu_ws_ip__qrcode_id.lef]
+    vh:  [dir::../ip/gf180mcu_ws_ip__qrcode_id/vh/gf180mcu_ws_ip__qrcode_id.v]
+    lib: {"*": [dir::../ip/gf180mcu_ws_ip__qrcode_id/lib/gf180mcu_ws_ip__qrcode_id.lib]}
+    instances:
+      qrcode_id: {location: [26, 26], orientation: N}
+
+  gf180mcu_ws_ip__shuttle_id:
+    gds: [dir::../ip/gf180mcu_ws_ip__shuttle_id/gds/gf180mcu_ws_ip__shuttle_id.gds]
+    lef: [dir::../ip/gf180mcu_ws_ip__shuttle_id/lef/gf180mcu_ws_ip__shuttle_id.lef]
+    vh:  [dir::../ip/gf180mcu_ws_ip__shuttle_id/vh/gf180mcu_ws_ip__shuttle_id.v]
+    lib: {"*": [dir::../ip/gf180mcu_ws_ip__shuttle_id/lib/gf180mcu_ws_ip__shuttle_id.lib]}
+    instances:
+      shuttle_id: {location: [26, 175.6], orientation: E}
+
+  gf180mcu_ws_ip__project_id:
+    gds: [dir::../ip/gf180mcu_ws_ip__project_id/gds/gf180mcu_ws_ip__project_id.gds]
+    lef: [dir::../ip/gf180mcu_ws_ip__project_id/lef/gf180mcu_ws_ip__project_id.lef]
+    vh:  [dir::../ip/gf180mcu_ws_ip__project_id/vh/gf180mcu_ws_ip__project_id.v]
+    lib: {"*": [dir::../ip/gf180mcu_ws_ip__project_id/lib/gf180mcu_ws_ip__project_id.lib]}
+    instances:
+      project_id: {location: [175.6, 26], orientation: N}
+
+  gf180mcu_ws_ip__marker:
+    gds: [dir::../ip/gf180mcu_ws_ip__marker/gds/gf180mcu_ws_ip__marker.gds]
+    lef: [dir::../ip/gf180mcu_ws_ip__marker/lef/gf180mcu_ws_ip__marker.lef]
+    vh:  [dir::../ip/gf180mcu_ws_ip__marker/vh/gf180mcu_ws_ip__marker.v]
+    lib: {"*": [dir::../ip/gf180mcu_ws_ip__marker/lib/gf180mcu_ws_ip__marker.lib]}
+    instances:
+      marker: {location: ["expr::($DIE_AREA[2] - (245 + 36))", "expr::($DIE_AREA[3] - (245 + 36))"], orientation: N}
+
+  gf180mcu_ws_ip__logo:
+    gds: [dir::../ip/gf180mcu_ws_ip__logo/gds/gf180mcu_ws_ip__logo.gds]
+    lef: [dir::../ip/gf180mcu_ws_ip__logo/lef/gf180mcu_ws_ip__logo.lef]
+    vh:  [dir::../ip/gf180mcu_ws_ip__logo/vh/gf180mcu_ws_ip__logo.v]
+    lib: {"*": [dir::../ip/gf180mcu_ws_ip__logo/lib/gf180mcu_ws_ip__logo.lib]}
+    instances:
+      wafer_space_logo: {location: [26, "expr::$DIE_AREA[3] - 169.25"], orientation: N}
+
+  # --- IronSE-03 Custom GF180MCU Physical NVM & Analog Macros ---
+  # 1. Mode 00: 32,768-bit Foundry EF.01-EF.20 PLFUSE Array (1120 x 1320 um = 1.48 mm^2, NW quadrant)
+  ironse03_plfuse_macro:
+    gds: [dir::../macros/ironse03_plfuse_macro/gds/ironse03_plfuse_macro.gds]
+    lef: [dir::../macros/ironse03_plfuse_macro/lef/ironse03_plfuse_macro.lef]
+    vh:  [dir::../macros/ironse03_plfuse_macro/vh/ironse03_plfuse_macro.v]
+    lib: {"*": [dir::../macros/ironse03_plfuse_macro/lib/ironse03_plfuse_macro.lib]}
+    instances:
+      i_chip_core.u_ironse03.u_plfuse_phy:
+        location: [560, 3260]
+        orientation: N
+
+  # 2. Mode 10: 65,536-bit 3.3V Gate-Oxide Antifuse Array (880 x 1080 um = 0.95 mm^2, NE quadrant)
+  ironse03_antifuse_macro:
+    gds: [dir::../macros/ironse03_antifuse_macro/gds/ironse03_antifuse_macro.gds]
+    lef: [dir::../macros/ironse03_antifuse_macro/lef/ironse03_antifuse_macro.lef]
+    vh:  [dir::../macros/ironse03_antifuse_macro/vh/ironse03_antifuse_macro.v]
+    lib: {"*": [dir::../macros/ironse03_antifuse_macro/lib/ironse03_antifuse_macro.lib]}
+    instances:
+      i_chip_core.u_ironse03.u_antifuse_phy:
+        location: [2480, 3500]
+        orientation: N
+
+  # 3. Mode 01: 64-bit Fail-Closed Inverted Single-Poly DIY EEPROM (180 x 180 um, North-Center)
+  ironse03_sp_eeprom_phy64:
+    gds: [dir::../macros/ironse03_sp_eeprom_phy64/gds/ironse03_sp_eeprom_phy64.gds]
+    lef: [dir::../macros/ironse03_sp_eeprom_phy64/lef/ironse03_sp_eeprom_phy64.lef]
+    vh:  [dir::../macros/ironse03_sp_eeprom_phy64/vh/ironse03_sp_eeprom_phy64.v]
+    lib: {"*": [dir::../macros/ironse03_sp_eeprom_phy64/lib/ironse03_sp_eeprom_phy64.lib]}
+    instances:
+      i_chip_core.u_ironse03.u_eeprom_corner.u_ee_phy:
+        location: [2040, 4400]
+        orientation: N
+
+  # 4. Physical Tamper: 8x Deep NWELL/P-sub Backside NIR Photodiodes (160 x 160 um, Core Center)
+  ironse03_nir_photodiode_array:
+    gds: [dir::../macros/ironse03_nir_photodiode_array/gds/ironse03_nir_photodiode_array.gds]
+    lef: [dir::../macros/ironse03_nir_photodiode_array/lef/ironse03_nir_photodiode_array.lef]
+    vh:  [dir::../macros/ironse03_nir_photodiode_array/vh/ironse03_nir_photodiode_array.v]
+    lib: {"*": [dir::../macros/ironse03_nir_photodiode_array/lib/ironse03_nir_photodiode_array.lib]}
+    instances:
+      i_chip_core.u_ironse03.u_nir_pd:
+        location: [1900, 3040]
+        orientation: N

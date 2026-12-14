@@ -1,0 +1,11 @@
+* NGSPICE file created from ironse03_vbat_latch_cell.ext - technology: gf180mcuD
+
+.subckt ironse03_vbat_latch_cell VSS VBAT Q QB SET_CLEAN SET_DIRTY
+X0 VSS SET_CLEAN Q VSS nfet_06v0 ad=0.528p pd=3.28u as=0.528p ps=3.28u w=1.2u l=1u
+X1 VSS Q QB VSS nfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=1u
+X2 VSS SET_DIRTY QB VSS nfet_06v0 ad=0.528p pd=3.28u as=0.528p ps=3.28u w=1.2u l=1u
+X3 Q QB VSS VSS nfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=1u
+X4 Q QB VBAT VBAT pfet_06v0 ad=0.44p pd=2.88u as=0.44p ps=2.88u w=1u l=1u
+X5 VBAT Q QB VBAT pfet_06v0 ad=0.44p pd=2.88u as=0.44p ps=2.88u w=1u l=1u
+.ends
+

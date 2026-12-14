@@ -1,0 +1,116 @@
+VERSION 5.7 ;
+  NOWIREEXTENSIONATPIN ON ;
+  DIVIDERCHAR "/" ;
+  BUSBITCHARS "[]" ;
+MACRO ironse03_nir_photodiode_array
+  CLASS BLOCK ;
+  FOREIGN ironse03_nir_photodiode_array 0.000 0.000 ;
+  ORIGIN 0.000 0.000 ;
+  SIZE 160.000 BY 160.000 ;
+  SYMMETRY X Y R90 ;
+  PIN clk
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 11.200 0.000 11.760 1.120 ;
+    END
+  END clk
+  PIN rst_n
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 14.000 0.000 14.560 1.120 ;
+    END
+  END rst_n
+  PIN pd_alarm_out[0]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 16.800 0.000 17.360 1.120 ;
+    END
+  END pd_alarm_out[0]
+  PIN pd_alarm_out[1]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 19.600 0.000 20.160 1.120 ;
+    END
+  END pd_alarm_out[1]
+  PIN pd_alarm_out[2]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 22.400 0.000 22.960 1.120 ;
+    END
+  END pd_alarm_out[2]
+  PIN pd_alarm_out[3]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 25.200 0.000 25.760 1.120 ;
+    END
+  END pd_alarm_out[3]
+  PIN pd_alarm_out[4]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 28.000 0.000 28.560 1.120 ;
+    END
+  END pd_alarm_out[4]
+  PIN pd_alarm_out[5]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 30.800 0.000 31.360 1.120 ;
+    END
+  END pd_alarm_out[5]
+  PIN pd_alarm_out[6]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 33.600 0.000 34.160 1.120 ;
+    END
+  END pd_alarm_out[6]
+  PIN pd_alarm_out[7]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 36.400 0.000 36.960 1.120 ;
+    END
+  END pd_alarm_out[7]
+  PIN VDD
+    DIRECTION INOUT ;
+    USE POWER ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal3 ;
+        RECT 2.000 22.000 158.000 26.000 ;
+    END
+  END VDD
+  PIN VSS
+    DIRECTION INOUT ;
+    USE GROUND ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal3 ;
+        RECT 2.000 134.000 158.000 138.000 ;
+    END
+  END VSS
+  OBS
+      LAYER Metal1 ;
+        RECT 1.000 1.000 159.000 159.000 ;
+      LAYER Metal2 ;
+        RECT 1.000 2.000 159.000 159.000 ;
+  END
+END ironse03_nir_photodiode_array
+END LIBRARY

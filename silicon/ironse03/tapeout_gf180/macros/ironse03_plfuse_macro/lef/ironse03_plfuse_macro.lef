@@ -1,0 +1,210 @@
+VERSION 5.7 ;
+  NOWIREEXTENSIONATPIN ON ;
+  DIVIDERCHAR "/" ;
+  BUSBITCHARS "[]" ;
+MACRO ironse03_plfuse_macro
+  CLASS BLOCK ;
+  FOREIGN ironse03_plfuse_macro 0.000 0.000 ;
+  ORIGIN 0.000 0.000 ;
+  SIZE 1120.000 BY 1320.000 ;
+  SYMMETRY X Y R90 ;
+  PIN clk
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 11.200 0.000 11.760 1.120 ;
+    END
+  END clk
+  PIN addr[0]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 14.000 0.000 14.560 1.120 ;
+    END
+  END addr[0]
+  PIN addr[1]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 16.800 0.000 17.360 1.120 ;
+    END
+  END addr[1]
+  PIN addr[2]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 19.600 0.000 20.160 1.120 ;
+    END
+  END addr[2]
+  PIN addr[3]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 22.400 0.000 22.960 1.120 ;
+    END
+  END addr[3]
+  PIN addr[4]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 25.200 0.000 25.760 1.120 ;
+    END
+  END addr[4]
+  PIN addr[5]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 28.000 0.000 28.560 1.120 ;
+    END
+  END addr[5]
+  PIN addr[6]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 30.800 0.000 31.360 1.120 ;
+    END
+  END addr[6]
+  PIN addr[7]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 33.600 0.000 34.160 1.120 ;
+    END
+  END addr[7]
+  PIN addr[8]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 36.400 0.000 36.960 1.120 ;
+    END
+  END addr[8]
+  PIN addr[9]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 39.200 0.000 39.760 1.120 ;
+    END
+  END addr[9]
+  PIN addr[10]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 42.000 0.000 42.560 1.120 ;
+    END
+  END addr[10]
+  PIN addr[11]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 44.800 0.000 45.360 1.120 ;
+    END
+  END addr[11]
+  PIN addr[12]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 47.600 0.000 48.160 1.120 ;
+    END
+  END addr[12]
+  PIN addr[13]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 50.400 0.000 50.960 1.120 ;
+    END
+  END addr[13]
+  PIN addr[14]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 53.200 0.000 53.760 1.120 ;
+    END
+  END addr[14]
+  PIN addr[15]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 56.000 0.000 56.560 1.120 ;
+    END
+  END addr[15]
+  PIN prog_en
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 58.800 0.000 59.360 1.120 ;
+    END
+  END prog_en
+  PIN read_en
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 61.600 0.000 62.160 1.120 ;
+    END
+  END read_en
+  PIN margin_strict
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 64.400 0.000 64.960 1.120 ;
+    END
+  END margin_strict
+  PIN sense_out
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 67.200 0.000 67.760 1.120 ;
+    END
+  END sense_out
+  PIN VDD
+    DIRECTION INOUT ;
+    USE POWER ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal3 ;
+        RECT 2.000 38.000 1118.000 42.000 ;
+        RECT 2.000 358.000 1118.000 362.000 ;
+        RECT 2.000 678.000 1118.000 682.000 ;
+        RECT 2.000 998.000 1118.000 1002.000 ;
+    END
+  END VDD
+  PIN VSS
+    DIRECTION INOUT ;
+    USE GROUND ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal3 ;
+        RECT 2.000 198.000 1118.000 202.000 ;
+        RECT 2.000 518.000 1118.000 522.000 ;
+        RECT 2.000 838.000 1118.000 842.000 ;
+        RECT 2.000 1158.000 1118.000 1162.000 ;
+    END
+  END VSS
+  OBS
+      LAYER Metal1 ;
+        RECT 1.000 1.000 1119.000 1319.000 ;
+      LAYER Metal2 ;
+        RECT 1.000 2.000 1119.000 1319.000 ;
+  END
+END ironse03_plfuse_macro
+END LIBRARY

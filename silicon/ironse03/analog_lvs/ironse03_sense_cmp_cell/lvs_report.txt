@@ -1,0 +1,26 @@
+
+Subcircuit summary:
+Circuit 1: ironse03_sense_cmp_cell         |Circuit 2: ironse03_sense_cmp_cell         
+-------------------------------------------|-------------------------------------------
+nfet_06v0 (3)                              |nfet_06v0 (3)                              
+pfet_06v0 (2)                              |pfet_06v0 (2)                              
+Number of devices: 5                       |Number of devices: 5                       
+Number of nets: 8                          |Number of nets: 8                          
+---------------------------------------------------------------------------------------
+Netlists match uniquely.
+
+Subcircuit pins:
+Circuit 1: ironse03_sense_cmp_cell         |Circuit 2: ironse03_sense_cmp_cell         
+-------------------------------------------|-------------------------------------------
+OUT_B                                      |OUT_B                                      
+IN_P                                       |IN_P                                       
+IN_N                                       |IN_N                                       
+VBIAS                                      |VBIAS                                      
+VSS                                        |VSS                                        
+VDD                                        |VDD                                        
+---------------------------------------------------------------------------------------
+Cell pin lists are equivalent.
+Device classes ironse03_sense_cmp_cell and ironse03_sense_cmp_cell are equivalent.
+
+Final result: Circuits match uniquely.
+.

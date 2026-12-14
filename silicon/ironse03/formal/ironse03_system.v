@@ -69,7 +69,8 @@ module ironse03_system_formal (
     wire         vbat_dirty_req_m, vbat_dirty_req_s, vbat_clean_req_m, vbat_clean_req_s, vbat_force_dirty;
     wire         vbat_dirty_m, vbat_dirty_s, vbat_por_m, vbat_por_s, vbat_fault;
 
-    wire         ee_op_start, ee_op_busy, ee_op_done, ee_op_ok, ee_op_err, ee_test_sense;
+    wire         ee_cfg_pulse_wr, ee_op_start, ee_op_busy, ee_op_done, ee_op_ok, ee_op_err, ee_test_sense;
+    wire [19:0]  ee_cfg_pulse_cycles;
     wire [1:0]   ee_op_code;
     wire [3:0]   ee_tries_avail;
 
@@ -130,6 +131,7 @@ module ironse03_system_formal (
     ironse03_eeprom_tile64 u_eeprom (
         .clk(clk), .rst_n(rst_n), .wipe(tamper_alarm),
         .paired_lock(ef_paired_lock), .mode_eeprom(ef_mode_eeprom),
+        .cfg_pulse_wr(ee_cfg_pulse_wr), .cfg_pulse_cycles(ee_cfg_pulse_cycles),
         .ee_op_start(ee_op_start), .ee_op_code(ee_op_code),
         .ee_op_busy(ee_op_busy), .ee_op_done(ee_op_done), .ee_op_ok(ee_op_ok), .ee_op_err(ee_op_err),
         .ee_tries_avail(ee_tries_avail),
@@ -160,6 +162,7 @@ module ironse03_system_formal (
         .vbat_dirty_req_m(vbat_dirty_req_m), .vbat_dirty_req_s(vbat_dirty_req_s),
         .vbat_clean_req_m(vbat_clean_req_m), .vbat_clean_req_s(vbat_clean_req_s), .vbat_force_dirty(vbat_force_dirty),
         .vbat_dirty_m(vbat_dirty_m), .vbat_dirty_s(vbat_dirty_s), .vbat_por_m(vbat_por_m), .vbat_por_s(vbat_por_s),
+        .ee_cfg_pulse_wr(ee_cfg_pulse_wr), .ee_cfg_pulse_cycles(ee_cfg_pulse_cycles),
         .ee_op_start(ee_op_start), .ee_op_code(ee_op_code), .ee_op_done(ee_op_done), .ee_op_ok(ee_op_ok), .ee_op_err(ee_op_err),
         .ee_tries_avail(ee_tries_avail),
         .cmd_valid(cmd_valid), .cmd_code(cmd_code), .cmd_len(cmd_len), .cmd_arg(cmd_arg), .cmd_ready(cmd_ready),
@@ -196,6 +199,9 @@ module ironse03_system_formal (
         end
         if (f_init && vbat_rst_n && !rst_n) assert(vbat_fault == 1'b0);
         if (ef_paired_lock) assert(ee_test_sense == 1'b0);
+        // Audit P3-1 FIX: Once PAIRED_LOCK is blown, EEPROM tunneling pulse width is permanently immutable!
+        if (f_init && rst_n && $past(rst_n) && $past(ef_paired_lock))
+            assert($stable(u_eeprom.active_pulse_cycles));
         if (ef_mode_eeprom && ef_mode_antifuse) assert(tamper_alarm == 1'b1);
         if (f_init && rst_n && $past(rst_n) && $past(ef_boot_ready) && ef_boot_ready &&
             !(f_ef_op_active == 2'd0 && $past(ef_op_busy))) assert(ef_fuse_F >= $past(ef_fuse_F));
@@ -211,6 +217,7 @@ module ironse03_system_formal (
             cover(ef_boot_ready && af_boot_ready && cmd_ready && resp_valid);
             cover(ef_op_start && ef_op_code == 2'd2);
             cover(af_op_start && af_op_code == 2'd2);
+            cover(ee_cfg_pulse_wr);
         end
     end
 `endif

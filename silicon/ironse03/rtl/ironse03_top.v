@@ -240,16 +240,19 @@ module ironse03_top #(
         .vbat_fault   (vbat_fault)
     );
 
-    wire       ee_op_start, ee_op_busy, ee_op_done, ee_op_ok, ee_op_err;
-    wire [1:0] ee_op_code;
-    wire [3:0] ee_tries_avail;
+    wire        ee_cfg_pulse_wr, ee_op_start, ee_op_busy, ee_op_done, ee_op_ok, ee_op_err;
+    wire [19:0] ee_cfg_pulse_cycles;
+    wire [1:0]  ee_op_code;
+    wire [3:0]  ee_tries_avail;
     ironse03_eeprom_tile64 u_eeprom_corner (
-        .clk            (clk),
-        .rst_n          (rst_n),
-        .wipe           (tamper_alarm),
-        .paired_lock    (ef_paired_lock),
-        .mode_eeprom    (ef_mode_eeprom),
-        .ee_op_start    (ee_op_start),
+        .clk              (clk),
+        .rst_n            (rst_n),
+        .wipe             (tamper_alarm),
+        .paired_lock      (ef_paired_lock),
+        .mode_eeprom      (ef_mode_eeprom),
+        .cfg_pulse_wr     (ee_cfg_pulse_wr),
+        .cfg_pulse_cycles (ee_cfg_pulse_cycles),
+        .ee_op_start      (ee_op_start),
         .ee_op_code     (ee_op_code),
         .ee_op_busy     (ee_op_busy),
         .ee_op_done     (ee_op_done),
@@ -419,6 +422,8 @@ module ironse03_top #(
         .vbat_dirty_s        (vbat_dirty_s),
         .vbat_por_m          (vbat_por_m),
         .vbat_por_s          (vbat_por_s),
+        .ee_cfg_pulse_wr     (ee_cfg_pulse_wr),
+        .ee_cfg_pulse_cycles (ee_cfg_pulse_cycles),
         .ee_op_start         (ee_op_start),
         .ee_op_code          (ee_op_code),
         .ee_op_done          (ee_op_done),

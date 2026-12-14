@@ -1,0 +1,172 @@
+VERSION 5.7 ;
+  NOWIREEXTENSIONATPIN ON ;
+  DIVIDERCHAR "/" ;
+  BUSBITCHARS "[]" ;
+MACRO ironse03_sp_eeprom_phy64
+  CLASS BLOCK ;
+  FOREIGN ironse03_sp_eeprom_phy64 0.000 0.000 ;
+  ORIGIN 0.000 0.000 ;
+  SIZE 180.000 BY 180.000 ;
+  SYMMETRY X Y R90 ;
+  PIN clk
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 11.200 0.000 11.760 1.120 ;
+    END
+  END clk
+  PIN discharge_en
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 14.000 0.000 14.560 1.120 ;
+    END
+  END discharge_en
+  PIN discharge_bit[0]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 16.800 0.000 17.360 1.120 ;
+    END
+  END discharge_bit[0]
+  PIN discharge_bit[1]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 19.600 0.000 20.160 1.120 ;
+    END
+  END discharge_bit[1]
+  PIN discharge_bit[2]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 22.400 0.000 22.960 1.120 ;
+    END
+  END discharge_bit[2]
+  PIN discharge_bit[3]
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 25.200 0.000 25.760 1.120 ;
+    END
+  END discharge_bit[3]
+  PIN recharge_all_en
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 28.000 0.000 28.560 1.120 ;
+    END
+  END recharge_all_en
+  PIN cells_out[0]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 30.800 0.000 31.360 1.120 ;
+    END
+  END cells_out[0]
+  PIN cells_out[1]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 33.600 0.000 34.160 1.120 ;
+    END
+  END cells_out[1]
+  PIN cells_out[2]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 36.400 0.000 36.960 1.120 ;
+    END
+  END cells_out[2]
+  PIN cells_out[3]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 39.200 0.000 39.760 1.120 ;
+    END
+  END cells_out[3]
+  PIN cells_out[4]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 42.000 0.000 42.560 1.120 ;
+    END
+  END cells_out[4]
+  PIN cells_out[5]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 44.800 0.000 45.360 1.120 ;
+    END
+  END cells_out[5]
+  PIN cells_out[6]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 47.600 0.000 48.160 1.120 ;
+    END
+  END cells_out[6]
+  PIN cells_out[7]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 50.400 0.000 50.960 1.120 ;
+    END
+  END cells_out[7]
+  PIN cells_out[8]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 53.200 0.000 53.760 1.120 ;
+    END
+  END cells_out[8]
+  PIN cells_out[9]
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 56.000 0.000 56.560 1.120 ;
+    END
+  END cells_out[9]
+  PIN VDD
+    DIRECTION INOUT ;
+    USE POWER ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal3 ;
+        RECT 2.000 28.000 178.000 32.000 ;
+    END
+  END VDD
+  PIN VSS
+    DIRECTION INOUT ;
+    USE GROUND ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal3 ;
+        RECT 2.000 148.000 178.000 152.000 ;
+    END
+  END VSS
+  OBS
+      LAYER Metal1 ;
+        RECT 1.000 1.000 179.000 179.000 ;
+      LAYER Metal2 ;
+        RECT 1.000 2.000 179.000 179.000 ;
+  END
+END ironse03_sp_eeprom_phy64
+END LIBRARY

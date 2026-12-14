@@ -109,6 +109,8 @@ module ironse03_vault_lockstep #(
     input  wire         vbat_por_s,
 
     // Optional Fail-Closed Inverted-Polarity 64-Bit DIY EEPROM (gated by MODE_EEPROM!)
+    output reg          ee_cfg_pulse_wr,
+    output reg  [19:0]  ee_cfg_pulse_cycles,
     output reg          ee_op_start,
     output reg  [1:0]   ee_op_code,
     input  wire         ee_op_done,
@@ -642,6 +644,24 @@ module ironse03_vault_lockstep #(
     wire [15:0] req_pls_16 = cmd_arg[439:424];
     wire [10:0] req_pls_11 = (req_pls_16 > 16'd1000) ? 11'd1000 : req_pls_16[10:0];
 
+    // Audit P1-1 FIX: Strict EEPROM pulse bounds (10 us..100 ms @ 10 MHz in ASIC)
+    localparam [19:0] EE_MIN_PLS =
+`ifdef SIMULATION
+        20'd1;
+`elsif FORMAL
+        20'd1;
+`else
+        20'd100;       // 10 us minimum @ 10 MHz
+`endif
+    localparam [19:0] EE_MAX_PLS =
+`ifdef SIMULATION
+        20'd1000;
+`elsif FORMAL
+        20'd1000;
+`else
+        20'd1000000;   // 100 ms maximum @ 10 MHz
+`endif
+
     always @(posedge clk) begin
         if (!rst_n) begin
             fsm_m <= S_BOOT_WAIT; fsm_s <= ~S_BOOT_WAIT;
@@ -660,6 +680,7 @@ module ironse03_vault_lockstep #(
             af_cfg_pulse_wr <= 1'b0; af_cfg_pulse_cycles <= 11'd100;
             af_op_start <= 1'b0; af_op_code <= 2'd0; af_qa_bit_idx <= 5'd0;
             qa_is_af <= 1'b0;
+            ee_cfg_pulse_wr <= 1'b0; ee_cfg_pulse_cycles <= 20'd50000;
             ee_op_start <= 1'b0; ee_op_code <= 2'd0;
             hm_start <= 1'b0;
 
@@ -699,7 +720,7 @@ module ironse03_vault_lockstep #(
             nh_reg <= 128'd0; nc_reg <= 128'd0; resp_data <= 448'd0;
             puf_start <= 1'b0; bch_start <= 1'b0; ef_op_start <= 1'b0;
             ef_cfg_pulse_wr <= 1'b0; af_op_start <= 1'b0; af_cfg_pulse_wr <= 1'b0;
-            hm_start <= 1'b0; ee_op_start <= 1'b0;
+            hm_start <= 1'b0; ee_op_start <= 1'b0; ee_cfg_pulse_wr <= 1'b0;
             if (cmd_valid) begin
                 resp_valid <= 1'b1; resp_status <= ST_TAMPERED; resp_len <= 6'd0;
             end else begin
@@ -714,6 +735,7 @@ module ironse03_vault_lockstep #(
             af_op_start     <= 1'b0;
             af_cfg_pulse_wr <= 1'b0;
             hm_start        <= 1'b0;
+            ee_cfg_pulse_wr <= 1'b0;
             ee_op_start     <= 1'b0;
 
             case (fsm_m)
@@ -727,7 +749,7 @@ module ironse03_vault_lockstep #(
                             resp_len    <= 6'd28;
                             resp_data   <= {
                                 64'h4952_4F4E_5345_3033, // "IRONSE03" (8B)
-                                8'h33,                   // Rev 3.3 (1B: Triple-Mode PLFUSE/EEPROM/ANTIFUSE!)
+                                8'h34,                   // Rev 3.4 (1B: Triple-Mode + 20-bit ms EEPROM timer!)
                                 {ef_paired_lock, puf_ok_m, prov_m, unlk_m, lock_m, sess_m, vbat_por_m, ef_mode_eeprom},
                                 active_F,                // 16-bit active monotonic counter F (2B)
                                 b_m,                     // 16-bit B (2B)
@@ -803,6 +825,17 @@ module ironse03_vault_lockstep #(
                                         af_cfg_pulse_cycles <= req_pls_11;
                                         af_cfg_pulse_wr     <= 1'b1;
                                         resp_valid <= 1'b1; resp_status <= ST_OK; resp_len <= 6'd0; resp_data <= 448'd0;
+                                    end
+                                    8'h07: begin // Pre-lock Single-Poly EEPROM Fowler-Nordheim tunneling pulse (20-bit, 10us..100ms)
+                                        // 4-byte command: [0x07][0x00|hi4][mid8][lo8] -> 20-bit big-endian at cmd_arg[435:416]
+                                        if (cmd_len != 6'd4 || cmd_arg[439:436] != 4'd0 ||
+                                            cmd_arg[435:416] < EE_MIN_PLS || cmd_arg[435:416] > EE_MAX_PLS) begin
+                                            resp_valid <= 1'b1; resp_status <= ST_BAD_ARG; resp_len <= 6'd0; resp_data <= 448'd0;
+                                        end else begin
+                                            ee_cfg_pulse_cycles <= cmd_arg[435:416];
+                                            ee_cfg_pulse_wr     <= 1'b1;
+                                            resp_valid <= 1'b1; resp_status <= ST_OK; resp_len <= 6'd0; resp_data <= 448'd0;
+                                        end
                                     end
                                     default: begin
                                         resp_valid <= 1'b1; resp_status <= ST_BAD_ARG; resp_len <= 6'd0; resp_data <= 448'd0;
@@ -1475,6 +1508,7 @@ module ironse03_vault_lockstep #(
             if ($past(ef_paired_lock)) begin
                 assert(!ef_cfg_pulse_wr);
                 assert(!af_cfg_pulse_wr);
+                assert(!ee_cfg_pulse_wr);
                 if (ef_op_start) assert(ef_op_code != 2'd2 && ef_op_code != 2'd3);
                 if (af_op_start) assert(af_op_code != 2'd2);
                 if ($past(fsm_m) == S_IDLE) assert(fsm_m != S_FACT_QA_WAIT && fsm_m != S_PAIR_BURN);

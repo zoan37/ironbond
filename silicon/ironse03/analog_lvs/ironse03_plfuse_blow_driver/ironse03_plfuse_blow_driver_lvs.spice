@@ -1,0 +1,23 @@
+* NGSPICE file created from ironse03_plfuse_blow_driver.ext - technology: gf180mcuD
+
+.subckt ironse03_plfuse_blow_driver DRAIN SOURCE GATE BULK
+X0 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X1 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X2 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X3 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X4 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X5 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X6 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X7 SOURCE GATE DRAIN BULK nfet_06v0 ad=4.4p pd=20.88u as=2.6p ps=10.52u w=10u l=0.7u
+X8 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X9 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X10 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X11 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X12 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=4.4p ps=20.88u w=10u l=0.7u
+X13 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X14 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X15 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X16 SOURCE GATE DRAIN BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+X17 DRAIN GATE SOURCE BULK nfet_06v0 ad=2.6p pd=10.52u as=2.6p ps=10.52u w=10u l=0.7u
+.ends
+

@@ -1,0 +1,7 @@
+* Golden Schematic: IronSE-03 DNWELL-Isolated Pelliconi Charge-Pump Switch Stage
+.subckt ironse03_cp_stage_cell VIN VOUT NA NB SUB
+Mn1 NA   NB VIN  VIN  nfet_06v0 w=10u l=0.70u
+Mn2 NB   NA VIN  VIN  nfet_06v0 w=10u l=0.70u
+Mp1 VOUT NB NA   VOUT pfet_06v0 w=10u l=0.70u
+Mp2 VOUT NA NB   VOUT pfet_06v0 w=10u l=0.70u
+.ends

@@ -1,0 +1,4 @@
+* Golden Schematic: GF180MCU 12 pF MIM Capacitor
+.subckt ironse03_cp_cap_12pf TOP BOT
+XC0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=77u c_length=77u
+.ends

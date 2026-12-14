@@ -1,4 +1,4 @@
-# IronSE-03 (Rev 3.3 Triple-Mode / Gen 2) — 100% Open-GDSII, Standalone Zero-CPU Hardware Wallet Secure Element
+# IronSE-03 (Rev 3.4 Triple-Mode / Gen 2) — 100% Open-GDSII, Standalone Zero-CPU Hardware Wallet Secure Element
 
 **Target Process:** GlobalFoundries `GF180MCU` (`gf180mcuD`, 5LM / 11K MetalTop, `wafer.space` **`1x1` `$8k` shuttle**: `3.932 × 5.122 mm`, `~12.6 mm²` core)
 **Goal:** Close **all three Gen 1 standalone gaps** on pure open-PDK standard CMOS with **zero NDA black-box IP**, **zero CPU/bootloader/firmware**, **zero battery**, **exact 10 max PIN guesses**, **unlimited daily unlocks**, and **100% decap-verifiable open GDSII to the last transistor** — with **three permanently `PAIRED_LOCK`-selectable counter engines on ONE die**:
@@ -55,3 +55,31 @@
 | `[300 .. 303]` | `4` | Redundant `MODE_ANTIFUSE[3:0]` (**Mode `10` active if `>= 2` read blown**; default `0`; mutually exclusive w/ `MODE_EEPROM`!) | `~PAIRED_LOCK` |
 | `[304 .. 319]` | `16` | Reserved / silicon revision / QA flags | `~PAIRED_LOCK` |
 | `[320 .. 32767]` | `32,448` | Monotonic unary PIN-epoch counter `F` (88.9 yrs @ 1/day w/o supercap; 624 yrs @ 1 typo/wk w/ supercap!) | Vault FSM only (`!lock`, pre-burn guard) |
+
+---
+
+## 4. Rev 3.4 Audit-Hardened Virtual Fab, Millisecond EEPROM Physics & LVS-Verified Analog Silicon
+
+- **Real-Physics 20-Bit Millisecond EEPROM Pulse Timer (`CMD_FACTORY_CFG` subcmd `0x07`):**
+  - Upgraded `ironse03_eeprom_tile64` from a 16-cycle stub (`1.6 µs`) to a 20-bit tunable Fowler-Nordheim tunneling counter (`10 µs – 100 ms`, default `5.0 ms = 50,000` cycles @ 10 MHz in `GF180_ASIC`) with strict 4-byte framing (`cmd_arg[439:436] == 4'd0`, `cmd_arg[435:416]` bounds-checked `[100, 1_000_000]` → `ST_BAD_ARG` outside bounds), mandatory `ST_COOL` HV settle (`64` cycles in ASIC) before `ST_VERIFY`, and formal immutability proofs (`assert(!ee_cfg_pulse_wr)` + `assert($stable(u_eeprom.active_pulse_cycles))` once `ef_paired_lock == 1` in SymbiYosys + Bitwuzla!).
+- **5-Engine Audit-Hardened Virtual Fab Signoff (`virtual_fab/README.md` — 5/5 PASS):**
+  1. **Quantum WKB Fowler-Nordheim Solver (`vf1_quantum_eeprom_fn.py`):** Caught `13.5 nm` 6V oxide won't tunnel `<15 V` AND documented the `7.0 nm` 3.3V oxide TDDB / Antifuse collision (`>8.6 V` punches oxide → Mode 01 R&D FN tunneling capped `<= 8.0 V` / `20–100 ms` → `~0.8–1.2 V` `ΔV_th`, requiring real silicon SILC/bake characterization; fail-closed `1→0` leakage).
+  2. **Coupled Load-Line 2D Electro-Thermal PLFUSE PDE (`vf2_plfuse_electrothermal.py`):** Coupled `I(T) = V_prog(t)/(R_fixed + R_link(T))` with 20 ns rise & `L_f = 4.2×10⁹ J/m³` latent heat → `10.1–11.3 ns` onset, `15.7–17.7 ns` complete rupture across `SS/TT/FF`, adjacent unblown fuse at `2.60 µm` heats `+58–68 K` (**`>894 K` margin** below `1350 K` rupture!).
+  3. **200-Die Parallel Monte-Carlo Virtual Fab (`vf3_montecarlo_fab.py`):** Real `sm141064.ngspice` statistical process + Pelgrom mismatch with unique `set rndseed` per die (`±18%` poly R, `SS/TT/FF`, `-20°C..+100°C`) → **`200/200`** PLFUSE & **`200/200`** Antifuse sense-amp pass (**95% Clopper-Pearson fail UCB `<= 1.49%`**), and exact `expm1/log1p` full-chip PUF/BCH fail probability **`1.48 × 10⁻⁴⁹`** (`< 10⁻⁸`)!
+  4. **Voltage-Safe 2-Stage Regulated Pelliconi Charge Pump (`vf4_charge_pump_spice.py`):** Pure standard GF180MCU `L=0.70 µm` 6V CMOS + series-stacked `2×24 pF` / `2×80 pF` `MIM` caps + 7-diode `pfet_06v0` shunt clamp → **`6.91–7.73 V`** loaded (`~250 µA`) and **`8.22–8.64 V`** unloaded (peak `8.72 V < 9.0 V << 10.0 V` Nwell min breakdown!), `max|V_MIM| <= 4.36 V << 6.6 V`!
+  5. **Audit-Hardened RTL TVLA Proxy (`tb_tvla_sha256.v`):** 2,000-trace Fixed-vs-Random Welch's t-test sampling true round-commit `st == 5'd15` across **1,024 physical bits** (state + DOM pipelines) with realistic **312 kbps stalled TRNG** → **`max |t| = 99.97`** unmasked control vs. **`max |t| = 2.63` (`< 4.5` PASS!)** on IronSE-03's DOM-masked shares.
+- **Automated LVS + 486-Rule GPU DRC + Post-Layout PEX Analog Leaf Library (`analog_lvs/README.md` — 5/5 PASS):**
+  - `ironse03_plfuse_blow_driver` (18-finger `nfet_06v0`, `W=180 µm, L=0.70 µm`): Netgen LVS **PASS**, `486/486` DRC **0 vios**, PEX `32.19–40.57 mA` **PASS**.
+  - `ironse03_cp_cap_12pf` (`77×77 µm` `12 pF` `MIM` cap): Netgen LVS **PASS**, `486/486` DRC **0 vios**.
+  - `ironse03_vbat_latch_cell` (**6T writable** `L=1.0 µm` 6V latch w/ `SET_CLEAN`/`SET_DIRTY`): Netgen LVS **PASS**, `486/486` DRC **0 vios**, active write verified + PEX `10.03 pA` (`TT/25°C`) / `20.66 pA` (`FF/85°C`) / `5.45 pA` (`SS/1.8V`) **PASS**.
+  - `ironse03_sense_cmp_cell` (5T shared-diffusion 5V/6V differential sense comparator): Netgen LVS **PASS**, `486/486` DRC **0 vios**, PEX `1.98–2.01 V` differential swing **PASS**.
+  - `ironse03_cp_stage_cell` (**real `DNWELL (12,0)` + `LVPWELL (204,0)` + 5V Ntap bias ring + outer `SUB` guard ring** Pelliconi stage): Netgen LVS **PASS**, `486/486` DRC **0 vios**, voltage-safe 2-stage regulated PEX **`6.67–7.71 V`** (`max 7.79 V < 9.0 V`, `max|V_MIM| <= 3.90 V`) **PASS**.
+
+---
+
+## 5. Honest Tapeout Readiness & Pre-Shuttle Checklist
+
+The `tapeout_gf180/` `1x1` (`3.932 × 5.122 mm`) LibreLane run is a **Full-Chip Digital P&R, Floorplan & Macro-Placement Integration Prototype** (verifying digital synthesis, `>1.5 mm` dual-rail separation, `2,048/2,048` PUF RO preservation, `10/10` TRNG/canary RO preservation, 6-corner STA, and `IronGPU-EDA` 486-rule DRC). **Before submitting masks for physical `$8k` shuttle fabrication, the following mixed-signal integration milestones MUST be completed:**
+1. **Full Mixed-Signal Macro Assembly + Full-Macro LVS:** Wire the 5 LVS-clean analog leaf cells (`analog_lvs/`) + row/column decoders + sense amps + charge pump into the passive device arrays inside `ironse03_plfuse_macro`, `ironse03_antifuse_macro`, `ironse03_sp_eeprom_phy64`, and `ironse03_nir_photodiode_array`, passing full-macro Netgen LVS + PEX.
+2. **Dedicated ESD-Isolated Analog Power Pads:** Do **NOT** route `VBAT` or `41 mA VPROG_5V` through standard `gf180mcu_fd_io__asig_5p0` (`10 mA` DC clamp to `DVDD` drains supercap when `VDD=0`!). Use a dedicated ESD-isolated `VBAT` power pad (local `VBAT`-to-`VSS` clamp only) wired to a hardened `ironse03_vbat_macro` power domain, a dedicated high-current `VPROG_5V` power pad (or unified `5V` `DVDD`), and internal regulated `<= 9.0 V` HV generation only (no external HV pad).
+3. **Top-Level Physical Hardening & Full-Chip Signoff:** Route the 4-channel `Metal5` serpentine tamper mesh over the vault core, regenerate macros with the channel-only `PLFUSE` `M3` stripes / `Metal3` `OBS` cutouts, and pass official `KLayout.Density`, `KLayout.Antenna`, `KLayout.DRC`, and full-chip `Netgen.LVS`.

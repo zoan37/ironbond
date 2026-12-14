@@ -256,9 +256,17 @@ module tb_ironse03;
         repeat(6) @(posedge clk); vbat_rst_n <= 1; rst_n <= 1; wait_boot();
 
         spi_cmd(8'h01, 6'd0, 448'd0);
-        check(rx_status == 8'h00 && rx_data[447:384] == 64'h4952_4F4E_5345_3033 && rx_data[383:376] == 8'h33 &&
+        check(rx_status == 8'h00 && rx_data[447:384] == 64'h4952_4F4E_5345_3033 && rx_data[383:376] == 8'h34 &&
               tamper_alarm == 0 && paired_lock_out == 0 && mode_antifuse_out == 0,
-              "1. Fresh die CMD_INFO Rev 3.3 OK with real 0-cycle combinational M5 shield!");
+              "1. Fresh die CMD_INFO Rev 3.4 OK with real 0-cycle combinational M5 shield!");
+
+        // Audit P1-1: Verify pre-lock CMD_FACTORY_CFG(0x07) 20-bit EEPROM pulse bounds & exact bit slice!
+        spi_cmd(8'h04, 6'd4, {8'h07, 4'd0, 20'd12, 416'd0});
+        check(rx_status == 8'h00 && dut.u_eeprom_corner.active_pulse_cycles == 20'd12,
+              "1b. Pre-lock CMD_FACTORY_CFG(0x07) 20-bit EEPROM pulse write exact (12 cycles)");
+        spi_cmd(8'h04, 6'd4, {8'h07, 4'h1, 20'd12, 416'd0}); // non-zero upper nibble -> ST_BAD_ARG!
+        check(rx_status == 8'h02 && dut.u_eeprom_corner.active_pulse_cycles == 20'd12,
+              "1c. CMD_FACTORY_CFG(0x07) rejects non-zero upper nibble / out-of-range (ST_BAD_ARG)");
 
         // Pre-lock CMD_LOAD_HELPER must be rejected (P2-1!)
         spi_cmd(8'h06, 6'd49, 448'd0);

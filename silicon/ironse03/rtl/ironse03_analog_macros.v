@@ -8,6 +8,7 @@
 // ============================================================================
 `timescale 1ns/1ps
 
+`ifndef LIBRELANE_MACROS
 `ifdef GF180_ASIC
 (* blackbox *)
 `endif
@@ -83,6 +84,7 @@ module ironse03_sp_eeprom_phy64 (
     end
 `endif
 endmodule
+`endif
 
 // ============================================================================
 // Fail-Closed Inverted-Polarity 64-Bit Single-Poly EEPROM Controller + Tile
@@ -95,8 +97,10 @@ module ironse03_eeprom_tile64 (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        wipe,
-    input  wire        paired_lock,      // Permanently disables external test probe once 1!
+    input  wire        paired_lock,      // Permanently disables external test probe & pulse cfg once 1!
     input  wire        mode_eeprom,      // Permanently gated by PLFUSE MODE_EEPROM!
+    input  wire        cfg_pulse_wr,     // Pre-lock Fowler-Nordheim tunneling pulse width cfg
+    input  wire [19:0] cfg_pulse_cycles, // 10 us..100 ms @ 10 MHz (default 5 ms = 50,000 cycles)
 
     input  wire        ee_op_start,
     input  wire [1:0]  ee_op_code,       // 1 = SPEND_ONE (1->0 + verify), 2 = RECHARGE_ALL (0->1)
@@ -119,23 +123,51 @@ module ironse03_eeprom_tile64 (
     wire [9:0] ee_cells;
     reg        phy_discharge_en;
     reg        phy_recharge_all_en;
-    localparam [4:0] EE_PULSE_CYC =
+    localparam [19:0] EE_PULSE_DEFAULT =
 `ifdef SIMULATION
-        5'd4;
+        20'd4;
 `elsif FORMAL
-        5'd1;
+        20'd1;
 `else
-        5'd16; // Full multi-cycle HV pulse window in GF180_ASIC (Round-2 P1-2 FIX!)
+        20'd50000; // 5.0 ms Fowler-Nordheim tunneling pulse @ 10 MHz (tunable 10 us..100 ms pre-lock!)
+`endif
+    localparam [19:0] EE_PULSE_MIN =
+`ifdef SIMULATION
+        20'd1;
+`elsif FORMAL
+        20'd1;
+`else
+        20'd100;     // 10 us min @ 10 MHz
+`endif
+    localparam [19:0] EE_PULSE_MAX =
+`ifdef SIMULATION
+        20'd1000;
+`elsif FORMAL
+        20'd1000;
+`else
+        20'd1000000; // 100 ms max @ 10 MHz
+`endif
+    // Audit P1-2 FIX: Mandatory HV settle / cool-down before sense-amp verification!
+    localparam [6:0] EE_COOL_CYC =
+`ifdef SIMULATION
+        7'd2;
+`elsif FORMAL
+        7'd1;
+`else
+        7'd64;       // 6.4 us HV line discharge & sense-amp recovery @ 10 MHz
 `endif
 
-    reg [4:0] pulse_cnt;
+    reg [19:0] active_pulse_cycles;
+    reg [19:0] pulse_cnt;
+    reg  [6:0] cool_cnt;
     reg  [3:0] target_bit;
     reg  [1:0] cur_op;
     reg  [1:0] st;
 
     localparam [1:0] ST_IDLE   = 2'd0;
     localparam [1:0] ST_PULSE  = 2'd1;
-    localparam [1:0] ST_VERIFY = 2'd2;
+    localparam [1:0] ST_COOL   = 2'd2;
+    localparam [1:0] ST_VERIFY = 2'd3;
 
     ironse03_sp_eeprom_phy64 u_ee_phy (
         .clk             (clk),
@@ -179,8 +211,9 @@ module ironse03_eeprom_tile64 (
             st <= ST_IDLE; ee_op_busy <= 1'b0; ee_op_done <= 1'b0;
             ee_op_ok <= 1'b0; ee_op_err <= 1'b0;
             phy_discharge_en <= 1'b0; phy_recharge_all_en <= 1'b0;
-            pulse_cnt <= 4'd0; target_bit <= 4'd0; cur_op <= 2'd0;
-        end else if (wipe || !mode_eeprom) begin
+            active_pulse_cycles <= EE_PULSE_DEFAULT;
+            pulse_cnt <= 20'd0; cool_cnt <= 7'd0; target_bit <= 4'd0; cur_op <= 2'd0;
+        end else if (wipe) begin
             st <= ST_IDLE; ee_op_busy <= 1'b0; ee_op_done <= 1'b0;
             ee_op_ok <= 1'b0; ee_op_err <= 1'b0;
             phy_discharge_en <= 1'b0; phy_recharge_all_en <= 1'b0;
@@ -188,34 +221,46 @@ module ironse03_eeprom_tile64 (
             ee_op_done          <= 1'b0;
             phy_discharge_en    <= 1'b0;
             phy_recharge_all_en <= 1'b0;
-            case (st)
+            // Pre-lock Fowler-Nordheim pulse calibration (hardware-clamped & permanently frozen once paired_lock == 1!)
+            if (cfg_pulse_wr && !paired_lock && st == ST_IDLE) begin
+                if (cfg_pulse_cycles < EE_PULSE_MIN)      active_pulse_cycles <= EE_PULSE_MIN;
+                else if (cfg_pulse_cycles > EE_PULSE_MAX) active_pulse_cycles <= EE_PULSE_MAX;
+                else                                      active_pulse_cycles <= cfg_pulse_cycles;
+            end
+            if (!mode_eeprom) begin
+                st <= ST_IDLE; ee_op_busy <= 1'b0;
+                ee_op_ok <= 1'b0; ee_op_err <= 1'b0;
+            end else case (st)
                 ST_IDLE: if (ee_op_start) begin
                     cur_op <= ee_op_code; ee_op_ok <= 1'b0; ee_op_err <= 1'b0;
                     if (ee_op_code == 2'd1) begin
                         if (!has_one) begin ee_op_err <= 1'b1; ee_op_done <= 1'b1; end
-                        else begin target_bit <= hi_one; pulse_cnt <= EE_PULSE_CYC; ee_op_busy <= 1'b1; st <= ST_PULSE; end
+                        else begin target_bit <= hi_one; pulse_cnt <= active_pulse_cycles; ee_op_busy <= 1'b1; st <= ST_PULSE; end
                     end else if (ee_op_code == 2'd2) begin
-                        pulse_cnt <= EE_PULSE_CYC; ee_op_busy <= 1'b1; st <= ST_PULSE;
+                        pulse_cnt <= active_pulse_cycles; ee_op_busy <= 1'b1; st <= ST_PULSE;
                     end else begin ee_op_err <= 1'b1; ee_op_done <= 1'b1; end
                 end
 
                 ST_PULSE: begin
-                    // Round-2 P1-2 FIX: Hold phy_discharge_en/phy_recharge_all_en high for
-                    // the ENTIRE pulse window (not 1 cycle!) before entering ST_VERIFY settle!
+                    // Hold phy_discharge_en/phy_recharge_all_en high for the full programmable
+                    // Fowler-Nordheim tunneling window (up to 100 ms @ 10 MHz) before ST_COOL!
                     if (cur_op == 2'd1) phy_discharge_en    <= 1'b1;
                     else                phy_recharge_all_en <= 1'b1;
-                    if (pulse_cnt <= 5'd1) st <= ST_VERIFY;
-                    else                   pulse_cnt <= pulse_cnt - 5'd1;
+                    if (pulse_cnt <= 20'd1) begin
+                        cool_cnt <= EE_COOL_CYC;
+                        st       <= ST_COOL;
+                    end else begin
+                        pulse_cnt <= pulse_cnt - 20'd1;
+                    end
+                end
+
+                ST_COOL: begin
+                    // Mandatory HV line discharge & sense-amp settle window (phy_*_en held low!)
+                    if (cool_cnt <= 7'd1) st <= ST_VERIFY;
+                    else                  cool_cnt <= cool_cnt - 7'd1;
                 end
 
                 ST_VERIFY: begin
-                    // Wait 1 cycle for phy_discharge_en/phy_recharge_all_en to update ee_cells!
-                    // Actually phy updates on the SAME edge ST_VERIFY is entered (registered input? No:
-                    // phy sees phy_discharge_en==1 at posedge while st==ST_VERIFY, so check 1 cycle later!)
-                    st <= 2'd3;
-                end
-
-                2'd3: begin
                     if (cur_op == 2'd1) begin
                         ee_op_ok  <= (ee_cells[target_bit] == 1'b0);
                         ee_op_err <= (ee_cells[target_bit] != 1'b0);

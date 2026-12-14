@@ -1,0 +1,1146 @@
+#!/usr/bin/env python3
+"""
+IronSE-03 Analog Transistor-Level Layout + Magic Extract + Netgen LVS +
+486-Rule IronGPU-EDA GPU DRC + Post-Layout PEX SPICE Verification Pipeline
+===========================================================================
+Generates REAL GlobalFoundries GF180MCU transistor-level GDSII layouts using
+official `magic::gencell gf180mcu::*` PDK PCells, then runs FULL physical signoff:
+  1. Magic GDSII generation + internal routing straps & top-level LVS ports
+  2. Magic parasitic extraction (`extract all`, `ext2spice lvs`, `ext2spice cthresh 0`)
+  3. Netgen official GF180MCU LVS (`gf180mcuD_setup.tcl`) -> "Circuits match uniquely."
+  4. IronGPU-EDA 486-rule GF180MCU GPU DRC -> 0 violations
+  5. ngspice-47 Post-Layout Parasitic (PEX) SPICE verification against `sm141064.ngspice`
+"""
+import os
+import re
+import subprocess
+import sys
+
+WORK_DIR = os.environ.get("ANALOG_LVS_DIR", "/home/zoan/ironse03-tapeout/analog_lvs")
+PDK_ROOT = os.environ.get("PDK_ROOT", "/home/zoan/ironse02-tapeout/pdk")
+IRONGPU_DIR = os.environ.get("IRONGPU_DIR", "/home/zoan/Documents/GitHub/irongpu-eda")
+LIBRELANE_IMG = "ghcr.io/librelane/librelane:3.1.0rc1"
+MAGIC_RC = "/pdk/gf180mcuD/libs.tech/magic/gf180mcuD.magicrc"
+
+
+def run_podman(cmd: str) -> str:
+    full = [
+        "podman", "run", "--rm",
+        "-e", "PDK_ROOT=/pdk",
+        "-e", "PDK=gf180mcuD",
+        "-v", f"{WORK_DIR}:/work",
+        "-v", f"{PDK_ROOT}:/pdk",
+        "-w", "/work",
+        LIBRELANE_IMG,
+        "bash", "-c", cmd,
+    ]
+    res = subprocess.run(full, capture_output=True, text=True, timeout=180)
+    out = res.stdout + "\n" + res.stderr
+    if res.returncode != 0:
+        raise RuntimeError(f"Podman command failed (rc={res.returncode}):\n{out[-2000:]}")
+    return out
+
+
+def run_gpu_drc(gds_path: str, cell_name: str) -> tuple[int, int]:
+    """Run IronGPU-EDA 486-rule GF180MCU GPU DRC on a cell GDS (strict fail-closed!)."""
+    layers_dir = f"/tmp/gpu_drc_{cell_name}"
+    os.makedirs(layers_dir, exist_ok=True)
+    subprocess.run(
+        [f"{IRONGPU_DIR}/build/irongpu_extract", gds_path, layers_dir],
+        check=True, capture_output=True, text=True,
+    )
+    res = subprocess.run(
+        [
+            f"{IRONGPU_DIR}/build/irongpu_drc_engine",
+            f"{IRONGPU_DIR}/decks/gf180mcuD_5lm_11k.deck",
+            layers_dir, "0", "--vias-dir", f"{layers_dir}/vias",
+        ],
+        capture_output=True, text=True,
+    )
+    out = res.stdout + "\n" + res.stderr
+    m_v = re.search(r"TOTAL VIOS:\s*(\d+)", out, re.I)
+    m_r = re.search(r"RULES EXECUTED:\s*(\d+)", out, re.I)
+    vios = int(m_v.group(1)) if m_v else -1
+    rules = int(m_r.group(1)) if m_r else -1
+    if res.returncode != 0 or rules != 486 or vios != 0:
+        bad = [
+            ln for ln in out.splitlines()
+            if ("vios=" in ln and not re.search(r"vios=\s*0\b", ln)) or "TOTAL VIOS" in ln or "ERROR" in ln.upper()
+        ]
+        print(f"  [GPU-DRC DEBUG] {cell_name} rc={res.returncode} rules={rules} vios={vios}:\n" + "\n".join(bad[:15]))
+        if res.returncode != 0 or rules != 486:
+            return rules, -1
+    return rules, vios
+
+
+def build_and_verify_plfuse_blow_driver():
+    """Cell 1: 18-finger nfet_06v0 (W=18x10um=180um, L=0.70um) 35 mA PLFUSE Blow Driver."""
+    cell = "ironse03_plfuse_blow_driver"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+
+    # Official `magic::gencell gf180mcu::nfet_06v0`:
+    #   w=10.0 l=0.70 nf=18 m=1 guard=1 glc=1 grc=1 gtc=0 gbc=1 topc=1 botc=0 viadrn=30 viasrc=-30 doports=0
+    # Device bbox in microns (from Magic `box` with scalegrid 1 10):
+    #   x in [0 .. ~23.7] um, y in [0 .. ~12.2] um (active channel y ~ [1.0 .. 11.0] um)
+    #   - Drain via1 columns sit in upper 30% of channel: y ~ [8.0 .. 10.6] um
+    #   - Source via1 columns sit in lower 30% of channel: y ~ [1.6 .. 4.2] um
+    #   - Top poly contacts sit along y ~ [11.3 .. 11.9] um (gtc=0 keeps top completely open!)
+    #   - Bottom Ptap guard-ring Metal1 sits along y ~ [0.15 .. 0.65] um
+    tcl = f"""
+gds flatglob *
+drc off
+cellname create wrap_{cell}
+load wrap_{cell}
+box 0 0 0 0
+magic::gencell gf180mcu::nfet_06v0 dev1 w 10.0 l 0.70 nf 18 m 1 guard 1 glc 1 grc 1 gtc 0 gbc 1 topc 1 botc 0 full_metal 1 viadrn 30 viasrc -30 doports 0
+select top cell
+expand
+# Flatten into the target cell name directly (centered symmetrically around (0,0)!)
+flatten -nolabels {cell}
+load {cell}
+
+# Exact verified coordinates of `magic::gencell gf180mcu::nfet_06v0` (w=10, l=0.70, nf=18):
+#   * Drain via1s (top 30%):      x in [0.59, 22.80] um, y in [7.55, 10.50] um
+#   * Source via1s (bottom 30%):  x in [0.59, 22.80] um, y in [4.22,  7.18] um
+#   * Gate polycontacts (18):     x in [1.05, 22.35] um, y in [10.865, 11.095] um
+#   * Guard ring Metal1 (BULK):   x in [-0.115, 23.515] um, y in [11.525, 11.755] um
+
+# 1. DRAIN bus (wide Metal2 across all drain via1 columns)
+box 0.55um 7.60um 22.85um 10.45um
+paint metal2
+label DRAIN center metal2
+port make
+
+# 2. SOURCE bus (wide Metal2 across all source via1 columns)
+box 0.55um 4.25um 22.85um 7.10um
+paint metal2
+label SOURCE center metal2
+port make
+
+# 3. GATE bus on Metal1 at y=[10.935, 11.220] um:
+#    - Overlaps all 18 polycontact M1 pads (y=[10.865, 11.095]) cleanly by 0.16 um!
+#    - 0.245 um above drain/source M1 (y=10.690) -> >= 0.230 um M1.2a CLEAN!
+#    - 0.305 um below top guard-ring M1 (y=11.525) -> >= 0.230 um M1.2a CLEAN!
+box 1.05um 10.935um 22.35um 11.220um
+paint metal1
+label GATE center metal1
+port make
+
+# 4. BULK port on top guard-ring Metal1
+box 10.50um 11.525um 12.50um 11.755um
+label BULK center metal1
+port make
+
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+ext2spice cthresh 0
+ext2spice rthresh 0
+ext2spice -o {cell}_pex.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    # Golden schematic matches Magic's extracted `nfet_06v0` (18 fingers x 10u = 180u, L=0.70u)
+    sch = f"""* Golden Schematic: IronSE-03 PLFUSE 5V High-Current Blow Driver (18 fingers x 10u = 180u, L=0.70u)
+.subckt {cell} DRAIN GATE SOURCE BULK
+M0 DRAIN GATE SOURCE BULK nfet_06v0 w=10u l=0.70u m=18
+.ends
+"""
+    with open(f"{cdir}/{cell}_sch.spice", "w") as f:
+        f.write(sch)
+
+    print(f"\n=== [Cell 1] {cell} (18-finger nfet_06v0, W=18x10um=180um, L=0.70um) ===")
+    m_out = run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    for ln in m_out.splitlines():
+        if "BBOX_UM" in ln:
+            print(f"  {ln.strip()}")
+
+    ext_txt = open(f"{cdir}/{cell}_lvs.spice").read()
+    print("  Magic Extracted LVS Header:")
+    for ln in ext_txt.strip().splitlines()[:6]:
+        print(f"    {ln}")
+
+    # Netgen Official GF180MCU LVS
+    run_podman(
+        f"cd /work/{cell} && netgen -batch lvs '{cell}_lvs.spice {cell}' "
+        f"'{cell}_sch.spice {cell}' "
+        f"/pdk/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl lvs_report.txt"
+    )
+    lvs_rep = open(f"{cdir}/lvs_report.txt").read()
+    lvs_ok = "Circuits match uniquely." in lvs_rep
+    print(f"  Netgen Official LVS:   {'PASS (Circuits match uniquely.)' if lvs_ok else 'FAIL!'}")
+    if not lvs_ok:
+        print(lvs_rep[-1200:])
+
+    # IronGPU-EDA 486-Rule GPU DRC
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA GPU DRC:   {rules} rules, {vios} violations ({'PASS' if vios == 0 else 'FAIL'})")
+
+    # Post-Layout Parasitic SPICE (PEX) on Magic's extracted netlist!
+    # Map Magic's `nfet_05v0` -> `nfet_06v0` model alias (GF180MCU 5V/6V thick-oxide device model in sm141064.ngspice)
+    pex_raw = open(f"{cdir}/{cell}_pex.spice").read()
+    pex_ng = re.sub(r"\bnfet_05v0\b", "nfet_06v0", pex_raw)
+    pex_ng = re.sub(r"^X(\d+)\s+", r"M\1 ", pex_ng, flags=re.M)
+    with open(f"{cdir}/{cell}_pex_ng.spice", "w") as f:
+        f.write(pex_ng)
+
+    m_sub = re.search(r"^\.subckt\s+(\S+)\s+(.*)$", pex_ng, re.M | re.I)
+    pins = m_sub.group(2).strip().split()
+    node_map = {"DRAIN": "n_drain", "GATE": "vg", "SOURCE": "0", "BULK": "0"}
+    inst_nodes = " ".join(node_map.get(p, "0") for p in pins)
+    pex_ok = True
+    for cname, lib, temp, vprog in [("TT_25C", "typical", 25, 5.0), ("SS_125C", "ss", 125, 4.75), ("FF_n40C", "ff", -40, 5.25)]:
+        tb = f"""* Post-Layout PEX SPICE Verification: {cell} ({cname})
+.include "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/design.ngspice"
+.lib "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" {lib}
+.include "{cdir}/{cell}_pex_ng.spice"
+.temp {temp}
+
+Vprog vprog 0 {vprog}
+Vgate vg    0 {vprog}
+Rfuse vprog n_drain 120
+Xdut {inst_nodes} {cell}
+
+.op
+.control
+run
+let i_blow = -i(Vprog)
+print i_blow
+.endc
+.end
+"""
+        with open(f"{cdir}/pex_tb.cir", "w") as f:
+            f.write(tb)
+        with open(f"{cdir}/.spiceinit", "w") as f:
+            f.write("set ngbehavior=hsa\nset ng_nomodcheck\n")
+        res = subprocess.run(["ngspice", "-b", "pex_tb.cir"], cwd=cdir, capture_output=True, text=True)
+        out = res.stdout + res.stderr
+        m_i = re.search(r"i_blow\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+        ima = float(m_i.group(1)) * 1e3 if m_i else 0.0
+        ok = ima >= 20.0
+        pex_ok &= ok
+        print(f"  PEX SPICE [{cname:7s}]: I_blow = {ima:5.2f} mA (target >= 20 mA) {'PASS' if ok else 'FAIL'}")
+
+    return lvs_ok and (vios == 0) and pex_ok
+
+
+def build_and_verify_mim_cap():
+    """Cell 2: Official GF180MCU 12 pF MIM Capacitor (77x77 um) for Pelliconi Charge Pump."""
+    cell = "ironse03_cp_cap_12pf"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+    tcl = f"""
+gds flatglob *
+drc off
+cellname create wrap_{cell}
+load wrap_{cell}
+box 0 0 0 0
+magic::gencell gf180mcu::cap_mim_2p0fF cap1 w 77.0 l 77.0 nx 1 ny 1 bconnect 0 tconnect 0
+select top cell
+expand
+flatten -nolabels {cell}
+load {cell}
+
+select top cell
+set bb [box values]
+set x0 [expr {{[lindex $bb 0] * 0.005}}]
+set y0 [expr {{[lindex $bb 1] * 0.005}}]
+set x1 [expr {{[lindex $bb 2] * 0.005}}]
+set y1 [expr {{[lindex $bb 3] * 0.005}}]
+puts "BBOX_UM: $x0 $y0 $x1 $y1"
+
+set cx [expr {{($x0 + $x1) * 0.5}}]
+set cy [expr {{($y0 + $y1) * 0.5}}]
+box [expr {{$cx - 2.0}}]um [expr {{$cy - 2.0}}]um [expr {{$cx + 2.0}}]um [expr {{$cy + 2.0}}]um
+label TOP center metal5
+port make
+box [expr {{$x0 + 0.15}}]um [expr {{$cy - 2.0}}]um [expr {{$x0 + 0.55}}]um [expr {{$cy + 2.0}}]um
+label BOT center metal4
+port make
+
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    sch = f"""* Golden Schematic: GF180MCU 12 pF MIM Capacitor
+.subckt {cell} TOP BOT
+XC0 TOP BOT cap_mim_2f0_m4m5_noshield c_width=77u c_length=77u
+.ends
+"""
+    with open(f"{cdir}/{cell}_sch.spice", "w") as f:
+        f.write(sch)
+
+    print(f"\n=== [Cell 2] {cell} (GF180MCU 2.0 fF/um^2 MIM Cap, 77x77 um = 12 pF) ===")
+    m_out = run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    for ln in m_out.splitlines():
+        if "BBOX_UM" in ln:
+            print(f"  {ln.strip()}")
+    ext_txt = open(f"{cdir}/{cell}_lvs.spice").read()
+    print("  Magic Extracted Netlist:\n" + "\n".join("    " + l for l in ext_txt.strip().splitlines()[:8]))
+
+    run_podman(
+        f"cd /work/{cell} && netgen -batch lvs '{cell}_lvs.spice {cell}' "
+        f"'{cell}_sch.spice {cell}' "
+        f"/pdk/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl lvs_report.txt"
+    )
+    lvs_rep = open(f"{cdir}/lvs_report.txt").read()
+    lvs_ok = "Circuits match uniquely." in lvs_rep
+    print(f"  Netgen Official LVS:   {'PASS (Circuits match uniquely.)' if lvs_ok else 'FAIL!'}")
+    if not lvs_ok:
+        print(lvs_rep[-1000:])
+
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA GPU DRC:   {rules} rules, {vios} violations ({'PASS' if vios == 0 else 'FAIL'})")
+    return lvs_ok and (vios == 0)
+
+
+def build_and_verify_efuse_pcell():
+    """Cell 3: Official GlobalFoundries GF180MCU PLFUSE PCell (`magic::gencell gf180mcu::eFuse`)."""
+    cell = "ironse03_efuse_pcell"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+    tcl = f"""
+gds flatglob *
+drc off
+cellname create {cell}
+load {cell}
+box 0 0 0 0
+magic::gencell gf180mcu::eFuse ef1
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    print(f"\n=== [Cell 3] {cell} (Official Foundry magic::gencell gf180mcu::eFuse) ===")
+    run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    ext_txt = open(f"{cdir}/{cell}_lvs.spice").read()
+    print("  Magic Extracted Netlist:\n" + "\n".join("    " + l for l in ext_txt.strip().splitlines()[:8]))
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA GPU DRC:   {rules} rules, {vios} violations ({'PASS' if vios == 0 else 'FAIL'})")
+    return vios == 0
+
+
+def build_and_verify_vbat_latch():
+    """Cell 3: Real 6-Transistor Writable 6V Isolated VBAT Retention Latch (L=1.0um + SET_CLEAN/SET_DIRTY)."""
+    cell = "ironse03_vbat_latch_cell"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+
+    tcl = f"""
+gds flatglob *
+drc off
+
+proc put_via1 {{cx cy}} {{
+    box [expr {{$cx - 0.14}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.14}}]um [expr {{$cy + 0.19}}]um
+    paint metal1
+    box [expr {{$cx - 0.19}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.19}}]um [expr {{$cy + 0.19}}]um
+    paint metal2
+    box [expr {{$cx - 0.13}}]um [expr {{$cy - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$cy + 0.13}}]um
+    paint via1
+}}
+
+proc put_via2 {{cx cy}} {{
+    box [expr {{$cx - 0.19}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.19}}]um [expr {{$cy + 0.19}}]um
+    paint metal2
+    paint metal3
+    box [expr {{$cx - 0.13}}]um [expr {{$cy - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$cy + 0.13}}]um
+    paint via2
+}}
+
+cellname create wrap_{cell}
+load wrap_{cell}
+
+box -5.50um 0.00um -5.50um 0.00um
+magic::gencell gf180mcu::nfet_06v0 mn_sc w 1.2 l 1.0 nf 1 m 1 guard 1 topc 1 botc 0 doports 0
+box 0.00um 0.00um 0.00um 0.00um
+magic::gencell gf180mcu::nfet_06v0 mn_a w 0.6 l 1.0 nf 1 m 1 guard 1 topc 1 botc 0 doports 0
+box 6.00um 0.00um 6.00um 0.00um
+magic::gencell gf180mcu::nfet_06v0 mn_b w 0.6 l 1.0 nf 1 m 1 guard 1 topc 1 botc 0 doports 0
+box 11.50um 0.00um 11.50um 0.00um
+magic::gencell gf180mcu::nfet_06v0 mn_sd w 1.2 l 1.0 nf 1 m 1 guard 1 topc 1 botc 0 doports 0
+box 0.00um 6.00um 0.00um 6.00um
+magic::gencell gf180mcu::pfet_06v0 mp_a w 1.0 l 1.0 nf 1 m 1 guard 1 topc 1 botc 0 doports 0
+box 6.00um 6.00um 6.00um 6.00um
+magic::gencell gf180mcu::pfet_06v0 mp_b w 1.0 l 1.0 nf 1 m 1 guard 1 topc 1 botc 0 doports 0
+
+select top cell
+expand
+flatten -nolabels {cell}
+load {cell}
+
+# 1. VSS rail along all 4 bottom NMOS guard rings (y = -0.115..+0.115 um, M1) + M2 source drops
+box -5.615um -0.115um 14.575um 0.115um
+paint metal1
+put_via1 -3.26 1.20
+put_via1 -3.26 0.00
+box -3.45um -0.19um -3.07um 1.39um
+paint metal2
+put_via1 0.72 1.00
+put_via1 0.72 0.00
+box 0.53um -0.19um 0.91um 1.19um
+paint metal2
+put_via1 8.24 1.00
+put_via1 8.24 0.00
+box 8.05um -0.19um 8.43um 1.19um
+paint metal2
+put_via1 13.74 1.20
+put_via1 13.74 0.00
+box 13.55um -0.19um 13.93um 1.39um
+paint metal2
+box 4.00um -0.115um 5.00um 0.115um
+label VSS center metal1
+port make
+
+# 2. VBAT rail along top NWELL guard rings (y = 8.525..8.755 um, M1) + M2 risers from Mp_a.S & Mp_b.S
+box -0.115um 8.525um 9.075um 8.755um
+paint metal1
+put_via1 0.72 7.20
+put_via1 0.72 8.64
+box 0.53um 7.01um 0.91um 8.83um
+paint metal2
+put_via1 8.24 7.20
+put_via1 8.24 8.64
+box 8.05um 7.01um 8.43um 8.83um
+paint metal2
+box 4.00um 8.525um 5.00um 8.755um
+label VBAT center metal1
+port make
+
+# 3. Net Q (Mn_a.D + Mp_a.D + Mn_sc.D -> Mn_b.G + Mp_b.G)
+put_via1 2.24 1.00
+put_via1 2.24 7.20
+box 2.05um 0.81um 2.43um 7.39um
+paint metal2
+put_via1 7.48 1.58
+put_via1 7.48 7.98
+box 7.29um 1.39um 7.67um 8.17um
+paint metal2
+put_via1 -4.78 1.20
+put_via2 -4.78 3.79
+box -4.97um 1.01um -4.59um 3.98um
+paint metal2
+put_via2 2.24 3.79
+put_via2 7.48 3.79
+box -4.97um 3.60um 7.67um 3.98um
+paint metal3
+box 4.30um 3.60um 4.90um 3.98um
+label Q center metal3
+port make
+
+# 4. Net QB (Mn_b.D + Mp_b.D + Mn_sd.D -> Mn_a.G + Mp_a.G)
+put_via1 6.72 1.00
+put_via1 6.72 7.20
+box 6.53um 0.81um 6.91um 7.39um
+paint metal2
+put_via1 1.48 1.58
+put_via1 1.48 7.98
+box 1.29um 1.39um 1.67um 8.17um
+paint metal2
+put_via1 12.22 1.20
+put_via2 12.22 4.79
+box 12.03um 1.01um 12.41um 4.98um
+paint metal2
+put_via2 1.48 4.79
+put_via2 6.72 4.79
+box 1.29um 4.60um 12.41um 4.98um
+paint metal3
+box 4.30um 4.60um 4.90um 4.98um
+label QB center metal3
+port make
+
+# 5. Write ports SET_CLEAN (Mn_sc.G @ -4.02, 2.18) and SET_DIRTY (Mn_sd.G @ 12.98, 2.18)
+box -4.22um 2.065um -3.82um 2.295um
+label SET_CLEAN center metal1
+port make
+box 12.78um 2.065um 13.18um 2.295um
+label SET_DIRTY center metal1
+port make
+
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+ext2spice cthresh 0
+ext2spice rthresh 0
+ext2spice -o {cell}_pex.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    sch = f"""* Golden Schematic: IronSE-03 6-Transistor Writable 6V Isolated VBAT Retention Latch
+.subckt {cell} Q QB SET_CLEAN SET_DIRTY VBAT VSS
+Mpa  Q  QB        VBAT VBAT pfet_06v0 w=1.0u l=1.0u
+Mna  Q  QB        VSS  VSS  nfet_06v0 w=0.6u l=1.0u
+Mpb  QB Q         VBAT VBAT pfet_06v0 w=1.0u l=1.0u
+Mnb  QB Q         VSS  VSS  nfet_06v0 w=0.6u l=1.0u
+Mnsc Q  SET_CLEAN VSS  VSS  nfet_06v0 w=1.2u l=1.0u
+Mnsd QB SET_DIRTY VSS  VSS  nfet_06v0 w=1.2u l=1.0u
+.ends
+"""
+    with open(f"{cdir}/{cell}_sch.spice", "w") as f:
+        f.write(sch)
+
+    print(f"\n=== [Cell 3] {cell} (6-Transistor Writable 6V VBAT Retention Latch) ===")
+    run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    ext_txt = open(f"{cdir}/{cell}_lvs.spice").read()
+    print("  Magic Extracted LVS Netlist:\n" + "\n".join("    " + l for l in ext_txt.strip().splitlines()[:10]))
+
+    run_podman(
+        f"cd /work/{cell} && netgen -batch lvs '{cell}_lvs.spice {cell}' "
+        f"'{cell}_sch.spice {cell}' "
+        f"/pdk/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl lvs_report.txt"
+    )
+    lvs_rep = open(f"{cdir}/lvs_report.txt").read()
+    lvs_ok = "Circuits match uniquely." in lvs_rep
+    print(f"  Netgen Official LVS:   {'PASS (Circuits match uniquely.)' if lvs_ok else 'FAIL!'}")
+    if not lvs_ok:
+        print(lvs_rep[-1400:])
+
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA GPU DRC:   {rules} rules, {vios} violations ({'PASS' if (rules == 486 and vios == 0) else 'FAIL'})")
+
+    pex_raw = open(f"{cdir}/{cell}_pex.spice").read()
+    pex_ng = re.sub(r"^X(\d+)\s+", r"M\1 ", pex_raw, flags=re.M)
+    with open(f"{cdir}/{cell}_pex_ng.spice", "w") as f:
+        f.write(pex_ng)
+
+    m_sub = re.search(r"^\.subckt\s+(\S+)\s+(.*)$", pex_ng, re.M | re.I)
+    pins = m_sub.group(2).strip().split()
+    node_map = {"Q": "nq", "QB": "nqb", "SET_CLEAN": "vsc", "SET_DIRTY": "vsd", "VBAT": "vbat", "VSS": "0"}
+    inst_nodes = " ".join(node_map.get(p, "0") for p in pins)
+    pex_ok = True
+    for cname, lib, temp, vbat in [("TT_25C_3v3", "typical", 25, 3.3), ("FF_85C_3v3", "ff", 85, 3.3), ("SS_25C_1v8", "ss", 25, 1.8)]:
+        tb = f"""* Post-Layout PEX SPICE Verification: 6T Writable {cell} ({cname})
+.include "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/design.ngspice"
+.lib "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" {lib}
+.include "{cdir}/{cell}_pex_ng.spice"
+.temp {temp}
+
+Vbat vbat 0 {vbat}
+Vsc  vsc  0 PULSE(0 {vbat} 20n 1n 1n 30n 1u)
+Vsd  vsd  0 PULSE(0 {vbat} 120n 1n 1n 30n 1u)
+Xdut {inst_nodes} {cell}
+.nodeset v(nq)={vbat} v(nqb)=0
+.ic v(nq)={vbat} v(nqb)=0
+
+.op
+.tran 0.5n 220n
+.meas tran vq_clean FIND v(nq)  AT=90n
+.meas tran vq_dirty FIND v(nq)  AT=190n
+.control
+op
+let i_leak = -i(Vbat)
+let vq  = v(nq)
+let vqb = v(nqb)
+print i_leak vq vqb
+run
+.endc
+.end
+"""
+        with open(f"{cdir}/pex_tb.cir", "w") as f:
+            f.write(tb)
+        with open(f"{cdir}/.spiceinit", "w") as f:
+            f.write("set ngbehavior=hsa\nset ng_nomodcheck\n")
+        res = subprocess.run(["ngspice", "-b", "pex_tb.cir"], cwd=cdir, capture_output=True, text=True)
+        out = res.stdout + res.stderr
+        mi = re.search(r"i_leak\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+        mqc = re.search(r"vq_clean\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+        mqd = re.search(r"vq_dirty\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+        i_pa = abs(float(mi.group(1))) * 1e12 if mi else 9e9
+        vqc = float(mqc.group(1)) if mqc else 9.0
+        vqd = float(mqd.group(1)) if mqd else 0.0
+        ok = (vqc < 0.05) and (vqd > vbat * 0.98) and (i_pa < 1000.0)
+        pex_ok &= ok
+        print(f"  PEX SPICE [{cname:10s}]: SET_CLEAN->Q={vqc*1e3:.2f}mV | SET_DIRTY->Q={vqd:.3f}V | I_VBAT={i_pa:6.2f} pA {'PASS' if ok else 'FAIL'}")
+
+    return lvs_ok and (rules == 486) and (vios == 0) and pex_ok
+
+
+def build_and_verify_sense_cmp():
+    """Cell 4: 5-Transistor Shared-Diffusion Matched 5V/6V CMOS Differential Sense Comparator."""
+    cell = "ironse03_sense_cmp_cell"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+
+    # 5V/6V thick-oxide shared-diffusion differential comparator (operates across BOTH 3.3V & 5.0V!):
+    #   mn_diff (`nfet_06v0 w=4.0 l=0.70 nf=2`) at (0,0):    D1=0.72, TAIL=1.94, D2=3.16, G1=1.33, G2=2.55, y_diff=2.70, y_g=4.98
+    #   mp_mir  (`pfet_06v0 w=4.0 l=0.70 nf=2`) at (0,9.00): D1=0.72, VDD=1.94,  D2=3.16, G1=1.33, G2=2.55, y_diff=11.70, y_g=13.98, top_guard=14.64
+    #   mn_tail (`nfet_06v0 w=4.0 l=1.00 nf=1`) at (6,0):    D=6.72 (TAIL), G=7.48 (VBIAS), S=8.24 (VSS), y_diff=2.70, y_g=4.98
+    tcl = f"""
+gds flatglob *
+drc off
+
+proc put_via1 {{cx cy}} {{
+    box [expr {{$cx - 0.14}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.14}}]um [expr {{$cy + 0.19}}]um
+    paint metal1
+    box [expr {{$cx - 0.19}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.19}}]um [expr {{$cy + 0.19}}]um
+    paint metal2
+    box [expr {{$cx - 0.13}}]um [expr {{$cy - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$cy + 0.13}}]um
+    paint via1
+}}
+
+proc put_gate_via1 {{cx cy}} {{
+    # Shifted slightly upward (+0.07um) so M1 pad clears drain/source M1 below by >=0.25um AND top guard by >=0.30um!
+    set my [expr {{$cy + 0.07}}]
+    box [expr {{$cx - 0.22}}]um [expr {{$my - 0.14}}]um [expr {{$cx + 0.22}}]um [expr {{$my + 0.14}}]um
+    paint metal1
+    box [expr {{$cx - 0.19}}]um [expr {{$my - 0.19}}]um [expr {{$cx + 0.19}}]um [expr {{$my + 0.19}}]um
+    paint metal2
+    box [expr {{$cx - 0.13}}]um [expr {{$my - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$my + 0.13}}]um
+    paint via1
+}}
+
+proc put_via2 {{cx cy}} {{
+    box [expr {{$cx - 0.19}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.19}}]um [expr {{$cy + 0.19}}]um
+    paint metal2
+    paint metal3
+    box [expr {{$cx - 0.13}}]um [expr {{$cy - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$cy + 0.13}}]um
+    paint via2
+}}
+
+cellname create wrap_{cell}
+load wrap_{cell}
+
+# 1. Matched 6V Differential Pair (Mn1, Mn2 sharing center TAIL diffusion!)
+box 0.00um 0.00um 0.00um 0.00um
+magic::gencell gf180mcu::nfet_06v0 mn_diff w 4.0 l 0.70 nf 2 m 1 guard 1 topc 1 botc 0 doports 0
+
+# 2. Matched 6V PMOS Active Mirror Load (Mp1, Mp2 sharing center VDD diffusion!)
+box 0.00um 9.00um 0.00um 9.00um
+magic::gencell gf180mcu::pfet_06v0 mp_mir w 4.0 l 0.70 nf 2 m 1 guard 1 topc 1 botc 0 doports 0
+
+# 3. 6V Tail Current Source (Mn_tail w=4.0 l=1.00 nf=1) at x=6.00, y=0.00
+box 6.00um 0.00um 6.00um 0.00um
+magic::gencell gf180mcu::nfet_06v0 mn_tail w 4.0 l 1.00 nf 1 m 1 guard 1 topc 1 botc 0 doports 0
+
+select top cell
+expand
+flatten -nolabels {cell}
+load {cell}
+
+# 1. VSS rail along bottom guard rings (y=-0.115..+0.115) + M2 drop from Mn_tail.S (8.240)
+box -0.115um -0.115um 9.075um 0.115um
+paint metal1
+put_via1 8.24 1.60
+put_via1 8.24 0.00
+box 8.05um -0.19um 8.43um 1.79um
+paint metal2
+box 4.20um -0.115um 5.20um 0.115um
+label VSS center metal1
+port make
+
+# 2. VDD rail along top NWELL guard ring of mp_mir (y=14.525..14.755) + Metal3 riser from mp_mir center S (1.94, 11.70)
+#    Route M3 up to y=14.68 then over to x=3.20 to drop via2/via1 cleanly on top guard ring (>0.45um clear of D1 M2/M1!)
+put_via1 1.94 11.70
+put_via2 1.94 11.70
+box 3.01um 14.525um 3.39um 14.855um
+paint metal1
+box 3.01um 14.49um 3.39um 14.87um
+paint metal2
+box 3.07um 14.55um 3.33um 14.81um
+paint via1
+put_via2 3.20 14.68
+box 1.75um 11.51um 2.13um 14.87um
+paint metal3
+box 1.75um 14.49um 3.39um 14.87um
+paint metal3
+box 1.40um 14.525um 2.40um 14.755um
+label VDD center metal1
+port make
+
+# 3. Net D1 (diode node: Mn1.D(0.72,2.70) -> Mp1.D(0.72,11.70) -> Mp1.G(1.33,14.05) & Mp2.G(2.55,14.05)) on Metal2
+put_via1 0.72 2.70
+put_via1 0.72 11.70
+box 0.53um 2.51um 0.91um 14.24um
+paint metal2
+put_gate_via1 1.33 13.98
+put_gate_via1 2.55 13.98
+box 0.53um 13.86um 2.74um 14.24um
+paint metal2
+
+# 4. Net OUT_B (comparator output: Mn2.D(3.16,2.70) -> Mp2.D(3.16,11.70)) on Metal2
+put_via1 3.16 2.70
+put_via1 3.16 11.70
+box 2.97um 2.51um 3.35um 11.89um
+paint metal2
+box 2.97um 6.60um 3.35um 7.40um
+label OUT_B center metal2
+port make
+
+# 5. Net TAIL (Mn_diff center S(1.94,2.70) -> Mn_tail.D(6.72,2.70)) routed on Metal3 to jump cleanly over OUT_B M2!
+put_via1 1.94 2.70
+put_via2 1.94 2.70
+put_via1 6.72 2.70
+put_via2 6.72 2.70
+box 1.75um 2.51um 6.91um 2.89um
+paint metal3
+
+# 6. Input ports IN_N (VREF at Mn1.G 1.33,4.98), IN_P (VSENSE at Mn2.G 2.55,4.98), VBIAS (Mn_tail.G 7.48,4.98)
+box 1.15um 4.865um 1.50um 5.095um
+label IN_N center metal1
+port make
+box 2.38um 4.865um 2.73um 5.095um
+label IN_P center metal1
+port make
+box 7.25um 4.865um 7.70um 5.095um
+label VBIAS center metal1
+port make
+
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+ext2spice cthresh 0
+ext2spice rthresh 0
+ext2spice -o {cell}_pex.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    sch = f"""* Golden Schematic: IronSE-03 5-Transistor Matched 5V/6V CMOS Differential Sense Comparator
+.subckt {cell} IN_N IN_P VBIAS OUT_B VDD VSS
+Mn1   d1    IN_N  tail VSS nfet_06v0 w=4.0u l=0.70u
+Mn2   OUT_B IN_P  tail VSS nfet_06v0 w=4.0u l=0.70u
+Mnt   tail  VBIAS VSS  VSS nfet_06v0 w=4.0u l=1.00u
+Mp1   d1    d1    VDD  VDD pfet_06v0 w=4.0u l=0.70u
+Mp2   OUT_B d1    VDD  VDD pfet_06v0 w=4.0u l=0.70u
+.ends
+"""
+    with open(f"{cdir}/{cell}_sch.spice", "w") as f:
+        f.write(sch)
+
+    print(f"\n=== [Cell 4] {cell} (5-Transistor Shared-Diffusion 5V/6V Differential Sense Comparator) ===")
+    run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    ext_txt = open(f"{cdir}/{cell}_lvs.spice").read()
+    print("  Magic Extracted LVS Netlist:\n" + "\n".join("    " + l for l in ext_txt.strip().splitlines()[:9]))
+
+    run_podman(
+        f"cd /work/{cell} && netgen -batch lvs '{cell}_lvs.spice {cell}' "
+        f"'{cell}_sch.spice {cell}' "
+        f"/pdk/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl lvs_report.txt"
+    )
+    lvs_rep = open(f"{cdir}/lvs_report.txt").read()
+    lvs_ok = "Circuits match uniquely." in lvs_rep
+    print(f"  Netgen Official LVS:   {'PASS (Circuits match uniquely.)' if lvs_ok else 'FAIL!'}")
+    if not lvs_ok:
+        print(lvs_rep[-1400:])
+
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA GPU DRC:   {rules} rules, {vios} violations ({'PASS' if vios == 0 else 'FAIL'})")
+
+    # Post-Layout Parasitic SPICE (PEX) differential switching test across SS/TT/FF!
+    pex_raw = open(f"{cdir}/{cell}_pex.spice").read()
+    pex_ng = re.sub(r"^X(\d+)\s+", r"M\1 ", pex_raw, flags=re.M)
+    with open(f"{cdir}/{cell}_pex_ng.spice", "w") as f:
+        f.write(pex_ng)
+
+    m_sub = re.search(r"^\.subckt\s+(\S+)\s+(.*)$", pex_ng, re.M | re.I)
+    pins = m_sub.group(2).strip().split()
+    node_map = {"IN_N": "vref", "IN_P": "vinp", "VBIAS": "vb", "OUT_B": "outb", "VDD": "vdd", "VSS": "0"}
+    inst_nodes = " ".join(node_map.get(p, "0") for p in pins)
+    pex_ok = True
+    for cname, lib, temp, vdd in [("TT_25C", "typical", 25, 3.3), ("SS_125C", "ss", 125, 3.0), ("FF_n40C", "ff", -40, 3.6)]:
+        vcm = vdd * 0.60
+        vals = []
+        for dv in (-0.10, +0.10):
+            tb = f"""* Post-Layout PEX SPICE Verification: {cell} ({cname}, dV={dv:+.2f}V)
+.include "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/design.ngspice"
+.lib "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" {lib}
+.include "{cdir}/{cell}_pex_ng.spice"
+.temp {temp}
+
+Vdd  vdd  0 {vdd}
+Vref vref 0 {vcm:.3f}
+Vinp vinp 0 {vcm + dv:.3f}
+Vb   vb   0 {vdd * 0.45:.3f}
+Xdut {inst_nodes} {cell}
+
+.op
+.control
+run
+let vout = v(outb)
+print vout
+.endc
+.end
+"""
+            with open(f"{cdir}/pex_tb.cir", "w") as f:
+                f.write(tb)
+            with open(f"{cdir}/.spiceinit", "w") as f:
+                f.write("set ngbehavior=hsa\nset ng_nomodcheck\n")
+            res = subprocess.run(["ngspice", "-b", "pex_tb.cir"], cwd=cdir, capture_output=True, text=True)
+            out = res.stdout + res.stderr
+            mv = re.search(r"vout\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+            vals.append(float(mv.group(1)) if mv else -1.0)
+        ok = (vals[0] > vdd * 0.78) and (vals[1] < vdd * 0.35) and ((vals[0] - vals[1]) > 1.7)
+        pex_ok &= ok
+        print(f"  PEX SPICE [{cname:7s}]: dV=-100mV -> OUT_B={vals[0]:.3f}V | dV=+100mV -> OUT_B={vals[1]:.3f}V (swing={vals[0]-vals[1]:.2f}V) {'PASS' if ok else 'FAIL'}")
+
+    return lvs_ok and (vios == 0) and pex_ok
+
+
+def build_and_verify_cp_stage():
+    """Cell 5: DNWELL-Isolated 4T Shared-Diffusion Pelliconi Charge-Pump Stage (Voltage-Safe 2-Stage Regulated PEX)."""
+    cell = "ironse03_cp_stage_cell"
+    cdir = f"{WORK_DIR}/{cell}"
+    os.makedirs(cdir, exist_ok=True)
+    for fn in os.listdir(cdir):
+        if fn.endswith((".mag", ".ext", ".spice", ".gds", ".txt")):
+            os.remove(os.path.join(cdir, fn))
+
+    # Audit P0-1 & P0-2 FIX: REAL DNWELL (12,0) + LVPWELL (204,0) + DNWELL Ntap ring (tied to VOUT) +
+    # outer P-sub guard ring (tied to SUB/VSS, DN.3 & DF.18 compliant!) so cascading stages NEVER short VIN to P-sub!
+    tcl = f"""
+gds flatglob *
+drc off
+
+proc put_via1 {{cx cy}} {{
+    box [expr {{$cx - 0.14}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.14}}]um [expr {{$cy + 0.19}}]um
+    paint metal1
+    box [expr {{$cx - 0.19}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.19}}]um [expr {{$cy + 0.19}}]um
+    paint metal2
+    box [expr {{$cx - 0.13}}]um [expr {{$cy - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$cy + 0.13}}]um
+    paint via1
+}}
+
+proc put_gate_via1 {{cx cy}} {{
+    set my [expr {{$cy + 0.07}}]
+    box [expr {{$cx - 0.22}}]um [expr {{$my - 0.14}}]um [expr {{$cx + 0.22}}]um [expr {{$my + 0.14}}]um
+    paint metal1
+    box [expr {{$cx - 0.14}}]um [expr {{$my - 0.19}}]um [expr {{$cx + 0.14}}]um [expr {{$my + 0.19}}]um
+    paint metal2
+    box [expr {{$cx - 0.13}}]um [expr {{$my - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$my + 0.13}}]um
+    paint via1
+}}
+
+proc put_via2 {{cx cy}} {{
+    box [expr {{$cx - 0.19}}]um [expr {{$cy - 0.19}}]um [expr {{$cx + 0.19}}]um [expr {{$cy + 0.19}}]um
+    paint metal2
+    paint metal3
+    box [expr {{$cx - 0.13}}]um [expr {{$cy - 0.13}}]um [expr {{$cx + 0.13}}]um [expr {{$cy + 0.13}}]um
+    paint via2
+}}
+
+proc paint_ring {{layer x0 y0 x1 y1 w}} {{
+    box ${{x0}}um ${{y0}}um ${{x1}}um [expr {{$y0 + $w}}]um
+    paint $layer
+    box ${{x0}}um [expr {{$y1 - $w}}]um ${{x1}}um ${{y1}}um
+    paint $layer
+    box ${{x0}}um ${{y0}}um [expr {{$x0 + $w}}]um ${{y1}}um
+    paint $layer
+    box [expr {{$x1 - $w}}]um ${{y0}}um ${{x1}}um ${{y1}}um
+    paint $layer
+}}
+
+cellname create wrap_{cell}
+load wrap_{cell}
+
+box 0.00um 0.00um 0.00um 0.00um
+magic::gencell gf180mcu::nfet_06v0 mn_pair w 10.0 l 0.70 nf 2 m 1 guard 1 topc 1 botc 0 doports 0
+
+box 0.00um 22.00um 0.00um 22.00um
+magic::gencell gf180mcu::pfet_06v0 mp_pair w 10.0 l 0.70 nf 2 m 1 guard 1 topc 1 botc 0 doports 0
+
+select top cell
+expand
+flatten -nolabels {cell}
+load {cell}
+
+# 0A. Deep N-Well (DNWELL 12,0) + Isolated LVPWELL (204,0) enclosing mn_pair!
+box -4.20um -4.20um 8.10um 15.80um
+paint dnwell
+box -1.20um -1.20um 5.10um 12.80um
+paint pwell
+
+# 0B. Continuous 5V DNWELL Ntap ring (mvnsd width=0.90um >= 0.86um NW.1a_MV!) inside DNWELL outside LVPWELL -> tied to VOUT!
+paint_ring mvnsd  -3.15 -3.15 7.05 14.75 0.90
+paint_ring metal1 -3.00 -3.00 6.90 14.60 0.60
+for {{set cx -2.50}} {{$cx <= 6.40}} {{set cx [expr {{$cx + 1.10}}]}} {{
+    box [expr {{$cx - 0.11}}]um -2.81um [expr {{$cx + 0.11}}]um -2.59um
+    paint mvnsc
+    box [expr {{$cx - 0.11}}]um 14.19um [expr {{$cx + 0.11}}]um 14.41um
+    paint mvnsc
+}}
+for {{set cy -1.60}} {{$cy <= 13.40}} {{set cy [expr {{$cy + 1.50}}]}} {{
+    box -2.81um [expr {{$cy - 0.11}}]um -2.59um [expr {{$cy + 0.11}}]um
+    paint mvnsc
+    box 6.49um [expr {{$cy - 0.11}}]um 6.71um [expr {{$cy + 0.11}}]um
+    paint mvnsc
+}}
+
+# 0C. Dedicated outer P-sub guard ring (DN.3 & DF.18 >= 2.5um outside DNWELL!) -> port SUB (VSS)
+paint_ring psd    -7.60 -7.60 11.50 19.20 0.60
+paint_ring metal1 -7.50 -7.50 11.40 19.10 0.40
+for {{set cx -6.80}} {{$cx <= 10.80}} {{set cx [expr {{$cx + 1.60}}]}} {{
+    box [expr {{$cx - 0.11}}]um -7.41um [expr {{$cx + 0.11}}]um -7.19um
+    paint psc
+    box [expr {{$cx - 0.11}}]um 18.79um [expr {{$cx + 0.11}}]um 19.01um
+    paint psc
+}}
+for {{set cy -6.00}} {{$cy <= 17.50}} {{set cy [expr {{$cy + 1.60}}]}} {{
+    box -7.41um [expr {{$cy - 0.11}}]um -7.19um [expr {{$cy + 0.11}}]um
+    paint psc
+    box 11.09um [expr {{$cy - 0.11}}]um 11.31um [expr {{$cy + 0.11}}]um
+    paint psc
+}}
+box 1.00um -7.50um 2.80um -7.10um
+label SUB center metal1
+port make
+
+# 1. VIN (mn_pair center S @ 1.94, 4.00 -> isolated LVPWELL Ptap guard ring @ 1.94, 0.00 via M2)
+put_via1 1.94 4.00
+put_via1 1.94 0.00
+box 1.75um -0.19um 2.13um 4.19um
+paint metal2
+box 1.40um -0.115um 2.40um 0.115um
+label VIN center metal1
+port make
+
+# 2. VOUT (mp_pair center D @ 1.94, 28.00 -> top Nwell guard ring @ 3.25, 33.68 AND DNWELL Ntap ring @ 6.60, 14.30 via M3!)
+put_via1 1.94 28.00
+put_via2 1.94 28.00
+box 3.06um 33.525um 3.44um 33.855um
+paint metal1
+box 3.06um 33.49um 3.44um 33.87um
+paint metal2
+box 3.12um 33.55um 3.38um 33.81um
+paint via1
+put_via2 3.25 33.68
+box 1.75um 27.81um 2.13um 33.87um
+paint metal3
+box 1.75um 33.49um 6.79um 33.87um
+paint metal3
+put_via1 6.60 14.30
+put_via2 6.60 14.30
+box 6.41um 14.11um 6.79um 33.87um
+paint metal3
+box 1.40um 33.525um 2.40um 33.755um
+label VOUT center metal1
+port make
+
+# 3. Net NA: Left column M2 (x=0.66) + G2 column M2 (x=2.55) bridged on M3 @ y=16.50
+put_via1 0.66 5.50
+put_via1 0.66 27.50
+box 0.47um 5.31um 0.85um 27.69um
+paint metal2
+put_gate_via1 2.55 10.98
+put_gate_via1 2.55 32.98
+box 2.41um 10.86um 2.69um 33.24um
+paint metal2
+put_via2 0.66 16.50
+box 2.41um 16.31um 2.69um 16.69um
+paint metal2
+box 2.36um 16.31um 2.74um 16.69um
+paint metal3
+box 2.42um 16.37um 2.68um 16.63um
+paint via2
+box 0.47um 16.31um 2.74um 16.69um
+paint metal3
+box 1.30um 16.31um 1.90um 16.69um
+label NA center metal3
+port make
+
+# 4. Net NB: Right column M2 (x=3.22) + G1 column M2 (x=1.33) bridged on M3 @ y=17.50
+put_via1 3.22 5.50
+put_via1 3.22 27.50
+box 3.03um 5.31um 3.41um 27.69um
+paint metal2
+put_gate_via1 1.33 10.98
+put_gate_via1 1.33 32.98
+box 1.19um 10.86um 1.47um 33.24um
+paint metal2
+box 1.19um 17.31um 1.47um 17.69um
+paint metal2
+box 1.14um 17.31um 1.52um 17.69um
+paint metal3
+box 1.20um 17.37um 1.46um 17.63um
+paint via2
+put_via2 3.22 17.50
+box 1.14um 17.31um 3.41um 17.69um
+paint metal3
+box 1.90um 17.31um 2.50um 17.69um
+label NB center metal3
+port make
+
+select top cell
+expand
+save {cell}.mag
+gds write {cell}.gds
+extract all
+ext2spice lvs
+ext2spice -o {cell}_lvs.spice
+ext2spice cthresh 0
+ext2spice rthresh 0
+ext2spice -o {cell}_pex.spice
+quit -noprompt
+"""
+    with open(f"{cdir}/gen.tcl", "w") as f:
+        f.write(tcl)
+
+    sch = f"""* Golden Schematic: IronSE-03 DNWELL-Isolated Pelliconi Charge-Pump Switch Stage
+.subckt {cell} VIN VOUT NA NB SUB
+Mn1 NA   NB VIN  VIN  nfet_06v0 w=10u l=0.70u
+Mn2 NB   NA VIN  VIN  nfet_06v0 w=10u l=0.70u
+Mp1 VOUT NB NA   VOUT pfet_06v0 w=10u l=0.70u
+Mp2 VOUT NA NB   VOUT pfet_06v0 w=10u l=0.70u
+.ends
+"""
+    with open(f"{cdir}/{cell}_sch.spice", "w") as f:
+        f.write(sch)
+
+    print(f"\n=== [Cell 5] {cell} (DNWELL-Isolated 4T Pelliconi Charge-Pump Stage) ===")
+    run_podman(f"cd /work/{cell} && magic -dnull -noconsole -rcfile {MAGIC_RC} < gen.tcl")
+    ext_txt = open(f"{cdir}/{cell}_lvs.spice").read()
+    print("  Magic Extracted LVS Netlist:\n" + "\n".join("    " + l for l in ext_txt.strip().splitlines()[:8]))
+
+    run_podman(
+        f"cd /work/{cell} && netgen -batch lvs '{cell}_lvs.spice {cell}' "
+        f"'{cell}_sch.spice {cell}' "
+        f"/pdk/gf180mcuD/libs.tech/netgen/gf180mcuD_setup.tcl lvs_report.txt"
+    )
+    lvs_rep = open(f"{cdir}/lvs_report.txt").read()
+    lvs_ok = "Circuits match uniquely." in lvs_rep
+    print(f"  Netgen Official LVS:   {'PASS (Circuits match uniquely.)' if lvs_ok else 'FAIL!'}")
+    if not lvs_ok:
+        print(lvs_rep[-1400:])
+
+    rules, vios = run_gpu_drc(f"{cdir}/{cell}.gds", cell)
+    print(f"  IronGPU-EDA GPU DRC:   {rules} rules, {vios} violations ({'PASS' if (rules == 486 and vios == 0) else 'FAIL'})")
+
+    pex_raw = open(f"{cdir}/{cell}_pex.spice").read()
+    pex_ng = re.sub(r"^X(\d+)\s+", r"M\1 ", pex_raw, flags=re.M)
+    with open(f"{cdir}/{cell}_pex_ng.spice", "w") as f:
+        f.write(pex_ng)
+
+    m_sub = re.search(r"^\.subckt\s+(\S+)\s+(.*)$", pex_ng, re.M | re.I)
+    pins = m_sub.group(2).strip().split()
+
+    def inst_line(idx, vin, vout, na, nb):
+        mp = {"VIN": vin, "VOUT": vout, "NA": na, "NB": nb, "SUB": "0"}
+        return f"Xst{idx} " + " ".join(mp.get(p, "0") for p in pins) + f" {cell}"
+
+    pex_ok = True
+    for cname, lib, temp, vdd in [("TT_25C", "typical", 25, 3.3), ("SS_125C", "ss", 125, 3.0), ("FF_n40C", "ff", -40, 3.6)]:
+        tb = f"""* Post-Layout PEX SPICE: Voltage-Safe 2-Stage Regulated DNWELL Pelliconi Charge Pump ({cname})
+.include "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/design.ngspice"
+.lib "{PDK_ROOT}/gf180mcuD/libs.tech/ngspice/sm141064.ngspice" {lib}
+.include "{cdir}/{cell}_pex_ng.spice"
+.temp {temp}
+
+Vdd  vdd  0 {vdd}
+Vck1 clk1 0 PULSE(0 {vdd} 0 2n 2n 48n 100n)
+Vck2 clk2 0 PULSE({vdd} 0 0 2n 2n 48n 100n)
+
+.subckt series_mim_12p p1 p2
+Ca p1 mid 24p
+Cb mid p2 24p
+Ra p1 mid 10Meg
+Rb mid p2 10Meg
+.ends
+
+{inst_line(1, "vdd", "n1",   "na1", "nb1")}
+X1a na1 clk1 series_mim_12p
+X1b nb1 clk2 series_mim_12p
+{inst_line(2, "n1",  "vout", "na2", "nb2")}
+X2a na2 clk2 series_mim_12p
+X2b nb2 clk1 series_mim_12p
+
+Cout1 vout cmid 80p
+Cout2 cmid 0    80p
+Rbal1 vout cmid 10Meg
+Rbal2 cmid 0    10Meg
+
+Mcl1 vout cl1 cl1 vout pfet_06v0 W=10u L=0.70u M=4
+Mcl2 cl1  cl2 cl2 cl1  pfet_06v0 W=10u L=0.70u M=4
+Mcl3 cl2  cl3 cl3 cl2  pfet_06v0 W=10u L=0.70u M=4
+Mcl4 cl3  cl4 cl4 cl3  pfet_06v0 W=10u L=0.70u M=4
+Mcl5 cl4  cl5 cl5 cl4  pfet_06v0 W=10u L=0.70u M=4
+Mcl6 cl5  cl6 cl6 cl5  pfet_06v0 W=10u L=0.70u M=4
+Mcl7 cl6  0   0   cl6  pfet_06v0 W=10u L=0.70u M=4
+
+Rload vout 0 30k
+
+.ic v(n1)={vdd} v(vout)={vdd} v(cmid)={vdd*0.5:.2f}
+.tran 1n 3500n
+.meas tran vout_avg AVG v(vout) FROM=3000n TO=3500n
+.meas tran vout_max MAX v(vout) FROM=3000n TO=3500n
+.meas tran vcap_max MAX par('v(vout)-v(cmid)') FROM=2500n TO=3500n
+.end
+"""
+        with open(f"{cdir}/pex_tb.cir", "w") as f:
+            f.write(tb)
+        with open(f"{cdir}/.spiceinit", "w") as f:
+            f.write("set ngbehavior=hsa\nset ng_nomodcheck\n")
+        res = subprocess.run(["ngspice", "-b", "pex_tb.cir"], cwd=cdir, capture_output=True, text=True)
+        out = res.stdout + res.stderr
+        mv = re.search(r"vout_avg\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+        mx = re.search(r"vout_max\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+        mc = re.search(r"vcap_max\s*=\s*([+-]?[0-9.eE+-]+)", out, re.I)
+        vavg = float(mv.group(1)) if mv else 0.0
+        vmax = float(mx.group(1)) if mx else 99.0
+        vcap = abs(float(mc.group(1))) if mc else 99.0
+        ok = (6.0 <= vavg <= 8.5) and (vmax <= 9.0) and (vcap <= 5.5)
+        pex_ok &= ok
+        print(f"  PEX 2-Stage Pump [{cname:7s}]: V_out = {vavg:5.2f} V (max {vmax:.2f}V < 9.0V) @ {vavg/30e3*1e6:.1f} uA | max|V_MIM|={vcap:.2f}V {'PASS' if ok else 'FAIL'}")
+
+    return lvs_ok and (rules == 486) and (vios == 0) and pex_ok
+
+
+def main():
+    os.makedirs(WORK_DIR, exist_ok=True)
+    ok1 = build_and_verify_plfuse_blow_driver()
+    ok2 = build_and_verify_mim_cap()
+    ok3 = build_and_verify_vbat_latch()
+    ok4 = build_and_verify_sense_cmp()
+    ok5 = build_and_verify_cp_stage()
+    print("\n======================================================================")
+    print(f"ANALOG SILICON LVS + PEX + 486-RULE GPU DRC SUMMARY: driver={ok1}, mim_cap={ok2}, vbat_latch={ok3}, sense_cmp={ok4}, cp_stage={ok5}")
+    return 0 if (ok1 and ok2 and ok3 and ok4 and ok5) else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,9 @@
+* Golden Schematic: IronSE-03 6-Transistor Writable 6V Isolated VBAT Retention Latch
+.subckt ironse03_vbat_latch_cell Q QB SET_CLEAN SET_DIRTY VBAT VSS
+Mpa  Q  QB        VBAT VBAT pfet_06v0 w=1.0u l=1.0u
+Mna  Q  QB        VSS  VSS  nfet_06v0 w=0.6u l=1.0u
+Mpb  QB Q         VBAT VBAT pfet_06v0 w=1.0u l=1.0u
+Mnb  QB Q         VSS  VSS  nfet_06v0 w=0.6u l=1.0u
+Mnsc Q  SET_CLEAN VSS  VSS  nfet_06v0 w=1.2u l=1.0u
+Mnsd QB SET_DIRTY VSS  VSS  nfet_06v0 w=1.2u l=1.0u
+.ends

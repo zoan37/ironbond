@@ -328,6 +328,7 @@ endmodule
 // ============================================================================
 // Behavioral / Formal / GF180_ASIC Black-Box 65,536-Bit Gate-Oxide Antifuse Macro
 // ============================================================================
+`ifndef LIBRELANE_MACROS
 `ifdef GF180_ASIC
 (* blackbox *)
 `endif
@@ -399,3 +400,4 @@ module ironse03_antifuse_macro #(
     end
 `endif
 endmodule
+`endif

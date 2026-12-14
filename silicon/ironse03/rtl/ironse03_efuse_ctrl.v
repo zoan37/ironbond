@@ -499,6 +499,7 @@ endmodule
 // ============================================================================
 // Behavioral / Formal / GF180_ASIC Black-Box 16-Bit PLFUSE Array Macro
 // ============================================================================
+`ifndef LIBRELANE_MACROS
 `ifdef GF180_ASIC
 (* blackbox *)
 `endif
@@ -571,3 +572,4 @@ module ironse03_plfuse_macro #(
     end
 `endif
 endmodule
+`endif

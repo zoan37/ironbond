@@ -1,0 +1,4 @@
+* Golden Schematic: IronSE-03 PLFUSE 5V High-Current Blow Driver (18 fingers x 10u = 180u, L=0.70u)
+.subckt ironse03_plfuse_blow_driver DRAIN GATE SOURCE BULK
+M0 DRAIN GATE SOURCE BULK nfet_06v0 w=10u l=0.70u m=18
+.ends
