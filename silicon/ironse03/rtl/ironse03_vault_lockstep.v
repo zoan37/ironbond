@@ -1911,9 +1911,11 @@ module ironse03_vault_lockstep #(
 
             case (dm_op)
                 3'd1: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= 1024'd0;
-                3'd2: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {1'b0, dark_mask[1023:1]};
-                3'd3: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {1'b1, dark_mask[1023:1]};
-                3'd4: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {dark_mask[0], dark_mask[1023:1]};
+                // Wave 11: collapse 3 identical 1024-bit right-shift arms into 1 shared arm (-2,046 MUX2s!)
+                3'd2, 3'd3, 3'd4: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {
+                    (dm_op == 3'd3) ? 1'b1 : (dm_op == 3'd4) ? dark_mask[0] : 1'b0,
+                    dark_mask[1023:1]
+                };
                 3'd5: {sess_enc_a, sess_enc_b[255:128]}                <= cmd_arg[439:56];
                 3'd6: {sess_enc_b[127:0], sess_mac_a}                  <= cmd_arg[439:56];
                 3'd7: sess_mac_b                                       <= cmd_arg[439:184];
