@@ -55,22 +55,25 @@ def main():
     for inst in block.getInsts():
         if "dff" not in inst.getMaster().getName().lower():
             continue
-        q_net = None
         for it in inst.getITerms():
             if it.getMTerm().getName() in ("Q", "QN") and it.getNet():
-                q_net = it.getNet().getName()
-                break
-        if not q_net:
-            continue
-        bb = inst.getBBox()
-        cx = (bb.xMin() + bb.xMax()) / (2.0 * dbu)
-        cy = (bb.yMin() + bb.yMax()) / (2.0 * dbu)
-        for a, b in LOCKSTEP_PAIRS:
-            for pat in (a, b):
-                m = re.search(rf"(^|\.|_){pat}(\[\d+\])?$", q_net)
-                if m:
-                    bit = m.group(2) or ""
-                    locs[(pat, bit)] = (cx, cy, q_net)
+                q_net = it.getNet().getName().replace("\\[", "[").replace("\\]", "]")
+                matched = False
+                for a, b in LOCKSTEP_PAIRS:
+                    for pat in (a, b):
+                        m = re.search(rf"(^|\.|_){pat}(\[\d+\])?$", q_net)
+                        if m:
+                            bb = inst.getBBox()
+                            cx = (bb.xMin() + bb.xMax()) / (2.0 * dbu)
+                            cy = (bb.yMin() + bb.yMax()) / (2.0 * dbu)
+                            bit = m.group(2) or ""
+                            locs[(pat, bit)] = (cx, cy, q_net)
+                            matched = True
+                            break
+                    if matched:
+                        break
+                if matched:
+                    break
 
     print(f"=== IronSE-03 Physical Lockstep Separation Audit ({args.odb_path}) ===")
     print(f"{'Pair':26s} {'Rail M (um)':>18s} {'Rail S (um)':>18s} {'Dist (um)':>10s}  Status")

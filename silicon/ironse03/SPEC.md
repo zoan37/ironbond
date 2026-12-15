@@ -1,6 +1,7 @@
 # IronSE-03 (Rev 3.6 Wave 10C — 31/31 Mathematical Formal Proofs + Full-Chip Routed 0-DRT-DRC `1x1` GDSII + Sub-100k Pure 3-Share `d=2`) — 100% Open-GDSII, Standalone Zero-CPU Hardware Wallet Secure Element
 
 **Target Process:** GlobalFoundries `GF180MCU` (`gf180mcuD`, 5LM / 11K MetalTop, `wafer.space` **`1x1` `$8k` Flagship Triple-Mode** `12.92 mm²` core OR **`1x0p5` `$4k` 8k-PLFUSE SKU** `5.01 mm²` core — both fit cleanly at **`33.9%` / `53.9%` util** with **`99,771` cells (`2.213 mm²`)** and full pure-3-share `d=2` masking!)
+**GPU-Accelerated EDA & Signoff Suite:** [`github.com/zoan37/irongpu-eda`](https://github.com/zoan37/irongpu-eda) (native AMD ROCm/HIP & NVIDIA CUDA DRC, LVS, placement, routing, and 73.1T-eval post-synthesis TVLA!)
 **Goal:** Close **all three Gen 1 standalone gaps** on pure open-PDK standard CMOS with **zero NDA black-box IP**, **zero CPU/bootloader/firmware**, **zero battery**, **exact 10 max PIN guesses**, **unlimited daily unlocks**, and **100% decap-verifiable open GDSII to the last transistor** — with **three permanently `PAIRED_LOCK`-selectable counter engines on ONE die**:
 1. **Mode `00` (Guaranteed Day-1 Default):** Foundry-qualified **`16,384` or `32,768` `PLFUSE`** + 1-bit `VBAT` supercap island
 2. **Mode `01` (Optional Rewritable):** **64-bit Fail-Closed Inverted-Polarity DIY Single-Poly EEPROM** (unlimited unlocks, zero supercap)
@@ -89,3 +90,26 @@ The `tapeout_gf180/` `1x1` (`3.932 × 5.122 mm`) LibreLane run is a **Full-Chip 
 1. **Full Mixed-Signal Macro Assembly + Full-Macro LVS:** Wire the 5 LVS-clean analog leaf cells (`analog_lvs/`) + row/column decoders + sense amps + charge pump into the passive device arrays inside `ironse03_plfuse_macro`, `ironse03_antifuse_macro`, `ironse03_sp_eeprom_phy64`, and `ironse03_nir_photodiode_array`, passing full-macro Netgen LVS + PEX.
 2. **Dedicated ESD-Isolated Analog Power Pads:** Do **NOT** route `VBAT` or `41 mA VPROG_5V` through standard `gf180mcu_fd_io__asig_5p0` (`10 mA` DC clamp to `DVDD` drains supercap when `VDD=0`!). Use a dedicated ESD-isolated `VBAT` power pad (local `VBAT`-to-`VSS` clamp only) wired to a hardened `ironse03_vbat_macro` power domain, a dedicated high-current `VPROG_5V` power pad (or unified `5V` `DVDD`), and internal regulated `<= 9.0 V` HV generation only (no external HV pad).
 3. **Top-Level Physical Hardening & Full-Chip Signoff:** Route the 4-channel `Metal5` serpentine tamper mesh over the vault core, regenerate macros with the channel-only `PLFUSE` `M3` stripes / `Metal3` `OBS` cutouts, and pass official `KLayout.Density`, `KLayout.Antenna`, `KLayout.DRC`, and full-chip `Netgen.LVS`.
+
+---
+
+## 6. Run 4 Lockstep-Hardening, 6-Corner STA, Unbounded 5-Wire SPI Proof & Full Boot-to-ASIC Co-Simulation (Dec 2026)
+
+- **Physical Dual-Rail Lockstep Separation (`tapeout_gf180/enforce_lockstep_regions.py` + `verify_lockstep_separation.py`):**
+  - Enforced `>= 1.5 mm` West/East `FIRM` zones across all **34/34 dual-rail security FF pairs** (`fsm_m/s[0..5]`, `stage_owner_m/s[0..2]`, `b_m/s[0..15]`, + 9 scalar rails) through the complete official LibreLane `RepairDesignPostGPL → DetailedPlacement → CTS → ResizerPostCTS → GlobalRouting (0 overflow) → RepairAntennas → RepairDesignPostGRT → ResizerTimingPostGRT` flow.
+  - **Verified final post-GRT resized separation:** **ALL `34 / 34` dual-rail pairs PASS** at **`min = 2,173.0 µm` (`2.17 mm` — `483×` wider than baseline `4.5 µm`, `0` warnings)**!
+  - **Antenna & Electrical Hardening:** `RepairAntennas` slashed antenna violations **`2,460 → 13` (`-99.5%`)**; `RepairDesignPostGRT` + `ResizerTimingPostGRT` cut max-slew violations **`27 → 5`** and max-cap violations **`1,725 → 869`**.
+- **6/6 Bounding Corner Post-GRT OpenSTA Signoff (`10.0 MHz` / `80 ns` period, propagated clock, ±5% OCV):**
+  - `nom_tt_025C_3v30`: Setup WS **`+43.519 ns`**, Hold WS **`+1.119 ns`** (`0` violations)
+  - `max_ss_125C_3v00` (worst slow brownout/oven): Setup WS **`+19.743 ns`** (`+42.66 ns` swing from pre-resizer `-22.92 ns`, `Fmax = 16.60 MHz`!), Hold WS **`+2.260 ns`** (`0` violations)
+  - `min_ff_n40C_3v60`: Setup WS **`+61.339 ns`**, Hold WS **`+0.651 ns`** (`0` violations)
+  - `nom_tt_025C_5v00`: Setup WS **`+46.357 ns`**, Hold WS **`+0.812 ns`** (`0` violations)
+  - `max_ss_125C_4v50`: Setup WS **`+40.859 ns`**, Hold WS **`+1.503 ns`** (`0` violations)
+  - `min_ff_n40C_5v50` (worst fast cold hold): Setup WS **`+48.344 ns`**, Hold WS **`+0.516 ns`** (`0` violations)
+- **32/32 Mathematical Formal Proofs (+ Unbounded `t = 0 .. ∞` 5-Wire SPI Protocol Proof):**
+  - Added [`formal/ironse03_spi_proto.v`](formal/ironse03_spi_proto.v) / [`ironse03_spi_proto.sby`](formal/ironse03_spi_proto.sby): **`SymbiYosys + ABC PDR` `DONE (PASS, rc=0)` in `14 s`** (unbounded `t = 0 .. ∞` proof of zero corrupt command injection, strict backpressure immutability, 1-cycle tamper wipe, and zero dropped `resp_ready` IRQs) + **`Bitwuzla` `cover` `DONE (PASS, rc=0)` in `25 s`** (87-step full 5-byte SPI frame witnessed).
+- **Full Boot-to-ASIC Hardware-Software Co-Simulation (`cosim/`):**
+  - Production zero-heap C11 `STM32U585` driver ([`cosim/se_ironse03.c`](cosim/se_ironse03.c), **`4,340 B` Flash / `0 B` BSS** under `arm-none-eabi-gcc -mcpu=cortex-m33 -Wall -Wextra -Werror`).
+  - **C++ 5-Wire Virtual SPI Stress Co-Sim ([`cosim/cosim_stm32_ironse03.cpp`](cosim/cosim_stm32_ironse03.cpp)):** **`9/9` PASS** across `43,792,930` Wave 10C Verilator ASIC cycles, `4,445` SPI bytes, `43,488,415` MISO High-Z checks (`0` violations), multi-clock sweeps (`clk/6 .. clk/12`, confirming `f_SCK <= f_ASIC / 6` for the 3-FF async SCK sync), mid-byte `CS_N` aborts, 54-flip noisy BCH PUF recovery, Delvaux 1-bit helper tamper rejection, and live NIR laser zeroization.
+  - **Full ARM Cortex-M33 Boot-to-ASIC Co-Sim ([`cosim/run_boot_to_asic_cosim.py`](cosim/run_boot_to_asic_cosim.py)):** Emulated `STM32U585` (`Unicorn ARMv8-M`) booted the real `ironbond-boot.bin` (`50,976 B`), verified **2-of-3 BIP340 Schnorr + NIST FIPS 204 ML-DSA-65** in `0.46 s`, jumped to `VTOR = 0x08024000`, and drove `1,762,305` real `SPI2`/`GPIOB`/`RNG` MMIO ops across 5 virtual SPI wires into live Verilator `IronSE-03` Wave 10C (`14,159,446` ASIC cycles, `0` MISO violations, `5/5` stages PASS in `25.39 s`)!
+  - **Live Physical `STM32U585CIU6` Bench Verification (over SWD):** Confirmed `515.3 ms` (`81,899,292` cycles @ `160 MHz`) real-silicon 2-of-3 Hybrid PQ boot, `4/4` adversarial 1-bit signature/payload flip rejections, strict hardware `W^X` MPU (`MPU_CTRL = 0x03`, `PRIVDEFENA = 0`, 6 active regions), and live NIST SP 800-90B hardware `RNG` audit (`4,096 B`, Shannon `7.954 bits/B`, Chi-Square `255.38`, `0` seed errors).

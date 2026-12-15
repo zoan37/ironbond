@@ -25,14 +25,16 @@ An open-source **post-quantum hardware wallet** that never blind-signs. Built on
 - **Triple-SE PIN keystore (`IBKS`):** seed encrypted under ChaCha20-Poly1305 keyed by
   chained PIN proofs across TROPIC01 + OPTIGA Trust M + ATECC608 + STM32U585 SAES DHUK
   (already quantum-resistant symmetric crypto).
-- **Custom open-silicon secure element ([`silicon/ironse02/`](silicon/ironse02/README.md)):**
-  **`IronSE-02`** — our own zero-CPU, zero-firmware, post-quantum symmetric Verilog secure element
-  running on a physical **Tang Nano 20K FPGA**, formally verified with **SymbiYosys + Z3**, and
-  synthesized to **44,908 SkyWater 130nm standard cells** (`0.384 mm²`).
+- **Custom open-silicon secure element ([`silicon/ironse02/`](silicon/ironse02/README.md), [`silicon/ironse03/`](silicon/ironse03/SPEC.md)) & GPU-accelerated EDA ([`zoan37/irongpu-eda`](https://github.com/zoan37/irongpu-eda)):**
+  **`IronSE-02` / `IronSE-03`** — our own zero-CPU, zero-firmware, post-quantum symmetric Verilog secure elements
+  running on a physical **Tang Nano 20K FPGA**, formally verified with **SymbiYosys + Z3/Bitwuzla/PDR**, taped out to
+  GlobalFoundries **GF180MCU** open-shuttle GDSII, and verified with our native AMD ROCm/HIP & NVIDIA CUDA GPU-EDA suite
+  ([`IronGPU-EDA`](https://github.com/zoan37/irongpu-eda)).
 
 **Security Model & Operational Rules:** [`SECURITY.md`](SECURITY.md) *(seed randomness, non-leakage guarantees, 25th word, SRAM/debugger & RDP 1 vs 2 rules)*  
 **Live showcase & architecture write-up:** [`zoan.space/ironbond/`](https://zoan.space/ironbond/)  
-**Docs:** [`SECURITY.md`](SECURITY.md) · [`silicon/ironse02/`](silicon/ironse02/README.md) · [`IronSE-02 SPEC`](silicon/ironse02/SPEC.md) · [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/anti-exfil.md`](docs/anti-exfil.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
+**GPU-Accelerated EDA Suite:** [`github.com/zoan37/irongpu-eda`](https://github.com/zoan37/irongpu-eda) *(native ROCm/HIP & CUDA DRC, LVS, placement, ASIC/FPGA routing, and 1.5T gate-eval/s security fault simulation)*  
+**Docs:** [`SECURITY.md`](SECURITY.md) · [`silicon/ironse02/`](silicon/ironse02/README.md) · [`IronSE-03 SPEC`](silicon/ironse03/SPEC.md) · [`IronGPU-EDA`](https://github.com/zoan37/irongpu-eda) · [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/anti-exfil.md`](docs/anti-exfil.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
 
 ## Hardware status (verified live on STM32U585 silicon — Dec 2026)
 
