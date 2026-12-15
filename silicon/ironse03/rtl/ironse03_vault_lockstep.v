@@ -469,8 +469,41 @@ module ironse03_vault_lockstep #(
         end
     endfunction
 
-    wire [511:0] puf_sha_b0 = {64'h5345_3033_5055_4600, puf_b0, puf_b1[254:62]};
-    wire [511:0] puf_sha_b1 = {puf_b1[61:0], puf_b2, 3'd0, 8'h80, 120'd0, 64'd832};
+    // Wave 11: direct 32-bit PUF SHA word mux (eliminates 512-bit 2:1 mux + 8 constant arms -> -768 MUX2s!)
+    reg [31:0] w_puf_sha;
+    always @(*) begin
+        case ({sha_step[0], hm_raw_widx})
+            5'd0:  w_puf_sha = 32'h5345_3033;
+            5'd1:  w_puf_sha = 32'h5055_4600;
+            5'd2:  w_puf_sha = puf_b0[254:223];
+            5'd3:  w_puf_sha = puf_b0[222:191];
+            5'd4:  w_puf_sha = puf_b0[190:159];
+            5'd5:  w_puf_sha = puf_b0[158:127];
+            5'd6:  w_puf_sha = puf_b0[126:95];
+            5'd7:  w_puf_sha = puf_b0[94:63];
+            5'd8:  w_puf_sha = puf_b0[62:31];
+            5'd9:  w_puf_sha = {puf_b0[30:0], puf_b1[254]};
+            5'd10: w_puf_sha = puf_b1[253:222];
+            5'd11: w_puf_sha = puf_b1[221:190];
+            5'd12: w_puf_sha = puf_b1[189:158];
+            5'd13: w_puf_sha = puf_b1[157:126];
+            5'd14: w_puf_sha = puf_b1[125:94];
+            5'd15: w_puf_sha = puf_b1[93:62];
+            5'd16: w_puf_sha = puf_b1[61:30];
+            5'd17: w_puf_sha = {puf_b1[29:0], puf_b2[254:253]};
+            5'd18: w_puf_sha = puf_b2[252:221];
+            5'd19: w_puf_sha = puf_b2[220:189];
+            5'd20: w_puf_sha = puf_b2[188:157];
+            5'd21: w_puf_sha = puf_b2[156:125];
+            5'd22: w_puf_sha = puf_b2[124:93];
+            5'd23: w_puf_sha = puf_b2[92:61];
+            5'd24: w_puf_sha = puf_b2[60:29];
+            5'd25: w_puf_sha = {puf_b2[28:0], 3'd0};
+            5'd26: w_puf_sha = {8'h80, 24'd0};
+            5'd31: w_puf_sha = 32'd832;
+            default: w_puf_sha = 32'd0;
+        endcase
+    end
     wire [375:0] syn_flat   = {syn_b0, syn_b1, syn_b2, 4'd0};
     wire [2:0]   w3         = hm_raw_widx[2:0];
     wire [31:0]  trng_w8_lo = sel_w8(trng_pool, w3);
@@ -597,7 +630,7 @@ module ironse03_vault_lockstep #(
                 hm_raw_mode  = 1'b1;
                 hm_raw_init  = (sha_step == 2'd0);
                 hm_unmask_en = 1'b0;
-                hm_raw_wa    = sel_w16((sha_step == 2'd0) ? puf_sha_b0 : puf_sha_b1, hm_raw_widx) ^ kpuf_maskw;
+                hm_raw_wa    = w_puf_sha ^ kpuf_maskw;
                 hm_raw_wb    = kpuf_maskw;
             end
             S_PAIRK_HM, S_SI_PAIRK: begin
@@ -1219,9 +1252,8 @@ module ironse03_vault_lockstep #(
                         CMD_SESSION_INIT: begin
                             if (puf_ok_m && ef_paired_lock && trng_ready && trng_health_ok && cmd_len == 6'd48) begin
                                 sess_m     <= 1'b0; sess_s <= 1'b1;
-                                // Audit P1-5 FIX: Zero prior session keys immediately on new session handshake!
-                                sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
-                                sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+                                // Audit P1-5 FIX: Zero prior session keys immediately on new session handshake (via shared dm_op)!
+                                dm_op       = 3'd1;
                                 io_op       = IO_SI_NH;
                                 s0_op       = 3'd1; // host_tag
                                 set_owner(3'd0);
@@ -1402,8 +1434,7 @@ module ironse03_vault_lockstep #(
                 S_SI_CHK_HOST: if (hm_done) begin
                     if (!eq_hm_m || eq_hm_s) begin
                         sess_m <= 1'b0; sess_s <= 1'b1;
-                        sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
-                        sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+                        dm_op = 3'd1;
                         s0_op = 3'd5; io_op = IO_ZERO;
                         hm_local_wipe <= 1'b1;
                         set_fsm(S_IDLE);
@@ -1853,8 +1884,7 @@ module ironse03_vault_lockstep #(
                 S_AEAD_RTAG: if (hm_done) begin
                     // Audit P1-3/P1-5 FIX: Scrub session keys & u_hmac shares on sess_seq exhaustion (!sess_m)!
                     if (!sess_m) begin
-                        sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
-                        sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+                        dm_op = 3'd1;
                         hm_local_wipe <= 1'b1;
                     end
                     set_fsm(S_IDLE);
