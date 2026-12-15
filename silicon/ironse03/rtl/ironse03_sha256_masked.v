@@ -260,31 +260,31 @@ module ironse03_sha256_masked (
     assign busy         = (st != ST_IDLE);
     assign blk_word_idx = load_idx;
 
-    // Wave 9C+9E: Single shared 8-way 96-bit h0..h7 mux for BOTH ST_LOAD_MASK and ST_FINAL_ADD!
-    wire [2:0] h_sel = (st == ST_LOAD_MASK) ? load_idx[2:0] : fin_idx;
-    reg [31:0] cur_ha, cur_hb, cur_hc, iv_const;
+    // Wave 12B: Cyclic right-shift H[0..7] & a..h eliminates BOTH 8:1x96b muxes + all 16 write decoders!
+    // During ST_LOAD_MASK (load_idx=0..7), shift IV7..IV0 (or h7) into h0 & a; after 8 shifts, exact order!
+    reg [31:0] iv_const;
     always @(*) begin
-        case (h_sel)
-            3'd0: begin cur_ha = h0_a; cur_hb = h0_b; cur_hc = h0_c; iv_const = 32'h6a09e667; end
-            3'd1: begin cur_ha = h1_a; cur_hb = h1_b; cur_hc = h1_c; iv_const = 32'hbb67ae85; end
-            3'd2: begin cur_ha = h2_a; cur_hb = h2_b; cur_hc = h2_c; iv_const = 32'h3c6ef372; end
-            3'd3: begin cur_ha = h3_a; cur_hb = h3_b; cur_hc = h3_c; iv_const = 32'ha54ff53a; end
-            3'd4: begin cur_ha = h4_a; cur_hb = h4_b; cur_hc = h4_c; iv_const = 32'h510e527f; end
-            3'd5: begin cur_ha = h5_a; cur_hb = h5_b; cur_hc = h5_c; iv_const = 32'h9b05688c; end
-            3'd6: begin cur_ha = h6_a; cur_hb = h6_b; cur_hc = h6_c; iv_const = 32'h1f83d9ab; end
-            default: begin cur_ha = h7_a; cur_hb = h7_b; cur_hc = h7_c; iv_const = 32'h5be0cd19; end
+        case (load_idx[2:0])
+            3'd0: iv_const = 32'h5be0cd19; // IV7
+            3'd1: iv_const = 32'h1f83d9ab; // IV6
+            3'd2: iv_const = 32'h9b05688c; // IV5
+            3'd3: iv_const = 32'h510e527f; // IV4
+            3'd4: iv_const = 32'ha54ff53a; // IV3
+            3'd5: iv_const = 32'h3c6ef372; // IV2
+            3'd6: iv_const = 32'hbb67ae85; // IV1
+            default: iv_const = 32'h6a09e667; // IV0
         endcase
     end
-    wire [31:0] ref_ha = (init_iv_lat ? iv_const : cur_ha) ^ z2 ^ z3;
-    wire [31:0] ref_hb = (init_iv_lat ? 32'd0    : cur_hb) ^ z2;
-    wire [31:0] ref_hc = (init_iv_lat ? 32'd0    : cur_hc) ^ z3;
+    wire [31:0] ref_ha = (init_iv_lat ? iv_const : h7_a) ^ z2 ^ z3;
+    wire [31:0] ref_hb = (init_iv_lat ? 32'd0    : h7_b) ^ z2;
+    wire [31:0] ref_hc = (init_iv_lat ? 32'd0    : h7_c) ^ z3;
 
     // Wave 9E: Shared 3-share post-addition refresh (1 XOR tree instead of 10!)
     wire [31:0] add_ref_a = add_sum_a ^ z2 ^ z3;
     wire [31:0] add_ref_b = add_sum_b ^ z2;
     wire [31:0] add_ref_c = add_sum_c ^ z3;
 
-    // Wave 9E: Unified op_x/op_y feeding SecAdd, Ch, AND Maj (eliminates ALL 18 extra sel_nib muxes!)
+    // Wave 12B: Strictly disjoint op_x / op_y + post-nibble kv masking (-3,000+ MUX2s, zero shared operands!)
     reg [31:0] op_xa, op_xb, op_xc;
     reg [31:0] op_ya, op_yb, op_yc;
     wire [31:0] kv = k_rom(round);
@@ -292,44 +292,33 @@ module ironse03_sha256_masked (
         op_xa = 32'd0; op_xb = 32'd0; op_xc = 32'd0;
         op_ya = 32'd0; op_yb = 32'd0; op_yc = 32'd0;
         case (st)
-            ST_CH0:        begin op_xa = e_a;    op_xb = e_b;    op_xc = e_c;    op_ya = f_a ^ g_a;       op_yb = f_b ^ g_b; op_yc = f_c ^ g_c; end
+            ST_CH0:        begin op_xa = e_a;    op_xb = e_b;    op_xc = e_c;    op_ya = f_a ^ g_a; op_yb = f_b ^ g_b; op_yc = f_c ^ g_c; end
             ST_CH1:        begin op_xa = g_a;    op_xb = g_b;    op_xc = g_c;    end
-            ST_MAJ0:       begin op_xa = a_a;    op_xb = a_b;    op_xc = a_c;    op_ya = b_a;             op_yb = b_b;       op_yc = b_c;       end
-            ST_MAJ1:       begin op_xa = c_a;    op_xb = c_b;    op_xc = c_c;    op_ya = a_a ^ b_a;       op_yb = a_b ^ b_b; op_yc = a_c ^ b_c; end
-            ST_ADD_H_S1:   begin op_xa = h_a;    op_xb = h_b;    op_xc = h_c;    op_ya = S1_a;            op_yb = S1_b;      op_yc = S1_c;      end
-            ST_ADD_T1_CH:  begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = tmp_a;           op_yb = tmp_b;     op_yc = tmp_c;     end
-            ST_ADD_T1_K:   begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = kv ^ z2 ^ z3;    op_yb = z2;        op_yc = z3;        end
-            ST_ADD_T1_W:   begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = W_a[0];          op_yb = W_b[0];    op_yc = W_c[0];    end
-            ST_ADD_E_NEXT: begin op_xa = d_a;    op_xb = d_b;    op_xc = d_c;    op_ya = t1_a;            op_yb = t1_b;      op_yc = t1_c;      end
-            ST_ADD_S0_MAJ: begin op_xa = S0_a;   op_xb = S0_b;   op_xc = S0_c;   op_ya = tmp_a;           op_yb = tmp_b;     op_yc = tmp_c;     end
-            ST_ADD_A_NEXT: begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = tmp_a;           op_yb = tmp_b;     op_yc = tmp_c;     end
-            ST_ADD_W1:     begin op_xa = W_a[0]; op_xb = W_b[0]; op_xc = W_c[0]; op_ya = s0_w_a;          op_yb = s0_w_b;    op_yc = s0_w_c;    end
-            ST_ADD_W2:     begin op_xa = tmp_a;  op_xb = tmp_b;  op_xc = tmp_c;  op_ya = W_a[9];          op_yb = W_b[9];    op_yc = W_c[9];    end
-            ST_ADD_W3:     begin op_xa = tmp_a;  op_xb = tmp_b;  op_xc = tmp_c;  op_ya = s1_w_a;          op_yb = s1_w_b;    op_yc = s1_w_c;    end
-            ST_FINAL_ADD: begin
-                op_xa = cur_ha; op_xb = cur_hb; op_xc = cur_hc;
-                case (fin_idx)
-                    3'd0: begin op_ya = a_a; op_yb = a_b; op_yc = a_c; end
-                    3'd1: begin op_ya = b_a; op_yb = b_b; op_yc = b_c; end
-                    3'd2: begin op_ya = c_a; op_yb = c_b; op_yc = c_c; end
-                    3'd3: begin op_ya = d_a; op_yb = d_b; op_yc = d_c; end
-                    3'd4: begin op_ya = e_a; op_yb = e_b; op_yc = e_c; end
-                    3'd5: begin op_ya = f_a; op_yb = f_b; op_yc = f_c; end
-                    3'd6: begin op_ya = g_a; op_yb = g_b; op_yc = g_c; end
-                    3'd7: begin op_ya = h_a; op_yb = h_b; op_yc = h_c; end
-                endcase
-            end
+            ST_MAJ0:       begin op_xa = a_a;    op_xb = a_b;    op_xc = a_c;    op_ya = b_a;       op_yb = b_b;       op_yc = b_c;       end
+            ST_MAJ1:       begin op_xa = c_a;    op_xb = c_b;    op_xc = c_c;    op_ya = a_a ^ b_a; op_yb = a_b ^ b_b; op_yc = a_c ^ b_c; end
+            ST_ADD_H_S1:   begin op_xa = S1_a;   op_xb = S1_b;   op_xc = S1_c;   op_ya = h_a;       op_yb = h_b;       op_yc = h_c;       end
+            ST_ADD_T1_CH:  begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
+            ST_ADD_T1_K:   begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = kv;        end
+            ST_ADD_T1_W:   begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = W_a[0];    op_yb = W_b[0];    op_yc = W_c[0];    end
+            ST_ADD_E_NEXT: begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = d_a;       op_yb = d_b;       op_yc = d_c;       end
+            ST_ADD_S0_MAJ: begin op_xa = S0_a;   op_xb = S0_b;   op_xc = S0_c;   op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
+            ST_ADD_A_NEXT: begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
+            ST_ADD_W1:     begin op_xa = s0_w_a; op_xb = s0_w_b; op_xc = s0_w_c; op_ya = W_a[0];    op_yb = W_b[0];    op_yc = W_c[0];    end
+            ST_ADD_W2:     begin op_xa = W_a[9]; op_xb = W_b[9]; op_xc = W_c[9]; op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
+            ST_ADD_W3:     begin op_xa = s1_w_a; op_xb = s1_w_b; op_xc = s1_w_c; op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
+            ST_FINAL_ADD:  begin op_xa = h7_a;   op_xb = h7_b;   op_xc = h7_c;   op_ya = h_a;       op_yb = h_b;       op_yc = h_c;       end
             default: ;
         endcase
     end
 
-    // Single set of 6 nibble slices (shared across SecAdd, Ch, and Maj!)
-    wire [3:0] nx_a = sel_nib(op_xa, nib_idx);
-    wire [3:0] nx_b = sel_nib(op_xb, nib_idx);
-    wire [3:0] nx_c = sel_nib(op_xc, nib_idx);
-    wire [3:0] ny_a = sel_nib(op_ya, nib_idx);
-    wire [3:0] ny_b = sel_nib(op_yb, nib_idx);
-    wire [3:0] ny_c = sel_nib(op_yc, nib_idx);
+    // Single set of 6 nibble slices + post-nibble d=2 masking for public round constant kv!
+    wire [3:0] nx_a     = sel_nib(op_xa, nib_idx);
+    wire [3:0] nx_b     = sel_nib(op_xb, nib_idx);
+    wire [3:0] nx_c     = sel_nib(op_xc, nib_idx);
+    wire [3:0] ny_a_raw = sel_nib(op_ya, nib_idx);
+    wire [3:0] ny_a     = (st == ST_ADD_T1_K) ? (ny_a_raw ^ z2[3:0] ^ z3[3:0]) : ny_a_raw;
+    wire [3:0] ny_b     = (st == ST_ADD_T1_K) ? z2[3:0]                        : sel_nib(op_yb, nib_idx);
+    wire [3:0] ny_c     = (st == ST_ADD_T1_K) ? z3[3:0]                        : sel_nib(op_yc, nib_idx);
 
     wire in_add_state = (st == ST_ADD_H_S1)   || (st == ST_ADD_T1_CH)  ||
                         (st == ST_ADD_T1_K)   || (st == ST_ADD_T1_W)   ||
@@ -505,18 +494,20 @@ module ironse03_sha256_masked (
                     W_a[15] <= blk_word_a ^ z0 ^ z1;
                     W_b[15] <= blk_word_b ^ z0;
                     W_c[15] <= blk_word_c ^ z1;
-                    // Wave 9C: Shared 3-share IV/state refresh across load_idx 0..7!
+                    // Wave 12B: Cyclic right-shift refresh across load_idx 0..7 (zero 8-way decoders!)
                     if (!load_idx[3]) begin
-                        case (load_idx[2:0])
-                            3'd0: begin h0_a <= ref_ha; h0_b <= ref_hb; h0_c <= ref_hc; a_a <= ref_ha; a_b <= ref_hb; a_c <= ref_hc; end
-                            3'd1: begin h1_a <= ref_ha; h1_b <= ref_hb; h1_c <= ref_hc; b_a <= ref_ha; b_b <= ref_hb; b_c <= ref_hc; end
-                            3'd2: begin h2_a <= ref_ha; h2_b <= ref_hb; h2_c <= ref_hc; c_a <= ref_ha; c_b <= ref_hb; c_c <= ref_hc; end
-                            3'd3: begin h3_a <= ref_ha; h3_b <= ref_hb; h3_c <= ref_hc; d_a <= ref_ha; d_b <= ref_hb; d_c <= ref_hc; end
-                            3'd4: begin h4_a <= ref_ha; h4_b <= ref_hb; h4_c <= ref_hc; e_a <= ref_ha; e_b <= ref_hb; e_c <= ref_hc; end
-                            3'd5: begin h5_a <= ref_ha; h5_b <= ref_hb; h5_c <= ref_hc; f_a <= ref_ha; f_b <= ref_hb; f_c <= ref_hc; end
-                            3'd6: begin h6_a <= ref_ha; h6_b <= ref_hb; h6_c <= ref_hc; g_a <= ref_ha; g_b <= ref_hb; g_c <= ref_hc; end
-                            3'd7: begin h7_a <= ref_ha; h7_b <= ref_hb; h7_c <= ref_hc; h_a <= ref_ha; h_b <= ref_hb; h_c <= ref_hc; end
-                        endcase
+                        h0_a <= ref_ha; h1_a <= h0_a; h2_a <= h1_a; h3_a <= h2_a;
+                        h4_a <= h3_a;   h5_a <= h4_a; h6_a <= h5_a; h7_a <= h6_a;
+                        h0_b <= ref_hb; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b;
+                        h4_b <= h3_b;   h5_b <= h4_b; h6_b <= h5_b; h7_b <= h6_b;
+                        h0_c <= ref_hc; h1_c <= h0_c; h2_c <= h1_c; h3_c <= h2_c;
+                        h4_c <= h3_c;   h5_c <= h4_c; h6_c <= h5_c; h7_c <= h6_c;
+                        a_a  <= ref_ha; b_a  <= a_a;  c_a  <= b_a;  d_a  <= c_a;
+                        e_a  <= d_a;    f_a  <= e_a;  g_a  <= f_a;  h_a  <= g_a;
+                        a_b  <= ref_hb; b_b  <= a_b;  c_b  <= b_b;  d_b  <= c_b;
+                        e_b  <= d_b;    f_b  <= e_b;  g_b  <= f_b;  h_b  <= g_b;
+                        a_c  <= ref_hc; b_c  <= a_c;  c_c  <= b_c;  d_c  <= c_c;
+                        e_c  <= d_c;    f_c  <= e_c;  g_c  <= f_c;  h_c  <= g_c;
                     end
                     if (load_idx == 4'd15) begin
                         nib_idx <= 3'd0;
@@ -659,22 +650,18 @@ module ironse03_sha256_masked (
                     add_stg  <= 4'd0;
                     nib_idx  <= 3'd0;
                     cin_a    <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
-                    case (fin_idx)
-                        3'd0: begin h0_a <= add_sum_a; h0_b <= add_sum_b; h0_c <= add_sum_c; end
-                        3'd1: begin h1_a <= add_sum_a; h1_b <= add_sum_b; h1_c <= add_sum_c; end
-                        3'd2: begin h2_a <= add_sum_a; h2_b <= add_sum_b; h2_c <= add_sum_c; end
-                        3'd3: begin h3_a <= add_sum_a; h3_b <= add_sum_b; h3_c <= add_sum_c; end
-                        3'd4: begin h4_a <= add_sum_a; h4_b <= add_sum_b; h4_c <= add_sum_c; end
-                        3'd5: begin h5_a <= add_sum_a; h5_b <= add_sum_b; h5_c <= add_sum_c; end
-                        3'd6: begin h6_a <= add_sum_a; h6_b <= add_sum_b; h6_c <= add_sum_c; end
-                        3'd7: begin
-                            h7_a <= add_sum_a;
-                            h7_b <= add_sum_b;
-                            h7_c <= add_sum_c;
-                            st   <= ST_UNMASK;
-                        end
-                    endcase
-                    if (fin_idx < 3'd7) fin_idx <= fin_idx + 3'd1;
+                    // Wave 12B: Cyclic right-shift accumulate (h7+h -> h0, h0..h6 -> h1..h7, a..g -> b..h!)
+                    h0_a <= add_sum_a; h1_a <= h0_a; h2_a <= h1_a; h3_a <= h2_a;
+                    h4_a <= h3_a;      h5_a <= h4_a; h6_a <= h5_a; h7_a <= h6_a;
+                    h0_b <= add_sum_b; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b;
+                    h4_b <= h3_b;      h5_b <= h4_b; h6_b <= h5_b; h7_b <= h6_b;
+                    h0_c <= add_sum_c; h1_c <= h0_c; h2_c <= h1_c; h3_c <= h2_c;
+                    h4_c <= h3_c;      h5_c <= h4_c; h6_c <= h5_c; h7_c <= h6_c;
+                    b_a  <= a_a;  c_a <= b_a; d_a <= c_a; e_a <= d_a; f_a <= e_a; g_a <= f_a; h_a <= g_a;
+                    b_b  <= a_b;  c_b <= b_b; d_b <= c_b; e_b <= d_b; f_b <= e_b; g_b <= f_b; h_b <= g_b;
+                    b_c  <= a_c;  c_c <= b_c; d_c <= c_c; e_c <= d_c; f_c <= e_c; g_c <= f_c; h_c <= g_c;
+                    if (fin_idx == 3'd7) st <= ST_UNMASK;
+                    else                 fin_idx <= fin_idx + 3'd1;
                 end
 
                 ST_UNMASK: begin

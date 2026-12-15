@@ -133,18 +133,17 @@ module ironse03_efuse_ctrl #(
     reg         req_ee_lat;
     reg         req_af_lat;
 
-    // 5-bit windowed binary search state: maintains invariant 0 <= bs_lo <= F <= bs_hi <= CTR_LIMIT
+    // 5-bit windowed binary search state (Wave 12B: bs_mid overlaid onto target_addr, bs_win_hi_w 4b, zero sub!)
     reg [15:0]  bs_lo;
     reg [15:0]  bs_hi;
-    reg [15:0]  bs_mid;
     reg [3:0]   bs_w;          // 0 .. MAX_DUD_RETRIES (0..4, 4-bit safe up to 15)
     reg         bs_win_hit;
-    reg [15:0]  bs_win_hi_idx;
+    reg [3:0]   bs_win_hi_w;
 
-    wire [15:0] bs_diff  = bs_hi - bs_lo;
-    wire [15:0] bs_mid_w = bs_lo + {1'b0, bs_diff[15:1]};
-    wire [16:0] bs_probe = {1'b0, bs_mid} + {13'd0, bs_w};
-    wire [16:0] bs_next_probe = {1'b0, bs_mid} + {13'd0, bs_w} + 17'd1;
+    wire [16:0] bs_sum_lh     = {1'b0, bs_lo} + {1'b0, bs_hi};
+    wire [15:0] bs_mid_w      = bs_sum_lh[16:1];
+    wire [16:0] bs_probe      = {1'b0, target_addr} + {13'd0, bs_w};
+    wire [16:0] bs_next_probe = bs_probe + 17'd1;
 
     wire [10:0] min_pulse =
 `ifdef SIMULATION
@@ -191,10 +190,9 @@ module ironse03_efuse_ctrl #(
             req_af_lat          <= 1'b0;
             bs_lo               <= 16'd0;
             bs_hi               <= CTR_LIMIT;
-            bs_mid              <= 16'd0;
             bs_w                <= 4'd0;
             bs_win_hit          <= 1'b0;
-            bs_win_hi_idx       <= 16'd0;
+            bs_win_hi_w         <= 4'd0;
         end else if (wipe) begin
             phy_prog_en       <= 1'b0;
             phy_read_en       <= 1'b0;
@@ -259,11 +257,11 @@ module ironse03_efuse_ctrl #(
                         end
                         st <= ST_IDLE;
                     end else begin
-                        bs_mid        <= bs_mid_w;
-                        bs_w          <= 4'd0;
-                        bs_win_hit    <= 1'b0;
-                        bs_win_hi_idx <= 16'd0;
-                        st            <= ST_BS_RD;
+                        target_addr <= bs_mid_w;
+                        bs_w        <= 4'd0;
+                        bs_win_hit  <= 1'b0;
+                        bs_win_hi_w <= 4'd0;
+                        st          <= ST_BS_RD;
                     end
                 end
 
@@ -277,20 +275,20 @@ module ironse03_efuse_ctrl #(
                 ST_BS_WAIT: st <= ST_BS_SAMP;
 
                 ST_BS_SAMP: begin
-                    // Record any blown fuse in the 5-bit window [bs_mid .. min(bs_mid+4, bs_hi-1)]
+                    // Record any blown fuse in the 5-bit window [target_addr .. min(target_addr+4, bs_hi-1)]
                     if (phy_sense_out) begin
-                        bs_win_hit    <= 1'b1;
-                        bs_win_hi_idx <= bs_probe[15:0];
+                        bs_win_hit  <= 1'b1;
+                        bs_win_hi_w <= bs_w;
                     end
 
                     if (bs_w == MAX_DUD_RETRIES[3:0] || bs_next_probe >= {1'b0, bs_hi}) begin
                         if (phy_sense_out) begin
-                            bs_lo <= bs_probe[15:0] + 16'd1;
+                            bs_lo <= bs_next_probe[15:0];
                         end else if (bs_win_hit) begin
-                            bs_lo <= bs_win_hi_idx + 16'd1;
+                            bs_lo <= target_addr + {12'd0, bs_win_hi_w} + 16'd1;
                         end else begin
-                            // All bits in [bs_mid .. min(bs_mid+4, bs_hi-1)] are 0 -> F <= bs_mid!
-                            bs_hi <= bs_mid;
+                            // All bits in [target_addr .. min(target_addr+4, bs_hi-1)] are 0 -> F <= target_addr!
+                            bs_hi <= target_addr;
                         end
                         st <= ST_BS_STEP;
                     end else begin

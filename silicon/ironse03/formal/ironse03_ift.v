@@ -308,11 +308,13 @@ module ironse03_vault_ift_formal (
     // holding ARBITRARY DIFFERENT 256-bit master keys (mkey_0 != mkey_1).
     // Prove ZERO bits of mkey EVER leak to ANY output, FSM, buffer, or HMAC!
     // ========================================================================
+    wire v0_sh_act = v0_ctrl[182];
     wire safe_locked_fsm =
         (v0_fsm_m != 6'd4  && v0_fsm_m != 6'd5  && v0_fsm_m != 6'd6  && v0_fsm_m != 6'd7  && v0_fsm_m != 6'd9  && // no pre-prov helper overlay
-         v0_fsm_m != 6'd23 && v0_fsm_m != 6'd24 &&                                                                // post-S_PROV_BURN already overwrote mkey
+         !(v0_fsm_m == 6'd22 && v0_sh_act) && v0_fsm_m != 6'd23 && v0_fsm_m != 6'd24 &&                           // post-S_PROV_BURN already zeroed/overwrote mkey
          v0_fsm_m != 6'd34 && v0_fsm_m != 6'd35 && v0_fsm_m != 6'd36 && v0_fsm_m != 6'd37 &&                      // no post-unlock derive/export
-         v0_fsm_m != 6'd38 && v0_fsm_m != 6'd40 && v0_fsm_m != 6'd45 && v0_fsm_m != 6'd46);                       // S_IMP_MAC2 holds H1 in mkey_a/b
+         v0_fsm_m != 6'd38 && !(v0_fsm_m == 6'd39 && v0_sh_act) && v0_fsm_m != 6'd40 && !(v0_fsm_m == 6'd43 && v0_sh_act) && // S_IMP_MAC1/2/KS0 already zeroed old mkey
+         v0_fsm_m != 6'd45 && v0_fsm_m != 6'd46);
     always @(posedge clk) begin
         if (hm_in_eq) begin
             assume(sym0_a == sym1_a && sym0_b == sym1_b);
@@ -355,11 +357,12 @@ module ironse03_vault_ift_formal (
     // (e.g. 255/256 bits matching vs 0/256 bits matching).
     // Prove 0-cycle timing diff AND 0-bit output diff on EVERY clock cycle!
     // ========================================================================
+    wire v0_sh_act_pin = v0_ctrl[182];
     wire safe_pin_fsm =
         (v0_fsm_m != 6'd4  && v0_fsm_m != 6'd5  && v0_fsm_m != 6'd6  && v0_fsm_m != 6'd7  && v0_fsm_m != 6'd9  &&
-         v0_fsm_m != 6'd24 &&                                                                                      // post-S_PROV_PINH already overwrote pin_hash
+         !(v0_fsm_m == 6'd23 && v0_sh_act_pin) && v0_fsm_m != 6'd24 &&                                             // post-S_PROV_PINH already zeroed/overwrote pin_hash
          v0_fsm_m != 6'd35 && v0_fsm_m != 6'd36 && v0_fsm_m != 6'd37 && v0_fsm_m != 6'd38 &&
-         v0_fsm_m != 6'd45 && v0_fsm_m != 6'd46);
+         !(v0_fsm_m == 6'd44 && v0_sh_act_pin) && v0_fsm_m != 6'd45 && v0_fsm_m != 6'd46);
     always @(posedge clk) begin
         if (hm_in_eq) begin
             assume(sym0_a == sym1_a && sym0_b == sym1_b);

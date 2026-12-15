@@ -1,15 +1,15 @@
 [tasks]
-bmc
+prove
 cover
 
 [options]
-bmc: mode bmc
-bmc: depth 24
+prove: mode prove
 cover: mode cover
 cover: depth 96
 
 [engines]
-smtbmc bitwuzla
+prove: abc pdr
+cover: smtbmc bitwuzla
 
 [script]
 read -formal ironse03_spi_slave.v

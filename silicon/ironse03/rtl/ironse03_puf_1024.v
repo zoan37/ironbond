@@ -181,9 +181,9 @@ module ironse03_puf_1024 #(
             wire        row_en = ro_run_q & row_sel_q[r];
             wire [31:0] col_a, col_b;
             for (c = 0; c < 32; c = c + 1) begin : gen_col
-                wire en_rc = row_en & col_sel_q[c];
-                ironse03_ro_ring11 u_a (.en(en_rc), .osc_out(col_a[c]));
-                ironse03_ro_ring11 u_b (.en(en_rc), .osc_out(col_b[c]));
+                // Wave 12B: Fold matrix row/col AND directly into nand3_1 RO head (-1,024 and2_1 cells!)
+                ironse03_ro_ring11 u_a (.en_r(row_en), .en_c(col_sel_q[c]), .osc_out(col_a[c]));
+                ironse03_ro_ring11 u_b (.en_r(row_en), .en_c(col_sel_q[c]), .osc_out(col_b[c]));
             end
             assign row_out_a[r] = |col_a;
             assign row_out_b[r] = |col_b;
@@ -431,12 +431,13 @@ endmodule
 //  increases relative sigma/mu PUF spread by +25%, and keeps f_osc ~450 MHz well
 //  below GF180MCU async ripple-counter limit!)
 module ironse03_ro_ring11 (
-    input  wire en,
+    input  wire en_r,
+    input  wire en_c,
     output wire osc_out
 );
 `ifdef GF180_ASIC
     (* keep = "true", dont_touch = "true" *) wire [6:0] n;
-    (* keep = "true", dont_touch = "true" *) gf180mcu_fd_sc_mcu7t5v0__nand2_1 u_nand (.A1(en), .A2(n[6]), .ZN(n[0]));
+    (* keep = "true", dont_touch = "true" *) gf180mcu_fd_sc_mcu7t5v0__nand3_1 u_nand (.A1(en_r), .A2(en_c), .A3(n[6]), .ZN(n[0]));
     genvar i;
     generate
         for (i = 0; i < 6; i = i + 1) begin : gen_inv
@@ -446,7 +447,7 @@ module ironse03_ro_ring11 (
     (* keep = "true", dont_touch = "true" *) gf180mcu_fd_sc_mcu7t5v0__inv_1 u_iso (.I(n[6]), .ZN(osc_out));
 `else
     (* keep = "true", dont_touch = "true" *) wire [6:0] n;
-    assign n[0] = ~(en & n[6]);
+    assign n[0] = ~(en_r & en_c & n[6]);
     genvar i;
     generate
         for (i = 0; i < 6; i = i + 1) begin : gen_inv
