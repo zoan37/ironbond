@@ -154,6 +154,10 @@ module ironse03_efuse_ctrl #(
     wire [10:0] clamped_pulse = (cfg_pulse_cycles < min_pulse) ? min_pulse :
                                 (cfg_pulse_cycles > 11'd1000)  ? 11'd1000  : cfg_pulse_cycles;
 
+    // Wave 13B: Single factored 2-bit op for helper_hash_out (collapses S=4 + 7 nested 256b muxes!)
+    reg [1:0] hlp_op; // 0=HOLD, 1=ZERO, 2=SHR1
+    reg       hlp_in_bit;
+
     always @(posedge clk) begin
         if (!rst_n) begin
             st                  <= (FORMAL_FAST_BOOT != 0) ? ST_IDLE : ST_BOOT_RD;
@@ -203,6 +207,8 @@ module ironse03_efuse_ctrl #(
             op_err            <= 1'b0;
             st                <= ST_IDLE;
         end else begin
+            hlp_op     = 2'd0;
+            hlp_in_bit = 1'b0;
             if (lock_pop >= 4'd2) paired_lock_sticky <= 1'b1;
             op_done     <= 1'b0;
             phy_prog_en <= 1'b0;
@@ -225,7 +231,7 @@ module ironse03_efuse_ctrl #(
 
                 ST_BOOT_SAMP: begin
                     if (scan_addr <= 16'd287) begin
-                        helper_hash_out <= {phy_sense_out, helper_hash_out[255:1]};
+                        hlp_op = 2'd2; hlp_in_bit = phy_sense_out;
                     end else if (scan_addr <= 16'd295) begin
                         lock_bits_q <= {phy_sense_out, lock_bits_q[7:1]};
                     end else if (scan_addr <= 16'd299) begin
@@ -306,7 +312,7 @@ module ironse03_efuse_ctrl #(
                             OP_RESCAN: begin
                                 op_busy         <= 1'b1;
                                 scan_addr       <= 16'd32;
-                                helper_hash_out <= 256'd0;
+                                hlp_op           = 2'd1;
                                 lock_bits_q     <= 8'd0;
                                 mode_ee_bits_q  <= 4'd0;
                                 mode_af_bits_q  <= 4'd0;
@@ -424,9 +430,9 @@ module ironse03_efuse_ctrl #(
                         op_done <= 1'b1;
                         st      <= ST_IDLE;
                     end else begin
-                        helper_hash_out <= {1'b0, helper_hash_out[255:1]};
-                        hlp_idx         <= hlp_idx + 9'd1;
-                        st              <= ST_BLOW_PRE;
+                        hlp_op   = 2'd2; hlp_in_bit = 1'b0;
+                        hlp_idx <= hlp_idx + 9'd1;
+                        st      <= ST_BLOW_PRE;
                     end
                 end
 
@@ -479,9 +485,9 @@ module ironse03_efuse_ctrl #(
                         OP_BURN_HELPER_LCK: begin
                             if (hlp_idx < 9'd256) begin
                                 if (phy_sense_out) begin
-                                    helper_hash_out <= {1'b1, helper_hash_out[255:1]};
-                                    hlp_idx         <= hlp_idx + 9'd1;
-                                    st              <= ST_BLOW_PRE;
+                                    hlp_op   = 2'd2; hlp_in_bit = 1'b1;
+                                    hlp_idx <= hlp_idx + 9'd1;
+                                    st      <= ST_BLOW_PRE;
                                 end else begin
                                     // HELPER_HASH bit failed >50kOhm -> abort BEFORE burning PAIRED_LOCK!
                                     op_ok   <= 1'b0;
@@ -580,6 +586,8 @@ module ironse03_efuse_ctrl #(
 
                 default: st <= ST_IDLE;
             endcase
+            if (hlp_op == 2'd1)      helper_hash_out <= 256'd0;
+            else if (hlp_op == 2'd2) helper_hash_out <= {hlp_in_bit, helper_hash_out[255:1]};
         end
     end
 endmodule
@@ -613,6 +621,10 @@ module ironse03_plfuse_macro #(
         for (k = 0; k < FUSE_BITS; k = k + 1) fuse_state[k] = 2'b00;
         sense_out = 1'b0;
     end
+    // Wave 13B: Single factored 2-bit op for helper_hash_out (collapses S=4 + 7 nested 256b muxes!)
+    reg [1:0] hlp_op; // 0=HOLD, 1=ZERO, 2=SHR1
+    reg       hlp_in_bit;
+
     always @(posedge clk) begin
         if (sim_nvm_clear) begin
             for (k = 0; k < FUSE_BITS; k = k + 1) fuse_state[k] <= 2'b00;
@@ -641,6 +653,10 @@ module ironse03_plfuse_macro #(
         for (k = 0; k < FUSE_BITS; k = k + 1) fuse_state[k] = 2'b00;
         sense_out = 1'b0;
     end
+    // Wave 13B: Single factored 2-bit op for helper_hash_out (collapses S=4 + 7 nested 256b muxes!)
+    reg [1:0] hlp_op; // 0=HOLD, 1=ZERO, 2=SHR1
+    reg       hlp_in_bit;
+
     always @(posedge clk) begin
         if (prog_en && ({1'b0, addr} < FUSE_BITS[16:0])) begin
             if (!sym_dud) begin

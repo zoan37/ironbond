@@ -9,7 +9,7 @@ prove: depth 14
 bmc: mode bmc
 bmc: depth 20
 cover: mode cover
-cover: depth 90
+cover: depth 110
 vcd off
 
 [engines]

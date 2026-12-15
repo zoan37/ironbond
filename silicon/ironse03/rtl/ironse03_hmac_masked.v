@@ -14,14 +14,17 @@
 // ============================================================================
 `timescale 1ns/1ps
 
-module ironse03_hmac_masked (
+module ironse03_hmac_masked #(
+    parameter integer UNMASK_256 = 1 // 0 in vault_lockstep -> 32-bit word-serial unmask (-1,120 gates!)
+)(
     input  wire         clk,
     input  wire         rst_n,
     input  wire         wipe,
     input  wire         start,
     input  wire         raw_mode,    // 1 = single raw 512b SHA-256 block compress
     input  wire         raw_init_iv, // Used when raw_mode == 1
-    input  wire         unmask_en,   // 1 ONLY when caller needs public recombined `mac`!
+    input  wire         unmask_en,   // 1 ONLY when caller needs public recombined `mac` / `mac_w`!
+    input  wire         out_shift,   // 1 in S_IDLE to cyclic-rotate inner_a/b/c left by 32b (streams mac_w_a/b/w!)
     output wire [3:0]   word_idx,    // Active 32-bit word index 0..15 (MSB word 0 first)
     input  wire [31:0]  raw_word_a,  // Share A of 32-bit raw SHA-256 word (word_idx 0..15)
     input  wire [31:0]  raw_word_b,  // Share B of 32-bit raw SHA-256 word
@@ -34,22 +37,27 @@ module ironse03_hmac_masked (
     input  wire [2:0]   jitter_bits,
     output wire [255:0] mac_a,
     output wire [255:0] mac_b,
-    output wire [255:0] mac,         // Recombined output (valid ONLY when unmask_en==1!)
+    output wire [255:0] mac,         // Recombined output (valid ONLY when UNMASK_256==1 && unmask_en==1!)
+    output wire [31:0]  mac_w_a,     // Word-serial Share A head (inner_a[255:224])
+    output wire [31:0]  mac_w_b,     // Word-serial Share B^C head (inner_b ^ inner_c [255:224])
+    output wire [31:0]  mac_w,       // Word-serial public recombined head (strictly gated by out_unmask_q!)
     output reg          done,
     output wire         busy
 );
 
-    localparam [2:0] S_IDLE  = 3'd0;
-    localparam [2:0] S_IPAD  = 3'd1;
-    localparam [2:0] S_MSG   = 3'd2;
-    localparam [2:0] S_OPAD  = 3'd3;
-    localparam [2:0] S_OUTER = 3'd4;
-    localparam [2:0] S_RAW   = 3'd5;
+    localparam [2:0] S_IDLE     = 3'd0;
+    localparam [2:0] S_IPAD     = 3'd1;
+    localparam [2:0] S_MSG      = 3'd2;
+    localparam [2:0] S_OPAD     = 3'd3;
+    localparam [2:0] S_OUTER    = 3'd4;
+    localparam [2:0] S_RAW      = 3'd5;
+    localparam [2:0] S_DONE_BAR = 3'd6;
 
     reg [2:0]   state;
     reg [255:0] inner_a, inner_b, inner_c;
     reg         sha_start, sha_init, sha_share_out, sha_unmask;
     reg         unmask_req_q;
+    (* keep = "true", dont_touch = "true" *) reg out_unmask_q;
 
     wire [3:0]   widx;
     wire [255:0] sha_dig_a, sha_dig_b, sha_dig_c, sha_dig;
@@ -63,19 +71,16 @@ module ironse03_hmac_masked (
     assign mac_b = mac_b_comb;
     assign mac   = sha_dig;
 
-    wire [5:0] len_clamped = (msg_len > 6'd55) ? 6'd55 : msg_len;
+    // Wave 13D: 32-bit word-serial share & glitch-gated public output head (reuses idle inner_a/b/c!)
+    assign mac_w_a = inner_a[255:224];
+    (* keep = "true", dont_touch = "true" *) wire [31:0] mac_wb_head = inner_b[255:224] ^ inner_c[255:224];
+    assign mac_w_b = mac_wb_head;
+    (* keep = "true", dont_touch = "true" *) wire [31:0] u_mw_a = inner_a[255:224] & {32{out_unmask_q}};
+    (* keep = "true", dont_touch = "true" *) wire [31:0] u_mw_b = inner_b[255:224] & {32{out_unmask_q}};
+    (* keep = "true", dont_touch = "true" *) wire [31:0] u_mw_c = inner_c[255:224] & {32{out_unmask_q}};
+    assign mac_w = u_mw_a ^ u_mw_b ^ u_mw_c;
 
-    function [31:0] sel_w8;
-        input [255:0] v; input [2:0] w;
-        begin
-            case (w)
-                3'd0: sel_w8 = v[255:224]; 3'd1: sel_w8 = v[223:192];
-                3'd2: sel_w8 = v[191:160]; 3'd3: sel_w8 = v[159:128];
-                3'd4: sel_w8 = v[127:96];  3'd5: sel_w8 = v[95:64];
-                3'd6: sel_w8 = v[63:32];   default: sel_w8 = v[31:0];
-            endcase
-        end
-    endfunction
+    wire [5:0] len_clamped = (msg_len > 6'd55) ? 6'd55 : msg_len;
 
     // Compact 4-byte word padder for S_MSG
     wire [5:0] b0 = {widx, 2'd0};
@@ -101,11 +106,12 @@ module ironse03_hmac_masked (
     wire [31:0] kw_a = widx[3] ? 32'd0 : key_word_a;
     wire [31:0] kw_b = widx[3] ? 32'd0 : key_word_b;
 
-    wire [31:0] out_w_a = !widx[3] ? sel_w8(inner_a, widx[2:0]) :
+    // Wave 13: Pure 32-bit left-shift of inner_a/b/c during S_OUTER (-672 MUX2s / -1,400 cells!)
+    wire [31:0] out_w_a = !widx[3] ? inner_a[255:224] :
                           (widx == 4'd8)  ? 32'h8000_0000 :
                           (widx == 4'd15) ? 32'd768 : 32'd0;
-    wire [31:0] out_w_b = !widx[3] ? sel_w8(inner_b, widx[2:0]) : 32'd0;
-    wire [31:0] out_w_c = !widx[3] ? sel_w8(inner_c, widx[2:0]) : 32'd0;
+    wire [31:0] out_w_b = !widx[3] ? inner_b[255:224] : 32'd0;
+    wire [31:0] out_w_c = !widx[3] ? inner_c[255:224] : 32'd0;
 
     reg [31:0] sha_w_a, sha_w_b, sha_w_c;
     always @(*) begin
@@ -119,7 +125,9 @@ module ironse03_hmac_masked (
         endcase
     end
 
-    ironse03_sha256_masked u_sha (
+    ironse03_sha256_masked #(
+        .UNMASK_256   (UNMASK_256)
+    ) u_sha (
         .clk          (clk),
         .rst_n        (rst_n),
         .wipe         (wipe),
@@ -141,6 +149,9 @@ module ironse03_hmac_masked (
         .busy         (sha_busy)
     );
 
+    // Wave 13C+13D: Single factored 2-bit op for 768-FF inner_a/b/c (0=HOLD, 1=LOAD, 2=SHL32_0, 3=ROT32)
+    reg [1:0] in_op;
+
     always @(posedge clk) begin
         if (!rst_n || wipe) begin
             state         <= S_IDLE;
@@ -152,30 +163,38 @@ module ironse03_hmac_masked (
             sha_share_out <= 1'b0;
             sha_unmask    <= 1'b0;
             unmask_req_q  <= 1'b0;
+            out_unmask_q  <= 1'b0;
             done          <= 1'b0;
         end else begin
+            in_op     = 2'd0;
             sha_start <= 1'b0;
             done      <= 1'b0;
             case (state)
-                S_IDLE: if (start) begin
-                    unmask_req_q <= unmask_en;
-                    if (raw_mode) begin
-                        sha_init      <= raw_init_iv;
-                        sha_share_out <= 1'b1;
-                        sha_unmask    <= unmask_en;
-                        sha_start     <= 1'b1;
-                        state         <= S_RAW;
-                    end else begin
-                        sha_init      <= 1'b1;
-                        sha_share_out <= 1'b0;
-                        sha_unmask    <= 1'b0;
-                        sha_start     <= 1'b1;
-                        state         <= S_IPAD;
+                S_IDLE: begin
+                    if (start) begin
+                        out_unmask_q <= 1'b0;
+                        unmask_req_q <= unmask_en;
+                        if (raw_mode) begin
+                            sha_init      <= raw_init_iv;
+                            sha_share_out <= 1'b1;
+                            sha_unmask    <= unmask_en;
+                            sha_start     <= 1'b1;
+                            state         <= S_RAW;
+                        end else begin
+                            sha_init      <= 1'b1;
+                            sha_share_out <= 1'b0;
+                            sha_unmask    <= 1'b0;
+                            sha_start     <= 1'b1;
+                            state         <= S_IPAD;
+                        end
+                    end else if (out_shift) begin
+                        in_op = 2'd3;
                     end
                 end
                 S_RAW: if (sha_done) begin
-                    done  <= 1'b1;
-                    state <= S_IDLE;
+                    in_op        = 2'd1;
+                    out_unmask_q <= 1'b0;
+                    state        <= S_DONE_BAR;
                 end
                 S_IPAD: if (sha_done) begin
                     sha_init      <= 1'b0;
@@ -185,9 +204,7 @@ module ironse03_hmac_masked (
                     state         <= S_MSG;
                 end
                 S_MSG: if (sha_done) begin
-                    inner_a       <= sha_dig_a;
-                    inner_b       <= sha_dig_b;
-                    inner_c       <= sha_dig_c;
+                    in_op          = 2'd1;
                     sha_init      <= 1'b1;
                     sha_share_out <= 1'b0;
                     sha_unmask    <= 1'b0;
@@ -201,13 +218,31 @@ module ironse03_hmac_masked (
                     sha_start     <= 1'b1;
                     state         <= S_OUTER;
                 end
-                S_OUTER: if (sha_done) begin
-                    inner_a <= 256'd0; inner_b <= 256'd0; inner_c <= 256'd0;
-                    done    <= 1'b1;
-                    state   <= S_IDLE;
+                S_OUTER: begin
+                    if (!sha_start && !widx[3]) in_op = 2'd2;
+                    if (sha_done) begin
+                        in_op        = 2'd1;
+                        out_unmask_q <= 1'b0;
+                        state        <= S_DONE_BAR;
+                    end
+                end
+                // 1-cycle stationary glitch barrier: inner_a/b/c settled BEFORE out_unmask_q rises!
+                S_DONE_BAR: begin
+                    out_unmask_q <= unmask_req_q;
+                    done         <= 1'b1;
+                    state        <= S_IDLE;
                 end
                 default: state <= S_IDLE;
             endcase
+            if (in_op == 2'd1) begin
+                inner_a <= sha_dig_a;
+                inner_b <= sha_dig_b;
+                inner_c <= sha_dig_c;
+            end else if (in_op == 2'd2 || in_op == 2'd3) begin
+                inner_a <= {inner_a[223:0], (in_op == 2'd3) ? inner_a[255:224] : 32'd0};
+                inner_b <= {inner_b[223:0], (in_op == 2'd3) ? inner_b[255:224] : 32'd0};
+                inner_c <= {inner_c[223:0], (in_op == 2'd3) ? inner_c[255:224] : 32'd0};
+            end
         end
     end
 endmodule

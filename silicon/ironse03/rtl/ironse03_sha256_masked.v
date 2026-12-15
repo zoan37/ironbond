@@ -28,7 +28,9 @@
 // ============================================================================
 `timescale 1ns/1ps
 
-module ironse03_sha256_masked (
+module ironse03_sha256_masked #(
+    parameter integer UNMASK_256 = 1 // 1 = full 256-bit public digest; 0 = word-serial unmask in u_hmac
+)(
     input  wire         clk,
     input  wire         rst_n,
     input  wire         wipe,
@@ -245,6 +247,8 @@ module ironse03_sha256_masked (
     localparam [4:0] ST_ADD_W3     = 5'd17;
     localparam [4:0] ST_FINAL_ADD  = 5'd18;
     localparam [4:0] ST_UNMASK     = 5'd19;
+    localparam [4:0] ST_LOAD_CAP   = 5'd20;
+    localparam [4:0] ST_LOAD_FLUSH = 5'd21;
 
     reg [4:0]  st;
     reg [5:0]  round;
@@ -275,14 +279,22 @@ module ironse03_sha256_masked (
             default: iv_const = 32'h6a09e667; // IV0
         endcase
     end
-    wire [31:0] ref_ha = (init_iv_lat ? iv_const : h7_a) ^ z2 ^ z3;
-    wire [31:0] ref_hb = (init_iv_lat ? 32'd0    : h7_b) ^ z2;
-    wire [31:0] ref_hc = (init_iv_lat ? 32'd0    : h7_c) ^ z3;
-
-    // Wave 9E: Shared 3-share post-addition refresh (1 XOR tree instead of 10!)
-    wire [31:0] add_ref_a = add_sum_a ^ z2 ^ z3;
-    wire [31:0] add_ref_b = add_sum_b ^ z2;
-    wire [31:0] add_ref_c = add_sum_c ^ z3;
+    // Wave 13B+13C: Unified 1-input shift enables across W[0..15], h0..h7, and a..h (-1,248 FF mux collapse!)
+    wire        do_h_load = (st == ST_LOAD_CAP) || (st == ST_LOAD_MASK && !load_idx[3]);
+    wire        do_h_fin  = (st == ST_FINAL_ADD && add_done);
+    wire        do_h_sh   = do_h_load || do_h_fin;
+    wire        do_e_upd  = (st == ST_ADD_E_NEXT && add_done);
+    wire        do_a_upd  = (st == ST_ADD_A_NEXT && add_done);
+    wire        do_bcd_sh = do_h_sh || do_a_upd;
+    wire        do_fgh_sh = do_h_sh || do_e_upd;
+    wire        do_w_load = (st == ST_LOAD_MASK) || (st == ST_LOAD_FLUSH);
+    wire        do_w_sh   = do_w_load || (st == ST_ADD_W3 && add_done);
+    wire [31:0] add_ref_a = (do_w_load ? t1_a : add_sum_a) ^ z0 ^ z1;
+    wire [31:0] add_ref_b = (do_w_load ? t1_b : add_sum_b) ^ z0;
+    wire [31:0] add_ref_c = (do_w_load ? t1_c : add_sum_c) ^ z1;
+    wire [31:0] ref_ha    = (init_iv_lat ? iv_const : h7_a) ^ z2 ^ z3;
+    wire [31:0] ref_hb    = (init_iv_lat ? 32'd0    : h7_b) ^ z2;
+    wire [31:0] ref_hc    = (init_iv_lat ? 32'd0    : h7_c) ^ z3;
 
     // Wave 12B: Strictly disjoint op_x / op_y + post-nibble kv masking (-3,000+ MUX2s, zero shared operands!)
     reg [31:0] op_xa, op_xb, op_xc;
@@ -338,10 +350,16 @@ module ironse03_sha256_masked (
     assign digest_b = h_bus_b & {256{done_out_q}};
     assign digest_c = h_bus_c & {256{done_out_q}};
 
-    (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_a = h_bus_a & {256{unmask_en_q}};
-    (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_b = h_bus_b & {256{unmask_en_q}};
-    (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_c = h_bus_c & {256{unmask_en_q}};
-    assign digest = u_dig_a ^ u_dig_b ^ u_dig_c;
+    generate
+        if (UNMASK_256 != 0) begin : gen_unmask256
+            (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_a = h_bus_a & {256{unmask_en_q}};
+            (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_b = h_bus_b & {256{unmask_en_q}};
+            (* keep = "true", dont_touch = "true" *) wire [255:0] u_dig_c = h_bus_c & {256{unmask_en_q}};
+            assign digest = u_dig_a ^ u_dig_b ^ u_dig_c;
+        end else begin : gen_no_unmask256
+            assign digest = 256'd0;
+        end
+    endgenerate
 
     integer i;
     always @(posedge clk) begin
@@ -468,6 +486,46 @@ module ironse03_sha256_masked (
                 end
             end
 
+            // Wave 13C: Single-input shift registers for W[0..14], h1..h7, b..d, f..h!
+            if (do_w_sh) begin
+                for (i = 0; i < 15; i = i + 1) begin
+                    W_a[i] <= W_a[i+1];
+                    W_b[i] <= W_b[i+1];
+                    W_c[i] <= W_c[i+1];
+                end
+                W_a[15] <= add_ref_a;
+                W_b[15] <= add_ref_b;
+                W_c[15] <= add_ref_c;
+            end
+            if (do_h_sh) begin
+                h0_a <= do_h_load ? ref_ha : add_sum_a;
+                h0_b <= do_h_load ? ref_hb : add_sum_b;
+                h0_c <= do_h_load ? ref_hc : add_sum_c;
+                h1_a <= h0_a; h2_a <= h1_a; h3_a <= h2_a; h4_a <= h3_a; h5_a <= h4_a; h6_a <= h5_a; h7_a <= h6_a;
+                h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b; h4_b <= h3_b; h5_b <= h4_b; h6_b <= h5_b; h7_b <= h6_b;
+                h1_c <= h0_c; h2_c <= h1_c; h3_c <= h2_c; h4_c <= h3_c; h5_c <= h4_c; h6_c <= h5_c; h7_c <= h6_c;
+            end
+            if (do_h_load || do_a_upd) begin
+                a_a <= do_h_load ? ref_ha : add_ref_a;
+                a_b <= do_h_load ? ref_hb : add_ref_b;
+                a_c <= do_h_load ? ref_hc : add_ref_c;
+            end
+            if (do_bcd_sh) begin
+                b_a <= a_a; c_a <= b_a; d_a <= c_a;
+                b_b <= a_b; c_b <= b_b; d_b <= c_b;
+                b_c <= a_c; c_c <= b_c; d_c <= c_c;
+            end
+            if (do_h_sh || do_e_upd) begin
+                e_a <= do_h_sh ? d_a : add_ref_a;
+                e_b <= do_h_sh ? d_b : add_ref_b;
+                e_c <= do_h_sh ? d_c : add_ref_c;
+            end
+            if (do_fgh_sh) begin
+                f_a <= e_a; g_a <= f_a; h_a <= g_a;
+                f_b <= e_b; g_b <= f_b; h_b <= g_b;
+                f_c <= e_c; g_c <= f_c; h_c <= g_c;
+            end
+
             case (st)
                 ST_IDLE: if (start) begin
                     init_iv_lat   <= init_iv;
@@ -481,40 +539,33 @@ module ironse03_sha256_masked (
                     nib_idx       <= 3'd0;
                     cin_a         <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
                     jitter_cnt    <= jitter_bits;
-                    st            <= ST_LOAD_MASK;
+                    st            <= ST_LOAD_CAP;
+                end
+
+                // Wave 13: 1-cycle registered input pipeline via idle t1_a/b/c (0 new FFs!)
+                // Cuts u_vault.fsm_m -> u_hmac -> W_a[15] critical path in half for 6/6 STA @ 12.5 MHz!
+                ST_LOAD_CAP: begin
+                    t1_a     <= blk_word_a;
+                    t1_b     <= blk_word_b;
+                    t1_c     <= blk_word_c;
+                    load_idx <= 4'd1;
+                    st       <= ST_LOAD_MASK;
                 end
 
                 ST_LOAD_MASK: begin
-                    // Wave 9A: Pure 1-word/cycle shift load into W[15] (ZERO W[0..14] parallel muxes!)
-                    for (i = 0; i < 15; i = i + 1) begin
-                        W_a[i] <= W_a[i+1];
-                        W_b[i] <= W_b[i+1];
-                        W_c[i] <= W_c[i+1];
-                    end
-                    W_a[15] <= blk_word_a ^ z0 ^ z1;
-                    W_b[15] <= blk_word_b ^ z0;
-                    W_c[15] <= blk_word_c ^ z1;
-                    // Wave 12B: Cyclic right-shift refresh across load_idx 0..7 (zero 8-way decoders!)
-                    if (!load_idx[3]) begin
-                        h0_a <= ref_ha; h1_a <= h0_a; h2_a <= h1_a; h3_a <= h2_a;
-                        h4_a <= h3_a;   h5_a <= h4_a; h6_a <= h5_a; h7_a <= h6_a;
-                        h0_b <= ref_hb; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b;
-                        h4_b <= h3_b;   h5_b <= h4_b; h6_b <= h5_b; h7_b <= h6_b;
-                        h0_c <= ref_hc; h1_c <= h0_c; h2_c <= h1_c; h3_c <= h2_c;
-                        h4_c <= h3_c;   h5_c <= h4_c; h6_c <= h5_c; h7_c <= h6_c;
-                        a_a  <= ref_ha; b_a  <= a_a;  c_a  <= b_a;  d_a  <= c_a;
-                        e_a  <= d_a;    f_a  <= e_a;  g_a  <= f_a;  h_a  <= g_a;
-                        a_b  <= ref_hb; b_b  <= a_b;  c_b  <= b_b;  d_b  <= c_b;
-                        e_b  <= d_b;    f_b  <= e_b;  g_b  <= f_b;  h_b  <= g_b;
-                        a_c  <= ref_hc; b_c  <= a_c;  c_c  <= b_c;  d_c  <= c_c;
-                        e_c  <= d_c;    f_c  <= e_c;  g_c  <= f_c;  h_c  <= g_c;
-                    end
-                    if (load_idx == 4'd15) begin
-                        nib_idx <= 3'd0;
-                        st <= (jitter_cnt != 3'd0) ? ST_JITTER : ST_CH0;
-                    end else begin
-                        load_idx <= load_idx + 4'd1;
-                    end
+                    t1_a <= blk_word_a;
+                    t1_b <= blk_word_b;
+                    t1_c <= blk_word_c;
+                    if (load_idx == 4'd15) st <= ST_LOAD_FLUSH;
+                    else                   load_idx <= load_idx + 4'd1;
+                end
+
+                ST_LOAD_FLUSH: begin
+                    t1_a    <= 32'd0;
+                    t1_b    <= 32'd0;
+                    t1_c    <= 32'd0;
+                    nib_idx <= 3'd0;
+                    st      <= (jitter_cnt != 3'd0) ? ST_JITTER : ST_CH0;
                 end
 
                 ST_JITTER: begin
@@ -557,10 +608,6 @@ module ironse03_sha256_masked (
                 ST_ADD_T1_W:   if (add_done) begin t1_a <= add_ref_a; t1_b <= add_ref_b; t1_c <= add_ref_c; add_stg <= 4'd0; nib_idx <= 3'd0; cin_a <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0; st <= ST_ADD_E_NEXT; end
 
                 ST_ADD_E_NEXT: if (add_done) begin
-                    h_a <= g_a;       h_b <= g_b;       h_c <= g_c;
-                    g_a <= f_a;       g_b <= f_b;       g_c <= f_c;
-                    f_a <= e_a;       f_b <= e_b;       f_c <= e_c;
-                    e_a <= add_ref_a; e_b <= add_ref_b; e_c <= add_ref_c;
                     add_stg <= 4'd0; nib_idx <= 3'd0; cin_a <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
                     st <= ST_MAJ0;
                 end
@@ -613,10 +660,6 @@ module ironse03_sha256_masked (
                 ST_ADD_S0_MAJ: if (add_done) begin tmp_a <= add_ref_a; tmp_b <= add_ref_b; tmp_c <= add_ref_c; add_stg <= 4'd0; nib_idx <= 3'd0; cin_a <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0; st <= ST_ADD_A_NEXT; end
 
                 ST_ADD_A_NEXT: if (add_done) begin
-                    d_a <= c_a;       d_b <= c_b;       d_c <= c_c;
-                    c_a <= b_a;       c_b <= b_b;       c_c <= b_c;
-                    b_a <= a_a;       b_b <= a_b;       b_c <= a_c;
-                    a_a <= add_ref_a; a_b <= add_ref_b; a_c <= add_ref_c;
                     add_stg <= 4'd0; nib_idx <= 3'd0; cin_a <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
                     st <= ST_ADD_W1;
                 end
@@ -625,10 +668,6 @@ module ironse03_sha256_masked (
                 ST_ADD_W2:     if (add_done) begin tmp_a <= add_ref_a; tmp_b <= add_ref_b; tmp_c <= add_ref_c; add_stg <= 4'd0; nib_idx <= 3'd0; cin_a <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0; st <= ST_ADD_W3;     end
 
                 ST_ADD_W3: if (add_done) begin
-                    for (i = 0; i < 15; i = i + 1) begin W_a[i] <= W_a[i+1]; W_b[i] <= W_b[i+1]; W_c[i] <= W_c[i+1]; end
-                    W_a[15]  <= add_ref_a;
-                    W_b[15]  <= add_ref_b;
-                    W_c[15]  <= add_ref_c;
                     add_stg  <= 4'd0;
                     nib_idx  <= 3'd0;
                     cin_a    <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
@@ -650,16 +689,6 @@ module ironse03_sha256_masked (
                     add_stg  <= 4'd0;
                     nib_idx  <= 3'd0;
                     cin_a    <= 1'b0; cin_b <= 1'b0; cin_c <= 1'b0;
-                    // Wave 12B: Cyclic right-shift accumulate (h7+h -> h0, h0..h6 -> h1..h7, a..g -> b..h!)
-                    h0_a <= add_sum_a; h1_a <= h0_a; h2_a <= h1_a; h3_a <= h2_a;
-                    h4_a <= h3_a;      h5_a <= h4_a; h6_a <= h5_a; h7_a <= h6_a;
-                    h0_b <= add_sum_b; h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b;
-                    h4_b <= h3_b;      h5_b <= h4_b; h6_b <= h5_b; h7_b <= h6_b;
-                    h0_c <= add_sum_c; h1_c <= h0_c; h2_c <= h1_c; h3_c <= h2_c;
-                    h4_c <= h3_c;      h5_c <= h4_c; h6_c <= h5_c; h7_c <= h6_c;
-                    b_a  <= a_a;  c_a <= b_a; d_a <= c_a; e_a <= d_a; f_a <= e_a; g_a <= f_a; h_a <= g_a;
-                    b_b  <= a_b;  c_b <= b_b; d_b <= c_b; e_b <= d_b; f_b <= e_b; g_b <= f_b; h_b <= g_b;
-                    b_c  <= a_c;  c_c <= b_c; d_c <= c_c; e_c <= d_c; f_c <= e_c; g_c <= f_c; h_c <= g_c;
                     if (fin_idx == 3'd7) st <= ST_UNMASK;
                     else                 fin_idx <= fin_idx + 3'd1;
                 end

@@ -88,6 +88,10 @@ module ironse03_spi_slave (
                                     : rx_byte;
     wire [7:0] crc_next = crc8_step(crc_in, crc_data);
 
+    // Wave 13B: Single factored 2-bit op for spi_buf[447:0] (collapses 15 nested 448-bit muxes!)
+    reg [1:0] buf_op; // 0=HOLD, 1=ZERO, 2=SHL8, 3=LOAD_RESP
+    reg [7:0] buf_in_b;
+
     always @(posedge clk) begin
         if (!rst_n) begin
             sck_s <= 3'd0; cs_s <= 3'b111; mosi_s <= 2'd0;
@@ -100,6 +104,8 @@ module ironse03_spi_slave (
             t_st <= T_IDLE; t_rem <= 6'd0; t_status <= 8'd0; t_len_b <= 8'd0; t_crc <= 8'd0;
             resp_pend <= 1'b0; wipe_d <= 1'b0;
         end else begin
+            buf_op   = 2'd0;
+            buf_in_b = 8'd0;
             sck_s  <= {sck_s[1:0], spi_sck};
             cs_s   <= {cs_s[1:0], spi_cs_n};
             mosi_s <= {mosi_s[0], spi_mosi};
@@ -128,7 +134,7 @@ module ironse03_spi_slave (
                     t_st      <= T_IDLE;
                     t_rem     <= 6'd0;
                     tx_sh     <= 8'h00;
-                    spi_buf   <= 448'd0;
+                    buf_op     = 2'd1;
                 end
             end else begin
                 if (sck_rise) begin
@@ -156,9 +162,9 @@ module ironse03_spi_slave (
                                 T_ST:  begin tx_sh <= t_status; t_crc <= crc_next; t_st <= T_LEN; end
                                 T_LEN: begin tx_sh <= t_len_b;  t_crc <= crc_next; t_st <= (t_rem == 6'd0) ? T_CRC : T_PAY; end
                                 T_PAY: begin
-                                    tx_sh   <= spi_buf[447:440];
-                                    t_crc   <= crc_next;
-                                    spi_buf <= {spi_buf[439:0], 8'd0};
+                                    tx_sh  <= spi_buf[447:440];
+                                    t_crc  <= crc_next;
+                                    buf_op  = 2'd2; buf_in_b = 8'd0;
                                     if (t_rem <= 6'd1) t_st <= T_CRC;
                                     else t_rem <= t_rem - 6'd1;
                                 end
@@ -182,7 +188,7 @@ module ironse03_spi_slave (
                     end
                     p_st <= P_SYNC1;
                 end else begin
-                    spi_buf   <= {spi_buf[439:0], 8'd0};
+                    buf_op     = 2'd2; buf_in_b = 8'd0;
                     align_rem <= align_rem - 6'd1;
                 end
             end else if (rx_byte_ok && !cmd_pending && !cmd_valid && !resp_ready) begin
@@ -196,13 +202,13 @@ module ironse03_spi_slave (
                             p_len   <= rx_byte[5:0];
                             p_rem   <= rx_byte[5:0];
                             p_crc   <= crc_next;
-                            spi_buf <= 448'd0;
+                            buf_op   = 2'd1;
                             p_st    <= (rx_byte == 8'd0) ? P_CRC : P_PAY;
                         end
                     end
                     P_PAY: begin
-                        spi_buf <= {spi_buf[439:0], rx_byte};
-                        p_crc   <= crc_next;
+                        buf_op  = 2'd2; buf_in_b = rx_byte;
+                        p_crc  <= crc_next;
                         if (p_rem <= 6'd1) p_st <= P_CRC;
                         else p_rem <= p_rem - 6'd1;
                     end
@@ -221,7 +227,7 @@ module ironse03_spi_slave (
                 t_status    <= resp_status;
                 t_len_b     <= {2'd0, resp_len};
                 t_rem       <= resp_len;
-                spi_buf     <= resp_data;
+                buf_op       = 2'd3;
                 t_crc       <= 8'd0;
                 tx_sh       <= 8'h00;
                 t_st        <= T_IDLE;
@@ -234,7 +240,7 @@ module ironse03_spi_slave (
             if (wipe && !wipe_d) begin
                 t_st           <= T_IDLE;
                 t_rem          <= 6'd0;
-                spi_buf        <= 448'd0;
+                buf_op          = 2'd1;
                 tx_sh          <= 8'd0;
                 if (resp_valid && resp_len == 6'd0) begin
                     t_status  <= resp_status;
@@ -252,6 +258,12 @@ module ironse03_spi_slave (
                 cmd_pending    <= 1'b0;
                 cmd_valid      <= 1'b0;
             end
+            case (buf_op)
+                2'd1: spi_buf <= 448'd0;
+                2'd2: spi_buf <= {spi_buf[439:0], buf_in_b};
+                2'd3: spi_buf <= resp_data;
+                default: ;
+            endcase
         end
     end
 endmodule

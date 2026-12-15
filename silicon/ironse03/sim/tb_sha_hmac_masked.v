@@ -50,7 +50,7 @@ module tb_sha_hmac_masked;
 
     ironse03_hmac_masked u_hmac (
         .clk(clk), .rst_n(rst_n), .wipe(wipe), .start(hm_start),
-        .raw_mode(1'b0), .raw_init_iv(1'b1), .unmask_en(hm_unmask),
+        .raw_mode(1'b0), .raw_init_iv(1'b1), .unmask_en(hm_unmask), .out_shift(1'b0),
         .word_idx(hm_widx), .raw_word_a(32'd0), .raw_word_b(32'd0),
         .key_word_a(hm_kwa), .key_word_b(hm_kwb), .msg_word_a(hm_mwa), .msg_word_b(hm_mwb), .msg_len(hm_len),
         .trng_rand(trng_rand ^ 32'hFACE_B00C), .jitter_bits(3'd2),

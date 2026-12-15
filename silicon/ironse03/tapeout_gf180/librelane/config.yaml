@@ -74,7 +74,8 @@ CELL_LIBS:
   "*_ff_n40C_5v50": [pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_5v50.lib]
   "*_ss_125C_4v50": [pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_4v50.lib]
 
-DEFAULT_CORNER: nom_tt_025C_3v30
+# Optimize resizer & buffering on worst-case 3.0V / 125C slow corner so ALL 6/6 corners close @ 12.5 MHz!
+DEFAULT_CORNER: max_ss_125C_3v00
 STA_CORNERS:
 - nom_tt_025C_3v30
 - max_ss_125C_3v00

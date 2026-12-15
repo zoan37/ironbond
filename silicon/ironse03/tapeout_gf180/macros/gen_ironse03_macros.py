@@ -23,8 +23,10 @@ L_PPLUS      = (31, 0)
 L_NPLUS      = (32, 0)
 L_CONTACT    = (33, 0)
 L_METAL1     = (34, 0)
+L_METAL1_BLK = (34, 5)
 L_VIA1       = (35, 0)
 L_METAL2     = (36, 0)
+L_METAL2_BLK = (36, 5)
 L_METAL2_LBL = (36, 10)
 L_VIA2       = (38, 0)
 L_METAL3     = (42, 0)
@@ -324,11 +326,11 @@ def build_plfuse_macro():
     ly.dbu = 0.001
     top = ly.create_cell(name)
 
-    # Single EF.01-EF.20 compliant PLFUSE leaf cell:
-    #   Cathode POLY2: 1.84 x 2.26 um [0.00..1.84, 0.00..2.26], 4 contacts >= 0.155 um from PLFUSE
-    #   PLFUSE link:   0.18 x 1.26 um [0.83..1.01, 2.26..3.52], zero M1/M2/contact overlap
-    #   Anode POLY2:   1.06 x 2.43 um [0.39..1.45, 3.52..5.95], exact LVS_SOURCE overlap, 4 contacts >= 0.140 um
-    #   EFUSE_MK + PPLUS: [-0.20..2.04, -0.20..6.15] (spaced >= 0.26 um at 2.60 x 6.80 um pitch!)
+    # Single EF.01-EF.22b compliant PLFUSE leaf cell (exact GF180MCU foundry dimensions!):
+    #   Cathode POLY2: 2.26(W) x 1.84(L) um [0.00..2.26, 0.00..1.84], 4 contacts >= 0.155 um from PLFUSE
+    #   PLFUSE link:   0.18(W) x 1.26(L) um [1.04..1.22, 1.84..3.10], EF.22a=1.04 um, EF.22b=0.44 um
+    #   Anode POLY2:   1.06(W) x 2.43(L) um [0.60..1.66, 3.10..5.53], exact LVS_SOURCE overlap, EF.21=5.53 um
+    #   EFUSE_MK + PPLUS: [-0.20..2.46, -0.20..5.73] (spaced >= 0.26 um at 3.00 x 6.40 um pitch!)
     leaf = ly.create_cell("gf180_plfuse_bit")
     li_poly = ly.layer(*L_POLY2)
     li_plf  = ly.layer(*L_PLFUSE)
@@ -337,42 +339,48 @@ def build_plfuse_macro():
     li_lvss = ly.layer(*L_LVS_SOURCE)
     li_cont = ly.layer(*L_CONTACT)
     li_m1   = ly.layer(*L_METAL1)
+    li_m1b  = ly.layer(*L_METAL1_BLK)
+    li_m2b  = ly.layer(*L_METAL2_BLK)
 
-    # Cathode + Link + Anode on POLY2
-    leaf.shapes(li_poly).insert(box_um(0.00, 0.00, 1.84, 2.26))
-    leaf.shapes(li_poly).insert(box_um(0.83, 2.26, 1.01, 3.52))
-    leaf.shapes(li_poly).insert(box_um(0.39, 3.52, 1.45, 5.95))
+    # Cathode + Link + Anode on POLY2 (total length 1.84 + 1.26 + 2.43 = 5.53 um exact!)
+    leaf.shapes(li_poly).insert(box_um(0.00, 0.00, 2.26, 1.84))
+    leaf.shapes(li_poly).insert(box_um(1.04, 1.84, 1.22, 3.10))
+    leaf.shapes(li_poly).insert(box_um(0.60, 3.10, 1.66, 5.53))
     # Exact PLFUSE marker (0.18 x 1.26 um)
-    leaf.shapes(li_plf).insert(box_um(0.83, 2.26, 1.01, 3.52))
+    leaf.shapes(li_plf).insert(box_um(1.04, 1.84, 1.22, 3.10))
     # Exact LVS_SOURCE on anode (1.06 x 2.43 um)
-    leaf.shapes(li_lvss).insert(box_um(0.39, 3.52, 1.45, 5.95))
-    # Enclosing EFUSE_MK per bit (2.24 x 6.35 um -> 0.36 um X space, 0.45 um Y space >= 0.26 um EF.17!)
+    leaf.shapes(li_lvss).insert(box_um(0.60, 3.10, 1.66, 5.53))
+    # Enclosing EFUSE_MK per bit (2.66 x 5.93 um -> 0.34 um X space, 0.47 um Y space >= 0.26 um EF.17!)
     # PPLUS drawn as one continuous bank sheet below -> 0 PP.2 Pplus spacing violations!
-    leaf.shapes(li_efmk).insert(box_um(-0.20, -0.20, 2.04, 6.15))
-    # Exactly 4 contacts (0.22 x 0.22 um) in cathode (top edge y=1.80 -> 0.46 um >= 0.155 um EF.12!)
-    for cx in (0.45, 1.17):
-        for cy in (0.50, 1.58):
+    leaf.shapes(li_efmk).insert(box_um(-0.20, -0.20, 2.46, 5.73))
+    # Exactly 4 contacts (0.22 x 0.22 um) in cathode (top edge y=1.40 -> 0.44 um >= 0.155 um EF.12!)
+    for cx in (0.50, 1.54):
+        for cy in (0.40, 1.18):
             leaf.shapes(li_cont).insert(box_um(cx, cy, cx + 0.22, cy + 0.22))
-    leaf.shapes(li_m1).insert(box_um(0.30, 0.35, 1.54, 1.95))
-    # Exactly 4 contacts (0.22 x 0.22 um) in anode (bottom edge y=3.95 -> 0.43 um >= 0.140 um EF.13!)
-    for cx in (0.56, 1.06):
-        for cy in (3.95, 5.10):
+    leaf.shapes(li_m1).insert(box_um(0.35, 0.25, 1.91, 1.55))
+    # Exactly 4 contacts (0.22 x 0.22 um) in anode (bottom edge y=3.53 -> 0.43 um >= 0.140 um EF.13!)
+    for cx in (0.77, 1.27):
+        for cy in (3.53, 4.68):
             leaf.shapes(li_cont).insert(box_um(cx, cy, cx + 0.22, cy + 0.22))
-    leaf.shapes(li_m1).insert(box_um(0.45, 3.80, 1.40, 5.48))
+    leaf.shapes(li_m1).insert(box_um(0.66, 3.38, 1.60, 5.06))
 
-    # One bank: 64 cols x 32 rows = 2,048 PLFUSE bits (166.4 x 217.6 um) + continuous PPLUS sheet!
+    # One bank: 64 cols x 32 rows = 2,048 PLFUSE bits (191.66 x 204.33 um) + continuous PPLUS sheet
+    # + Metal1_BLK (34/5) & Metal2_BLK (36/5) keepouts so KLayout.Filler NEVER drops M1/M2 dummy fill
+    # on top of PLFUSE links (EF.18 / EF.19 clean even with Metal2_ignore_active=True)!
     bank = ly.create_cell("gf180_plfuse_bank2k")
     bank.insert(pya.CellInstArray(
         leaf.cell_index(), pya.Trans(0, 0),
-        pya.Vector(um(2.60), 0), pya.Vector(0, um(6.80)), 64, 32
+        pya.Vector(um(3.00), 0), pya.Vector(0, um(6.40)), 64, 32
     ))
-    bank.shapes(li_pp).insert(box_um(-0.50, -0.50, 63 * 2.60 + 2.34, 31 * 6.80 + 6.45))
+    bank.shapes(li_pp).insert(box_um(-0.50, -0.50, 63 * 3.00 + 2.76, 31 * 6.40 + 6.03))
+    bank.shapes(li_m1b).insert(box_um(-2.00, -2.00, 63 * 3.00 + 4.26, 31 * 6.40 + 7.53))
+    bank.shapes(li_m2b).insert(box_um(-2.00, -2.00, 63 * 3.00 + 4.26, 31 * 6.40 + 7.53))
 
     # 4 x 4 grid of banks = 16 x 2,048 = 32,768 REAL physical PLFUSE links!
-    # Generous 90 um driver/decoder/guard channels between banks (>2.73 um EF.20 keepout!)
+    # Generous 72 um (X) / 105 um (Y) driver/decoder/guard channels between banks (>> 2.73 um EF.20 keepout!)
     top.insert(pya.CellInstArray(
         bank.cell_index(), pya.Trans(um(60.0), um(50.0)),
-        pya.Vector(um(256.0), 0), pya.Vector(0, um(310.0)), 4, 4
+        pya.Vector(um(264.0), 0), pya.Vector(0, um(310.0)), 4, 4
     ))
 
     pins = [("clk", "INPUT")] + [(f"addr[{i}]", "INPUT") for i in range(16)] + [
