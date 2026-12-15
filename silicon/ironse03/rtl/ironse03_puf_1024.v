@@ -20,6 +20,12 @@ module ironse03_puf_1024 #(
     input  wire        rst_n,
     input  wire        wipe,
     input  wire        start,          // Pulse high to run a full 1,024-pair scan
+`ifdef FORMAL
+`ifndef FORMAL_PUF_SILICON
+`define PUF_USE_ABSTRACT_FORMAL
+`endif
+`endif
+
 `ifdef SIMULATION
     input  wire [15:0] sim_noise_mask, // Optional testbench noise injection seed
     input  wire [5:0]  sim_flip_cnt,   // Optional deterministic flips per 255-bit block (0..20)
@@ -32,6 +38,12 @@ module ironse03_puf_1024 #(
     output reg         bit_stable,     // 1 iff all 5 rounds agreed (zero flips)
     output reg  [15:0] bit_margin      // Min |cnt_a - cnt_b| across all 5 rounds
 );
+
+`ifdef FORMAL
+`ifndef FORMAL_PUF_SILICON
+`define PUF_USE_ABSTRACT_FORMAL
+`endif
+`endif
 
 `ifdef SIMULATION
     // Deterministic 1,024-bit synthetic silicon PUF with controllable margin & noise injection
@@ -93,7 +105,7 @@ module ironse03_puf_1024 #(
         end
     end
 
-`elsif FORMAL
+`elsif PUF_USE_ABSTRACT_FORMAL
     (* anyseq *) wire        sym_bit;
     (* anyseq *) wire        sym_stable;
     (* anyseq *) wire [15:0] sym_margin;
@@ -155,6 +167,11 @@ module ironse03_puf_1024 #(
     reg [2:0]  vote_ones;
     reg [15:0] min_margin_q;
 
+`ifdef FORMAL_PUF_SILICON
+    // Symbolic async RO ripple counter outputs for unbounded abc pdr proof of exact silicon FSM!
+    (* anyseq *) wire [15:0] cnt_a_raw;
+    (* anyseq *) wire [15:0] cnt_b_raw;
+`else
     // 32 rows x 32 cols = 1,024 matched 7-stage RO pairs (Wave 10A: quiescent-0 inv_1 isolation
     // eliminates 2,112 redundant output-gating ANDs + 1,024 3-input enable legs + 4,096 iso transistors!)
     wire [31:0] row_out_a, row_out_b;
@@ -187,6 +204,7 @@ module ironse03_puf_1024 #(
             ironse03_tff_async u_cb (.clk_in(~cnt_b_raw[d-1]), .rst_n(div_rst_n_q), .q(cnt_b_raw[d]));
         end
     endgenerate
+`endif
 
     // Exact 17-bit signed difference prevents wraparound when |cnt_a - cnt_b| >= 32768
     wire [16:0] cnt_diff   = {1'b0, cnt_a_raw} - {1'b0, cnt_b_raw};
@@ -316,6 +334,95 @@ module ironse03_puf_1024 #(
             end
         end
     end
+
+`ifdef FORMAL_PUF_SILICON
+    reg       f_past_valid;
+    reg [3:0] f_arm_cnt;
+    reg [3:0] f_settle_cnt;
+    initial begin
+        f_past_valid = 1'b0;
+        f_arm_cnt    = 4'd0;
+        f_settle_cnt = 4'd0;
+    end
+    always @(posedge clk) begin
+        f_past_valid <= 1'b1;
+        if (!rst_n || wipe) begin
+            f_arm_cnt    <= 4'd0;
+            f_settle_cnt <= 4'd0;
+        end else begin
+            // Consecutive cycles with div_rst_n_q==1 && ro_run_q==0
+            if (div_rst_n_q && !ro_run_q) begin
+                f_arm_cnt    <= (f_arm_cnt    == 4'd15) ? 4'd15 : (f_arm_cnt    + 4'd1);
+                f_settle_cnt <= (f_settle_cnt == 4'd15) ? 4'd15 : (f_settle_cnt + 4'd1);
+            end else begin
+                f_arm_cnt    <= 4'd0;
+                f_settle_cnt <= 4'd0;
+            end
+        end
+    end
+
+    always @(posedge clk) begin
+        if (!f_past_valid) begin
+            assume(!rst_n);
+        end else begin
+            // P1: Zero simultaneous RO contention (<=1 row and <=1 col selected at ALL times t=0..inf!)
+            assert((row_sel_q & (row_sel_q - 32'd1)) == 32'd0);
+            assert((col_sel_q & (col_sel_q - 32'd1)) == 32'd0);
+
+            // P2: Strict oscillator gating (ROs can ONLY oscillate during PH_RUN with div_rst_n_q==1!)
+            if (ro_run_q) begin
+                assert(busy);
+                assert(phase == PH_RUN);
+                assert(div_rst_n_q);
+                assert(row_sel_q != 32'd0);
+                assert(col_sel_q != 32'd0);
+                assert(!done_pend);
+            end
+
+            // P3: Glitch-free counter release (div_rst_n_q high & RO off for 4 full PH_ARM cycles before RO starts!)
+            if (ro_run_q && !$past(ro_run_q)) begin
+                assert(f_arm_cnt >= 4'd4);
+            end
+
+            // P4: Glitch-free static counter capture (RO stopped >= 6 full PH_SETTLE cycles before sampling!)
+            if (bit_valid) begin
+                assert(f_settle_cnt >= 4'd6);
+                assert(!ro_run_q);
+            end
+
+            // P5: Strict 1-cycle zeroize & oscillator halt on reset or tamper wipe!
+            if ($past(!rst_n) || $past(wipe)) begin
+                assert(!busy && !done && !bit_valid && !ro_run_q && !div_rst_n_q);
+                assert(row_sel_q == 32'd0 && col_sel_q == 32'd0);
+                assert(!bit_val && !bit_stable && bit_margin == 16'd0);
+            end
+
+            // P6: Zero idle oscillator activity and mutually exclusive done/bit_valid
+            if (!busy) begin
+                assert(!ro_run_q);
+                assert(row_sel_q == 32'd0 && col_sel_q == 32'd0);
+            end
+            assert(!(done && bit_valid));
+
+            // P7: Strict 1-cycle done pulse only after pair 1023 completes
+            if (done) begin
+                assert(!busy && !bit_valid && pair_idx == 10'd1023);
+                assert($past(done_pend) && !$past(done));
+            end
+
+            // P8: Exact 5-round majority vote & stability semantics
+            if (bit_valid) begin
+                assert(bit_val    == ($past(next_ones) >= MAJ_THRESH));
+                assert(bit_stable == ($past(next_ones) == 3'd0 || $past(next_ones) == VOTE_ROUNDS));
+            end
+
+            // Covers: reach stable 1, unstable noisy bit, and multi-pair progression
+            cover(bit_valid && bit_stable && bit_val && pair_idx == 10'd0);
+            cover(bit_valid && !bit_stable && pair_idx == 10'd0);
+            cover(bit_valid && pair_idx == 10'd1);
+        end
+    end
+`endif
 `endif
 endmodule
 

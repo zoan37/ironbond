@@ -418,10 +418,10 @@ module ironse03_vault_lockstep #(
     wire [254:0] puf_b1 = stage1[254:0];
     wire [254:0] puf_b2 = stage2[254:0];
 
-    // Direct combinational BCH & PLFUSE helper feeds (ZERO duplicate FFs!)
+    // Direct combinational BCH & PLFUSE helper feeds (Wave 11: cyclic-rotated stage0/syn_b0 -> ZERO 3:1 wide muxes!)
     assign bch_mode_decode   = ~enroll_m;
-    assign bch_word_in       = (blk_idx == 2'd0) ? puf_b0 : (blk_idx == 2'd1) ? puf_b1 : puf_b2;
-    assign bch_syn_in        = (blk_idx == 2'd0) ? syn_b0 : (blk_idx == 2'd1) ? syn_b1 : syn_b2;
+    assign bch_word_in       = puf_b0;
+    assign bch_syn_in        = syn_b0;
     assign ef_helper_hash_in = hlp_hash_calc;
 
     // ------------------------------------------------------------------------
@@ -1326,17 +1326,11 @@ module ironse03_vault_lockstep #(
                         mkey_a <= 256'd0; mkey_b <= 256'd0; pin_hash_a <= 256'd0;
                         set_fsm(S_IDLE);
                     end else begin
-                        if (enroll_m) begin
-                            case (blk_idx)
-                                2'd0: mkey_b[255:132] <= bch_syn_out; // syn_b0
-                                2'd1: mkey_b[131:8]   <= bch_syn_out; // syn_b1
-                                default: begin
-                                    mkey_b[7:0]       <= bch_syn_out[123:116]; // syn_b2[123:116]
-                                    pin_hash_a[115:0] <= bch_syn_out[115:0];   // syn_b2[115:0]
-                                end
-                            endcase
-                        end else begin
-                            puf_b_op = 2'd3;
+                        // Wave 11: cyclic-rotate 3 BCH word blocks + 3 syndrome blocks on every bch_done
+                        // (after 3 passes blk_idx=0,1,2 every block lands back in its exact original register!)
+                        puf_b_op = 2'd3;
+                        {mkey_b, pin_hash_a[115:0]} <= {syn_b1, syn_b2, enroll_m ? bch_syn_out : syn_b0};
+                        if (!enroll_m) begin
                             total_bch_err <= total_bch_err + {3'd0, bch_err_count};
                         end
                         if (blk_idx == 2'd2) begin
@@ -1903,11 +1897,9 @@ module ironse03_vault_lockstep #(
                         stage0 <= {1'b0, stage1[0],   stage0[254:1]};
                     end
                     default: begin
-                        case (blk_idx)
-                            2'd0:    stage0 <= {1'b0, bch_word_out};
-                            2'd1:    stage1 <= {1'b0, bch_word_out};
-                            default: stage2 <= {1'b0, bch_word_out};
-                        endcase
+                        stage0 <= stage1;
+                        stage1 <= stage2;
+                        stage2 <= enroll_m ? stage0 : {1'b0, bch_word_out};
                     end
                 endcase
             end else begin

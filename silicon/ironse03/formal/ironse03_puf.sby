@@ -1,0 +1,22 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+prove: depth 64
+cover: mode cover
+cover: depth 120
+
+[engines]
+prove: abc pdr
+cover: smtbmc z3
+
+[script]
+read -formal -DFORMAL_PUF_SILICON ironse03_puf_1024.v
+prove: chparam -set WIN_CYCLES 4 -set VOTE_ROUNDS 5 ironse03_puf_1024
+cover: chparam -set WIN_CYCLES 1 -set VOTE_ROUNDS 3 ironse03_puf_1024
+prep -top ironse03_puf_1024
+
+[files]
+../rtl/ironse03_puf_1024.v
