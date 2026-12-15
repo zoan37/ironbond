@@ -260,14 +260,23 @@ module ironse03_antifuse_ctrl #(
                 end
 
                 ST_BLOW_PLS: begin
-                    phy_addr          <= target_addr;
-                    phy_prog_en       <= 1'b1;
-                    phy_margin_strict <= 1'b0;
-                    if (pulse_cnt <= 11'd1) begin
-                        pulse_cnt <= COOL_CYC;
-                        st        <= ST_BLOW_COOL;
+                    // Formal-proved TOCTOU interlock: abort HV immediately if lock/mode changes mid-pulse!
+                    if ((cur_op == OP_BURN_QA && paired_lock) || (cur_op == OP_BURN_CTR && !mode_antifuse)) begin
+                        phy_prog_en <= 1'b0;
+                        op_busy     <= 1'b0;
+                        op_err      <= 1'b1;
+                        op_done     <= 1'b1;
+                        st          <= ST_IDLE;
                     end else begin
-                        pulse_cnt <= pulse_cnt - 11'd1;
+                        phy_addr          <= target_addr;
+                        phy_prog_en       <= 1'b1;
+                        phy_margin_strict <= 1'b0;
+                        if (pulse_cnt <= 11'd1) begin
+                            pulse_cnt <= COOL_CYC;
+                            st        <= ST_BLOW_COOL;
+                        end else begin
+                            pulse_cnt <= pulse_cnt - 11'd1;
+                        end
                     end
                 end
 

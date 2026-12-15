@@ -1,0 +1,20 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+cover: depth 12
+
+[engines]
+prove: abc pdr
+cover: smtbmc bitwuzla
+
+[script]
+prove: read -formal ironse03_shield_prng.v
+cover: read -formal -DFORMAL_COVER ironse03_shield_prng.v
+prep -top ironse03_shield_prng
+
+[files]
+../rtl/ironse03_shield_prng.v

@@ -1,0 +1,21 @@
+[tasks]
+prove
+cover
+
+[options]
+prove: mode prove
+cover: mode cover
+cover: depth 40
+
+[engines]
+prove: abc pdr
+cover: smtbmc bitwuzla
+
+[script]
+prove: read -formal ironse03_antifuse_ctrl.v ironse03_antifuse_formal.v
+cover: read -formal -DFORMAL_COVER ironse03_antifuse_ctrl.v ironse03_antifuse_formal.v
+prep -top ironse03_antifuse_formal
+
+[files]
+../rtl/ironse03_antifuse_ctrl.v
+ironse03_antifuse_formal.v

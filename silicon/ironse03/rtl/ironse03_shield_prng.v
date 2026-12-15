@@ -68,4 +68,54 @@ module ironse03_shield_prng (
             end
         end
     end
+
+`ifdef FORMAL
+    reg f_past_valid = 1'b0;
+    reg f_any_tamper = 1'b0;
+    always @(posedge clk) begin
+        f_past_valid <= 1'b1;
+        if (!rst_n)
+            f_any_tamper <= 1'b0;
+        else if ((|nir_pd_alarm) || (warm_cnt >= 3'd4 && (rx_d1 != exp_d1)))
+            f_any_tamper <= 1'b1;
+    end
+    always @(*) if (!f_past_valid) assume (!rst_n);
+
+    always @(posedge clk) begin
+        if (f_past_valid && rst_n) begin
+            // P1: Zero-Lockup Proof — ALL 4 independent LFSRs NEVER enter all-zero dead state!
+            assert (lfsr0 != 16'd0);
+            assert (lfsr1 != 17'd0);
+            assert (lfsr2 != 19'd0);
+            assert (lfsr3 != 23'd0);
+            // P2: 0-Cycle Immediate Backside NIR Photodiode Alarm
+            if (|nir_pd_alarm)
+                assert (shield_alarm == 1'b1);
+            // P3: Sticky Permanent Latch — once alarm_q asserts, NEVER clears without !rst_n
+            if ($past(rst_n) && $past(alarm_q))
+                assert (alarm_q == 1'b1 && shield_alarm == 1'b1);
+            // P4: 1-Cycle NIR Latch Proof
+            if ($past(rst_n) && (|$past(nir_pd_alarm)))
+                assert (alarm_q == 1'b1 && shield_alarm == 1'b1);
+            // P5: 1-Cycle Metal5 FIB/Probe Mismatch Latch after 4-cycle warmup
+            if ($past(rst_n) && ($past(warm_cnt) >= 3'd4) && ($past(rx_d1) != $past(exp_d1)))
+                assert (alarm_q == 1'b1 && shield_alarm == 1'b1);
+            // P6: Zero Spurious False Alarm when no NIR and no M5 mismatch occurred
+            if (!f_any_tamper)
+                assert (alarm_q == 1'b0);
+            // P7: Warmup counter saturates cleanly at 4 (zero wraparound)
+            assert (warm_cnt <= 3'd4);
+        end
+    end
+
+`ifdef FORMAL_COVER
+    always @(posedge clk) begin
+        if (f_past_valid && rst_n) begin
+            cover (warm_cnt == 3'd4 && shield_alarm == 1'b0);
+            cover (warm_cnt == 3'd4 && alarm_q == 1'b1 && (nir_pd_alarm == 8'd0));
+            cover (|nir_pd_alarm && shield_alarm);
+        end
+    end
+`endif
+`endif
 endmodule

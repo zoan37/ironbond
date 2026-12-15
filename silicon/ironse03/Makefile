@@ -46,7 +46,10 @@ formal:
 	  sby -f -j 4 ironse03_nvm.sby & p6=$$!; \
 	  sby -f -j 6 ironse03_crypto_arith.sby & p7=$$!; \
 	  sby -f -j 2 ironse03_vbat.sby & p9=$$!; \
-	  wait $$p1 && wait $$p2 && wait $$p3 && wait $$p4 && wait $$p5 && wait $$p6 && wait $$p7 && wait $$p8 && wait $$p9)
+	  sby -f -j 2 ironse03_spi_proto.sby & p10=$$!; \
+	  sby -f -j 2 ironse03_shield_prng.sby & p11=$$!; \
+	  sby -f -j 2 ironse03_antifuse.sby & p12=$$!; \
+	  wait $$p1 && wait $$p2 && wait $$p3 && wait $$p4 && wait $$p5 && wait $$p6 && wait $$p7 && wait $$p8 && wait $$p9 && wait $$p10 && wait $$p11 && wait $$p12)
 
 GF180_LIB ?= /work/gf180_tt_5v00.lib
 
@@ -55,4 +58,4 @@ synth:
 
 clean:
 	rm -rf /tmp/tb_puf_bch /tmp/tb_efuse_vbat /tmp/tb_sha_hmac /tmp/tb_ironse03 /tmp/obj_tb_ironse03
-	rm -rf formal/ironse03_vault_* formal/ironse03_system_* formal/ironse03_ift_* formal/ironse03_fi_* formal/ironse03_fi2_* formal/ironse03_spi_* formal/ironse03_nvm_* formal/ironse03_crypto_arith_* formal/ironse03_vbat_*
+	rm -rf formal/ironse03_vault_* formal/ironse03_system_* formal/ironse03_ift_* formal/ironse03_fi_* formal/ironse03_fi2_* formal/ironse03_spi_* formal/ironse03_nvm_* formal/ironse03_crypto_arith_* formal/ironse03_vbat_* formal/ironse03_shield_prng_* formal/ironse03_antifuse_*
