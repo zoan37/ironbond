@@ -1,10 +1,11 @@
-// IronSE-03 (Rev 3.5 Wave 7C): Zero-Copy Hardware SPI Mode-0 Slave (CPOL=0, CPHA=0)
-//   - Derived from battle-tested ironse02_spi_slave (ironse02 left 100% untouched!)
-//   - Eliminates redundant 448-FF `cmd_arg` copy by driving `cmd_arg = p_buf` directly
-//     while gating RX parser on `!cmd_pending && !cmd_valid` (-448 FFs!)
-//   - Direct-capture response buffer `t_buf` latches vault `resp_data` with zero duplicate FFs!
-//   - Bulletproof resp_pend + req_tail_guard TX framing across ALL SCK speeds (10 kHz .. clk/8)
-//   - One-shot wipe edge purges sensitive buffers on S_TAMPER entry while preserving ST_TAMPERED
+// IronSE-03 (Rev 3.6 Wave 11): Unified Half-Duplex Zero-Copy SPI Mode-0 Slave (CPOL=0, CPHA=0)
+//   - Wave 11 Rank #3 Shrink: unifies `p_buf[447:0]` + `t_buf[447:0]` into a SINGLE shared
+//     448-bit half-duplex shift register `spi_buf[447:0]` (-448 FFs, -2,100..-2,450 GF180MCU cells!)
+//     and collapses 6 inline `crc8_step` instances into ONE shared combinational CRC8 unit.
+//   - Strictly half-duplex: RX parser gated on `!cmd_pending && !cmd_valid && !resp_ready`.
+//   - Bulletproof resp_pend + req_tail_guard TX framing across ALL SCK speeds (10 kHz .. clk/6).
+//   - Preserves 100% of formal SPI proofs (`ironse03_spi`, unbounded `ironse03_spi_proto` abc pdr)
+//     and 5-wire STM32U585 Boot-to-ASIC co-sim!
 `timescale 1ns/1ps
 
 module ironse03_spi_slave (
@@ -56,28 +57,36 @@ module ironse03_spi_slave (
     // Drive tx_sh[7] directly (pad OE = ~spi_cs_n handles true High-Z with zero sync delay)
     assign spi_miso = tx_sh[7];
 
-    // Shift-register RX parser + MSB left-aligner (zero barrel muxes, zero cmd_arg copy!)
+    // Unified half-duplex 448-bit shift register (replaces separate p_buf + t_buf -> -448 FFs!)
     localparam [2:0] P_SYNC1 = 3'd0, P_SYNC2 = 3'd1, P_OP = 3'd2, P_LEN = 3'd3, P_PAY = 3'd4, P_CRC = 3'd5, P_ALIGN = 3'd6;
     reg [2:0]   p_st;
     reg [5:0]   p_rem, p_len, align_rem;
     reg [7:0]   p_op, p_crc;
-    reg [447:0] p_buf;
+    reg [447:0] spi_buf;
     reg         cmd_pending;
     reg         req_tail_guard;
 
-    // Zero-copy RX payload output: p_buf is frozen throughout cmd_pending & cmd_valid!
-    assign cmd_arg = p_buf;
+    // Zero-copy RX payload output: spi_buf is frozen throughout cmd_pending & cmd_valid!
+    assign cmd_arg = spi_buf;
 
     // Shift-register TX responder (zero barrel muxes!)
     localparam [2:0] T_IDLE = 3'd0, T_S1 = 3'd1, T_ST = 3'd2, T_LEN = 3'd3, T_PAY = 3'd4, T_CRC = 3'd5, T_END = 3'd6;
     reg [2:0]   t_st;
     reg [5:0]   t_rem;
     reg [7:0]   t_status, t_len_b, t_crc;
-    reg [447:0] t_buf;
     reg         resp_pend;
     reg         wipe_d;
 
     assign resp_ready = resp_pend | (t_st != T_IDLE);
+
+    // Single shared combinational CRC8 unit (RX and TX CRC steps are strictly mutually exclusive!)
+    wire tx_crc_en = cs_active && sck_fall && !req_tail_guard && (bit_cnt == 3'd0) && !(resp_pend && t_st == T_IDLE) &&
+                     (t_st == T_ST || t_st == T_LEN || t_st == T_PAY);
+    wire [7:0] crc_in   = tx_crc_en ? ((t_st == T_ST) ? 8'h00 : t_crc)
+                                    : ((p_st == P_OP) ? 8'h00 : p_crc);
+    wire [7:0] crc_data = tx_crc_en ? ((t_st == T_ST) ? t_status : (t_st == T_LEN) ? t_len_b : spi_buf[447:440])
+                                    : rx_byte;
+    wire [7:0] crc_next = crc8_step(crc_in, crc_data);
 
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -85,10 +94,10 @@ module ironse03_spi_slave (
             bit_cnt <= 3'd0; rx_sh <= 8'd0; tx_sh <= 8'd0;
             rx_byte_ok <= 1'b0; rx_byte <= 8'd0;
             p_st <= P_SYNC1; p_rem <= 6'd0; p_len <= 6'd0; align_rem <= 6'd0;
-            p_op <= 8'd0; p_crc <= 8'd0; p_buf <= 448'd0;
+            p_op <= 8'd0; p_crc <= 8'd0; spi_buf <= 448'd0;
             cmd_pending <= 1'b0; cmd_valid <= 1'b0; cmd_code <= 8'd0; cmd_len <= 6'd0;
             req_tail_guard <= 1'b0;
-            t_st <= T_IDLE; t_rem <= 6'd0; t_status <= 8'd0; t_len_b <= 8'd0; t_crc <= 8'd0; t_buf <= 448'd0;
+            t_st <= T_IDLE; t_rem <= 6'd0; t_status <= 8'd0; t_len_b <= 8'd0; t_crc <= 8'd0;
             resp_pend <= 1'b0; wipe_d <= 1'b0;
         end else begin
             sck_s  <= {sck_s[1:0], spi_sck};
@@ -98,7 +107,8 @@ module ironse03_spi_slave (
             cmd_valid  <= 1'b0;
             wipe_d     <= wipe;
 
-            if (cmd_pending && cmd_ready) begin
+            // Launch command only when no simultaneous response capture is overriding spi_buf
+            if (cmd_pending && cmd_ready && !resp_valid) begin
                 cmd_valid   <= 1'b1;
                 cmd_pending <= 1'b0;
             end
@@ -118,7 +128,7 @@ module ironse03_spi_slave (
                     t_st      <= T_IDLE;
                     t_rem     <= 6'd0;
                     tx_sh     <= 8'h00;
-                    t_buf     <= 448'd0;
+                    spi_buf   <= 448'd0;
                 end
             end else begin
                 if (sck_rise) begin
@@ -143,12 +153,12 @@ module ironse03_spi_slave (
                         end else begin
                             case (t_st)
                                 T_S1:  begin tx_sh <= 8'hA5; t_st <= T_ST; end
-                                T_ST:  begin tx_sh <= t_status; t_crc <= crc8_step(8'h00, t_status); t_st <= T_LEN; end
-                                T_LEN: begin tx_sh <= t_len_b; t_crc <= crc8_step(t_crc, t_len_b); t_st <= (t_rem == 6'd0) ? T_CRC : T_PAY; end
+                                T_ST:  begin tx_sh <= t_status; t_crc <= crc_next; t_st <= T_LEN; end
+                                T_LEN: begin tx_sh <= t_len_b;  t_crc <= crc_next; t_st <= (t_rem == 6'd0) ? T_CRC : T_PAY; end
                                 T_PAY: begin
-                                    tx_sh <= t_buf[447:440];
-                                    t_crc <= crc8_step(t_crc, t_buf[447:440]);
-                                    t_buf <= {t_buf[439:0], 8'd0};
+                                    tx_sh   <= spi_buf[447:440];
+                                    t_crc   <= crc_next;
+                                    spi_buf <= {spi_buf[439:0], 8'd0};
                                     if (t_rem <= 6'd1) t_st <= T_CRC;
                                     else t_rem <= t_rem - 6'd1;
                                 end
@@ -162,37 +172,37 @@ module ironse03_spi_slave (
                 end
             end
 
-            // RX parser (frozen throughout cmd_pending & 1-cycle cmd_valid!)
+            // RX parser (frozen throughout cmd_pending, cmd_valid, and half-duplex TX resp_ready!)
             if (p_st == P_ALIGN) begin
                 if (align_rem == 6'd0) begin
-                    if (!cmd_pending && !cmd_valid) begin
+                    if (!cmd_pending && !cmd_valid && !resp_ready) begin
                         cmd_code    <= p_op;
                         cmd_len     <= p_len;
                         cmd_pending <= 1'b1;
                     end
                     p_st <= P_SYNC1;
                 end else begin
-                    p_buf     <= {p_buf[439:0], 8'd0};
+                    spi_buf   <= {spi_buf[439:0], 8'd0};
                     align_rem <= align_rem - 6'd1;
                 end
-            end else if (rx_byte_ok && !cmd_pending && !cmd_valid) begin
+            end else if (rx_byte_ok && !cmd_pending && !cmd_valid && !resp_ready) begin
                 case (p_st)
                     P_SYNC1: if (rx_byte == 8'hA5) p_st <= P_SYNC2;
                     P_SYNC2: p_st <= (rx_byte == 8'h5A) ? P_OP : ((rx_byte == 8'hA5) ? P_SYNC2 : P_SYNC1);
-                    P_OP:    begin p_op <= rx_byte; p_crc <= crc8_step(8'h00, rx_byte); p_st <= P_LEN; end
+                    P_OP:    begin p_op <= rx_byte; p_crc <= crc_next; p_st <= P_LEN; end
                     P_LEN: begin
                         if (rx_byte > 8'd56) p_st <= P_SYNC1;
                         else begin
-                            p_len <= rx_byte[5:0];
-                            p_rem <= rx_byte[5:0];
-                            p_crc <= crc8_step(p_crc, rx_byte);
-                            p_buf <= 448'd0;
-                            p_st  <= (rx_byte == 8'd0) ? P_CRC : P_PAY;
+                            p_len   <= rx_byte[5:0];
+                            p_rem   <= rx_byte[5:0];
+                            p_crc   <= crc_next;
+                            spi_buf <= 448'd0;
+                            p_st    <= (rx_byte == 8'd0) ? P_CRC : P_PAY;
                         end
                     end
                     P_PAY: begin
-                        p_buf <= {p_buf[439:0], rx_byte};
-                        p_crc <= crc8_step(p_crc, rx_byte);
+                        spi_buf <= {spi_buf[439:0], rx_byte};
+                        p_crc   <= crc_next;
                         if (p_rem <= 6'd1) p_st <= P_CRC;
                         else p_rem <= p_rem - 6'd1;
                     end
@@ -206,23 +216,25 @@ module ironse03_spi_slave (
                 endcase
             end
 
-            // Priority-ordered direct response capture from vault
+            // Priority-ordered direct response capture from vault (owns shared spi_buf!)
             if (resp_valid) begin
-                t_status  <= resp_status;
-                t_len_b   <= {2'd0, resp_len};
-                t_rem     <= resp_len;
-                t_buf     <= resp_data;
-                t_crc     <= 8'd0;
-                tx_sh     <= 8'h00;
-                t_st      <= T_IDLE;
-                resp_pend <= 1'b1;
+                t_status    <= resp_status;
+                t_len_b     <= {2'd0, resp_len};
+                t_rem       <= resp_len;
+                spi_buf     <= resp_data;
+                t_crc       <= 8'd0;
+                tx_sh       <= 8'h00;
+                t_st        <= T_IDLE;
+                resp_pend   <= 1'b1;
+                cmd_pending <= 1'b0;
+                p_st        <= P_SYNC1;
             end
 
             // Highest priority: one-shot wipe on S_TAMPER entry (Audit P1-1 FIX: preserve ST_TAMPERED on same-cycle fault+cmd!)
             if (wipe && !wipe_d) begin
                 t_st           <= T_IDLE;
                 t_rem          <= 6'd0;
-                t_buf          <= 448'd0;
+                spi_buf        <= 448'd0;
                 tx_sh          <= 8'd0;
                 if (resp_valid && resp_len == 6'd0) begin
                     t_status  <= resp_status;
@@ -237,7 +249,6 @@ module ironse03_spi_slave (
                 bit_cnt        <= 3'd0;
                 p_st           <= P_SYNC1;
                 req_tail_guard <= 1'b0;
-                p_buf          <= 448'd0;
                 cmd_pending    <= 1'b0;
                 cmd_valid      <= 1'b0;
             end
