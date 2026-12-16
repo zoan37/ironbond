@@ -1,23 +1,40 @@
 [tasks]
 prove
 bmc
-cover
+cover_rel_burn
+cover_rel_hmac
+cover_prov_burn
+cover_tamper
 
 [options]
 prove: mode prove
 prove: depth 14
 bmc: mode bmc
 bmc: depth 20
-cover: mode cover
-cover: depth 110
+cover_rel_burn: mode cover
+cover_rel_burn: depth 110
+cover_rel_hmac: mode cover
+cover_rel_hmac: depth 110
+cover_prov_burn: mode cover
+cover_prov_burn: depth 110
+cover_tamper: mode cover
+cover_tamper: depth 30
 vcd off
 
 [engines]
 smtbmc bitwuzla
 
 [script]
-read -formal -DFORMAL ironse03_vault_lockstep.v
-cover: chparam -set PUF_GOOD_TARGET 1 -set SH_LAST 0 ironse03_vault_lockstep
+prove: read -formal -DFORMAL ironse03_vault_lockstep.v
+bmc: read -formal -DFORMAL ironse03_vault_lockstep.v
+cover_rel_burn: read -formal -DFORMAL -DFORMAL_COVER_SPLIT -DFORMAL_COVER_REL_BURN ironse03_vault_lockstep.v
+cover_rel_hmac: read -formal -DFORMAL -DFORMAL_COVER_SPLIT -DFORMAL_COVER_REL_HMAC ironse03_vault_lockstep.v
+cover_prov_burn: read -formal -DFORMAL -DFORMAL_COVER_SPLIT -DFORMAL_COVER_PROV_BURN ironse03_vault_lockstep.v
+cover_tamper: read -formal -DFORMAL -DFORMAL_COVER_SPLIT -DFORMAL_COVER_TAMPER ironse03_vault_lockstep.v
+cover_rel_burn: chparam -set PUF_GOOD_TARGET 1 -set SH_LAST 0 ironse03_vault_lockstep
+cover_rel_hmac: chparam -set PUF_GOOD_TARGET 1 -set SH_LAST 0 ironse03_vault_lockstep
+cover_prov_burn: chparam -set PUF_GOOD_TARGET 1 -set SH_LAST 0 ironse03_vault_lockstep
+cover_tamper: chparam -set PUF_GOOD_TARGET 1 -set SH_LAST 0 ironse03_vault_lockstep
 prep -top ironse03_vault_lockstep
 
 [files]

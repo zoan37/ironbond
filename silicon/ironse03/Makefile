@@ -46,7 +46,7 @@ e2e-iverilog:
 
 formal:
 	cd formal && ( \
-	  sby -f -j 3 ironse03_vault.sby & p1=$$!; \
+	  sby -f -j 6 ironse03_vault.sby & p1=$$!; \
 	  sby -f -j 2 ironse03_system.sby & p2=$$!; \
 	  sby -f -j 8 ironse03_ift.sby & p3=$$!; \
 	  sby -f -j 2 ironse03_fi.sby & p4=$$!; \

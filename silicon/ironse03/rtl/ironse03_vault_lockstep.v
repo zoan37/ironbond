@@ -2908,10 +2908,25 @@ module ironse03_vault_lockstep #(
 `ifndef FORMAL_COMPOSED
     // Non-Vacuity Cover Statements (proves critical states are actually reachable in standalone vault!)
     always @(posedge clk) if (rst_n) begin
+`ifndef FORMAL_COVER_SPLIT
         cover(fsm_m == S_REL_BURN);
         cover(fsm_m == S_REL_HMAC);
         cover(fsm_m == S_PROV_BURN);
         cover(fsm_m == S_TAMPER);
+`else
+`ifdef FORMAL_COVER_REL_BURN
+        cover(fsm_m == S_REL_BURN);
+`endif
+`ifdef FORMAL_COVER_REL_HMAC
+        cover(fsm_m == S_REL_HMAC);
+`endif
+`ifdef FORMAL_COVER_PROV_BURN
+        cover(fsm_m == S_PROV_BURN);
+`endif
+`ifdef FORMAL_COVER_TAMPER
+        cover(fsm_m == S_TAMPER);
+`endif
+`endif
     end
 `endif
 `endif
