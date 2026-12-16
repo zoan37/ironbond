@@ -21,6 +21,7 @@ module ironse03_tangnano20k_top (
     input  wire       spi_mosi,   // 3.3V Header SPI MOSI (Pin 26)
     output wire       spi_miso,   // 3.3V Header SPI MISO (Pin 27)
     input  wire       spi_cs_n,   // 3.3V Header SPI CS_N (Pin 28)
+    output wire       spi_irq,    // 3.3V Header IRQ_RESP_READY (Pin 29, active-high)
     output wire [5:0] led         // 6 active-low onboard LEDs (Pins 15..20)
 );
     localparam integer FUSE_BITS = 16384;
@@ -316,10 +317,11 @@ module ironse03_tangnano20k_top (
         .resp_status (v_resp_status),
         .resp_len    (v_resp_len),
         .resp_data   (v_resp_data),
-        .resp_ready  ()
+        .resp_ready  (spi_irq)
     );
 `else
     assign spi_miso = 1'b0;
+    assign spi_irq  = 1'b0;
     ironse02_uart #(.CLKS_PER_BIT(234)) u_uart (
         .clk         (clk),
         .rst_n       (rst_n),
