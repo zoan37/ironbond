@@ -1,6 +1,6 @@
 name = "ironse03_formal"
 version = "0.1.0"
-defaultTargets = ["IronSE03", "ironse03-check"]
+defaultTargets = ["IronSE03", "ironse03-check", "lvs-cert-chk"]
 
 [[lean_lib]]
 name = "IronSE03"
@@ -8,3 +8,7 @@ name = "IronSE03"
 [[lean_exe]]
 name = "ironse03-check"
 root = "Main"
+
+[[lean_exe]]
+name = "lvs-cert-chk"
+root = "LvsCertChecker"
