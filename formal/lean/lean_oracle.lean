@@ -50,7 +50,7 @@ private def parseDigits (s : String) : List Nat :=
 private def stripLine (s : String) : String :=
   let cs := s.toList.dropWhile (fun c => c == ' ' || c == '\t' || c == '\r' || c == '\n')
   let cs2 := cs.reverse.dropWhile (fun c => c == ' ' || c == '\t' || c == '\r' || c == '\n') |>.reverse
-  String.ofList cs2
+  String.mk cs2
 
 private def handleLine (line : String) : String :=
   let parts := (stripLine line |>.splitOn " ").filter (fun s => !s.isEmpty)

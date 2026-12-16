@@ -1,5 +1,7 @@
 import IronbondProtocol
 
+set_option maxHeartbeats 800000
+
 /-!
 # Verified Lean 4 -> C99 Specification Bridge (`VerifiedCBridge.lean`)
 
