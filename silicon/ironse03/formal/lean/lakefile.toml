@@ -1,0 +1,10 @@
+name = "ironse03_formal"
+version = "0.1.0"
+defaultTargets = ["IronSE03", "ironse03-check"]
+
+[[lean_lib]]
+name = "IronSE03"
+
+[[lean_exe]]
+name = "ironse03-check"
+root = "Main"
