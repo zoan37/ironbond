@@ -1,6 +1,6 @@
 name = "ironse03_formal"
 version = "0.1.0"
-defaultTargets = ["IronSE03", "ironse03-check", "lvs-cert-chk"]
+defaultTargets = ["IronSE03", "ironse03-check", "lvs-cert-chk", "fpga-route-cert-chk"]
 
 [[lean_lib]]
 name = "IronSE03"
@@ -12,3 +12,7 @@ root = "Main"
 [[lean_exe]]
 name = "lvs-cert-chk"
 root = "LvsCertChecker"
+
+[[lean_exe]]
+name = "fpga-route-cert-chk"
+root = "FpgaRouteCertChecker"
