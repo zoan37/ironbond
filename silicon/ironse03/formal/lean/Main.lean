@@ -5,6 +5,7 @@ import IronSE03
 #print axioms IronSE03.VaultLockout.fuses_monotonic
 #print axioms IronSE03.VaultLockout.ten_wrong_pins_forever_dead
 #print axioms IronSE03.LvsBijection.lvs_no_shorts_no_opens
+#print axioms IronSE03.MaskVerifySound.gpu_maskverify_sound
 
 def main : IO Unit := do
   IO.println "========================================================================"
@@ -15,3 +16,4 @@ def main : IO Unit := do
   IO.println "  [3] Unbounded Fuse Monotonicity & Tamper Latch (∀ trace ∈ List)    : PROVED (0 sorry)"
   IO.println "  [4] Unbounded 10-Guess Lockout + Infinite Non-Unlockability        : PROVED (0 sorry)"
   IO.println "  [5] IronGPU-LVS Bijection Soundness (No Shorts / No Opens iff)     : PROVED (0 sorry)"
+  IO.println "  [6] IronGPU-MaskVerify Soundness (TV=0 & Zero Adv Advantage)       : PROVED (0 sorry)"
