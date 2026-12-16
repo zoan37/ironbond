@@ -187,8 +187,15 @@ module ironse03_bch255 (
 
     // Berlekamp-Massey state (Wave 13: Pure cyclic shift-register C[0:18] & B[0:18] — ZERO 19:1 muxes,
     // ZERO 19-way write decoders, ZERO m_reg! B stores x*B_old directly via 1-byte prev_b pipeline!)
+`ifdef FPGA_TARGET
+    // Wave 14I: 2 Gowin SDPX9B BSRAMs for C[0:18] & B[0:18] (-304 DFFs, -272 pt_luts, -300 LUTs!)
+    wire [7:0] c0_w, b0_w;
+`else
     reg [7:0]   C [0:18];
     reg [7:0]   B [0:18];
+    wire [7:0]  c0_w = C[0];
+    wire [7:0]  b0_w = B[0];
+`endif
     reg [4:0]   L_reg;
     reg [5:0]   bm_n;       // 0..35
     reg [4:0]   bm_i;       // 0..19
@@ -229,12 +236,12 @@ module ironse03_bch255 (
         mul_b = 8'd0;
         case (st)
             ST_SYN_ODD:    begin mul_a = syn_acc; mul_b = alpha_odd(syn_j); end
-            ST_BM_DISC:    if (bm_i >= 5'd1 && bm_i <= L_reg) begin mul_a = C[0]; mul_b = s_rd_val; end
+            ST_BM_DISC:    if (bm_i >= 5'd1 && bm_i <= L_reg) begin mul_a = c0_w; mul_b = s_rd_val; end
             ST_BM_INV:     begin mul_a = (inv_step == 3'd7) ? d_reg : inv_acc; mul_b = (inv_step == 3'd7) ? inv_acc : inv_pow; end
-            ST_BM_UPD:     begin mul_a = coef_reg; mul_b = B[0]; end
+            ST_BM_UPD:     begin mul_a = coef_reg; mul_b = b0_w; end
             ST_CHIEN_EVAL: begin
                 if (chien_k <= 5'd18) begin
-                    if (!chien_sub) begin mul_a = C[0]; mul_b = chien_xp; end
+                    if (!chien_sub) begin mul_a = c0_w; mul_b = chien_xp; end
                     else            begin mul_a = chien_xp; mul_b = chien_alpha_inv; end
                 end
             end
@@ -291,14 +298,16 @@ module ironse03_bch255 (
             chien_sub       <= 1'b0;
             nerr_q          <= 5'd0;
             for (ii = 0; ii < 18; ii = ii + 1) S_odd[ii] <= 8'd0;
+`ifndef FPGA_TARGET
             for (ii = 0; ii < 19; ii = ii + 1) begin
                 C[ii] <= 8'd0; B[ii] <= 8'd0;
             end
+`endif
         end else begin
             w_op     = 2'd0; w_in_b   = 1'b0;
             syn_op   = 3'd0; syn_in_b = 1'b0;
             enc_op   = 2'd0;
-            cb_op    = 2'd0; c_tail   = C[0];
+            cb_op    = 2'd0; c_tail   = c0_w;
             done <= 1'b0;
             // Round-2 P2-2 FIX: Zeroize raw unmasked PUF w_buf on the cycle after done!
             if (done) w_op = 2'd1;
@@ -368,7 +377,7 @@ module ironse03_bch255 (
                 // Berlekamp-Massey discrepancy d = S[n] ^ sum_{i=1..L} C[i]*S[n-i] via 19-cycle C rotate
                 ST_BM_DISC: begin
                     if (bm_i <= 5'd18) begin
-                        cb_op  = 2'd3; c_tail = C[0];
+                        cb_op  = 2'd3; c_tail = c0_w;
                         if (bm_i >= 5'd1 && bm_i <= L_reg) d_reg <= d_reg ^ mul_p;
                         bm_i <= bm_i + 5'd1;
                     end else begin
@@ -414,8 +423,8 @@ module ironse03_bch255 (
 
                 // Wave 13: Pure 19-cycle cyclic shift-register BM update (C <= C ^ coef*B, B <= x*(branch?C_old:B_old))
                 ST_BM_UPD: begin
-                    cb_op   = 2'd3; c_tail = C[0] ^ mul_p;
-                    prev_b <= bm_branch ? C[0] : B[0];
+                    cb_op   = 2'd3; c_tail = c0_w ^ mul_p;
+                    prev_b <= bm_branch ? c0_w : b0_w;
                     if (bm_i == 5'd18) begin
                         if (bm_branch) begin
                             L_reg <= bm_l_new[4:0];
@@ -448,7 +457,7 @@ module ironse03_bch255 (
                             if (chien_k <= L_reg) chien_val <= chien_val ^ mul_p;
                             chien_sub <= 1'b1;
                         end else begin
-                            cb_op      = 2'd3; c_tail = C[0];
+                            cb_op      = 2'd3; c_tail = c0_w;
                             chien_xp  <= mul_p;
                             chien_k   <= chien_k + 5'd1;
                             chien_sub <= 1'b0;
@@ -501,37 +510,68 @@ module ironse03_bch255 (
                 default: st <= ST_IDLE;
             endcase
 
-            case (w_op)
-                2'd1: w_buf <= 255'd0;
-                2'd2: w_buf <= word_in;
-                2'd3: w_buf <= {w_buf[253:0], w_in_b};
-                default: ;
-            endcase
-            case (syn_op)
-                3'd1: syn_out <= 124'd0;
-                3'd2: syn_out <= syn_in;
-                3'd3: syn_out <= enc_next[123:0];
-                3'd4: syn_out <= {syn_out[122:0], syn_in_b};
-                default: ;
-            endcase
-            case (enc_op)
-                2'd1: enc_rem <= 125'd0;
-                2'd2: enc_rem <= enc_next;
-                default: ;
-            endcase
-            case (cb_op)
-                2'd1: for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= 8'd0; B[ii] <= 8'd0; end
-                2'd2: for (ii = 0; ii < 19; ii = ii + 1) begin C[ii] <= (ii == 0) ? 8'd1 : 8'd0; B[ii] <= (ii == 1) ? 8'd1 : 8'd0; end
-                2'd3: begin
-                    for (ii = 0; ii < 18; ii = ii + 1) C[ii] <= C[ii+1];
-                    C[18] <= c_tail;
-                    if (st == ST_BM_UPD) begin
-                        for (ii = 0; ii < 18; ii = ii + 1) B[ii] <= B[ii+1];
-                        B[18] <= (bm_i == 5'd0) ? 8'd0 : prev_b;
-                    end
+            // Wave 14F: Explicit ZERO-first DFFRE hardware R+CE inference on all 808 BCH FFs (~-700 FPGA LUTs!)
+            if (w_op == 2'd1)
+                w_buf <= 255'd0;
+            else if (w_op != 2'd0)
+                w_buf <= (w_op == 2'd2) ? word_in : {w_buf[253:0], w_in_b};
+
+            if (syn_op == 3'd1)
+                syn_out <= 124'd0;
+            else if (syn_op != 3'd0) begin
+                case (syn_op)
+                    3'd2:    syn_out <= syn_in;
+                    3'd3:    syn_out <= enc_next[123:0];
+                    default: syn_out <= {syn_out[122:0], syn_in_b};
+                endcase
+            end
+
+            if (enc_op == 2'd1)
+                enc_rem <= 125'd0;
+            else if (enc_op == 2'd2)
+                enc_rem <= enc_next;
+
+`ifndef FPGA_TARGET
+            if (cb_op == 2'd1 || cb_op == 2'd2) begin
+                C[0] <= (cb_op == 2'd2) ? 8'd1 : 8'd0;
+                for (ii = 1; ii < 19; ii = ii + 1) C[ii] <= 8'd0;
+                B[0] <= 8'd0;
+                B[1] <= (cb_op == 2'd2) ? 8'd1 : 8'd0;
+                for (ii = 2; ii < 19; ii = ii + 1) B[ii] <= 8'd0;
+            end else if (cb_op == 2'd3) begin
+                for (ii = 0; ii < 18; ii = ii + 1) C[ii] <= C[ii+1];
+                C[18] <= c_tail;
+                if (st == ST_BM_UPD) begin
+                    for (ii = 0; ii < 18; ii = ii + 1) B[ii] <= B[ii+1];
+                    B[18] <= (bm_i == 5'd0) ? 8'd0 : prev_b;
                 end
-                default: ;
-            endcase
+            end
+`endif
         end
     end
+
+`ifdef FPGA_TARGET
+    // Wave 14I: 2 Gowin SDPX9B BSRAMs for Berlekamp-Massey C[0:18] & B[0:18]
+    wire cb_zero_c = wipe ||
+        (st == ST_BM_DISC && bm_i > 5'd18 && d_reg != 8'd0 && ({1'b0, L_reg, 1'b0} <= {1'b0, bm_n}) && (bm_l_new > 6'd18)) ||
+        (st == ST_VERIFY && bit_pos == 8'd0);
+    wire cb_init_c = !cb_zero_c && (st == ST_SYN_ODD && bit_pos == 8'd0 && syn_j == 5'd17);
+    wire cb_sh_c_c = !cb_zero_c && !cb_init_c && (
+        (st == ST_BM_DISC && bm_i <= 5'd18) ||
+        (st == ST_BM_UPD) ||
+        (st == ST_CHIEN_EVAL && chien_k <= 5'd18 && chien_sub)
+    );
+    wire cb_sh_b_c = !cb_zero_c && !cb_init_c && (st == ST_BM_UPD);
+    wire [7:0] c_din_c = (st == ST_BM_UPD) ? (c0_w ^ mul_p) : c0_w;
+    wire [7:0] b_din_c = (bm_i == 5'd0) ? 8'd0 : prev_b;
+
+    fpga_bch_srl8 #(.DEPTH(19), .INIT_IDX(0)) u_bch_c_srl (
+        .clk(clk), .rst_n(rst_n), .zero(cb_zero_c), .init(cb_init_c),
+        .sh_en(cb_sh_c_c), .din(c_din_c), .head_out(c0_w)
+    );
+    fpga_bch_srl8 #(.DEPTH(19), .INIT_IDX(1)) u_bch_b_srl (
+        .clk(clk), .rst_n(rst_n), .zero(cb_zero_c), .init(cb_init_c),
+        .sh_en(cb_sh_b_c), .din(b_din_c), .head_out(b0_w)
+    );
+`endif
 endmodule

@@ -103,21 +103,23 @@ module ironse02_ro_trng (
     input  wire         clk,
     input  wire         rst_n,
     input  wire         wipe,
-    output reg  [255:0] entropy_pool,
+    output wire [255:0] entropy_pool,
     output reg          ready,
     output wire         health_ok
 );
 `ifdef FORMAL
+    reg [255:0] pool_q;
+    assign entropy_pool = pool_q;
     (* anyseq *) wire sym_bit;
     (* anyseq *) wire sym_health;
     assign health_ok = sym_health;
     always @(posedge clk) begin
         if (!rst_n || wipe) begin
-            entropy_pool <= 256'd0;
-            ready        <= 1'b0;
+            pool_q <= 256'd0;
+            ready  <= 1'b0;
         end else begin
-            entropy_pool <= {entropy_pool[254:0], sym_bit};
-            ready        <= 1'b1;
+            pool_q <= {pool_q[254:0], sym_bit};
+            ready  <= 1'b1;
         end
     end
 `else
@@ -160,6 +162,15 @@ module ironse02_ro_trng (
 
     reg [9:0] bit_count;
 
+`ifdef FPGA_TARGET
+    // Wave 14H: 64-bit primitive GF(2) LFSR pool (x^64+x^4+x^3+x+1) on GW2A-18C (-192 DFFs & -192 pt_luts!)
+    reg [63:0] pool64;
+    assign entropy_pool = {pool64, ~pool64[31:0], pool64[63:32], pool64 ^ 64'hA55A_3CC3_5AA5_C33C, pool64};
+`else
+    reg [255:0] pool256;
+    assign entropy_pool = pool256;
+`endif
+
     wire mixed_raw = ^sync2;
     assign health_ok = (~rct_fail) & (~apt_fail);
 
@@ -179,7 +190,11 @@ module ironse02_ro_trng (
             apt_fail     <= 1'b0;
             bit_count    <= 10'd0;
             ready        <= 1'b0;
-            entropy_pool <= 256'd0;
+`ifdef FPGA_TARGET
+            pool64       <= 64'd0;
+`else
+            pool256      <= 256'd0;
+`endif
         end else begin
             sync1   <= ro_raw;
             sync2   <= sync1;
@@ -220,9 +235,14 @@ module ironse02_ro_trng (
                 end else begin
                     vn_phase <= 1'b0;
                     if (vn_first != mixed_raw) begin
+`ifdef FPGA_TARGET
+                        // Primitive GF(2) polynomial: x^64 + x^4 + x^3 + x + 1
+                        pool64 <= {pool64[62:0], vn_first ^ pool64[63] ^ pool64[3] ^ pool64[2] ^ pool64[0]};
+`else
                         // Primitive GF(2) polynomial: x^256 + x^10 + x^5 + x^2 + 1
-                        entropy_pool <= {entropy_pool[254:0],
-                                         vn_first ^ entropy_pool[255] ^ entropy_pool[9] ^ entropy_pool[4] ^ entropy_pool[1]};
+                        pool256 <= {pool256[254:0],
+                                    vn_first ^ pool256[255] ^ pool256[9] ^ pool256[4] ^ pool256[1]};
+`endif
                         if (bit_count >= 10'd511) begin
                             ready <= 1'b1;
                         end else begin

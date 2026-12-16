@@ -368,10 +368,15 @@ module tb_ironse03;
         @(posedge clk); m5_shield_fault_mask <= 4'b0001;
         repeat(4) @(posedge clk);
         check(tamper_alarm == 1 &&
+`ifdef FPGA_TARGET
+              dut.u_vault.kp_nz_a == 1'b0 && dut.u_vault.kp_nz_b == 1'b0 &&
+              dut.u_vault.dm_nz_w == 1'b0 && dut.u_vault.io_buf == 288'd0 &&
+`else
               dut.u_vault.k_puf_a == 256'd0 && dut.u_vault.k_puf_b == 256'd0 &&
+              dut.u_vault.sess_enc_a == 256'd0 && dut.u_vault.io_buf == 288'd0 &&
+`endif
               dut.u_vault.mkey_a == 256'd0 && dut.u_vault.mkey_b == 256'd0 &&
-              dut.u_vault.pin_hash_a == 256'd0 && dut.u_vault.pin_hash_b == 256'd0 &&
-              dut.u_vault.sess_enc_a == 256'd0 && dut.u_vault.io_buf == 288'd0,
+              dut.u_vault.pin_hash_a == 256'd0 && dut.u_vault.pin_hash_b == 256'd0,
               "11. Metal5 FIB cut triggered 1-cycle S_TAMPER & zeroized ALL secret shares & buffers!");
         m5_shield_fault_mask <= 4'b0000;
 
@@ -416,7 +421,11 @@ module tb_ironse03;
         @(posedge clk); sim_laser_hit <= 8'b0001_0000;
         repeat(4) @(posedge clk);
         check(tamper_alarm == 1 &&
+`ifdef FPGA_TARGET
+              dut.u_vault.kp_nz_a == 1'b0 && dut.u_vault.kp_nz_b == 1'b0 &&
+`else
               dut.u_vault.k_puf_a == 256'd0 && dut.u_vault.k_puf_b == 256'd0 &&
+`endif
               dut.u_vault.mkey_a == 256'd0 && dut.u_vault.mkey_b == 256'd0,
               "16. PHYS-04: Backside NIR laser hit triggered S_TAMPER & zeroized all secrets!");
         sim_laser_hit <= 8'd0;

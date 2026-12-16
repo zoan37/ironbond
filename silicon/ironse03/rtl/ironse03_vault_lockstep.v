@@ -383,15 +383,24 @@ module ironse03_vault_lockstep #(
     //   - hlp_hash_calc[255:0] & syn_b0..2 (628 FFs) overlaid on {mkey_a/b, pin_hash_a[115:0]} (disjoint: !prov_m)
     //   - ALL overlaid FFs are 1-cycle zeroized upon boot/pair completion & on any tamper!
     // ------------------------------------------------------------------------
+`ifdef FPGA_TARGET
+    // Wave 14H: k_puf_a/b (2x SDPX9B) & dark_mask/sess_enc/sess_mac (4x SDPX9B) live in Gowin BSRAM!
+    wire [31:0] w_kpuf_a, w_kpuf_b;
+    wire [31:0] w_senc_a, w_senc_b, w_smac_a, w_smac_b;
+    wire        dm_msb_w;
+    wire        kp_nz_a, kp_nz_b, dm_nz_w;
+`else
     reg [255:0] k_puf_a,    k_puf_b;
     reg [255:0] sess_enc_a, sess_enc_b;
     reg [255:0] sess_mac_a, sess_mac_b;
+    wire [1023:0] dark_mask     = {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b};
+    wire          dm_msb_w      = dark_mask[1023];
+`endif
     reg [255:0] mkey_a,     mkey_b;
     reg [255:0] pin_hash_a, pin_hash_b; // P0-3 FIX: PIN hash stored in 2 Boolean shares!
     reg [31:0]  sess_seq;
     reg [31:0]  rand_ctr;
 
-    wire [1023:0] dark_mask     = {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b};
     wire [255:0]  hlp_hash_calc = mkey_a;
     wire [123:0]  syn_b0        = mkey_b[255:132];
     wire [123:0]  syn_b1        = mkey_b[131:8];
@@ -485,7 +494,8 @@ module ironse03_vault_lockstep #(
     wire [2:0]   w3         = raw_widx[2:0];
     wire [2:0]   w3_m2      = w3 - 3'd2;
     wire [2:0]   w3_m3      = w3 - 3'd3;
-    wire [31:0]  trng_w8_lo = sel_w8(trng_pool, w3);
+    // Wave 14C: Live RO-TRNG stream needs zero 8:1 barrel mux (-224 MUX2s!)
+    wire [31:0]  trng_w8_lo = trng_pool[31:0] ^ trng_pool[159:128];
     wire [31:0]  trng_w8    = raw_widx[3] ? ~trng_w8_lo : trng_w8_lo;
     wire [31:0]  kpuf_maskw = (sha_step == 2'd0) ? trng_w8 : ~trng_w8;
 
@@ -497,14 +507,17 @@ module ironse03_vault_lockstep #(
     wire [2:0]   io_widx  = sh_act ? sh_idx : ((hm_msel == 3'd6) ? w3 :
                             (hm_msel == 3'd1 || hm_msel == 3'd3) ? w3_m3 : w3_m2);
 
-    wire [31:0]  w_kpuf_a = sel_w8(k_puf_a,       w3);
-    wire [31:0]  w_kpuf_b = sel_w8(k_puf_b,       w3);
+`ifndef FPGA_TARGET
+    // Wave 14: Cyclic 32-bit shift-register heads for k_puf_a/b & mkey_a/b (-896 sel_w8 + -512 load MUX2s!)
+    wire [31:0]  w_kpuf_a = k_puf_a[255:224];
+    wire [31:0]  w_kpuf_b = k_puf_b[255:224];
     wire [31:0]  w_senc_a = sel_w8(sess_enc_a,    w3);
     wire [31:0]  w_senc_b = sel_w8(sess_enc_b,    w3);
     wire [31:0]  w_smac_a = sel_w8(sess_mac_a,    w3);
     wire [31:0]  w_smac_b = sel_w8(sess_mac_b,    w3);
-    wire [31:0]  w_mkey_a = sel_w8(mkey_a,        w3);
-    wire [31:0]  w_mkey_b = sel_w8(mkey_b,        w3);
+`endif
+    wire [31:0]  w_mkey_a = mkey_a[255:224];
+    wire [31:0]  w_mkey_b = mkey_b[255:224];
     wire [31:0]  w_st0    = sel_w8(stage0,        st0_widx);
     wire [31:0]  w_st1    = sel_w8(stage1,        st1_widx);
     wire [31:0]  w_st2    = sel_w8(stage2,        st2_widx);
@@ -595,6 +608,43 @@ module ironse03_vault_lockstep #(
     wire [31:0] w_hlp_cur = (puf_good_cnt[5:0] < 6'd44) ? w_hlp_sha : 32'd0;
 
     reg [31:0] hm_mwa;
+`ifdef FPGA_TARGET
+    // Wave 14G: 1 SPX9 BSRAM ROM for all 22 HMAC domain tags (stable >400 cycles before S_MSG word 1 -> ~-350 LUT4s!)
+    (* ram_style = "block" *) reg [31:0] hm_tag_rom [0:63];
+    integer ti;
+    initial begin
+        for (ti = 0; ti < 64; ti = ti + 1) hm_tag_rom[ti] = 32'd0;
+        hm_tag_rom[S_RAND_HM]     = 32'h524E_4400;
+        hm_tag_rom[S_PAIRK_HM]    = 32'h5041_4952;
+        hm_tag_rom[S_SI_PAIRK]    = 32'h5041_4952;
+        hm_tag_rom[S_SI_CHK_HOST] = 32'h4155_5448;
+        hm_tag_rom[S_SI_NC]       = 32'h4E43_0000;
+        hm_tag_rom[S_SI_SENC]     = 32'h5345_4E43;
+        hm_tag_rom[S_SI_SMAC]     = 32'h534D_4143;
+        hm_tag_rom[S_SI_DEVTAG]   = 32'h4445_5600;
+        hm_tag_rom[S_AEAD_MAC]    = 32'h4354_0000;
+        hm_tag_rom[S_AEAD_KS0]    = 32'h4B53_3000;
+        hm_tag_rom[S_AEAD_KS1]    = 32'h4B53_3100;
+        hm_tag_rom[S_AEAD_RKS0]   = 32'h524B_5330;
+        hm_tag_rom[S_AEAD_RKS1]   = 32'h524B_5331;
+        hm_tag_rom[S_AEAD_RTAG]   = 32'h5254_4700;
+        hm_tag_rom[S_PROV_PINH]   = 32'h5049_4E00;
+        hm_tag_rom[S_REL_HMAC]    = 32'h5049_4E00;
+        hm_tag_rom[S_EXP_KS0]     = 32'h424C_4230;
+        hm_tag_rom[S_IMP_KS0]     = 32'h424C_4230;
+        hm_tag_rom[S_EXP_KS1]     = 32'h424C_4231;
+        hm_tag_rom[S_IMP_KS1]     = 32'h424C_4231;
+        hm_tag_rom[S_EXP_MAC1]    = 32'h424D_3100;
+        hm_tag_rom[S_IMP_MAC1]    = 32'h424D_3100;
+        hm_tag_rom[S_EXP_MAC2]    = 32'h424D_3200;
+        hm_tag_rom[S_IMP_MAC2]    = 32'h424D_3200;
+    end
+    reg [31:0] hm_tag_lo_q;
+    always @(posedge clk) hm_tag_lo_q <= hm_tag_rom[fsm_m];
+    wire [31:0] hm_tag_lo_use = hm_tag_lo_q;
+`else
+    wire [31:0] hm_tag_lo_use = hm_tag_lo;
+`endif
     always @(*) begin
         hm_mwa = 32'd0;
         if (hm_msel == 3'd6) begin
@@ -602,7 +652,7 @@ module ironse03_vault_lockstep #(
         end else if (hm_raw_widx == 4'd0) begin
             hm_mwa = 32'h5345_3033; // Constant "SE03" prefix across all 18 HMAC domain tags!
         end else if (hm_raw_widx == 4'd1) begin
-            hm_mwa = hm_tag_lo;
+            hm_mwa = hm_tag_lo_use;
         end else begin
             case (hm_msel)
                 3'd0: hm_mwa = 32'd0;
@@ -749,16 +799,20 @@ module ironse03_vault_lockstep #(
     assign w_hm_a      = sel_w8(hm_fa,   sh_idx);
     assign w_hm_b      = sel_w8(hm_fb,   sh_idx);
     assign w_hm        = (fsm_m == S_AEAD_KS1 || fsm_m == S_AEAD_RKS1) ? hm_fpub[255:224] : sel_w8(hm_fpub, hm_sh_idx);
+    wire hm_key_shift = 1'b0;
+    wire hm_raw_shift = 1'b0;
 `ifdef FORMAL_IFT
     assign hm_raw_widx = ift_widx;
 `else
     assign hm_raw_widx = 4'd0;
 `endif
 `else
-    // Wave 13D: Combinational shift strobe whenever vault consumes a 32-bit word from u_hmac.inner_a/b/c!
+    wire hm_key_shift, hm_raw_shift;
+    // Wave 13D+14: Combinational shift strobe whenever vault consumes a 32-bit word from u_hmac.inner_a/b/c!
     wire hm_out_shift =
         (fsm_m == S_RAND_HM     && sha_step == 2'd2) ||
         (fsm_m == S_HLP_HASH    && sh_act) ||
+        (fsm_m == S_KPUF_HASH   && sha_step == 2'd2) ||
         (fsm_m == S_PAIRK_HM    && sh_act) ||
         ((fsm_m == S_SI_PAIRK || fsm_m == S_SI_SENC || fsm_m == S_SI_SMAC) && sha_step == 2'd1) ||
         (fsm_m == S_SI_CHK_HOST && sh_act && !sh_pass2) ||
@@ -767,6 +821,9 @@ module ironse03_vault_lockstep #(
         (fsm_m == S_AEAD_MAC    && sh_act) ||
         (fsm_m == S_AEAD_KS0    && sh_act) ||
         (fsm_m == S_PROV_PINH   && sh_act) ||
+`ifdef FPGA_TARGET
+        (fsm_m == S_REL_VFY1    && sh_act) ||
+`endif
         (fsm_m == S_DRV_HMAC    && sh_act) ||
         (fsm_m == S_EXP_KS0     && sh_act) ||
         (fsm_m == S_EXP_KS1     && sh_act) ||
@@ -790,6 +847,8 @@ module ironse03_vault_lockstep #(
         .raw_init_iv  (hm_raw_init),
         .unmask_en    (hm_unmask_en),
         .out_shift    (hm_out_shift),
+        .key_shift    (hm_key_shift),
+        .raw_shift    (hm_raw_shift),
         .word_idx     (hm_raw_widx),
         .raw_word_a   (hm_raw_wa),
         .raw_word_b   (hm_raw_wb),
@@ -816,6 +875,13 @@ module ironse03_vault_lockstep #(
     //   - When disabled (OR if glitched 1->0 by laser!), eq_256_pin_m is FORCED 0 and eq_256_pin_s FORCED 1
     //     (closing the 0==0 fail-open bypass caught by Formal IFT!), AND mismatch trips lockstep_fault!
     (* keep = "true", dont_touch = "true" *) wire         pin_cmp_ok = pin_cmp_en_q & ~pin_cmp_en_s;
+`ifdef FPGA_TARGET
+    // Wave 14I: 32-bit constant-time 8-cycle masked dual-rail PIN compare on GW2A-18C (-1,150 LUTs, 0 early exit!)
+    (* keep = "true", dont_touch = "true" *) wire [31:0] pin_diff_a = (w_hm_a ^ pin_hash_a[255:224]) & {32{pin_cmp_en_q}};
+    (* keep = "true", dont_touch = "true" *) wire [31:0] pin_diff_b = (w_hm_b ^ pin_hash_b[255:224]) & {32{~pin_cmp_en_s}};
+    assign eq_256_pin_m  = pin_cmp_ok && (pin_diff_a == pin_diff_b);
+    assign eq_256_pin_s  = (!pin_cmp_ok) || (pin_diff_a != pin_diff_b);
+`else
     (* keep = "true", dont_touch = "true" *) wire [255:0] pin_diff_a = (hm_out_a ^ pin_hash_a) & {256{pin_cmp_en_q}};
     (* keep = "true", dont_touch = "true" *) wire [255:0] pin_diff_b = (hm_out_b ^ pin_hash_b) & {256{~pin_cmp_en_s}};
 `ifdef FORMAL_FI
@@ -829,6 +895,7 @@ module ironse03_vault_lockstep #(
 `else
     assign eq_256_pin_m  = pin_cmp_ok && (pin_diff_a == pin_diff_b);
     assign eq_256_pin_s  = (!pin_cmp_ok) || (pin_diff_a != pin_diff_b);
+`endif
 `endif
 
     // Wave 12B Hardening + 32-Bit Word-Serial Public Unmask (-1,024 dont_touch/MUX2 cells!):
@@ -1086,9 +1153,9 @@ module ironse03_vault_lockstep #(
                 S_AEAD_RTAG: if (sha_step == 2'd2) begin
                     resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd53;
                 end
-                S_GET_HLP: if (!ef_paired_lock && puf_good_cnt[9:6] == 4'd12) begin
+                S_GET_HLP: if (!ef_paired_lock && puf_good_cnt[5:0] == 6'd48) begin
                     resp_valid = 1'b1; resp_status = ST_OK;
-                    resp_len   = (puf_good_cnt[5:0] == 6'd48) ? 6'd31 : 6'd48;
+                    resp_len   = (puf_good_cnt[9:8] == 2'd3) ? 6'd31 : 6'd48;
                 end
                 S_LOAD_HLP: if (ef_paired_lock && !puf_ok_m && puf_good_cnt == 10'd0 && (sha_step == 2'd0 || sha_step == 2'd3)) begin
                     resp_valid = 1'b1; resp_status = ST_OK; resp_len = 6'd0;
@@ -1102,7 +1169,8 @@ module ironse03_vault_lockstep #(
 
     // Wave 12B-2B: Unified 32-bit word-serial internal vault datapath (collapses 9-12x 256b mux trees
     // and 3,072 parallel XOR2s down to 1 single 32-bit left-shift arm per 256-bit register!)
-    reg [1:0]  kp_op;    // 0=HOLD, 1=ZERO, 2=LOAD (collapses S=3 -> S=2 on k_puf_a/b!)
+    reg [1:0]  kp_op;    // 0=HOLD, 1=ZERO, 2=SH_AB (Wave 14 cyclic 32-bit shift/rotate!)
+    reg [31:0] bus_kpa, bus_kpb;
     reg [2:0]  dm_op;    // 0=HOLD, 1=ZERO, 2=SHIFT0, 3=SHIFT1, 4=ROT, 5=SH_IO, 6=SH_S2
     reg [2:0]  s0_op;    // 0=HOLD, 1=ZERO, 2=SH_L1, 3=CMD_TAG, 4=BCH_OUT, 5=SH_L32
     reg [1:0]  s1_op;    // 0=HOLD, 1=ZERO, 2=SH_L1, 3=SH_L32
@@ -1174,9 +1242,11 @@ module ironse03_vault_lockstep #(
             ee_op_start <= 1'b0; ee_op_code <= 2'd0;
             hm_start <= 1'b0;
 
+`ifndef FPGA_TARGET
             k_puf_a <= 256'd0; k_puf_b <= 256'd0;
             sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
             sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+`endif
             mkey_a <= 256'd0; mkey_b <= 256'd0;
             pin_hash_a <= 256'd0; pin_hash_b <= 256'd0;
             sess_seq <= 32'd0; rand_ctr <= 32'd0;
@@ -1201,9 +1271,11 @@ module ironse03_vault_lockstep #(
             stage_owner_m <= 3'd0; stage_owner_s <= 3'd7;
             puf_good_cnt <= 10'd0;
             pub_phase <= 2'd0; hm_local_wipe <= 1'b0;
+`ifndef FPGA_TARGET
             k_puf_a <= 256'd0; k_puf_b <= 256'd0;
             sess_enc_a <= 256'd0; sess_enc_b <= 256'd0;
             sess_mac_a <= 256'd0; sess_mac_b <= 256'd0;
+`endif
             mkey_a <= 256'd0; mkey_b <= 256'd0;
             pin_hash_a <= 256'd0; pin_hash_b <= 256'd0;
             io_buf <= 288'd0; stage0 <= 256'd0; stage1 <= 256'd0; stage2 <= 256'd0; imp_B <= 16'd0;
@@ -1212,6 +1284,8 @@ module ironse03_vault_lockstep #(
             hm_start <= 1'b0; ee_op_start <= 1'b0; ee_cfg_pulse_wr <= 1'b0;
         end else begin
             kp_op           = 2'd0;
+            bus_kpa         = 32'd0;
+            bus_kpb         = 32'd0;
             dm_op           = 3'd0;
             s0_op           = S0_HOLD;
             s1_op           = S1_HOLD;
@@ -1229,6 +1303,14 @@ module ironse03_vault_lockstep #(
             bus_mkb         = 32'd0;
             bus_pha         = 32'd0;
             bus_phb         = 32'd0;
+            // Wave 14: Cyclic 32-bit rotate for k_puf_a/b & mkey_a/b during HMAC key load (exact 8 cycles in IPAD & OPAD!)
+            if (hm_key_shift) begin
+                if (hm_ksel == 3'd0) begin
+                    kp_op = 2'd2; bus_kpa = w_kpuf_a; bus_kpb = w_kpuf_b;
+                end else if (hm_ksel == 3'd4) begin
+                    mk_op = MK_SH_AB; bus_mka = mkey_a[255:224]; bus_mkb = mkey_b[255:224];
+                end
+            end
             puf_start       <= 1'b0;
             bch_start       <= 1'b0;
             ef_op_start     <= 1'b0;
@@ -1287,8 +1369,8 @@ module ironse03_vault_lockstep #(
                                         end
                                     end
                                     8'h04: begin
-                                        // Wave 12B+13B: 12-cycle S_GET_HLP streams chunk c into {io_buf, stage0[95:0]}!
-                                        puf_good_cnt <= {4'd0, {1'b0, cmd_arg[433:432], 3'd0} + {2'd0, cmd_arg[433:432], 2'd0}};
+                                        // Wave 14: 48-cycle S_GET_HLP streams chunk c into {io_buf, stage0[95:0]} & rotates mkey_b 8x!
+                                        puf_good_cnt <= {cmd_arg[433:432], 8'd0};
                                         io_op         = IO_ZERO;
                                         s0_op         = S0_ZERO;
                                         set_fsm(S_GET_HLP);
@@ -1427,7 +1509,7 @@ module ironse03_vault_lockstep #(
                             end
                         end else begin
                             dm_op = 3'd4;
-                            if (dark_mask[1023] && puf_good_cnt < PUF_GOOD_TARGET[9:0]) begin
+                            if (dm_msb_w && puf_good_cnt < PUF_GOOD_TARGET[9:0]) begin
                                 s0_op = S0_SH_L1; s1_op = S1_SH_L1; s2_op = S2_SH_L1;
                                 puf_good_cnt <= puf_good_cnt + 10'd1;
                             end
@@ -1484,6 +1566,9 @@ module ironse03_vault_lockstep #(
 
                 S_HLP_HASH: begin
                     if (!sh_act) begin
+                        if (sha_step == 2'd2 && hm_raw_shift && !raw_widx[3]) begin
+                            mk_op = MK_SH_AB; bus_mka = mkey_a[255:224]; bus_mkb = mkey_b[255:224];
+                        end
                         if (hm_done) begin
                             if (sha_step < 2'd2) begin
                                 sha_step <= sha_step + 2'd1; hm_start <= 1'b1;
@@ -1522,11 +1607,12 @@ module ironse03_vault_lockstep #(
                         if (hm_done) begin sha_step <= 2'd1; hm_start <= 1'b1; end
                     end else if (sha_step == 2'd1) begin
                         if (hm_done) begin
-                            kp_op = 2'd2;
                             s0_op = S0_ZERO; s1_op = S1_ZERO; s2_op = S2_ZERO;
                             puf_good_cnt <= 10'd8; sha_step <= 2'd2;
                         end
                     end else if (sha_step == 2'd2) begin
+                        kp_op = 2'd2; bus_kpa = w_hm_a; bus_kpb = w_hm_b;
+                        mk_op = MK_SH_A; bus_mka = mkey_a[255:224];
                         io_op = IO_SH_L32; bus_io = w_mkey_a; io_lo_op = 2'd1;
                         if (sh_end) begin puf_good_cnt <= 10'd0; sha_step <= 2'd3; end
                         else puf_good_cnt <= puf_good_cnt + 10'd1;
@@ -1892,6 +1978,7 @@ module ironse03_vault_lockstep #(
                             puf_good_cnt <= 10'd8;
                         end
                     end else begin
+                        kp_op = 2'd2; bus_kpa = w_kpuf_a; bus_kpb = w_kpuf_b;
                         mk_op = MK_SH_AB; bus_mka = trng_w8_lo ^ w_kpuf_a; bus_mkb = w_kpuf_b ^ sess_seq;
                         if (sh_end) begin puf_good_cnt <= 10'd0; hm_start <= 1'b1; set_fsm(S_PROV_PINH); end
                         else puf_good_cnt <= puf_good_cnt + 10'd1;
@@ -1998,12 +2085,28 @@ module ironse03_vault_lockstep #(
 
                 S_REL_HMAC: if (hm_done) begin
                     pin_cmp_en_q <= 1'b1; pin_cmp_en_s <= 1'b0; // Dual-rail activate PIN comparator AFTER HMAC!
+`ifdef FPGA_TARGET
+                    pin_ok_m     <= 1'b1; pin_ok_s     <= 1'b0;
+                    puf_good_cnt <= 10'd8; // Constant-time 8-cycle 32-bit masked word scan (0 early exit!)
+`endif
                     set_fsm(S_REL_VFY1);
                 end
 
                 S_REL_VFY1: begin
+`ifdef FPGA_TARGET
+                    ph_op    = PH_SH_AB; bus_pha = pin_hash_a[255:224]; bus_phb = pin_hash_b[255:224];
+                    pin_ok_m <= pin_ok_m & eq_256_pin_m;
+                    pin_ok_s <= pin_ok_s | eq_256_pin_s;
+                    if (sh_end) begin
+                        puf_good_cnt <= 10'd0;
+                        set_fsm(S_REL_VFY2);
+                    end else begin
+                        puf_good_cnt <= puf_good_cnt + 10'd1;
+                    end
+`else
                     pin_ok_m <= eq_256_pin_m; pin_ok_s <= eq_256_pin_s;
                     set_fsm(S_REL_VFY2);
+`endif
                 end
 
                 S_REL_VFY2: begin
@@ -2064,6 +2167,7 @@ module ironse03_vault_lockstep #(
                     if (!sh_act) begin
                         if (hm_done) puf_good_cnt <= 10'd8;
                     end else begin
+                        mk_op = MK_SH_AB; bus_mka = mkey_a[255:224]; bus_mkb = mkey_b[255:224];
                         s0_op = S0_SH_L32; bus_s0 = w_mkey_a ^ w_hm_a;
                         s2_op = S2_SH_L32; bus_s2 = w_mkey_b ^ w_hm_b;
                         if (sh_end) begin
@@ -2285,15 +2389,21 @@ module ironse03_vault_lockstep #(
                     if (ef_paired_lock) begin
                         io_op = IO_ZERO; s0_op = S0_ZERO; puf_good_cnt <= 10'd0;
                         set_fsm(S_TAMPER);
-                    end else if (puf_good_cnt[9:6] < 4'd12) begin
-                        if (puf_good_cnt[9:6] < 4'd8) begin
-                            io_op = IO_SH_L32; bus_io = w_hlp_cur; io_lo_op = 2'd0;
-                        end else if (puf_good_cnt[9:6] == 4'd8) begin
-                            bus_io = w_hlp_cur; io_lo_op = 2'd3;
-                        end else begin
-                            s0_op = S0_SH_L32; bus_s0 = w_hlp_cur;
+                    end else if (puf_good_cnt[5:0] < 6'd48) begin
+                        if (puf_good_cnt[5:0] >= 6'd32 && puf_good_cnt[5:0] < 6'd40) begin
+                            mk_op = MK_SH_AB; bus_mka = mkey_a[255:224]; bus_mkb = mkey_b[255:224];
                         end
-                        puf_good_cnt <= {puf_good_cnt[9:6] + 4'd1, puf_good_cnt[5:0] + 6'd1};
+                        if (puf_good_cnt[5:0] >= ({1'b0, puf_good_cnt[9:8], 3'd0} + {2'd0, puf_good_cnt[9:8], 2'd0}) &&
+                            puf_good_cnt[5:0] <  ({1'b0, puf_good_cnt[9:8], 3'd0} + {2'd0, puf_good_cnt[9:8], 2'd0} + 6'd12)) begin
+                            if (puf_good_cnt[5:0] < ({1'b0, puf_good_cnt[9:8], 3'd0} + {2'd0, puf_good_cnt[9:8], 2'd0} + 6'd8)) begin
+                                io_op = IO_SH_L32; bus_io = w_hlp_cur; io_lo_op = 2'd0;
+                            end else if (puf_good_cnt[5:0] == ({1'b0, puf_good_cnt[9:8], 3'd0} + {2'd0, puf_good_cnt[9:8], 2'd0} + 6'd8)) begin
+                                bus_io = w_hlp_cur; io_lo_op = 2'd3;
+                            end else begin
+                                s0_op = S0_SH_L32; bus_s0 = w_hlp_cur;
+                            end
+                        end
+                        puf_good_cnt <= {puf_good_cnt[9:6], puf_good_cnt[5:0] + 6'd1};
                     end else begin
                         io_op = IO_ZERO; s0_op = S0_ZERO; puf_good_cnt <= 10'd0;
                         set_fsm(S_IDLE);
@@ -2344,68 +2454,82 @@ module ironse03_vault_lockstep #(
             endcase
 
             // Wave 12B+13B: Ultra-compact factored register updates (zero S=6/S=5/S=3 bloat!)
+`ifndef FPGA_TARGET
             if (kp_op == 2'd1) begin
                 k_puf_a <= 256'd0; k_puf_b <= 256'd0;
             end else if (kp_op == 2'd2) begin
-                k_puf_a <= hm_out_a; k_puf_b <= hm_out_b;
+                k_puf_a <= {k_puf_a[223:0], bus_kpa};
+                k_puf_b <= {k_puf_b[223:0], bus_kpb};
             end
-            case (s0_op)
-                S0_ZERO:    stage0 <= 256'd0;
-                S0_SH_L1:   stage0 <= {1'b0, stage0[253:0], stage1[254]};
-                S0_CMD_TAG: stage0 <= cmd_arg[319:64];
-                S0_BCH_OUT: stage0 <= {1'b0, bch_word_out};
-                S0_SH_L32:  stage0 <= {stage0[223:0], bus_s0};
-                default: ;
-            endcase
-            case (s1_op)
-                S1_ZERO:   stage1 <= 256'd0;
-                S1_SH_L1:  stage1 <= {1'b0, stage1[253:0], stage2[254]};
-                S1_SH_L32: stage1 <= {stage1[223:0], bus_s1};
-                default: ;
-            endcase
-            case (s2_op)
-                S2_ZERO:    stage2 <= 256'd0;
-                S2_CMD_128: stage2 <= {cmd_arg[151:24], 128'd0};
-                S2_SH_L32:  stage2 <= {stage2[223:0], bus_s2};
-                S2_SH_L1:   stage2 <= {(fsm_m == S_PUF_SCAN) ? 1'b0 : stage2[254], stage2[253:0], (fsm_m == S_PUF_SCAN) ? puf_bit_val : 1'b0};
-                default: ;
-            endcase
+`endif
+            // Wave 14D: Explicit ZERO-first -> DFFRE hardware R+CE inference (saves ~1,500+ FPGA LUTs, 0 behavioral change!)
+            if (s0_op == S0_ZERO)
+                stage0 <= 256'd0;
+            else if (s0_op != S0_HOLD) begin
+                case (s0_op)
+                    S0_SH_L1:   stage0 <= {1'b0, stage0[253:0], stage1[254]};
+                    S0_CMD_TAG: stage0 <= cmd_arg[319:64];
+                    S0_BCH_OUT: stage0 <= {1'b0, bch_word_out};
+                    default:    stage0 <= {stage0[223:0], bus_s0};
+                endcase
+            end
 
-            case (dm_op)
-                3'd1: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= 1024'd0;
-                // Wave 11+12B+13: Pure 1024-bit left-shift arm for enroll, boot rotate, LOAD_HLP, AND session keys!
-                3'd2, 3'd3, 3'd4, 3'd5, 3'd6: {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {
+            if (s1_op == S1_ZERO)
+                stage1 <= 256'd0;
+            else if (s1_op != S1_HOLD)
+                stage1 <= (s1_op == S1_SH_L1) ? {1'b0, stage1[253:0], stage2[254]} : {stage1[223:0], bus_s1};
+
+            if (s2_op == S2_ZERO)
+                stage2 <= 256'd0;
+            else if (s2_op != S2_HOLD) begin
+                case (s2_op)
+                    S2_CMD_128: stage2 <= {cmd_arg[151:24], 128'd0};
+                    S2_SH_L32:  stage2 <= {stage2[223:0], bus_s2};
+                    default:    stage2 <= {(fsm_m == S_PUF_SCAN) ? 1'b0 : stage2[254], stage2[253:0], (fsm_m == S_PUF_SCAN) ? puf_bit_val : 1'b0};
+                endcase
+            end
+
+`ifndef FPGA_TARGET
+            if (dm_op == 3'd1)
+                {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= 1024'd0;
+            else if (dm_op != 3'd0)
+                {sess_enc_a, sess_enc_b, sess_mac_a, sess_mac_b} <= {
                     dark_mask[1022:0],
                     (dm_op == 3'd3) ? 1'b1 : (dm_op == 3'd4) ? dark_mask[1023] : (dm_op == 3'd5) ? io_buf[287] : (dm_op == 3'd6) ? stage2[255] : 1'b0
                 };
-                default: ;
-            endcase
+`endif
 
-            // Wave 13B: Split zero-cleared lower slices of io_buf (shares IO_ZERO across IO_HDR48 & IO_SI_NH = -400 MUX2s!)
-            case (io_op)
-                IO_ZERO:   io_buf[287:240] <= 48'd0;
-                IO_CMD:    io_buf[287:240] <= cmd_arg[439:392];
-                IO_HDR48:  io_buf[287:240] <= io_hdr48;
-                IO_SI_NH:  io_buf[287:240] <= cmd_arg[447:400];
-                IO_SHL1:   io_buf[287:240] <= io_buf[286:239];
-                IO_SH_L32: io_buf[287:240] <= io_buf[255:208];
-                default: ;
-            endcase
-            case (io_op)
-                IO_ZERO, IO_HDR48: io_buf[239:160] <= 80'd0;
-                IO_CMD:            io_buf[239:160] <= cmd_arg[391:312];
-                IO_SI_NH:          io_buf[239:160] <= cmd_arg[399:320];
-                IO_SHL1:           io_buf[239:160] <= io_buf[238:159];
-                IO_SH_L32:         io_buf[239:160] <= io_buf[207:128];
-                default: ;
-            endcase
-            case (io_op)
-                IO_ZERO, IO_HDR48, IO_SI_NH: io_buf[159:32] <= 128'd0;
-                IO_CMD:                      io_buf[159:32] <= cmd_arg[311:184];
-                IO_SHL1:                     io_buf[159:32] <= io_buf[158:31];
-                IO_SH_L32:                   io_buf[159:32] <= {io_buf[127:32], bus_io};
-                default: ;
-            endcase
+            // Wave 13B+14D: Split zero-cleared lower slices of io_buf with explicit ZERO-first DFFRE R+CE!
+            if (io_op == IO_ZERO)
+                io_buf[287:240] <= 48'd0;
+            else if (io_op != IO_HOLD && io_op != IO_XOR_LO) begin
+                case (io_op)
+                    IO_CMD:    io_buf[287:240] <= cmd_arg[439:392];
+                    IO_HDR48:  io_buf[287:240] <= io_hdr48;
+                    IO_SI_NH:  io_buf[287:240] <= cmd_arg[447:400];
+                    IO_SHL1:   io_buf[287:240] <= io_buf[286:239];
+                    default:   io_buf[287:240] <= io_buf[255:208];
+                endcase
+            end
+            if (io_op == IO_ZERO || io_op == IO_HDR48)
+                io_buf[239:160] <= 80'd0;
+            else if (io_op != IO_HOLD && io_op != IO_XOR_LO) begin
+                case (io_op)
+                    IO_CMD:   io_buf[239:160] <= cmd_arg[391:312];
+                    IO_SI_NH: io_buf[239:160] <= cmd_arg[399:320];
+                    IO_SHL1:  io_buf[239:160] <= io_buf[238:159];
+                    default:  io_buf[239:160] <= io_buf[207:128];
+                endcase
+            end
+            if (io_op == IO_ZERO || io_op == IO_HDR48 || io_op == IO_SI_NH)
+                io_buf[159:32] <= 128'd0;
+            else if (io_op != IO_HOLD && io_op != IO_XOR_LO) begin
+                case (io_op)
+                    IO_CMD:  io_buf[159:32] <= cmd_arg[311:184];
+                    IO_SHL1: io_buf[159:32] <= io_buf[158:31];
+                    default: io_buf[159:32] <= {io_buf[127:32], bus_io};
+                endcase
+            end
             if (io_op == IO_ZERO || io_op == IO_HDR48 || io_op == IO_SI_NH || (io_op == IO_SH_L32 && io_lo_op == 2'd1))
                 io_buf[31:0] <= 32'd0;
             else if (io_op == IO_CMD)
@@ -2419,21 +2543,35 @@ module ironse03_vault_lockstep #(
             else if (io_lo_op == 2'd3)
                 io_buf[31:0] <= bus_io;
 
+            // Wave 14C: Decouple mkey_a, pin_hash_b, pin_hash_a[255:116] from PH_ROT_SYN
+            // so all 652 FFs infer pure 0-LUT shift-enable registers (just like k_puf_a/b)!
+            if (mk_op == MK_ZERO)
+                mkey_a <= 256'd0;
+            else if (mk_op == MK_SH_A || mk_op == MK_SH_AB)
+                mkey_a <= {mkey_a[223:0], bus_mka};
+
+            if (ph_op == PH_ZERO_AB)
+                pin_hash_b <= 256'd0;
+            else if (ph_op == PH_SH_AB)
+                pin_hash_b <= {pin_hash_b[223:0], bus_phb};
+
+            if (ph_op == PH_ZERO_A || ph_op == PH_ZERO_AB)
+                pin_hash_a[255:116] <= 140'd0;
+            else if (ph_op == PH_SH_AB)
+                pin_hash_a[255:116] <= pin_hash_a[223:84];
+
             if (ph_op == PH_ROT_SYN) begin
                 {mkey_b, pin_hash_a[115:0]} <= {syn_b1, syn_b2, enroll_m ? bch_syn_out : syn_b0};
             end else begin
-                case (mk_op)
-                    MK_ZERO:  begin mkey_a <= 256'd0; mkey_b <= 256'd0; end
-                    MK_SH_A:  mkey_a <= {mkey_a[223:0], bus_mka};
-                    MK_SH_AB: begin mkey_a <= {mkey_a[223:0], bus_mka}; mkey_b <= {mkey_b[223:0], bus_mkb}; end
-                    default: ;
-                endcase
-                case (ph_op)
-                    PH_ZERO_A:  pin_hash_a <= 256'd0;
-                    PH_ZERO_AB: begin pin_hash_a <= 256'd0; pin_hash_b <= 256'd0; end
-                    PH_SH_AB:   begin pin_hash_a <= {pin_hash_a[223:0], bus_pha}; pin_hash_b <= {pin_hash_b[223:0], bus_phb}; end
-                    default: ;
-                endcase
+                if (mk_op == MK_ZERO)
+                    mkey_b <= 256'd0;
+                else if (mk_op == MK_SH_AB)
+                    mkey_b <= {mkey_b[223:0], bus_mkb};
+
+                if (ph_op == PH_ZERO_A || ph_op == PH_ZERO_AB)
+                    pin_hash_a[115:0] <= 116'd0;
+                else if (ph_op == PH_SH_AB)
+                    pin_hash_a[115:0] <= {pin_hash_a[83:0], bus_pha};
             end
 `ifdef FORMAL_FI
             // Symbolic Laser/EMFI Single-Rail Blast Oracle (0..23 = all 24 dual-rail security FF rails!)
@@ -2501,6 +2639,77 @@ module ironse03_vault_lockstep #(
 `endif
         end
     end
+
+`ifdef FPGA_TARGET
+    // ------------------------------------------------------------------------
+    // Wave 14H: Gowin SDPX9B BSRAM Engines for k_puf_a/b (2) & dark_mask (4)
+    // ------------------------------------------------------------------------
+    wire kp_zero_c =
+        fault_trigger || (fsm_m == S_TAMPER) ||
+        (fsm_m == S_IDLE && cmd_valid && cmd_code == CMD_FACTORY_CFG && !ef_paired_lock && cmd_arg[447:440] == 8'h03 && !puf_busy) ||
+        (fsm_m == S_PAIR_BURN && ef_op_done && !(ef_op_ok && ef_paired_lock));
+
+    wire kp_sh_c = !kp_zero_c && (
+        (hm_key_shift && hm_ksel == 3'd0) ||
+        (fsm_m == S_KPUF_HASH && sha_step == 2'd2) ||
+        (fsm_m == S_PROV_BURN && !(burn_done && (!burn_ok || burn_err)) && sh_act)
+    );
+    wire [31:0] kp_din_a_c = (fsm_m == S_KPUF_HASH && sha_step == 2'd2) ? w_hm_a : w_kpuf_a;
+    wire [31:0] kp_din_b_c = (fsm_m == S_KPUF_HASH && sha_step == 2'd2) ? w_hm_b : w_kpuf_b;
+
+    fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(1)) u_kpuf_a_srl (
+        .clk(clk), .rst_n(rst_n), .zero(kp_zero_c), .sh_en(kp_sh_c),
+        .din(kp_din_a_c), .head_out(w_kpuf_a), .any_valid(kp_nz_a)
+    );
+    fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(1)) u_kpuf_b_srl (
+        .clk(clk), .rst_n(rst_n), .zero(kp_zero_c), .sh_en(kp_sh_c),
+        .din(kp_din_b_c), .head_out(w_kpuf_b), .any_valid(kp_nz_b)
+    );
+
+    wire dm_zero_c =
+        fault_trigger || (fsm_m == S_TAMPER) ||
+        (fsm_m == S_IDLE && cmd_valid && (
+            (cmd_code == CMD_FACTORY_CFG && !ef_paired_lock && cmd_arg[447:440] == 8'h03 && !puf_busy) ||
+            (cmd_code == CMD_LOAD_HELPER && ef_paired_lock && !puf_ok_m && cmd_arg[441:440] == 2'd0) ||
+            (cmd_code == CMD_SESSION_INIT && puf_ok_m && ef_paired_lock && trng_ready && trng_health_ok && cmd_len == 6'd48)
+        )) ||
+        (fsm_m == S_PUF_SCAN && puf_done && puf_good_cnt != PUF_GOOD_TARGET[9:0]) ||
+        (fsm_m == S_BCH_RUN && !sh_act && bch_done && !enroll_m && bch_decode_fail) ||
+        (fsm_m == S_HLP_HASH && sh_act && sh_end && !enroll_m && (!hm_all_ok_m || hm_all_ok_s)) ||
+        (fsm_m == S_KPUF_HASH && sha_step == 2'd3 && !enroll_m) ||
+        (fsm_m == S_PAIR_BURN && ef_op_done && !(ef_op_ok && ef_paired_lock)) ||
+        (fsm_m == S_PAIR_OUT && pub_phase == 2'd2) ||
+        (fsm_m == S_SI_CHK_HOST && sh_act && !sh_pass2 && sh_end && (!hm_all_ok_m || hm_all_ok_s)) ||
+        (fsm_m == S_AEAD_RTAG && sha_step == 2'd2 && !sess_m);
+
+    wire dm_puf_sh  = (fsm_m == S_PUF_SCAN && puf_bit_valid);
+    wire dm_puf_one = dm_puf_sh && enroll_m && puf_bit_stable && (puf_bit_margin >= min_puf_margin) && (puf_good_cnt < PUF_GOOD_TARGET[9:0]);
+    wire dm_puf_rot = dm_puf_sh && !enroll_m;
+    wire dm_si_sh   = ((fsm_m == S_SI_PAIRK || fsm_m == S_SI_SENC || fsm_m == S_SI_SMAC) && sha_step == 2'd2 && puf_good_cnt > 10'd0);
+    wire dm_ld_sh   = (fsm_m == S_LOAD_HLP && !(puf_ok_m || !ef_paired_lock) && (sha_step == 2'd0 || sha_step == 2'd1) && puf_good_cnt > 10'd0);
+
+    wire dm_sh_c  = !dm_zero_c && (dm_puf_sh || dm_si_sh || dm_ld_sh);
+    wire dm_din_c = dm_puf_one ? 1'b1 :
+                    dm_puf_rot ? dm_msb_w :
+                    dm_ld_sh   ? io_buf[287] :
+                    dm_si_sh   ? stage2[255] : 1'b0;
+
+    wire dm_w3_adv =
+        (fsm_m == S_GET_HLP && !ef_paired_lock && puf_good_cnt[5:0] < 6'd48) ||
+        (fsm_m == S_SI_CHK_HOST && sh_act && (sh_pass2 || sh_end)) ||
+        (hm_key_shift && (hm_ksel == 3'd2 || hm_ksel == 3'd3)) ||
+        (hm_raw_shift && (fsm_m == S_HLP_HASH));
+    wire [2:0] dm_rd_w3 = dm_w3_adv ? (w3 + 3'd1) : w3;
+
+    fpga_dm1024 u_dm1024 (
+        .clk(clk), .rst_n(rst_n), .zero(dm_zero_c), .sh_en(dm_sh_c),
+        .din_bit(dm_din_c), .rd_w3(dm_rd_w3),
+        .dm_msb(dm_msb_w),
+        .w_senc_a(w_senc_a), .w_senc_b(w_senc_b),
+        .w_smac_a(w_smac_a), .w_smac_b(w_smac_b),
+        .any_valid(dm_nz_w)
+    );
+`endif
 
 `ifdef FORMAL_FI
     assign fi_secrets_nz =

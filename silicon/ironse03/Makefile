@@ -19,7 +19,7 @@ IRONSE03_RTL := rtl/ironse03_spi_slave.v \
 
 ALL_RTL      := $(IRONSE02_RTL) $(IRONSE03_RTL)
 
-.PHONY: all unit e2e formal synth clean
+.PHONY: all unit e2e e2e-fpga tangnano20k formal synth clean
 
 all: unit e2e formal
 
@@ -31,6 +31,15 @@ unit:
 e2e:
 	verilator --binary --timing -j 0 -DSIMULATION --Wno-fatal --top-module tb_ironse03 -Mdir /tmp/obj_tb_ironse03 $(ALL_RTL) sim/tb_ironse03.v
 	/tmp/obj_tb_ironse03/Vtb_ironse03
+
+e2e-fpga:
+	verilator --binary --timing -j 0 -DSIMULATION -DFPGA_TARGET --Wno-fatal --top-module tb_ironse03 -Mdir /tmp/obj_tb_ironse03_fpga rtl/ironse03_fpga_srl.v $(ALL_RTL) sim/tb_ironse03.v
+	/tmp/obj_tb_ironse03_fpga/Vtb_ironse03
+
+tangnano20k:
+	yosys -p "read_verilog -DLIBRELANE_MACROS -DFPGA_TARGET boards/tangnano20k/ironse03_tangnano20k_top.v boards/tangnano20k/ironse03_fpga_macros.v rtl/ironse03_fpga_srl.v $(filter-out rtl/ironse03_top.v rtl/ironse03_puf_1024.v,$(ALL_RTL)) ../ironse02/rtl/ironse02_uart.v; synth_gowin -top ironse03_tangnano20k_top -family gw2a -nowidelut -noalu -json /tmp/ironse03_tn20k.json"
+	nextpnr-himbaechel --json /tmp/ironse03_tn20k.json --write /tmp/ironse03_tn20k_routed.json --device GW2AR-LV18QN88C8/I7 --vopt family=GW2A-18C --vopt cst=boards/tangnano20k/tangnano20k.cst --freq 27 --ignore-loops --timing-allow-fail
+	gowin_pack -d GW2A-18C -o /tmp/ironse03_tn20k.fs /tmp/ironse03_tn20k_routed.json
 
 e2e-iverilog:
 	iverilog -g2012 -DSIMULATION -o /tmp/tb_ironse03 $(ALL_RTL) sim/tb_ironse03.v && vvp /tmp/tb_ironse03

@@ -66,6 +66,14 @@ CLOCK_PERIOD: 80
 TIMING_VIOLATION_CORNERS: ["*"]
 MAX_TRANSITION_CONSTRAINT: 6.5
 
+# Strip Yosys linear high-fanout buf_1 daisy chains (which created 24-buffer / 50 ns chains on fsm_m[5])
+# so OpenROAD repair_design builds balanced physical O(log N) Steiner buffer trees + post-GRT timing closure!
+# Exclude dly* (10 ns hold-fix delay cells!) so repair_design NEVER inserts dlyd_1 as fanout buffers!
+DESIGN_REPAIR_REMOVE_BUFFERS: true
+RUN_POST_GRT_RESIZER_TIMING: true
+EXTRA_EXCLUDED_CELLS:
+- "gf180mcu_fd_sc_mcu7t5v0__dly*"
+
 CELL_LIBS:
   "*_tt_025C_3v30": [pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_3v30.lib]
   "*_ff_n40C_3v60": [pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_3v60.lib]
@@ -84,14 +92,19 @@ STA_CORNERS:
 - max_ss_125C_4v50
 - min_ff_n40C_5v50
 
-# Protect ALL 20,000+ RO inverters, internal RO nets, and M5 shield anchors from resizer edits
-# (Exclude u_ro_head/u_nand/u_iso so enable & mux nets can buffer cleanly without RSZ-3006!)
-RSZ_DONT_TOUCH_RX: ".*(u_ro_inv|u_puf.*u_inv|u_puf.*\\.n\\[|u_m5_drv).*"
+# Protect ALL 20,000+ RO inverters & internal PUF RO nets from resizer edits
+# (Exclude u_ro_head/u_nand/u_iso/u_m5_drv so input drive nets can buffer cleanly without RSZ-3006!)
+RSZ_DONT_TOUCH_RX: ".*(u_ro_inv|u_puf.*u_inv|u_puf.*\\.n\\[).*"
 
 ERROR_ON_NL_ASSIGN_STATEMENTS: false
 
+PL_RESIZER_SETUP_SLACK_MARGIN: 16.0
+GRT_RESIZER_SETUP_SLACK_MARGIN: 16.0
 PL_RESIZER_HOLD_SLACK_MARGIN: 0.20
 GRT_RESIZER_HOLD_SLACK_MARGIN: 0.15
+MAX_FANOUT_CONSTRAINT: 6
+DESIGN_REPAIR_MAX_CAP_PCT: 35
+DESIGN_REPAIR_MAX_SLEW_PCT: 35
 
 # wafer.space 1x1 (12.92 mm^2 core, Wave 10C sub-100k d=2 = 2.213 mm^2 -> spread evenly at 30% density!)
 PL_TARGET_DENSITY_PCT: 30

@@ -39,6 +39,7 @@ module ironse03_sha256_masked #(
     input  wire         share_out_en, // 0 on S_IPAD/S_OPAD chaining blocks (ZERO output toggle!)
     input  wire         unmask_en,    // 1 ONLY when caller needs public recombined `digest`!
     output wire [3:0]   blk_word_idx, // Word index 0..15 (MSB word 0 first) during ST_LOAD_MASK
+    output wire         blk_cap,      // 1 during 16-cycle ST_LOAD_CAP/ST_LOAD_MASK capture window (Wave 14)
     input  wire [31:0]  blk_word_a,   // Share A of 32-bit input word blk_word_idx
     input  wire [31:0]  blk_word_b,   // Share B of 32-bit input word blk_word_idx
     input  wire [31:0]  blk_word_c,   // Share C of 32-bit input word blk_word_idx (a^b^c == word)
@@ -48,6 +49,11 @@ module ironse03_sha256_masked #(
     output wire [255:0] digest_b,     // Share B of 256-bit digest (pure Share B!)
     output wire [255:0] digest_c,     // Share C of 256-bit digest (pure Share C!)
     output wire [255:0] digest,       // Gated public digest driven by registered unmask_en_q
+    output wire         fin_we,       // Wave 14H: 1 during ST_FINAL_ADD word commit when share_out_en=1
+    output wire [2:0]   fin_idx_out,  // Wave 14H: word index 0..7 (H[7]..H[0]) during ST_FINAL_ADD
+    output wire [31:0]  fin_w_a,      // Wave 14H: Share A final digest word
+    output wire [31:0]  fin_w_b,      // Wave 14H: Share B final digest word
+    output wire [31:0]  fin_w_c,      // Wave 14H: Share C final digest word
     output reg          done,
     output wire         busy
 );
@@ -143,15 +149,24 @@ module ironse03_sha256_masked #(
     // ------------------------------------------------------------------------
     // 3-Share (d=2) Masked State & Pure-Shift Message Schedule (W[0..15])
     // ------------------------------------------------------------------------
-    reg [31:0] h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, h7_a;
-    reg [31:0] h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b;
-    reg [31:0] h0_c, h1_c, h2_c, h3_c, h4_c, h5_c, h6_c, h7_c;
+    wire [31:0] h7_a_w, h7_b_w, h7_c_w;
+    wire [255:0] h_bus_a, h_bus_b, h_bus_c;
     reg [31:0] a_a, b_a, c_a, d_a, e_a, f_a, g_a, h_a;
     reg [31:0] a_b, b_b, c_b, d_b, e_b, f_b, g_b, h_b;
     reg [31:0] a_c, b_c, c_c, d_c, e_c, f_c, g_c, h_c;
+`ifdef FPGA_TARGET
+    // Wave 14H+14I: 12 Gowin SDPX9B BSRAMs for ALL of W_a/W_b/W_c[15..0] (-1,536 DFFs & -1,440 pt_luts!)
+    wire [31:0] w14_a, w9_a, w1_a, w0_a;
+    wire [31:0] w14_b, w9_b, w1_b, w0_b;
+    wire [31:0] w14_c, w9_c, w1_c, w0_c;
+`else
     reg [31:0] W_a [0:15];
     reg [31:0] W_b [0:15];
     reg [31:0] W_c [0:15];
+    wire [31:0] w0_a = W_a[0], w1_a = W_a[1], w9_a = W_a[9], w14_a = W_a[14];
+    wire [31:0] w0_b = W_b[0], w1_b = W_b[1], w9_b = W_b[9], w14_b = W_b[14];
+    wire [31:0] w0_c = W_c[0], w1_c = W_c[1], w9_c = W_c[9], w14_c = W_c[14];
+`endif
 
     // Linear round functions (independent per share — zero cross-domain mixing!)
     wire [31:0] S1_a   = rotr32(e_a, 5'd6)  ^ rotr32(e_a, 5'd11) ^ rotr32(e_a, 5'd25);
@@ -160,12 +175,12 @@ module ironse03_sha256_masked #(
     wire [31:0] S0_a   = rotr32(a_a, 5'd2)  ^ rotr32(a_a, 5'd13) ^ rotr32(a_a, 5'd22);
     wire [31:0] S0_b   = rotr32(a_b, 5'd2)  ^ rotr32(a_b, 5'd13) ^ rotr32(a_b, 5'd22);
     wire [31:0] S0_c   = rotr32(a_c, 5'd2)  ^ rotr32(a_c, 5'd13) ^ rotr32(a_c, 5'd22);
-    wire [31:0] s0_w_a = rotr32(W_a[1], 5'd7)  ^ rotr32(W_a[1], 5'd18)  ^ (W_a[1] >> 3);
-    wire [31:0] s0_w_b = rotr32(W_b[1], 5'd7)  ^ rotr32(W_b[1], 5'd18)  ^ (W_b[1] >> 3);
-    wire [31:0] s0_w_c = rotr32(W_c[1], 5'd7)  ^ rotr32(W_c[1], 5'd18)  ^ (W_c[1] >> 3);
-    wire [31:0] s1_w_a = rotr32(W_a[14], 5'd17) ^ rotr32(W_a[14], 5'd19) ^ (W_a[14] >> 10);
-    wire [31:0] s1_w_b = rotr32(W_b[14], 5'd17) ^ rotr32(W_b[14], 5'd19) ^ (W_b[14] >> 10);
-    wire [31:0] s1_w_c = rotr32(W_c[14], 5'd17) ^ rotr32(W_c[14], 5'd19) ^ (W_c[14] >> 10);
+    wire [31:0] s0_w_a = rotr32(w1_a, 5'd7)  ^ rotr32(w1_a, 5'd18)  ^ (w1_a >> 3);
+    wire [31:0] s0_w_b = rotr32(w1_b, 5'd7)  ^ rotr32(w1_b, 5'd18)  ^ (w1_b >> 3);
+    wire [31:0] s0_w_c = rotr32(w1_c, 5'd7)  ^ rotr32(w1_c, 5'd18)  ^ (w1_c >> 3);
+    wire [31:0] s1_w_a = rotr32(w14_a, 5'd17) ^ rotr32(w14_a, 5'd19) ^ (w14_a >> 10);
+    wire [31:0] s1_w_b = rotr32(w14_b, 5'd17) ^ rotr32(w14_b, 5'd19) ^ (w14_b >> 10);
+    wire [31:0] s1_w_c = rotr32(w14_c, 5'd17) ^ rotr32(w14_c, 5'd19) ^ (w14_c >> 10);
 
     // ------------------------------------------------------------------------
     // Wave 9B: Nibble-Serial 5-Bit Glitch-Extended 2nd-Order (d=2) DOM-Indep
@@ -263,6 +278,7 @@ module ironse03_sha256_masked #(
 
     assign busy         = (st != ST_IDLE);
     assign blk_word_idx = load_idx;
+    assign blk_cap      = (st == ST_LOAD_CAP || st == ST_LOAD_MASK);
 
     // Wave 12B: Cyclic right-shift H[0..7] & a..h eliminates BOTH 8:1x96b muxes + all 16 write decoders!
     // During ST_LOAD_MASK (load_idx=0..7), shift IV7..IV0 (or h7) into h0 & a; after 8 shifts, exact order!
@@ -292,14 +308,40 @@ module ironse03_sha256_masked #(
     wire [31:0] add_ref_a = (do_w_load ? t1_a : add_sum_a) ^ z0 ^ z1;
     wire [31:0] add_ref_b = (do_w_load ? t1_b : add_sum_b) ^ z0;
     wire [31:0] add_ref_c = (do_w_load ? t1_c : add_sum_c) ^ z1;
-    wire [31:0] ref_ha    = (init_iv_lat ? iv_const : h7_a) ^ z2 ^ z3;
-    wire [31:0] ref_hb    = (init_iv_lat ? 32'd0    : h7_b) ^ z2;
-    wire [31:0] ref_hc    = (init_iv_lat ? 32'd0    : h7_c) ^ z3;
+    wire [31:0] ref_ha    = (init_iv_lat ? iv_const : h7_a_w) ^ z2 ^ z3;
+    wire [31:0] ref_hb    = (init_iv_lat ? 32'd0    : h7_b_w) ^ z2;
+    wire [31:0] ref_hc    = (init_iv_lat ? 32'd0    : h7_c_w) ^ z3;
 
     // Wave 12B: Strictly disjoint op_x / op_y + post-nibble kv masking (-3,000+ MUX2s, zero shared operands!)
     reg [31:0] op_xa, op_xb, op_xc;
     reg [31:0] op_ya, op_yb, op_yc;
+`ifdef FPGA_TARGET
+    // FPGA BSRAM ROM for SHA-256 K[0..63] (round updates >100 cycles before ST_T1_A -> 1 SPX9 BSRAM, ~-450 LUT4s!)
+    (* ram_style = "block" *) reg [31:0] k_mem [0:63];
+    initial begin
+        k_mem[ 0]=32'h428a2f98; k_mem[ 1]=32'h71374491; k_mem[ 2]=32'hb5c0fbcf; k_mem[ 3]=32'he9b5dba5;
+        k_mem[ 4]=32'h3956c25b; k_mem[ 5]=32'h59f111f1; k_mem[ 6]=32'h923f82a4; k_mem[ 7]=32'hab1c5ed5;
+        k_mem[ 8]=32'hd807aa98; k_mem[ 9]=32'h12835b01; k_mem[10]=32'h243185be; k_mem[11]=32'h550c7dc3;
+        k_mem[12]=32'h72be5d74; k_mem[13]=32'h80deb1fe; k_mem[14]=32'h9bdc06a7; k_mem[15]=32'hc19bf174;
+        k_mem[16]=32'he49b69c1; k_mem[17]=32'hefbe4786; k_mem[18]=32'h0fc19dc6; k_mem[19]=32'h240ca1cc;
+        k_mem[20]=32'h2de92c6f; k_mem[21]=32'h4a7484aa; k_mem[22]=32'h5cb0a9dc; k_mem[23]=32'h76f988da;
+        k_mem[24]=32'h983e5152; k_mem[25]=32'ha831c66d; k_mem[26]=32'hb00327c8; k_mem[27]=32'hbf597fc7;
+        k_mem[28]=32'hc6e00bf3; k_mem[29]=32'hd5a79147; k_mem[30]=32'h06ca6351; k_mem[31]=32'h14292967;
+        k_mem[32]=32'h27b70a85; k_mem[33]=32'h2e1b2138; k_mem[34]=32'h4d2c6dfc; k_mem[35]=32'h53380d13;
+        k_mem[36]=32'h650a7354; k_mem[37]=32'h766a0abb; k_mem[38]=32'h81c2c92e; k_mem[39]=32'h92722c85;
+        k_mem[40]=32'ha2bfe8a1; k_mem[41]=32'ha81a664b; k_mem[42]=32'hc24b8b70; k_mem[43]=32'hc76c51a3;
+        k_mem[44]=32'hd192e819; k_mem[45]=32'hd6990624; k_mem[46]=32'hf40e3585; k_mem[47]=32'h106aa070;
+        k_mem[48]=32'h19a4c116; k_mem[49]=32'h1e376c08; k_mem[50]=32'h2748774c; k_mem[51]=32'h34b0bcb5;
+        k_mem[52]=32'h391c0cb3; k_mem[53]=32'h4ed8aa4a; k_mem[54]=32'h5b9cca4f; k_mem[55]=32'h682e6ff3;
+        k_mem[56]=32'h748f82ee; k_mem[57]=32'h78a5636f; k_mem[58]=32'h84c87814; k_mem[59]=32'h8cc70208;
+        k_mem[60]=32'h90befffa; k_mem[61]=32'ha4506ceb; k_mem[62]=32'hbef9a3f7; k_mem[63]=32'hc67178f2;
+    end
+    reg [31:0] kv_q;
+    always @(posedge clk) kv_q <= k_mem[round];
+    wire [31:0] kv = kv_q;
+`else
     wire [31:0] kv = k_rom(round);
+`endif
     always @(*) begin
         op_xa = 32'd0; op_xb = 32'd0; op_xc = 32'd0;
         op_ya = 32'd0; op_yb = 32'd0; op_yc = 32'd0;
@@ -311,14 +353,14 @@ module ironse03_sha256_masked #(
             ST_ADD_H_S1:   begin op_xa = S1_a;   op_xb = S1_b;   op_xc = S1_c;   op_ya = h_a;       op_yb = h_b;       op_yc = h_c;       end
             ST_ADD_T1_CH:  begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
             ST_ADD_T1_K:   begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = kv;        end
-            ST_ADD_T1_W:   begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = W_a[0];    op_yb = W_b[0];    op_yc = W_c[0];    end
+            ST_ADD_T1_W:   begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = w0_a;      op_yb = w0_b;      op_yc = w0_c;      end
             ST_ADD_E_NEXT: begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = d_a;       op_yb = d_b;       op_yc = d_c;       end
             ST_ADD_S0_MAJ: begin op_xa = S0_a;   op_xb = S0_b;   op_xc = S0_c;   op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
             ST_ADD_A_NEXT: begin op_xa = t1_a;   op_xb = t1_b;   op_xc = t1_c;   op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
-            ST_ADD_W1:     begin op_xa = s0_w_a; op_xb = s0_w_b; op_xc = s0_w_c; op_ya = W_a[0];    op_yb = W_b[0];    op_yc = W_c[0];    end
-            ST_ADD_W2:     begin op_xa = W_a[9]; op_xb = W_b[9]; op_xc = W_c[9]; op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
+            ST_ADD_W1:     begin op_xa = s0_w_a; op_xb = s0_w_b; op_xc = s0_w_c; op_ya = w0_a;      op_yb = w0_b;      op_yc = w0_c;      end
+            ST_ADD_W2:     begin op_xa = w9_a;   op_xb = w9_b;   op_xc = w9_c;   op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
             ST_ADD_W3:     begin op_xa = s1_w_a; op_xb = s1_w_b; op_xc = s1_w_c; op_ya = tmp_a;     op_yb = tmp_b;     op_yc = tmp_c;     end
-            ST_FINAL_ADD:  begin op_xa = h7_a;   op_xb = h7_b;   op_xc = h7_c;   op_ya = h_a;       op_yb = h_b;       op_yc = h_c;       end
+            ST_FINAL_ADD:  begin op_xa = h7_a_w; op_xb = h7_b_w; op_xc = h7_c_w; op_ya = h_a;       op_yb = h_b;       op_yc = h_c;       end
             default: ;
         endcase
     end
@@ -342,9 +384,57 @@ module ironse03_sha256_masked #(
     (* keep = "true", dont_touch = "true" *) reg done_out_q;
     (* keep = "true", dont_touch = "true" *) reg unmask_en_q;
 
-    wire [255:0] h_bus_a = {h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, h7_a};
-    wire [255:0] h_bus_b = {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b};
-    wire [255:0] h_bus_c = {h0_c, h1_c, h2_c, h3_c, h4_c, h5_c, h6_c, h7_c};
+    assign fin_we      = (st == ST_FINAL_ADD) && add_done && share_out_lat;
+    assign fin_idx_out = fin_idx;
+    assign fin_w_a     = add_sum_a;
+    assign fin_w_b     = add_sum_b;
+    assign fin_w_c     = add_sum_c;
+
+    wire [31:0] h_din_a = do_h_load ? ref_ha : add_sum_a;
+    wire [31:0] h_din_b = do_h_load ? ref_hb : add_sum_b;
+    wire [31:0] h_din_c = do_h_load ? ref_hc : add_sum_c;
+
+    generate
+`ifdef FPGA_TARGET
+        if (UNMASK_256 == 0) begin : gen_h_bsram
+            // Wave 14H: 3 Gowin SDPX9B BSRAMs for h0..h7 x 3 shares (-768 DFFs & -672 passthrough_lut$s!)
+            fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(0)) u_h_a (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_h_sh), .din(h_din_a), .head_out(h7_a_w), .any_valid());
+            fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(0)) u_h_b (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_h_sh), .din(h_din_b), .head_out(h7_b_w), .any_valid());
+            fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(0)) u_h_c (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_h_sh), .din(h_din_c), .head_out(h7_c_w), .any_valid());
+            assign h_bus_a = 256'd0;
+            assign h_bus_b = 256'd0;
+            assign h_bus_c = 256'd0;
+        end else
+`endif
+        begin : gen_h_ff
+            reg [31:0] h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, h7_a;
+            reg [31:0] h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b;
+            reg [31:0] h0_c, h1_c, h2_c, h3_c, h4_c, h5_c, h6_c, h7_c;
+            always @(posedge clk) begin
+                if (!rst_n || wipe) begin
+                    h0_a <= 32'd0; h1_a <= 32'd0; h2_a <= 32'd0; h3_a <= 32'd0;
+                    h4_a <= 32'd0; h5_a <= 32'd0; h6_a <= 32'd0; h7_a <= 32'd0;
+                    h0_b <= 32'd0; h1_b <= 32'd0; h2_b <= 32'd0; h3_b <= 32'd0;
+                    h4_b <= 32'd0; h5_b <= 32'd0; h6_b <= 32'd0; h7_b <= 32'd0;
+                    h0_c <= 32'd0; h1_c <= 32'd0; h2_c <= 32'd0; h3_c <= 32'd0;
+                    h4_c <= 32'd0; h5_c <= 32'd0; h6_c <= 32'd0; h7_c <= 32'd0;
+                end else if (do_h_sh) begin
+                    h0_a <= h_din_a;
+                    h0_b <= h_din_b;
+                    h0_c <= h_din_c;
+                    h1_a <= h0_a; h2_a <= h1_a; h3_a <= h2_a; h4_a <= h3_a; h5_a <= h4_a; h6_a <= h5_a; h7_a <= h6_a;
+                    h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b; h4_b <= h3_b; h5_b <= h4_b; h6_b <= h5_b; h7_b <= h6_b;
+                    h1_c <= h0_c; h2_c <= h1_c; h3_c <= h2_c; h4_c <= h3_c; h5_c <= h4_c; h6_c <= h5_c; h7_c <= h6_c;
+                end
+            end
+            assign h7_a_w  = h7_a;
+            assign h7_b_w  = h7_b;
+            assign h7_c_w  = h7_c;
+            assign h_bus_a = {h0_a, h1_a, h2_a, h3_a, h4_a, h5_a, h6_a, h7_a};
+            assign h_bus_b = {h0_b, h1_b, h2_b, h3_b, h4_b, h5_b, h6_b, h7_b};
+            assign h_bus_c = {h0_c, h1_c, h2_c, h3_c, h4_c, h5_c, h6_c, h7_c};
+        end
+    endgenerate
 
     assign digest_a = h_bus_a & {256{done_out_q}};
     assign digest_b = h_bus_b & {256{done_out_q}};
@@ -398,19 +488,15 @@ module ironse03_sha256_masked #(
             ks_p_a   <= 5'd0; ks_p_b   <= 5'd0; ks_p_c   <= 5'd0;
             t1_a  <= 32'd0; t1_b  <= 32'd0; t1_c  <= 32'd0;
             tmp_a <= 32'd0; tmp_b <= 32'd0; tmp_c <= 32'd0;
-            h0_a <= 32'd0; h1_a <= 32'd0; h2_a <= 32'd0; h3_a <= 32'd0;
-            h4_a <= 32'd0; h5_a <= 32'd0; h6_a <= 32'd0; h7_a <= 32'd0;
-            h0_b <= 32'd0; h1_b <= 32'd0; h2_b <= 32'd0; h3_b <= 32'd0;
-            h4_b <= 32'd0; h5_b <= 32'd0; h6_b <= 32'd0; h7_b <= 32'd0;
-            h0_c <= 32'd0; h1_c <= 32'd0; h2_c <= 32'd0; h3_c <= 32'd0;
-            h4_c <= 32'd0; h5_c <= 32'd0; h6_c <= 32'd0; h7_c <= 32'd0;
             a_a <= 32'd0; b_a <= 32'd0; c_a <= 32'd0; d_a <= 32'd0;
             e_a <= 32'd0; f_a <= 32'd0; g_a <= 32'd0; h_a <= 32'd0;
             a_b <= 32'd0; b_b <= 32'd0; c_b <= 32'd0; d_b <= 32'd0;
             e_b <= 32'd0; f_b <= 32'd0; g_b <= 32'd0; h_b <= 32'd0;
             a_c <= 32'd0; b_c <= 32'd0; c_c <= 32'd0; d_c <= 32'd0;
             e_c <= 32'd0; f_c <= 32'd0; g_c <= 32'd0; h_c <= 32'd0;
+`ifndef FPGA_TARGET
             for (i = 0; i < 16; i = i + 1) begin W_a[i] <= 32'd0; W_b[i] <= 32'd0; W_c[i] <= 32'd0; end
+`endif
         end else begin
             done      <= 1'b0;
             prng_s0   <= prng0_nxt;
@@ -486,7 +572,8 @@ module ironse03_sha256_masked #(
                 end
             end
 
-            // Wave 13C: Single-input shift registers for W[0..14], h1..h7, b..d, f..h!
+            // Wave 13C+14H+14I: Single-input shift registers (12 SDPX9B BSRAMs on FPGA_TARGET!)
+`ifndef FPGA_TARGET
             if (do_w_sh) begin
                 for (i = 0; i < 15; i = i + 1) begin
                     W_a[i] <= W_a[i+1];
@@ -497,14 +584,7 @@ module ironse03_sha256_masked #(
                 W_b[15] <= add_ref_b;
                 W_c[15] <= add_ref_c;
             end
-            if (do_h_sh) begin
-                h0_a <= do_h_load ? ref_ha : add_sum_a;
-                h0_b <= do_h_load ? ref_hb : add_sum_b;
-                h0_c <= do_h_load ? ref_hc : add_sum_c;
-                h1_a <= h0_a; h2_a <= h1_a; h3_a <= h2_a; h4_a <= h3_a; h5_a <= h4_a; h6_a <= h5_a; h7_a <= h6_a;
-                h1_b <= h0_b; h2_b <= h1_b; h3_b <= h2_b; h4_b <= h3_b; h5_b <= h4_b; h6_b <= h5_b; h7_b <= h6_b;
-                h1_c <= h0_c; h2_c <= h1_c; h3_c <= h2_c; h4_c <= h3_c; h5_c <= h4_c; h6_c <= h5_c; h7_c <= h6_c;
-            end
+`endif
             if (do_h_load || do_a_upd) begin
                 a_a <= do_h_load ? ref_ha : add_ref_a;
                 a_b <= do_h_load ? ref_hb : add_ref_b;
@@ -561,11 +641,12 @@ module ironse03_sha256_masked #(
                 end
 
                 ST_LOAD_FLUSH: begin
-                    t1_a    <= 32'd0;
-                    t1_b    <= 32'd0;
-                    t1_c    <= 32'd0;
-                    nib_idx <= 3'd0;
-                    st      <= (jitter_cnt != 3'd0) ? ST_JITTER : ST_CH0;
+                    t1_a     <= 32'd0;
+                    t1_b     <= 32'd0;
+                    t1_c     <= 32'd0;
+                    load_idx <= 4'd0;
+                    nib_idx  <= 3'd0;
+                    st       <= (jitter_cnt != 3'd0) ? ST_JITTER : ST_CH0;
                 end
 
                 ST_JITTER: begin
@@ -704,4 +785,22 @@ module ironse03_sha256_masked #(
             endcase
         end
     end
+
+`ifdef FPGA_TARGET
+    // Wave 14H+14I: 12 Gowin SDPX9B BSRAMs for ALL of W[15..0] (taps W14, W9, W1, W0) x 3 shares!
+    fpga_srl32 #(.DEPTH(2), .AB(1), .USE_VALID(0)) u_w2_a (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(add_ref_a), .head_out(w14_a), .any_valid());
+    fpga_srl32 #(.DEPTH(5), .AB(3), .USE_VALID(0)) u_w5_a (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w14_a),     .head_out(w9_a),  .any_valid());
+    fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(0)) u_w8_a (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w9_a),      .head_out(w1_a),  .any_valid());
+    fpga_srl32 #(.DEPTH(9), .AB(4), .USE_VALID(0)) u_w9_a (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w9_a),      .head_out(w0_a),  .any_valid());
+
+    fpga_srl32 #(.DEPTH(2), .AB(1), .USE_VALID(0)) u_w2_b (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(add_ref_b), .head_out(w14_b), .any_valid());
+    fpga_srl32 #(.DEPTH(5), .AB(3), .USE_VALID(0)) u_w5_b (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w14_b),     .head_out(w9_b),  .any_valid());
+    fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(0)) u_w8_b (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w9_b),      .head_out(w1_b),  .any_valid());
+    fpga_srl32 #(.DEPTH(9), .AB(4), .USE_VALID(0)) u_w9_b (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w9_b),      .head_out(w0_b),  .any_valid());
+
+    fpga_srl32 #(.DEPTH(2), .AB(1), .USE_VALID(0)) u_w2_c (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(add_ref_c), .head_out(w14_c), .any_valid());
+    fpga_srl32 #(.DEPTH(5), .AB(3), .USE_VALID(0)) u_w5_c (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w14_c),     .head_out(w9_c),  .any_valid());
+    fpga_srl32 #(.DEPTH(8), .AB(3), .USE_VALID(0)) u_w8_c (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w9_c),      .head_out(w1_c),  .any_valid());
+    fpga_srl32 #(.DEPTH(9), .AB(4), .USE_VALID(0)) u_w9_c (.clk(clk), .rst_n(rst_n), .zero(wipe), .sh_en(do_w_sh), .din(w9_c),      .head_out(w0_c),  .any_valid());
+`endif
 endmodule
