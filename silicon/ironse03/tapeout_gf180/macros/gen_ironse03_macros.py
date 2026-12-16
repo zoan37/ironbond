@@ -18,6 +18,7 @@ OUT_ROOT = os.path.dirname(os.path.abspath(__file__))
 # GF180MCU GDS Layer/Datatype Map (verified against gf180mcuD_5lm_11k.deck)
 L_NWELL      = (21, 0)
 L_COMP       = (22, 0)
+L_NDMY       = (111, 5)
 L_POLY2      = (30, 0)
 L_PPLUS      = (31, 0)
 L_NPLUS      = (32, 0)
@@ -364,24 +365,32 @@ def build_plfuse_macro():
             leaf.shapes(li_cont).insert(box_um(cx, cy, cx + 0.22, cy + 0.22))
     leaf.shapes(li_m1).insert(box_um(0.66, 3.38, 1.60, 5.06))
 
-    # One bank: 64 cols x 32 rows = 2,048 PLFUSE bits (191.66 x 204.33 um) + continuous PPLUS sheet
-    # + Metal1_BLK (34/5) & Metal2_BLK (36/5) keepouts so KLayout.Filler NEVER drops M1/M2 dummy fill
-    # on top of PLFUSE links (EF.18 / EF.19 clean even with Metal2_ignore_active=True)!
-    bank = ly.create_cell("gf180_plfuse_bank2k")
+    # DCF.1a + DE.2/3/4 FIX: Subdivide into 8 x 8 = 64 mini-banks of 32 cols x 16 rows = 512 bits
+    # (STILL 64 x 512 = 32,768 REAL physical EF.01-EF.22b PLFUSE links!).
+    # Each mini-bank spans 95.26 x 101.53 um, covered by NDMY (111/5) = 97.26 x 103.53 um = 10,069 um^2
+    # (< 15,000 um^2 DE.3 limit!), spaced >= 28.47 um Y / 36.74 um X (>= 20 um DE.4 limit!),
+    # allowing KLayout.Filler to place compliant 5x5 COMP_dummy tiles in every inter-bank channel
+    # -> 0 DCF.1a, 0 DE.2/3/4, 0 DCF.11a, 0 DPF.11, 0 EF.01-EF.22b!
+    li_ndmy = ly.layer(*L_NDMY)
+    bank = ly.create_cell("gf180_plfuse_bank512")
     bank.insert(pya.CellInstArray(
         leaf.cell_index(), pya.Trans(0, 0),
-        pya.Vector(um(3.00), 0), pya.Vector(0, um(6.40)), 64, 32
+        pya.Vector(um(3.00), 0), pya.Vector(0, um(6.40)), 32, 16
     ))
-    bank.shapes(li_pp).insert(box_um(-0.50, -0.50, 63 * 3.00 + 2.76, 31 * 6.40 + 6.03))
-    bank.shapes(li_m1b).insert(box_um(-2.00, -2.00, 63 * 3.00 + 4.26, 31 * 6.40 + 7.53))
-    bank.shapes(li_m2b).insert(box_um(-2.00, -2.00, 63 * 3.00 + 4.26, 31 * 6.40 + 7.53))
+    bw = 31 * 3.00 + 2.26  # 95.26 um
+    bh = 15 * 6.40 + 5.53  # 101.53 um
+    bank.shapes(li_pp).insert(box_um(-0.50, -0.50, bw + 0.50, bh + 0.50))
+    bank.shapes(li_ndmy).insert(box_um(-1.00, -1.00, bw + 1.00, bh + 1.00))
+    bank.shapes(li_m1b).insert(box_um(-2.00, -2.00, bw + 2.00, bh + 2.00))
+    bank.shapes(li_m2b).insert(box_um(-2.00, -2.00, bw + 2.00, bh + 2.00))
 
-    # 4 x 4 grid of banks = 16 x 2,048 = 32,768 REAL physical PLFUSE links!
-    # Generous 72 um (X) / 105 um (Y) driver/decoder/guard channels between banks (>> 2.73 um EF.20 keepout!)
-    top.insert(pya.CellInstArray(
-        bank.cell_index(), pya.Trans(um(60.0), um(50.0)),
-        pya.Vector(um(264.0), 0), pya.Vector(0, um(310.0)), 4, 4
-    ))
+    # 8 cols x 8 rows (4 bands x 2 rows strictly between M3 power stripes!) = 32,768 PLFUSE links!
+    row_ys = [48.0, 180.0, 352.0, 484.0, 662.0, 794.0, 972.0, 1104.0]
+    for ry in row_ys:
+        top.insert(pya.CellInstArray(
+            bank.cell_index(), pya.Trans(um(42.0), um(ry)),
+            pya.Vector(um(134.0), 0), pya.Vector(0, 0), 8, 1
+        ))
 
     pins = [("clk", "INPUT")] + [(f"addr[{i}]", "INPUT") for i in range(16)] + [
         ("prog_en", "INPUT"), ("read_en", "INPUT"), ("margin_strict", "INPUT"), ("sense_out", "OUTPUT")
