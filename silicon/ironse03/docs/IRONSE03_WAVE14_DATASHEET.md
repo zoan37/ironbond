@@ -2,7 +2,7 @@
 
 **Process:** GlobalFoundries `GF180MCU` (`gf180mcuD`, 5LM 11K MetalTop, MIM-B, 3.3 V / 5 V)  
 **Shuttle / Slot:** `wafer.space` `1x1` (`3932.0 × 5122.0 µm` = `20.14 mm²` die area, `12.90 mm²` core area)  
-**Golden Tapeout Run:** `wave14b_elec_clean` (`223.99 MB` GDSII, `sha256: 652b2da02c06ee8b58a0a69a3801bbfcd60042cf0f0ccd41854925a155de40b3`) *(supersedes Wave 14 `wave14_gpu4_12of12_perfect` with `-93.9%` SS max-slew, `-97.4%` max-fanout, `-52.9%` max-cap, `2.85×` FF hold margin, and `-0.8%` smaller stdcell area)*  
+**Golden Tapeout Run:** `wave14b_elec_clean` (`223.99 MB` raw GDSII, `sha256: 652b2da02c06ee8b58a0a69a3801bbfcd60042cf0f0ccd41854925a155de40b3`; official stamped submission `ironse03_wave14b_submission.gds` = `214 MB`, `sha256: 5c771ae52b5f980ee03f0c9c2e05f968177bb304d2c239e726d6ce18849d6b91`) *(supersedes Wave 14 `wave14_gpu4_12of12_perfect` with `-93.9%` SS max-slew, `-97.4%` max-fanout, `-52.9%` max-cap, `2.85×` FF hold margin, and `-0.8%` smaller stdcell area)*  
 **Implementation Flow:** 4-Engine GPU Physical Implementation (`IronGPU-Buffer --max-fanout 6 --buffer-pad-sinks` + `IronGPU-CTS max_leaf=6` + `IronGPU-Sizer --max-slew 3.5` + `IronGPU-HoldFix` + surgical hold ECO)
 
 ---
@@ -30,9 +30,9 @@
 | **LVS (`chip_top.spice` vs `chip_top.pnl.v`)** | Official Netgen: `0` device/net/pin/property diffs (`Circuits match uniquely`) | `IronGPU-LVS` + Lean 4 `lvs-cert-chk` (`214k` nodes, `327k` edges) | **PASS** |
 | **KLayout vs Magic XOR & Illegal Overlap** | `0` XOR diffs, `0` Magic illegal overlaps, `0` TritonRoute DRC (`14.64 m` WL, `0.251 mV` worst IR drop) | — | **PASS** |
 | **3D Plasma Antenna** | OpenROAD + Official KLayout: `0` violations (`253` diodes) | `IronGPU-Antenna3D` (R9700 & GB10): **`0` violations** | **PASS** |
-| **CMP Density + `DCF.1a`** | `8×8` `NDMY` PLFUSE macro (`DCF.1a = 0`) | `IronGPU-Density`: **`COMP = 41.2361%`**, **`DCF.1a = 0`** (bit-exact R9700 `210.8 ms` == Blackwell GB10 `484.3 ms`) | **PASS** |
-| **Zero-Area / Off-Grid / Acute** | `0 / 0 / 0` | `IronGPU-GDSAudit`: **`0 / 0 / 0`** (`1.32 ms` R9700 / `0.63 ms` GB10) | **PASS** |
-| **486-Rule GF180MCU + 160-Rule Magic DRC (`646` rules)** | Official `wafer.space` CPU precheck running uncontended | `IronGPU-WaferPrecheck` **`16/16 PASS`**: **`486/486` KLayout + `160/160` Magic CLEAN (`0` vios)** — `5.08 min` R9700 / **`4.09 min` Blackwell GB10** | **PASS** |
+| **CMP Density + `DCF.1a`** | Official `wafer.space` CPU: **`0` errors** (`COMP = 41.23614%`, `Poly2 = 32.8910%`, `M1 = 43.2680%`, `M2 = 34.3726%`, `M3 = 38.1100%`, `M4 = 38.2496%`, `M5/Top = 36.6043%`, `DCF.1a = 0`) | `IronGPU-Density`: **`COMP = 41.2361%`**, **`DCF.1a = 0`** (exact 6-digit parity vs official CPU; R9700 `210.8 ms` == Blackwell GB10 `491.7 ms`) | **PASS** |
+| **Zero-Area / Off-Grid / Acute** | Official `wafer.space` CPU: **`0` zero-area polygons** | `IronGPU-GDSAudit`: **`0 / 0 / 0`** (`1.32 ms` R9700 / `0.63 ms` GB10) | **PASS** |
+| **486-Rule GF180MCU + 160-Rule Magic DRC (`646` rules)** | **Official `wafer.space` CPU `16/16` Precheck PASS (`rc=0`, `3h 13m 04s` / `11,584 s`)**: **KLayout DRC = `0` violations** (`5,282.70 s` / `88.0 min`), **Density = `0`**, **Antenna = `0`**, **ZeroArea = `0`** | `IronGPU-EDA v1.3.0` **`16/16 PASS`** (`0` vios across `486/486` KLayout + `160/160` Magic): **`81.73 s` (`1.36 min`) cold E2E on Blackwell GB10** (**`141.7×` faster full flow**, **`585×` faster GPU DRC** `9.03 s` vs `5,282.70 s` CPU!) | **PASS** |
 | **Post-PnR Gate-Level MaskVerify (`d=2` 2nd-Order Probing)** | — | `IronGPU-MaskVerify` (R9700 & Blackwell GB10): `alg_err=0`, **`0.000 bits` leaked** across all `IronSE-03` DOM gadgets (`12/15` broken SNI caught) | **PASS** |
 
 ---
