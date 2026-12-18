@@ -33,7 +33,7 @@ An open-source **post-quantum hardware wallet** that never blind-signs. Built on
 
 **Security Model & Operational Rules:** [`SECURITY.md`](SECURITY.md) *(seed randomness, non-leakage guarantees, 25th word, SRAM/debugger & RDP 1 vs 2 rules)*  
 **Live showcase & architecture write-up:** [`zoan.space/ironbond/`](https://zoan.space/ironbond/)  
-**GPU-Accelerated EDA Suite:** [`github.com/zoan37/irongpu-eda`](https://github.com/zoan37/irongpu-eda) *(native ROCm/HIP & CUDA DRC, LVS, placement, ASIC/FPGA routing, and 1.5T gate-eval/s security fault simulation)*  
+**GPU-Accelerated EDA Suite:** [`github.com/zoan37/irongpu-eda`](https://github.com/zoan37/irongpu-eda) *(native ROCm/HIP, CUDA & Metal DRC, LVS, placement, ASIC/FPGA routing, 157× faster signoff precheck, and 7.07T gate-evals/s security fault simulation)*  
 **Docs:** [`SECURITY.md`](SECURITY.md) · [`silicon/ironse02/`](silicon/ironse02/README.md) · [`IronSE-03 SPEC`](silicon/ironse03/SPEC.md) · [`IronGPU-EDA`](https://github.com/zoan37/irongpu-eda) · [`docs/post-quantum.md`](docs/post-quantum.md) · [`docs/anti-exfil.md`](docs/anti-exfil.md) · [`docs/plan.md`](docs/plan.md) · [`docs/key-storage.md`](docs/key-storage.md) · [`docs/wiring.md`](docs/wiring.md) · [`docs/firmware-updates.md`](docs/firmware-updates.md) · [`docs/secure-elements.md`](docs/secure-elements.md)
 
 ## Hardware status (verified live on STM32U585 silicon — Dec 2026)
