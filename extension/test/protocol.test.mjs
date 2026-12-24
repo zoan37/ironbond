@@ -5,10 +5,15 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import net from 'node:net';
-import { Client, MSG, T, concat, tlv } from '../src/proto.js';
+import { Client, MSG, T, concat, tlv, u64le } from '../src/proto.js';
 import { addressOf, hostCommit, signWithAntiExfil } from '../src/antiexfil.js';
 import { hashTypedData, personalDigest } from '../src/eip712.js';
 import { keccak256 } from '../src/keccak.js';
+import {
+  bytesToHex, bytesToLeBigInt, edAdd, edDecode, edEncode, edMul, edMul8, edMulG,
+  hashToScalar, scalarToBytes, scanTransaction, varint,
+  xmrBuildSubaddressTable, xmrCommitment, xmrDecodeAddress, xmrVerifyViewKey, xmrViewTag,
+} from '../src/monero.js';
 import { DEFAULT_PATH, Refused, genericTypedDataToRequest, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, signedTx, unsignedTx } from '../src/requests.js';
 
 const vec = readFileSync('firmware/tests/signing_vectors.h', 'utf8');
@@ -228,6 +233,88 @@ try {
 
   assert.throws(() => hlTypedDataToRequest(JSON.stringify({ domain: { name: 'Exchange' }, primaryType: 'Agent', types: {}, message: {} })), Refused);
   check(true, 'HL L1 (phantom agent) typed data refused before reaching the device');
+
+  // Monero view-only balance + key-image sync protocol end-to-end against real firmware simulator.
+  const xmrPath = "m/44'/128'/0'";
+  const xmrAddrRes = await client.request(MSG.GET_ADDRESS, tlv(T.PATH, xmrPath));
+  check(xmrAddrRes.status === 'ok' && xmrAddrRes.address?.startsWith('4'), `XMR address: ${xmrAddrRes.address}`);
+  const xmrWatch = await client.request(MSG.XMR_WATCH_KEY, tlv(T.PATH, xmrPath));
+  check(
+    xmrWatch.status === 'ok' && xmrWatch.address === xmrAddrRes.address
+      && xmrWatch.xmrViewKey?.length === 32 && xmrVerifyViewKey(xmrAddrRes.address, xmrWatch.xmrViewKey),
+    'XMR_WATCH_KEY view key matches address cryptographically',
+  );
+  const xmrDec = xmrDecodeAddress(xmrAddrRes.address);
+  const vkScalar = bytesToLeBigInt(xmrWatch.xmrViewKey);
+  const subTable = xmrBuildSubaddressTable(xmrDec.spendPub, xmrWatch.xmrViewKey, 10);
+  const encUtf8 = new TextEncoder();
+  const u32le = (v) => Uint8Array.of(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff);
+  const makeTxFor = (spendPubBytes, viewPubBytes, isSub, rScalar, idx, amount) => {
+    const Dpt = edDecode(spendPubBytes), Cpt = edDecode(viewPubBytes);
+    const R = edEncode(isSub ? edMul(Dpt, rScalar) : edMulG(rScalar));
+    const deriv = edEncode(edMul8(edMul(Cpt, rScalar)));
+    const s = hashToScalar(concat(deriv, varint(idx)));
+    const P = edEncode(edAdd(edMulG(s), Dpt));
+    const vt = xmrViewTag(deriv, idx).toString(16).padStart(2, '0');
+    const sBytes = scalarToBytes(s);
+    const amtKey = keccak256(concat(encUtf8.encode('amount'), sBytes));
+    const encAmt = new Uint8Array(8);
+    let av = amount;
+    for (let b = 0; b < 8; b++) { encAmt[b] = Number(av & 0xffn) ^ amtKey[b]; av >>= 8n; }
+    const mask = hashToScalar(concat(encUtf8.encode('commitment_mask'), sBytes));
+    const outPk = bytesToHex(xmrCommitment(mask, amount));
+    const vouts = [];
+    const ecdhs = [];
+    const outPks = [];
+    for (let k = 0; k < idx; k++) {
+      vouts.push({ amount: 0, target: { tagged_key: { key: '00'.repeat(32), view_tag: '00' } } });
+      ecdhs.push({ amount: '00'.repeat(8) });
+      outPks.push('00'.repeat(32));
+    }
+    vouts.push({ amount: 0, target: { tagged_key: { key: bytesToHex(P), view_tag: vt } } });
+    ecdhs.push({ amount: bytesToHex(encAmt) });
+    outPks.push(outPk);
+    return {
+      vin: [{ key: { amount: 0 } }],
+      vout: vouts,
+      extra: Array.from(concat(Uint8Array.of(0x01), R)),
+      rct_signatures: { type: 6, ecdhInfo: ecdhs, outPk: outPks },
+    };
+  };
+  // Primary (0/0) output at index 0 + subaddress (0/7) output at index 1.
+  const m07 = hashToScalar(concat(encUtf8.encode('SubAddr\0'), xmrWatch.xmrViewKey, u32le(0), u32le(7)));
+  const D07 = edAdd(edDecode(xmrDec.spendPub), edMulG(m07));
+  const C07 = edMul(D07, vkScalar);
+  const foundPrimary = scanTransaction(
+    makeTxFor(xmrDec.spendPub, xmrDec.viewPub, false, 777n, 0, 1_500_000_000_000n),
+    { txHash: '11'.repeat(32), height: 10 }, vkScalar, subTable,
+  );
+  const foundSub = scanTransaction(
+    makeTxFor(edEncode(D07), edEncode(C07), true, 888n, 1, 250_000_000_000n),
+    { txHash: '22'.repeat(32), height: 11 }, vkScalar, subTable,
+  );
+  check(foundPrimary.length === 1 && foundPrimary[0].amount === 1_500_000_000_000n && foundPrimary[0].minor === 0,
+    'scanner detected primary XMR output for simulator wallet');
+  check(foundSub.length === 1 && foundSub[0].amount === 250_000_000_000n && foundSub[0].minor === 7,
+    'scanner detected subaddress 0/7 XMR output for simulator wallet');
+
+  // Sync key images for both detected outputs through real C firmware (incl. Bellcore ring-1 verification).
+  const kiOutputs = [foundPrimary[0], foundSub[0]];
+  const syncRes = await client.request(MSG.XMR_KI_SYNC, concat(tlv(T.PATH, xmrPath), tlv(T.LEN, u64le(kiOutputs.length))));
+  check(syncRes.status === 'ok', 'XMR_KI_SYNC approved on simulator');
+  for (const o of kiOutputs) {
+    const kiRes = await client.request(
+      MSG.XMR_KEY_IMAGE,
+      concat(
+        tlv(T.XMR_TXPUB, o.txPub),
+        tlv(T.XMR_INDEX, u32le(o.outIndex)),
+        tlv(T.XMR_OUTKEY, o.outKey),
+        tlv(T.XMR_SUB, concat(u32le(o.major), u32le(o.minor))),
+      ),
+    );
+    check(kiRes.status === 'ok' && kiRes.xmrKeyImage?.length === 32 && kiRes.sig?.length === 64,
+      `XMR_KEY_IMAGE returned verified key image + proof for sub ${o.major}/${o.minor}`);
+  }
   sock.destroy();
 } finally {
   sim.kill();

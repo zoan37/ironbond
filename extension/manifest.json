@@ -12,6 +12,10 @@
     "https://ethereum-sepolia-rpc.publicnode.com/*", "https://rpc.hyperliquid.xyz/*",
     "http://127.0.0.1/*"
   ],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://*/*"
+  ],
   "content_scripts": [
     {
       "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],

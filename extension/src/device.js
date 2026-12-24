@@ -7,7 +7,11 @@ import {
 } from './addresses.js';
 import { hashTypedData, personalDigest } from './eip712.js';
 import { keccak256 } from './keccak.js';
-import { Client, MSG, T, concat, tlv } from './proto.js';
+import {
+  bytesToHex, daemonGetInfo, daemonIsKeyImageSpent, formatXmr, isLocalDaemonUrl,
+  normalizeDaemonUrl, scanMoneroChain, summarizeOutputs, xmrDecodeAddress, xmrVerifyViewKey,
+} from './monero.js';
+import { Client, MSG, T, concat, tlv, u64le } from './proto.js';
 import { renderPasskeyQrElement } from './qr.js';
 import { DEFAULT_PATH, Refused, genericTypedDataToRequest, hlTypedDataToRequest, joinSignature, permitTypedDataToRequest, personalSignToRequest, seaportTypedDataToRequest, signedTx, unsignedTx } from './requests.js';
 import { WalletConnectWallet } from './walletconnect.js';
@@ -102,6 +106,31 @@ let activeClose = null;
 let connectChain = Promise.resolve();
 let bgPort = null;
 
+// Monero RAM-only view-only balance scanner state (declared early to avoid TDZ when
+// openSim/setAddressUi runs during module initialization).
+const XMR_PATH = "m/44'/128'/0'";
+const xmrNodeEl = document.getElementById('xmr-node');
+const xmrHeightEl = document.getElementById('xmr-height');
+const xmrTipBtn = document.getElementById('xmr-tip');
+const xmrScanBtn = document.getElementById('xmr-scan');
+const xmrStopBtn = document.getElementById('xmr-stop');
+const xmrKiSyncBtn = document.getElementById('xmr-ki-sync');
+const xmrClearVkBtn = document.getElementById('xmr-clear-vk');
+const xmrStatusEl = document.getElementById('xmr-scan-status');
+const xmrSummaryEl = document.getElementById('xmr-bal-summary');
+const xmrOutputsEl = document.getElementById('xmr-outputs');
+
+const xmrState = {
+  addr: '',
+  viewKey: null,   // Uint8Array(32) | null (RAM-only)
+  spendPub: null,  // Uint8Array(32) | null
+  chainHeight: 0,
+  outputs: [],
+  abortCtrl: null,
+  scanning: false,
+  kiSyncing: false,
+};
+
 const log = (line) => { logEl.textContent = `${new Date().toLocaleTimeString()}  ${line}\n` + logEl.textContent; };
 
 function closeQrModal() {
@@ -160,12 +189,18 @@ function setChainUi(chain, addr, note) {
   if (activeQrChain?.id === chain.id) {
     if (!addr || qrAddrEl.textContent !== addr) closeQrModal();
   }
+  if (chain.id === 'xmr') {
+    if (xmrState.addr && xmrState.addr !== (addr || '')) clearXmrSession();
+    updateXmrUi();
+  }
 }
 
 function setAddressUi(note) {
   closeQrModal();
+  clearXmrSession();
   if (addrRefreshBtn) addrRefreshBtn.disabled = !client;
   for (const chain of CHAIN_ACCOUNTS) setChainUi(chain, '', chain.id === 'eth' ? note : '—');
+  updateXmrUi();
 }
 
 async function refreshAddress() {
@@ -875,3 +910,347 @@ $('wc-pair').onclick = async () => {
   } catch (e) { log(`WalletConnect: ${e.message}`); }
 };
 chrome.storage.local.get('wcProjectId').then(({ wcProjectId }) => { if (wcProjectId) { $('wc-project').value = wcProjectId; startWalletConnect(); } });
+
+// ---- Monero RAM-only view-only balance scanner & optional key-image spent sync ----
+// Private view key and scanned outputs stay strictly in this tab's memory (never written
+// to localStorage or chrome.storage.*) and are zeroized on disconnect, wallet switch, or Clear.
+
+function u32le(v) {
+  return Uint8Array.of(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff);
+}
+
+function setXmrStatus(msg) {
+  if (xmrStatusEl) xmrStatusEl.textContent = msg;
+}
+
+function updateXmrUi() {
+  const hasXmr = Boolean(client && currentAddrs.xmr);
+  const busy = xmrState.scanning || xmrState.kiSyncing;
+  if (xmrScanBtn) xmrScanBtn.disabled = !hasXmr || busy;
+  if (xmrStopBtn) xmrStopBtn.hidden = !xmrState.scanning;
+  if (xmrKiSyncBtn) xmrKiSyncBtn.disabled = !hasXmr || busy || !xmrState.outputs.length;
+  if (xmrClearVkBtn) xmrClearVkBtn.disabled = !xmrState.viewKey && !xmrState.outputs.length;
+  if (xmrTipBtn) xmrTipBtn.disabled = busy;
+  if (!hasXmr && !busy && !xmrState.outputs.length) {
+    setXmrStatus('Connect and unlock your device to scan Monero balance.');
+  } else if (hasXmr && !busy && !xmrState.viewKey && !xmrState.outputs.length) {
+    setXmrStatus('Ready. Enter a restore height (or click "Use current height") and click "Scan XMR balance".');
+  }
+}
+
+function renderXmrOutputs() {
+  if (!xmrSummaryEl || !xmrOutputsEl) return;
+  xmrOutputsEl.replaceChildren();
+  if (!xmrState.chainHeight && !xmrState.outputs.length) {
+    xmrSummaryEl.hidden = true;
+    xmrSummaryEl.textContent = '';
+    return;
+  }
+  const { total, unlocked, pending, spentTotal } = summarizeOutputs(xmrState.outputs, xmrState.chainHeight);
+  const anyUnknownSpent = xmrState.outputs.some((o) => o.spent === null);
+  const lines = [
+    `Balance:  ${formatXmr(total)}${anyUnknownSpent ? ' (incoming only — spent status not synced)' : ''}`,
+    `Unlocked: ${formatXmr(unlocked)}   Pending: ${formatXmr(pending)}`,
+  ];
+  if (spentTotal > 0n) lines.push(`Spent:    ${formatXmr(spentTotal)}`);
+  xmrSummaryEl.textContent = lines.join('\n');
+  xmrSummaryEl.hidden = false;
+
+  if (!xmrState.outputs.length) {
+    const empty = document.createElement('div');
+    empty.className = 'xmr-out-row';
+    empty.textContent = 'No incoming Monero outputs found from that restore height.';
+    xmrOutputsEl.append(empty);
+    return;
+  }
+  for (const o of xmrState.outputs) {
+    const row = document.createElement('div');
+    row.className = o.spent === true ? 'xmr-out-row xmr-out-spent' : 'xmr-out-row';
+    const confs = (o.inPool || o.height === null) ? 0 : Math.max(0, xmrState.chainHeight - o.height);
+    const confTxt = o.inPool ? 'mempool (0 confs)' : `block ${o.height} (${confs} confs)`;
+    const spentTxt = o.spent === true ? 'spent' : o.spent === false ? 'unspent' : 'spent?';
+    const shortTx = o.txHash.length > 16 ? `${o.txHash.slice(0, 8)}…${o.txHash.slice(-8)}` : (o.txHash || '?');
+    row.textContent = `+${formatXmr(o.amount)}  sub ${o.major}/${o.minor}  ${confTxt}  [${spentTxt}]  tx ${shortTx}#${o.outIndex}`;
+    xmrOutputsEl.append(row);
+  }
+}
+
+function clearXmrSession(note) {
+  if (xmrState.abortCtrl) {
+    try { xmrState.abortCtrl.abort(); } catch { /* ignore */ }
+    xmrState.abortCtrl = null;
+  }
+  if (xmrState.viewKey) {
+    xmrState.viewKey.fill(0);
+    xmrState.viewKey = null;
+  }
+  if (xmrState.spendPub) {
+    xmrState.spendPub.fill(0);
+    xmrState.spendPub = null;
+  }
+  xmrState.addr = '';
+  xmrState.chainHeight = 0;
+  xmrState.outputs = [];
+  xmrState.scanning = false;
+  xmrState.kiSyncing = false;
+  if (xmrSummaryEl) { xmrSummaryEl.hidden = true; xmrSummaryEl.textContent = ''; }
+  if (xmrOutputsEl) xmrOutputsEl.replaceChildren();
+  if (note) setXmrStatus(note);
+  updateXmrUi();
+}
+
+window.addEventListener('pagehide', () => clearXmrSession());
+
+async function ensureDaemonPermission(baseUrl) {
+  if (!chrome?.permissions?.contains || !chrome?.permissions?.request) return true;
+  const origin = `${new URL(baseUrl).origin}/*`;
+  if (await chrome.permissions.contains({ origins: [origin] })) return true;
+  return chrome.permissions.request({ origins: [origin] });
+}
+
+if (xmrTipBtn) {
+  xmrTipBtn.onclick = async () => {
+    let baseUrl;
+    try { baseUrl = normalizeDaemonUrl(xmrNodeEl?.value); } catch (e) { setXmrStatus(e.message); return; }
+    try {
+      if (!(await ensureDaemonPermission(baseUrl))) {
+        setXmrStatus(`Permission denied for ${new URL(baseUrl).origin}`);
+        return;
+      }
+      setXmrStatus(`Querying ${baseUrl} for current block height...`);
+      const info = await daemonGetInfo(baseUrl);
+      const tip = Math.max(0, info.height - 1);
+      if (xmrHeightEl) xmrHeightEl.value = String(tip);
+      setXmrStatus(`Current Monero height: ${info.height} (set restore height to ${tip}).`);
+      log(`XMR daemon height: ${info.height}`);
+    } catch (e) {
+      setXmrStatus(`Could not reach monerod: ${e?.message || e}`);
+      log(`XMR daemon get_info failed: ${e?.message || e}`);
+    }
+  };
+}
+
+if (xmrStopBtn) {
+  xmrStopBtn.onclick = () => {
+    if (xmrState.abortCtrl) {
+      xmrState.abortCtrl.abort();
+      setXmrStatus('Stopping scan...');
+    }
+  };
+}
+
+if (xmrClearVkBtn) {
+  xmrClearVkBtn.onclick = () => {
+    clearXmrSession('View key wiped from browser memory.');
+    log('XMR view key cleared from RAM');
+  };
+}
+
+if (xmrScanBtn) {
+  xmrScanBtn.onclick = async () => {
+    const myClient = client;
+    const myGen = connGen;
+    const expectedAddr = currentAddrs.xmr;
+    if (!myClient || !expectedAddr) {
+      setXmrStatus('Connect and unlock your device first.');
+      return;
+    }
+    const decoded = xmrDecodeAddress(expectedAddr);
+    if (!decoded || decoded.kind !== 'standard') {
+      setXmrStatus('Invalid Monero primary address.');
+      return;
+    }
+    let baseUrl;
+    try { baseUrl = normalizeDaemonUrl(xmrNodeEl?.value); } catch (e) { setXmrStatus(e.message); return; }
+    const rawHeight = (xmrHeightEl?.value ?? '').trim();
+    if (!rawHeight || !/^\d+$/.test(rawHeight)) {
+      setXmrStatus('Enter a non-negative restore block height first (or click "Use current height" before sending).');
+      return;
+    }
+    const restoreHeight = Number(rawHeight);
+    if (!Number.isSafeInteger(restoreHeight) || restoreHeight < 0) {
+      setXmrStatus('Invalid restore height.');
+      return;
+    }
+
+    // Request host permission FIRST while user activation gesture is still fresh.
+    try {
+      if (!(await ensureDaemonPermission(baseUrl))) {
+        setXmrStatus(`Permission denied for ${new URL(baseUrl).origin}`);
+        return;
+      }
+    } catch (e) {
+      setXmrStatus(`Permission request failed: ${e?.message || e}`);
+      return;
+    }
+
+    xmrState.scanning = true;
+    const ctrl = new AbortController();
+    xmrState.abortCtrl = ctrl;
+    updateXmrUi();
+
+    try {
+      // Export private view key to RAM only once per wallet session (user confirms on Ironbond screen).
+      if (!xmrState.viewKey || xmrState.addr !== expectedAddr) {
+        setXmrStatus('Confirm "Export view key" on your Ironbond screen...');
+        log('Requesting Monero view key from device (RAM-only)...');
+        const res = await withClient(async () => {
+          if (client !== myClient || connGen !== myGen) throw new Error('Device disconnected');
+          return myClient.request(MSG.XMR_WATCH_KEY, tlv(T.PATH, XMR_PATH));
+        });
+        if (client !== myClient || connGen !== myGen || currentAddrs.xmr !== expectedAddr) {
+          throw new Error('Wallet changed or device disconnected');
+        }
+        if (res.status !== 'ok') {
+          throw new Error(`Device answered ${res.status}${res.message ? ` (${res.message})` : ''}`);
+        }
+        if (res.address !== expectedAddr) {
+          throw new Error('STOP: device view-key address does not match displayed XMR address');
+        }
+        if (!res.xmrViewKey || !xmrVerifyViewKey(expectedAddr, res.xmrViewKey)) {
+          throw new Error('STOP: device view key failed cryptographic verification against address');
+        }
+        if (xmrState.viewKey) xmrState.viewKey.fill(0);
+        if (xmrState.spendPub) xmrState.spendPub.fill(0);
+        xmrState.addr = expectedAddr;
+        xmrState.viewKey = res.xmrViewKey.slice();
+        xmrState.spendPub = decoded.spendPub.slice();
+        log('XMR view key verified and loaded into RAM (never leaves browser)');
+      }
+
+      if (ctrl.signal.aborted) throw new Error('Scan cancelled');
+      setXmrStatus(`Scanning blocks from height ${restoreHeight} via ${baseUrl}...`);
+      const prevByKey = new Map(xmrState.outputs.map((o) => [`${o.txHash}:${o.outIndex}`, o]));
+      const result = await scanMoneroChain(baseUrl, {
+        spendPub: xmrState.spendPub,
+        viewSecBytes: xmrState.viewKey,
+        restoreHeight,
+        signal: ctrl.signal,
+        onProgress: ({ scannedBlocks, totalBlocks, currentHeight, chainHeight, found }) => {
+          if (xmrState.abortCtrl === ctrl) {
+            setXmrStatus(`Scanning ${scannedBlocks}/${totalBlocks} blocks (height ${currentHeight}/${chainHeight}) — found ${found} output(s)...`);
+          }
+        },
+      });
+      if (connGen !== myGen || currentAddrs.xmr !== expectedAddr || !xmrState.viewKey) return;
+      // Preserve any already-synced key images & spent flags across re-scans of the same wallet.
+      for (const o of result.outputs) {
+        const prev = prevByKey.get(`${o.txHash}:${o.outIndex}`);
+        if (prev?.keyImage) {
+          o.keyImage = prev.keyImage;
+          o.spent = prev.spent;
+        }
+      }
+      xmrState.chainHeight = result.chainHeight;
+      xmrState.outputs = result.outputs;
+      renderXmrOutputs();
+      setXmrStatus(`Scanned heights ${result.startHeight}..${result.chainHeight - 1} + mempool: ${result.outputs.length} output(s) verified.`);
+      log(`XMR scan complete: height=${result.chainHeight}, outputs=${result.outputs.length}`);
+    } catch (e) {
+      if (xmrState.abortCtrl === ctrl || ctrl.signal.aborted) {
+        setXmrStatus(`Scan stopped: ${e?.message || e}`);
+        log(`XMR scan: ${e?.message || e}`);
+      }
+    } finally {
+      if (xmrState.abortCtrl === ctrl) {
+        xmrState.abortCtrl = null;
+        xmrState.scanning = false;
+      }
+      updateXmrUi();
+    }
+  };
+}
+
+if (xmrKiSyncBtn) {
+  xmrKiSyncBtn.onclick = async () => {
+    const myClient = client;
+    const myGen = connGen;
+    const expectedAddr = currentAddrs.xmr;
+    if (!myClient || !expectedAddr || !xmrState.outputs.length) return;
+    let baseUrl;
+    try { baseUrl = normalizeDaemonUrl(xmrNodeEl?.value); } catch (e) { setXmrStatus(e.message); return; }
+
+    try {
+      if (!(await ensureDaemonPermission(baseUrl))) {
+        setXmrStatus(`Permission denied for ${new URL(baseUrl).origin}`);
+        return;
+      }
+    } catch (e) {
+      setXmrStatus(`Permission request failed: ${e?.message || e}`);
+      return;
+    }
+
+    const remoteWarn = !isLocalDaemonUrl(baseUrl);
+    if (remoteWarn) {
+      log('Privacy note: querying /is_key_image_spent on a remote node reveals those key images to that node.');
+    }
+
+    xmrState.kiSyncing = true;
+    updateXmrUi();
+    try {
+      const outputsSnapshot = xmrState.outputs.slice();
+      const needKi = outputsSnapshot.filter((o) => !o.keyImage);
+      if (needKi.length) {
+        setXmrStatus(`Confirm "Sync key images" for ${needKi.length} output(s) on your Ironbond screen...`);
+        log(`Requesting ${needKi.length} Monero key image(s) from device...`);
+        // Run MSG_XMR_KI_SYNC + every MSG_XMR_KEY_IMAGE inside a single withClient() block
+        // so background eth_accounts polling cannot interleave and clear xmr_ki_left on-device.
+        await withClient(async () => {
+          if (client !== myClient || connGen !== myGen) throw new Error('Device disconnected');
+          const syncRes = await myClient.request(
+            MSG.XMR_KI_SYNC,
+            concat(tlv(T.PATH, XMR_PATH), tlv(T.LEN, u64le(needKi.length))),
+          );
+          if (syncRes.status !== 'ok') {
+            throw new Error(`Key image sync ${syncRes.status}${syncRes.message ? ` (${syncRes.message})` : ''}`);
+          }
+          for (let i = 0; i < needKi.length; i++) {
+            if (client !== myClient || connGen !== myGen) throw new Error('Device disconnected');
+            const o = needKi[i];
+            setXmrStatus(`Computing key image ${i + 1}/${needKi.length} on Ironbond...`);
+            const kiRes = await myClient.request(
+              MSG.XMR_KEY_IMAGE,
+              concat(
+                tlv(T.XMR_TXPUB, o.txPub),
+                tlv(T.XMR_INDEX, u32le(o.outIndex)),
+                tlv(T.XMR_OUTKEY, o.outKey),
+                tlv(T.XMR_SUB, concat(u32le(o.major), u32le(o.minor))),
+              ),
+              30000,
+            );
+            if (kiRes.status !== 'ok' || !kiRes.xmrKeyImage) {
+              throw new Error(`Key image #${i + 1} failed: ${kiRes.status}${kiRes.message ? ` (${kiRes.message})` : ''}`);
+            }
+            o.keyImage = kiRes.xmrKeyImage.slice();
+          }
+        });
+      }
+
+      if (connGen !== myGen || currentAddrs.xmr !== expectedAddr) {
+        throw new Error('Wallet changed or device disconnected');
+      }
+      setXmrStatus(`Checking ${outputsSnapshot.length} key image(s) against ${baseUrl}...`);
+      const statuses = await daemonIsKeyImageSpent(baseUrl, outputsSnapshot.map((o) => bytesToHex(o.keyImage)));
+      if (connGen !== myGen || currentAddrs.xmr !== expectedAddr) return;
+      let spentCount = 0;
+      for (let i = 0; i < outputsSnapshot.length; i++) {
+        outputsSnapshot[i].spent = statuses[i] !== 0;
+        if (outputsSnapshot[i].spent) spentCount++;
+      }
+      renderXmrOutputs();
+      setXmrStatus(
+        `Spent sync complete: ${outputsSnapshot.length - spentCount} unspent, ${spentCount} spent.`
+        + (remoteWarn ? ' (Remote node saw your key images.)' : ''),
+      );
+      log(`XMR spent sync complete: ${outputsSnapshot.length - spentCount} unspent, ${spentCount} spent`);
+    } catch (e) {
+      setXmrStatus(`Spent sync failed: ${e?.message || e}`);
+      log(`XMR spent sync failed: ${e?.message || e}`);
+    } finally {
+      xmrState.kiSyncing = false;
+      updateXmrUi();
+    }
+  };
+}
+
+updateXmrUi();

@@ -3,6 +3,7 @@
 export const MSG = {
   INFO: 0x01, GET_ADDRESS: 0x02, SHOW_ADDRESS: 0x03,
   SIGN_EVM_TX: 0x10, SIGN_HL: 0x11, SIGN_PERMIT: 0x12, AE_REVEAL: 0x13, SIGN_MESSAGE: 0x14, SIGN_SEAPORT: 0x15, SIGN_EIP712: 0x16,
+  XMR_WATCH_KEY: 0x41, XMR_KI_SYNC: 0x42, XMR_KEY_IMAGE: 0x43,
   PQ_GET_PUBKEY: 0x50, PQ_SHOW_ADDRESS: 0x51,
 };
 export const T = {
@@ -14,7 +15,9 @@ export const T = {
   P_VALUE: 0x36, P_NONCE: 0x37, P_DEADLINE: 0x38, P_EXPIRATION: 0x39,
   R: 0x20, S: 0x21, V: 0x22, ADDRESS: 0x23, TEXT: 0x24, STATUS: 0x25, PUBKEY: 0x26,
   AE_COMMIT: 0x40, AE_DATA: 0x41, AE_R0: 0x42, MSG: 0x50,
-  LEN: 0x62, HASH: 0x63, PQ_ALG: 0x80,
+  LEN: 0x62, HASH: 0x63, SIG: 0x67,
+  XMR_SUB: 0x69, XMR_VIEW: 0x6a, XMR_TXPUB: 0x6b, XMR_OUTKEY: 0x6c, XMR_KI: 0x6d, XMR_INDEX: 0x6e,
+  PQ_ALG: 0x80,
 };
 export const STATUS = ['ok', 'rejected', 'refused', 'busy', 'bad request'];
 const VERSION = 1;
@@ -153,6 +156,21 @@ export function decodeResponse(payload) {
     const a = t.get(T.PQ_ALG);
     if (a.length !== 1) throw new Error('malformed pq alg TLV');
     out.pqAlg = a[0];
+  }
+  if (t.has(T.XMR_VIEW)) {
+    const v = t.get(T.XMR_VIEW);
+    if (v.length !== 32) throw new Error('malformed xmr view key TLV');
+    out.xmrViewKey = v;
+  }
+  if (t.has(T.XMR_KI)) {
+    const ki = t.get(T.XMR_KI);
+    if (ki.length !== 32) throw new Error('malformed xmr key image TLV');
+    out.xmrKeyImage = ki;
+  }
+  if (t.has(T.SIG)) {
+    const sig = t.get(T.SIG);
+    if (sig.length !== 64) throw new Error('malformed sig TLV');
+    out.sig = sig;
   }
   return out;
 }

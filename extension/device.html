@@ -9,10 +9,20 @@
     #status { margin: 1rem 0; color: #50e6c8; }
     #log { font: 13px ui-monospace, monospace; white-space: pre-wrap; color: #aaa; }
     #warning { margin: 1rem 0; padding: .75rem 1rem; border: 2px solid #ff4d4d; background: #3a0d0d; color: #ffd6d6; }
-    #account, #sites, #wc { margin: 1.5rem 0; padding: 1rem; border: 1px solid #333; }
+    #account, #xmr-balance, #sites, #wc { margin: 1.5rem 0; padding: 1rem; border: 1px solid #333; }
     .addr-val { font: 14px ui-monospace, monospace; color: #f0aa00; word-break: break-all; margin: .4rem 0; }
     .addr-label { font-size: 13px; color: #aaa; margin-top: .8rem; }
-    #wc input { font: 13px ui-monospace, monospace; width: 100%; box-sizing: border-box; padding: .4rem; background: #1b1b1b; color: #eee; border: 1px solid #444; }
+    #wc input, #xmr-balance input { font: 13px ui-monospace, monospace; width: 100%; box-sizing: border-box; padding: .4rem; background: #1b1b1b; color: #eee; border: 1px solid #444; }
+    .xmr-note { font-size: 13px; color: #aaa; margin: 0 0 .8rem; }
+    .xmr-row { margin: .6rem 0; }
+    .xmr-row label { display: block; font-size: 13px; color: #aaa; margin-bottom: .25rem; }
+    .xmr-inline { display: flex; gap: .5rem; align-items: center; }
+    .xmr-inline input { flex: 1; }
+    .xmr-actions { display: flex; gap: .5rem; flex-wrap: wrap; margin: .8rem 0; }
+    #xmr-scan-status { font-size: 13px; color: #50e6c8; margin: .5rem 0; }
+    #xmr-bal-summary { font: 14px ui-monospace, monospace; padding: .6rem .75rem; background: #181c22; border: 1px solid #2e3744; margin: .6rem 0; white-space: pre-wrap; }
+    .xmr-out-row { font: 12.5px ui-monospace, monospace; padding: .35rem 0; border-top: 1px solid #262626; color: #ddd; }
+    .xmr-out-spent { color: #888; text-decoration: line-through; }
     #site-proposal, #wc-proposal { margin: .75rem 0; padding: .75rem; border: 1px solid #50e6c8; }
     .site-row, .wc-session { margin: .3rem 0; }
     #qr-modal {
@@ -101,6 +111,30 @@
     <button id="pq-slh-copy" disabled>Copy SLH-DSA</button>
     <button id="pq-slh-qr" disabled>QR</button>
     <button id="pq-slh-verify" disabled>Verify SLH-DSA on device</button>
+  </section>
+  <section id="xmr-balance">
+    <h2>Monero balance (view-only, RAM-only)</h2>
+    <p class="xmr-note">Your private view key stays strictly in this tab's memory — never sent to any node and never saved to disk. Scanning uses standard <code>monerod</code> RPC and verifies every RingCT Pedersen commitment locally.</p>
+    <div class="xmr-row">
+      <label for="xmr-node">Monero node (<code>monerod</code> RPC URL)</label>
+      <input id="xmr-node" value="http://127.0.0.1:18081" placeholder="http://127.0.0.1:18081">
+    </div>
+    <div class="xmr-row">
+      <label for="xmr-height">Restore height (block height before your first Monero transfer)</label>
+      <div class="xmr-inline">
+        <input id="xmr-height" type="number" min="0" step="1" placeholder="e.g. 3400000">
+        <button id="xmr-tip" type="button">Use current height</button>
+      </div>
+    </div>
+    <div class="xmr-actions">
+      <button id="xmr-scan" type="button" disabled>Scan XMR balance</button>
+      <button id="xmr-stop" type="button" hidden>Stop</button>
+      <button id="xmr-ki-sync" type="button" disabled>Sync spent (key images)</button>
+      <button id="xmr-clear-vk" type="button" disabled>Clear view key</button>
+    </div>
+    <div id="xmr-scan-status">Connect and unlock your device to scan Monero balance.</div>
+    <div id="xmr-bal-summary" hidden></div>
+    <div id="xmr-outputs"></div>
   </section>
   <dialog id="qr-modal" aria-labelledby="qr-title">
     <h3 id="qr-title"></h3>
