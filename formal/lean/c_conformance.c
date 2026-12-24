@@ -25,12 +25,14 @@
 #include "intent.h"
 #include "keystore.h"
 #include "message.h"
+#include "monero_wallet.h"
 #include "permit.h"
 #include "policy.h"
 #include "pq.h"
 #include "review.h"
 #include "se.h"
 #include "seaport.h"
+#include "sha3.h"
 #include "signflow.h"
 #include "slip10.h"
 #include "sol.h"
@@ -280,9 +282,9 @@ static void fs_build_bank(int b, int status, uint32_t gen)
 
 static void cmd_consts(void)
 {
-    printf("guardMs=%u holdWarn=%u holdDanger=%u fwValid=%u diceMin=%u ksAttempts=%u pqOk=0x%08x solOk=0x%08x\n",
+    printf("guardMs=%u holdWarn=%u holdDanger=%u fwValid=%u diceMin=%u ksAttempts=%u pqOk=0x%08x solOk=0x%08x xmrOk=0x%08x\n",
            500u, (unsigned)HOLD_MS_WARN, (unsigned)HOLD_MS_DANGER, (unsigned)FW_VALID, (unsigned)ENTROPY_MIN_DICE,
-           (unsigned)KS_ATTEMPTS, (unsigned)PQ_CHECK_OK, (unsigned)SOL_CHECK_OK);
+           (unsigned)KS_ATTEMPTS, (unsigned)PQ_CHECK_OK, (unsigned)SOL_CHECK_OK, (unsigned)XMR_CHECK_OK);
 }
 
 static void cmd_fee(char *args)
@@ -777,6 +779,67 @@ static void cmd_hlspot(char *args)
     printf("%s\n", hl_validate(&a, &why) == 0 ? "OK" : "ERR");
 }
 
+static void cmd_xmrpath(char *args)
+{
+    unsigned n = 0;
+    unsigned long p0 = 0, p1 = 0, p2 = 0;
+    if (sscanf(args, "%u %lu %lu %lu", &n, &p0, &p1, &p2) != 4 || n > 5u) {
+        printf("ERR_CMD\n");
+        return;
+    }
+    uint32_t path[5] = {(uint32_t)p0, (uint32_t)p1, (uint32_t)p2, 0u, 0u};
+    printf("%s\n", wallet_xmr_path_ok(path, n) ? "OK" : "ERR");
+}
+
+static void cmd_xmraddr(char *args)
+{
+    unsigned pfx = 0, raw_len = 0, chk_ok = 0, pts_ok = 0;
+    if (sscanf(args, "%u %u %u %u", &pfx, &raw_len, &chk_ok, &pts_ok) != 4 || raw_len < 65u || raw_len > 77u) {
+        printf("ERR_CMD\n");
+        return;
+    }
+    wallet_use_test_seed();
+    const uint32_t H = BIP32_HARDENED;
+    const uint32_t path[3] = {44u | H, 128u | H, 0u | H};
+    uint8_t sp[32], vp[32];
+    if (xmr_public_keys(path, 3, 0, 0, sp, vp) != 0) {
+        printf("ERR_KEY\n");
+        return;
+    }
+    uint8_t raw[77], h[32];
+    memset(raw, 0, sizeof(raw));
+    raw[0] = (uint8_t)pfx;
+    if (pts_ok) {
+        memcpy(raw + 1, sp, 32);
+        memcpy(raw + 33, vp, 32);
+    } else {
+        // Ed25519 identity / small-order point {1, 0, ...}: MUST be rejected by xmr_valid_prime_order_point().
+        raw[1] = 1;
+        raw[33] = 1;
+    }
+    keccak_256(raw, raw_len - 4u, h);
+    memcpy(raw + raw_len - 4u, h, 4);
+    if (!chk_ok)
+        raw[raw_len - 1u] ^= 0xFFu;
+    char encoded[112];
+    if (xmr_base58_encode(raw, raw_len, encoded, sizeof(encoded)) != 0) {
+        printf("NONE\n");
+        return;
+    }
+    xmr_addr_t out;
+    if (xmr_address_decode(encoded, &out) != 0) {
+        printf("NONE\n");
+    } else if (out.kind == XMR_ADDR_STANDARD) {
+        printf("STD\n");
+    } else if (out.kind == XMR_ADDR_SUBADDRESS) {
+        printf("SUB\n");
+    } else if (out.kind == XMR_ADDR_INTEGRATED) {
+        printf("INT\n");
+    } else {
+        printf("NONE\n");
+    }
+}
+
 int main(void)
 {
     char line[4096];
@@ -814,6 +877,10 @@ int main(void)
             cmd_msg(line + 4);
         else if (strncmp(line, "HLSPOT ", 7) == 0)
             cmd_hlspot(line + 7);
+        else if (strncmp(line, "XMRPATH ", 8) == 0)
+            cmd_xmrpath(line + 8);
+        else if (strncmp(line, "XMRADDR ", 8) == 0)
+            cmd_xmraddr(line + 8);
         else
             printf("ERR_CMD\n");
         fflush(stdout);

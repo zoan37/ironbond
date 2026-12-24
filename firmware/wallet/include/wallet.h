@@ -8,7 +8,7 @@
 //   slip10    ed25519 derivation (Solana, Monero)
 //   eth       tx + EIP-712 decoding and signing (Hyperliquid admin actions first)
 //   btc       PSBT (BTC, DOGE) with change verification
-//   sol, xmr  Solana transfers/SPL; Monero with Ledger's derivation
+//   sol, xmr  Solana transfers/SPL; Monero with Trezor-compatible SLIP-10 derivation
 #pragma once
 
 #include <stddef.h>

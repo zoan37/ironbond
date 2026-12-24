@@ -23,6 +23,7 @@
 #include "feeguard.h"
 #include "hw/zeroize.h"
 #include "intent.h"
+#include "lean_spec_gen.h"
 #include "monero_tx.h"
 #include "monero_wallet.h"
 #include "sha3.h"
@@ -172,8 +173,8 @@ typedef struct __attribute__((packed)) {
     uint8_t ring;
     uint8_t real;
     uint64_t offsets[16];
-    uint8_t P[16][32];
-    uint8_t C[16][32];
+    uint8_t P[512];
+    uint8_t C[512];
 } xmr_wire_in_t;
 
 typedef struct __attribute__((packed)) {
@@ -270,7 +271,7 @@ void prove_xmr_tx_parse_invariants(void)
     uint8_t real_idx = nondet_bool() ? 5 : XMR_RING;
     bool bad_offset = nondet_bool();
 
-    static xmr_wire1_t w = {
+    static const xmr_wire1_t W_INIT = {
         .magic = {'X', 'M', 'R', 'T', 'X', '1'},
         .n_out = 2,
         .n_in = 1,
@@ -280,6 +281,7 @@ void prove_xmr_tx_parse_invariants(void)
             .offsets = {10, 20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120, 130, 140, 150, 160},
         },
     };
+    xmr_wire1_t w = W_INIT;
     w.magic[0] = bad_magic ? 'Y' : 'X';
     w.fee = fee;
     w.out0_amt = dst_amt;
@@ -304,6 +306,16 @@ void prove_xmr_tx_parse_invariants(void)
 
     uint64_t sum_out = dst_amt + chg_amt;
     uint64_t need = sum_out + fee;
+
+    // Machine-checked Lean 4 <-> Real C symbolic equivalence over ALL symbolic
+    // XMRTX1 requests: shipping xmr_tx_parse() + fee_guard() == lean_spec_xmr_tx_main_accept().
+    uint64_t c_res = (rc != 0) ? 0ULL : ((uint64_t)in.risk + 1ULL);
+    uint64_t lean_res = lean_spec_xmr_tx_main_accept(
+        !bad_magic, 2ULL, 1ULL, 1ULL, 1ULL, 0ULL, chg_major, chg_minor,
+        coinbase_flag <= 1u, ring_sz == XMR_RING && real_idx < XMR_RING,
+        !bad_offset, g_oracle_onetime_ok && g_oracle_commit_match, true, true,
+        in_amt, sum_out, dst_amt, fee);
+    assert(c_res == lean_res);
 
     if (rc == 0) {
         assert(!bad_magic);
@@ -394,6 +406,14 @@ void prove_xmr_multi_rules(void)
     intent_t in;
     const char *why = NULL;
     int rc = xmr_tx_parse((const uint8_t *)&w, sizeof(w), path, &tx, &in, &why);
+
+    // Machine-checked Lean 4 <-> Real C equivalence on multi-input KI descending order & integrated-address rules.
+    uint64_t c_res = (rc != 0) ? 0ULL : ((uint64_t)in.risk + 1ULL);
+    uint64_t lean_res = lean_spec_xmr_tx_main_accept(
+        true, 2ULL, 2ULL, 0ULL, 2ULL, test_integrated ? 2ULL : 0ULL, 0ULL, 0ULL,
+        true, true, true, true, g_oracle_ki1_hi < g_oracle_ki0_hi, true,
+        210000000ULL, 200000000ULL, 200000000ULL, 10000000ULL);
+    assert(c_res == lean_res);
 
     if (test_integrated) {
         // Integrated address with 2 shown recipients MUST ALWAYS be refused!

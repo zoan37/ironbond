@@ -178,6 +178,14 @@ private def handleLine (line : String) : String :=
   | ["HLSPOT", mainS, canonS, supS] =>
     let canon : Option Nat := if canonS == "-" then none else some (parseNat canonS)
     if hlSpotValid (parseBool mainS) canon (parseNat supS) then "OK" else "ERR"
+  | ["XMRPATH", nS, p0S, p1S, p2S] =>
+    if xmrPathValid (parseNat nS) (parseNat p0S) (parseNat p1S) (parseNat p2S) then "OK" else "ERR"
+  | ["XMRADDR", pfxS, lenS, chkS, ptsS] =>
+    match xmrAddrDecodeKind (parseNat pfxS) (parseNat lenS) (parseBool chkS) (parseBool ptsS) with
+    | none             => "NONE"
+    | some .standard   => "STD"
+    | some .subaddress => "SUB"
+    | some .integrated => "INT"
   | _ => "ERR_CMD"
 
 partial def loop (stdin stdout : IO.FS.Stream) : IO Unit := do

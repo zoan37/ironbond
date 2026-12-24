@@ -148,3 +148,15 @@ static inline bool lean_spec_usb_packet_allowed(bool configured, bool halted, ui
 static inline bool lean_spec_boot_stage_install_ok(bool commitMatches, bool stageFwValid, bool stageVecOk, bool stageEccErr, bool rbHasRoom, uint64_t stageVer, uint64_t minVer) {
     return ((commitMatches) && (((stageFwValid) && (((stageVecOk) && ((((!(stageEccErr))) && (((rbHasRoom) && (((stageVer) >= (minVer))))))))))));
 }
+
+static inline bool lean_spec_xmr_path_valid(uint64_t n, uint64_t p0, uint64_t p1, uint64_t p2) {
+    return ((((n) == (3ULL))) && (((((p0) == (2147483692ULL))) && (((((p1) == (2147483776ULL))) && (((((p2) >= (2147483648ULL))) && (((p2) < (2147483748ULL))))))))));
+}
+
+static inline uint64_t lean_spec_xmr_addr_decode_kind(uint64_t prefixByte, uint64_t rawLen, bool checksumOk, bool pointsValid) {
+    return (((((!(checksumOk))) || ((!(pointsValid))))) ? (0ULL) : (((((((prefixByte) == (18ULL))) && (((rawLen) == (69ULL))))) ? (1ULL) : (((((((prefixByte) == (42ULL))) && (((rawLen) == (69ULL))))) ? (2ULL) : (((((((prefixByte) == (19ULL))) && (((rawLen) == (77ULL))))) ? (3ULL) : (0ULL))))))));
+}
+
+static inline uint64_t lean_spec_xmr_tx_main_accept(bool magicOk, uint64_t nOut, uint64_t nIn, uint64_t changes, uint64_t shown, uint64_t integrated, uint64_t changeMajor, uint64_t changeMinor, bool coinbaseOk, bool ringOk, bool offsetsStrict, bool inputsVerified, bool kiDescending, bool noTrailing, uint64_t sumIn, uint64_t sumOut, uint64_t sent, uint64_t fee) {
+    return (((((((!(magicOk))) || (((((nOut) < (2ULL))) || (((((nOut) > (16ULL))) || (((((nIn) < (1ULL))) || (((((nIn) > (16ULL))) || (((((changes) > (1ULL))) || (((((shown) < (1ULL))) || (((((shown) > (5ULL))) || (((((((integrated) > (0ULL))) && (((shown) != (1ULL))))) || (((((changeMajor) >= (50ULL))) || (((((changeMinor) >= (200ULL))) || ((((!(coinbaseOk))) || ((((!(ringOk))) || ((((!(offsetsStrict))) || ((((!(inputsVerified))) || ((((!(kiDescending))) || ((((!(noTrailing))) || (((((sumOut) + (fee))) != (sumIn))))))))))))))))))))))))))))))))))))) || (((fee) > (100000000000ULL))))) ? (0ULL) : (((((((fee) > (10000000000ULL))) || (((((sent) > (0ULL))) && (((fee) > (sent))))))) ? (3ULL) : (((((((fee) > (1000000000ULL))) || (((((sent) > (0ULL))) && (((fee) > (((sent) / (10ULL))))))))) ? (2ULL) : (1ULL))))));
+}

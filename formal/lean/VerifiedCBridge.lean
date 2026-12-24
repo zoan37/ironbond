@@ -1447,6 +1447,165 @@ theorem ast_bootStageInstallOk_sound (cm fw vec ecc rb : Bool) (sv mv : Nat) :
   cases cm <;> cases fw <;> cases vec <;> cases ecc <;> cases rb <;> simp [eval, CVal.asBool, CVal.asNat]
 
 -- ============================================================================
+-- 16. Monero Path, Mainnet Address Decode & RingCT Spend Policy ASTs
+--     (`monero_wallet.c`, `monero_tx.c`)
+-- ============================================================================
+
+def encodeOptXmrAddrKind : Option XmrAddrKind -> Nat
+  | none             => 0
+  | some .standard   => 1
+  | some .subaddress => 2
+  | some .integrated => 3
+
+def ast_xmrPathValid : CExpr :=
+  CExpr.and (CExpr.eq (.var "n") (.u64 3))
+    (CExpr.and (CExpr.eq (.var "p0") (.u64 (44 + BIP32_HARDENED)))
+      (CExpr.and (CExpr.eq (.var "p1") (.u64 (128 + BIP32_HARDENED)))
+        (CExpr.and (CExpr.ge (.var "p2") (.u64 BIP32_HARDENED))
+          (CExpr.lt (.var "p2") (.u64 (100 + BIP32_HARDENED))))))
+
+def env_xmrPath (n p0 p1 p2 : Nat) : Env
+  | "n"  => .nv n
+  | "p0" => .nv p0
+  | "p1" => .nv p1
+  | "p2" => .nv p2
+  | _    => .nv 0
+
+/-- Soundness Theorem B36: `ast_xmrPathValid` equals `Ironbond.xmrPathValid` on ALL inputs. -/
+theorem ast_xmrPathValid_sound (n p0 p1 p2 : Nat) :
+    (eval (env_xmrPath n p0 p1 p2) ast_xmrPathValid).asBool = xmrPathValid n p0 p1 p2 := by
+  unfold ast_xmrPathValid xmrPathValid env_xmrPath
+  simp [eval, CVal.asBool, CVal.asNat, Bool.and_assoc]
+
+def ast_xmrAddrDecodeKind : CExpr :=
+  let bad := CExpr.or (CExpr.not (.var "checksumOk")) (CExpr.not (.var "pointsValid"))
+  let isStd := CExpr.and (CExpr.eq (.var "prefixByte") (.u64 0x12)) (CExpr.eq (.var "rawLen") (.u64 69))
+  let isSub := CExpr.and (CExpr.eq (.var "prefixByte") (.u64 0x2a)) (CExpr.eq (.var "rawLen") (.u64 69))
+  let isInt := CExpr.and (CExpr.eq (.var "prefixByte") (.u64 0x13)) (CExpr.eq (.var "rawLen") (.u64 77))
+  CExpr.ite bad (.u64 0)
+    (CExpr.ite isStd (.u64 1)
+      (CExpr.ite isSub (.u64 2)
+        (CExpr.ite isInt (.u64 3) (.u64 0))))
+
+def env_xmrAddr (pfx rawLen : Nat) (chk pts : Bool) : Env
+  | "prefixByte"  => .nv pfx
+  | "rawLen"      => .nv rawLen
+  | "checksumOk"  => .bv chk
+  | "pointsValid" => .bv pts
+  | _             => .nv 0
+
+/-- Soundness Theorem B37: `ast_xmrAddrDecodeKind` equals `encodeOptXmrAddrKind (xmrAddrDecodeKind ...)` on ALL inputs. -/
+theorem ast_xmrAddrDecodeKind_sound (pfx rawLen : Nat) (chk pts : Bool) :
+    (eval (env_xmrAddr pfx rawLen chk pts) ast_xmrAddrDecodeKind).asNat =
+    encodeOptXmrAddrKind (xmrAddrDecodeKind pfx rawLen chk pts) := by
+  unfold ast_xmrAddrDecodeKind xmrAddrDecodeKind env_xmrAddr
+  cases chk <;> cases pts <;>
+    by_cases h1 : pfx = 0x12 ∧ rawLen = 69 <;>
+    by_cases h2 : pfx = 0x2a ∧ rawLen = 69 <;>
+    by_cases h3 : pfx = 0x13 ∧ rawLen = 77 <;>
+    simp [h1, h2, h3, encodeOptXmrAddrKind, eval, CVal.asBool, CVal.asNat]
+
+def ast_xmrTxMainAccept : CExpr :=
+  let fee  := CExpr.var "fee"
+  let sent := CExpr.var "sent"
+  let badStruct :=
+    CExpr.or (CExpr.not (.var "magicOk"))
+      (CExpr.or (CExpr.lt (.var "nOut") (.u64 2))
+        (CExpr.or (CExpr.gt (.var "nOut") (.u64 16))
+          (CExpr.or (CExpr.lt (.var "nIn") (.u64 1))
+            (CExpr.or (CExpr.gt (.var "nIn") (.u64 16))
+              (CExpr.or (CExpr.gt (.var "changes") (.u64 1))
+                (CExpr.or (CExpr.lt (.var "shown") (.u64 1))
+                  (CExpr.or (CExpr.gt (.var "shown") (.u64 5))
+                    (CExpr.or (CExpr.and (CExpr.gt (.var "integrated") (.u64 0)) (CExpr.ne (.var "shown") (.u64 1)))
+                      (CExpr.or (CExpr.ge (.var "changeMajor") (.u64 50))
+                        (CExpr.or (CExpr.ge (.var "changeMinor") (.u64 200))
+                          (CExpr.or (CExpr.not (.var "coinbaseOk"))
+                            (CExpr.or (CExpr.not (.var "ringOk"))
+                              (CExpr.or (CExpr.not (.var "offsetsStrict"))
+                                (CExpr.or (CExpr.not (.var "inputsVerified"))
+                                  (CExpr.or (CExpr.not (.var "kiDescending"))
+                                    (CExpr.or (CExpr.not (.var "noTrailing"))
+                                      (CExpr.ne (CExpr.add (.var "sumOut") fee) (.var "sumIn"))))))))))))))))))
+  let isRefuse := CExpr.gt fee (.u64 100000000000)
+  let isDanger := CExpr.or (CExpr.gt fee (.u64 10000000000))
+                    (CExpr.and (CExpr.gt sent (.u64 0)) (CExpr.gt fee sent))
+  let isWarn   := CExpr.or (CExpr.gt fee (.u64 1000000000))
+                    (CExpr.and (CExpr.gt sent (.u64 0)) (CExpr.gt fee (CExpr.div sent (.u64 10))))
+  CExpr.ite (CExpr.or badStruct isRefuse) (.u64 0)
+    (CExpr.ite isDanger (.u64 3)
+      (CExpr.ite isWarn (.u64 2) (.u64 1)))
+
+def env_xmrTx
+    (magicOk : Bool) (nOut nIn changes shown integrated changeMajor changeMinor : Nat)
+    (coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing : Bool)
+    (sumIn sumOut sent fee : Nat) : Env
+  | "magicOk"        => .bv magicOk
+  | "nOut"           => .nv nOut
+  | "nIn"            => .nv nIn
+  | "changes"        => .nv changes
+  | "shown"          => .nv shown
+  | "integrated"     => .nv integrated
+  | "changeMajor"    => .nv changeMajor
+  | "changeMinor"    => .nv changeMinor
+  | "coinbaseOk"     => .bv coinbaseOk
+  | "ringOk"         => .bv ringOk
+  | "offsetsStrict"  => .bv offsetsStrict
+  | "inputsVerified" => .bv inputsVerified
+  | "kiDescending"   => .bv kiDescending
+  | "noTrailing"     => .bv noTrailing
+  | "sumIn"          => .nv sumIn
+  | "sumOut"         => .nv sumOut
+  | "sent"           => .nv sent
+  | "fee"            => .nv fee
+  | _                => .nv 0
+
+/-- Soundness Theorem B38: `ast_xmrTxMainAccept` equals `encodeOptRisk (xmrTxMainAccept ...)` on ALL inputs! -/
+theorem ast_xmrTxMainAccept_sound
+    (magicOk : Bool) (nOut nIn changes shown integrated changeMajor changeMinor : Nat)
+    (coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing : Bool)
+    (sumIn sumOut sent fee : Nat) :
+    (eval (env_xmrTx magicOk nOut nIn changes shown integrated changeMajor changeMinor
+            coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing
+            sumIn sumOut sent fee) ast_xmrTxMainAccept).asNat =
+    encodeOptRisk (xmrTxMainAccept magicOk nOut nIn changes shown integrated changeMajor changeMinor
+            coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing
+            sumIn sumOut sent fee) := by
+  unfold ast_xmrTxMainAccept xmrTxMainAccept feeGuard env_xmrTx
+  simp only [eval, CVal.asBool_bv, CVal.asNat_nv, maxRisk, riskRank]
+  have hbEq :
+      (!magicOk || (decide (nOut < 2) || (decide (nOut > 16) || (decide (nIn < 1) || (decide (nIn > 16) ||
+       (decide (changes > 1) || (decide (shown < 1) || (decide (shown > 5) ||
+       ((decide (integrated > 0) && (shown != 1)) || (decide (changeMajor ≥ 50) || (decide (changeMinor ≥ 200) ||
+       (!coinbaseOk || (!ringOk || (!offsetsStrict || (!inputsVerified || (!kiDescending || (!noTrailing ||
+       (sumOut + fee != sumIn)))))))))))))))))) =
+      (!magicOk || decide (nOut < 2) || decide (nOut > 16) || decide (nIn < 1) || decide (nIn > 16) ||
+       decide (changes > 1) || decide (shown < 1) || decide (shown > 5) ||
+       (decide (integrated > 0) && (shown != 1)) || decide (changeMajor ≥ 50) || decide (changeMinor ≥ 200) ||
+       !coinbaseOk || !ringOk || !offsetsStrict || !inputsVerified || !kiDescending || !noTrailing ||
+       (sumOut + fee != sumIn)) := by
+    simp only [Bool.or_assoc]
+  rw [hbEq]
+  cases hb : (!magicOk || decide (nOut < 2) || decide (nOut > 16) || decide (nIn < 1) || decide (nIn > 16) ||
+       decide (changes > 1) || decide (shown < 1) || decide (shown > 5) ||
+       (decide (integrated > 0) && (shown != 1)) || decide (changeMajor ≥ 50) || decide (changeMinor ≥ 200) ||
+       !coinbaseOk || !ringOk || !offsetsStrict || !inputsVerified || !kiDescending || !noTrailing ||
+       (sumOut + fee != sumIn))
+  · by_cases h1 : fee > 100000000000
+    · simp [h1, encodeOptRisk]
+    · by_cases h2 : fee > 10000000000
+      · simp [h1, h2, encodeOptRisk]
+      · by_cases h3 : sent > 0 ∧ fee > sent
+        · simp [h1, h2, h3.1, h3.2, encodeOptRisk]
+        · by_cases h4 : fee > 1000000000
+          · simp [h1, h2, h3, h4, encodeOptRisk]
+          · by_cases h5 : sent > 0 ∧ fee > sent / 10
+            · have h3' : ¬(fee > sent) := fun hm => h3 ⟨h5.1, hm⟩
+              simp [h1, h2, h3', h4, h5.1, h5.2, encodeOptRisk]
+            · simp [h1, h2, h3, h4, h5, encodeOptRisk]
+  · simp [encodeOptRisk]
+
+-- ============================================================================
 -- Minimal Deterministic C99 Pretty-Printer (~30 lines TCB)
 -- ============================================================================
 
@@ -1620,6 +1779,18 @@ def emitHeader : String :=
     "",
     "static inline bool lean_spec_boot_stage_install_ok(bool commitMatches, bool stageFwValid, bool stageVecOk, bool stageEccErr, bool rbHasRoom, uint64_t stageVer, uint64_t minVer) {",
     s!"    return {emitExpr ast_bootStageInstallOk};",
+    "}",
+    "",
+    "static inline bool lean_spec_xmr_path_valid(uint64_t n, uint64_t p0, uint64_t p1, uint64_t p2) {",
+    s!"    return {emitExpr ast_xmrPathValid};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_xmr_addr_decode_kind(uint64_t prefixByte, uint64_t rawLen, bool checksumOk, bool pointsValid) {",
+    s!"    return {emitExpr ast_xmrAddrDecodeKind};",
+    "}",
+    "",
+    "static inline uint64_t lean_spec_xmr_tx_main_accept(bool magicOk, uint64_t nOut, uint64_t nIn, uint64_t changes, uint64_t shown, uint64_t integrated, uint64_t changeMajor, uint64_t changeMinor, bool coinbaseOk, bool ringOk, bool offsetsStrict, bool inputsVerified, bool kiDescending, bool noTrailing, uint64_t sumIn, uint64_t sumOut, uint64_t sent, uint64_t fee) {",
+    s!"    return {emitExpr ast_xmrTxMainAccept};",
     "}",
     ""
   ]

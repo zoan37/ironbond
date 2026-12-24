@@ -80,6 +80,7 @@ def check_source_constants(lean_text: str, c_consts: dict):
         ("REVIEW_GUARD_MS = 500", "#define REVIEW_GUARD_MS 500u" in signflow_c and c_consts["guardMs"] == "500"),
         ("PQ_CHECK_OK sentinel", "0x5A3CC3A5" in lean_text and c_consts["pqOk"].lower() == "0x5a3cc3a5"),
         ("SOL_CHECK_OK sentinel", "0x5A9669A5" in lean_text and c_consts["solOk"].lower() == "0x5a9669a5"),
+        ("XMR_CHECK_OK sentinel", "0x5A3C6996" in lean_text and c_consts["xmrOk"].lower() == "0x5a3c6996"),
         ("CBMC entropy min-dice 99", "dice98[98] = 0" in cbmc_ent and "dice99[99] = 0" in cbmc_ent),
         ("STM32U585 FLASH_OPTR_SRAM_RST_Pos", same_macro_pos("FLASH_OPTR_SRAM_RST_Pos")),
         ("STM32U585 FLASH_OPTR_SWAP_BANK_Pos", same_macro_pos("FLASH_OPTR_SWAP_BANK_Pos")),
@@ -409,6 +410,27 @@ def main():
                 run_pair("hlspot", f"HLSPOT {is_main} - 3")
                 hl_cases += 1
             results.append(("Hyperliquid spot (hyperliquid.c <-> hlSpotValid)", hl_cases))
+
+            # 14. Monero Account Path (monero_wallet.c <-> xmrPathValid) — EXHAUSTIVE BOUNDARIES!
+            xmr_path_cases = 0
+            H = 0x80000000
+            for n in (0, 2, 3, 4):
+                for p0 in (44, 44 | H, 84 | H):
+                    for p1 in (128, 128 | H, 501 | H):
+                        for p2 in (0, H, 1 | H, 99 | H, 100 | H):
+                            run_pair("xmrpath", f"XMRPATH {n} {p0} {p1} {p2}")
+                            xmr_path_cases += 1
+            results.append(("Monero path (monero_wallet.c <-> xmrPathValid)", xmr_path_cases))
+
+            # 15. Monero Mainnet Address Decode (monero_wallet.c <-> xmrAddrDecodeKind) — EXHAUSTIVE!
+            xmr_addr_cases = 0
+            for pfx in (0x12, 0x2a, 0x13, 0x35, 0x3f, 0x36, 0x18, 0x24, 0x19, 0x00):
+                for raw_len in (68, 69, 77):
+                    for chk in (0, 1):
+                        for pts in (0, 1):
+                            run_pair("xmraddr", f"XMRADDR {pfx} {raw_len} {chk} {pts}")
+                            xmr_addr_cases += 1
+            results.append(("Monero address decode (monero_wallet.c <-> xmrAddrDecodeKind)", xmr_addr_cases))
 
         finally:
             lean.close()

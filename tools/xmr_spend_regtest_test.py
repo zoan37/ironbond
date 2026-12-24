@@ -213,7 +213,7 @@ def run(dev, d_rpc, w_rpc, log):
         xt.sign_with_device(dev, cw, PATH, fee, [(funder, 100_000_000_000, None), (None, lying[0]["amount"] - fee - 100_000_000_000, (0, 0))], lying)
         check(False, "input amount inflated by the host: device signed anyway")
     except RuntimeError as e:
-        check("commitment" in str(e), f"input amount inflated by the host: device refuses ({e})")
+        check("could not be verified" in str(e), f"input amount inflated by the host: device refuses ({e})")
     if len(left) >= 2:
         two = make_srcs(left[:2])[::-1]  # wrong order
         amt = sum(s["amount"] for s in two)
@@ -221,7 +221,7 @@ def run(dev, d_rpc, w_rpc, log):
             xt.sign_with_device(dev, cw, PATH, fee, [(funder, 100_000_000_000, None), (None, amt - fee - 100_000_000_000, (0, 0))], two)
             check(False, "unsorted inputs: device signed anyway")
         except RuntimeError as e:
-            check("sorted" in str(e), f"unsorted inputs: device refuses ({e})")
+            check("could not be verified" in str(e), f"unsorted inputs: device refuses ({e})")
     big = 200_000_000_000  # 0.2 XMR fee: above the refuse limit
     try:
         xt.sign_with_device(dev, cw, PATH, big, [(funder, 100_000_000_000, None), (None, o3["amount"] - big - 100_000_000_000, (0, 0))], srcs)

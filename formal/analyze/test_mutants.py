@@ -274,7 +274,7 @@ MUTANTS = [
         lambda d: [
             *COMMON_CBMC, "--slice-formula", "--unwind", "20", "--object-bits", "10",
             "--function", "prove_xmr_tx_parse_invariants",
-            "--unwindset", "cbmc_fast_memcmp.0:34,xmr_tx_parse.0:2,xmr_tx_parse.1:2,xmr_tx_parse.2:2,xmr_tx_parse.3:2,xmr_tx_parse.4:2,xmr_tx_parse.5:2,xmr_tx_parse.6:3,xmr_tx_parse.7:2,xmr_tx_parse.8:2,xmr_tx_parse.9:17,xmr_tx_parse.10:2,xmr_tx_parse.11:2,xmr_tx_parse.12:3,xmr_tx_parse.13:3,xmr_tx_parse.14:3,xmr_format_amount.0:14,xmr_format_amount.1:14",
+            "--unwindset", "cbmc_fast_memcmp.0:34,xmr_tx_verify_inputs.0:3,xmr_tx_parse_inner.0:2,xmr_tx_parse_inner.1:2,xmr_tx_parse_inner.2:2,xmr_tx_parse_inner.3:2,xmr_tx_parse_inner.4:2,xmr_tx_parse_inner.5:2,xmr_tx_parse_inner.6:3,xmr_tx_parse_inner.7:2,xmr_tx_parse_inner.8:2,xmr_tx_parse_inner.9:17,xmr_tx_parse_inner.10:2,xmr_tx_parse_inner.11:2,xmr_tx_parse_inner.12:3,xmr_tx_parse_inner.13:3,xmr_tx_parse_inner.14:3,xmr_format_amount.0:14,xmr_format_amount.1:14",
             "-Dsnprintf=cbmc_snprintf", "-Dmemcmp=cbmc_fast_memcmp",
             f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/hw/include",
             f"-I{d}/firmware/third_party/trezor_crypto/upstream",
@@ -334,6 +334,22 @@ MUTANTS = [
             f"-I{d}/firmware/third_party/trezor_crypto/upstream",
             f"-I{d}/firmware/third_party/secp256k1/upstream/include",
             f"{d}/formal/cbmc/proof_slip10_bip32.c", f"{d}/firmware/wallet/bip32.c", f"{d}/firmware/wallet/slip10.c",
+        ],
+    ),
+    (
+        "M21_xmr_allow_testnet_address",
+        "firmware/wallet/monero_wallet.c",
+        "if (raw[0] == 0x12 && n == 69)",
+        "if ((raw[0] == 0x12 || raw[0] == 0x35) && n == 69)",
+        lambda d: [
+            *COMMON_CBMC, "--slice-formula", "--unwind", "20", "--object-bits", "10",
+            "--function", "prove_xmr_address_and_lean_equiv",
+            "--unwindset", "strlen.0:112,cbmc_fast_memcmp.0:34,keccak_256.0:76,xmr_base58_encode.0:12,xmr_base58_encode.1:13,xmr_base58_encode.2:12,xmr_base58_decode.0:10,xmr_base58_decode.1:12,xmr_base58_decode.2:13,xmr_base58_decode.3:12",
+            "-DUSE_MONERO=1", "-Dstrchr=cbmc_fast_strchr", "-Dmemcmp=cbmc_fast_memcmp",
+            f"-I{d}/firmware/wallet/include", f"-I{d}/firmware/hw/include",
+            f"-I{d}/firmware/third_party/trezor_crypto/upstream",
+            f"-I{d}/firmware/third_party/trezor_crypto/upstream/ed25519-donna",
+            f"{d}/formal/cbmc/proof_monero_addr.c", f"{d}/firmware/wallet/monero_wallet.c",
         ],
     ),
 ]

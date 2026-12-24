@@ -5,7 +5,7 @@
 //   subaddress (major, minor) != (0, 0): m = Hs("SubAddr\0" || view || major || minor),
 //   D = spend*G + m*G, C = view*D, address = base58(0x2a || D || C || checksum).
 // Curve and scalar math: trezor-crypto's ed25519-donna (vendored).
-// Key images (stage 2a) are built; signing (CLSAG) is designed in docs/monero.md, not built yet.
+// Key images (stage 2a) and RingCT/CLSAG spending (stage 2b, monero_tx.c) are built.
 #pragma once
 
 #include <stdbool.h>

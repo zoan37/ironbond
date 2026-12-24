@@ -1495,4 +1495,205 @@ theorem boot_stage_powercut_safe (s : ABUpdateState)
     abBootable (abMidCopyPowerCut s) = true := by
   simp [abBootable, abMidCopyPowerCut, hB, hC]
 
+-- ============================================================================
+-- 16. Monero Receive Addresses, Block-Base58 & RingCT Spend Policy
+--     (`monero_wallet.c`, `monero_tx.c`, `feeguard.c`, `host.c`)
+-- ============================================================================
+
+def BIP32_HARDENED : Nat := 0x80000000
+
+/-- Exact model of `monero_wallet.c:wallet_xmr_path_ok()` (Trezor-compatible SLIP-10 Ed25519
+    `m/44'/128'/a'` with `a < 100`, all components hardened). -/
+def xmrPathValid (n p0 p1 p2 : Nat) : Bool :=
+  (n == 3) &&
+  (p0 == 44 + BIP32_HARDENED) &&
+  (p1 == 128 + BIP32_HARDENED) &&
+  (p2 >= BIP32_HARDENED) &&
+  (p2 < 100 + BIP32_HARDENED)
+
+/-- Theorem 16.1 (Strict Monero Account Path):
+    `xmrPathValid` accepts IF AND ONLY IF the path is exactly `m/44'/128'/a'` with `a < 100`. -/
+theorem xmr_path_requires_hardened_bip44_128 (n p0 p1 p2 : Nat) :
+    xmrPathValid n p0 p1 p2 = true ↔
+    n = 3 ∧ p0 = 44 + BIP32_HARDENED ∧ p1 = 128 + BIP32_HARDENED ∧
+    BIP32_HARDENED ≤ p2 ∧ p2 < 100 + BIP32_HARDENED := by
+  unfold xmrPathValid
+  simp only [Bool.and_eq_true, beq_iff_eq, decide_eq_true_eq, ge_iff_le, and_assoc]
+
+/-- Mainnet network byte emitted by `monero_wallet.c:xmr_address()`:
+    `0x12` (18 -> `4...`) for primary `(0, 0)`, `0x2a` (42 -> `8...`) for any subaddress. -/
+def xmrAddrPrefix (major minor : Nat) : Nat :=
+  if major == 0 && minor == 0 then 0x12 else 0x2a
+
+/-- Theorem 16.2 (Disjoint Mainnet Primary vs Subaddress Prefixes):
+    Primary `(0, 0)` ALWAYS gets `0x12`, every non-zero subaddress ALWAYS gets `0x2a`,
+    and the two network prefixes never collide. -/
+theorem xmr_addr_prefix_exact (major minor : Nat) :
+    (major = 0 ∧ minor = 0 -> xmrAddrPrefix major minor = 0x12) ∧
+    (major ≠ 0 ∨ minor ≠ 0 -> xmrAddrPrefix major minor = 0x2a) ∧
+    (0x12 : Nat) ≠ 0x2a := by
+  refine ⟨?_, ?_, by decide⟩
+  · rintro ⟨rfl, rfl⟩; rfl
+  · intro h
+    unfold xmrAddrPrefix
+    rcases h with hm | hn
+    · simp [beq_false_of_ne hm]
+    · simp [beq_false_of_ne hn]
+
+inductive XmrAddrKind where
+  | standard    -- 0x12, 69 raw bytes (95 Base58 chars, starts with '4')
+  | subaddress  -- 0x2a, 69 raw bytes (95 Base58 chars, starts with '8')
+  | integrated  -- 0x13, 77 raw bytes (106 Base58 chars, starts with '4')
+  deriving DecidableEq
+
+/-- Exact model of `monero_wallet.c:xmr_address_decode()` mainnet-only policy. -/
+def xmrAddrDecodeKind (prefixByte rawLen : Nat) (checksumOk pointsValid : Bool) : Option XmrAddrKind :=
+  if !checksumOk || !pointsValid then
+    none
+  else if prefixByte == 0x12 && rawLen == 69 then
+    some .standard
+  else if prefixByte == 0x2a && rawLen == 69 then
+    some .subaddress
+  else if prefixByte == 0x13 && rawLen == 77 then
+    some .integrated
+  else
+    none
+
+/-- Theorem 16.3 (Mainnet-Only Address Decode & Non-Mainnet / Tamper Refusal):
+    Bad checksum, non-prime-order/invalid Ed25519 points, invalid lengths, and all
+    testnet (`0x35`/`0x3f`/`0x36`) or stagenet (`0x18`/`0x24`/`0x19`) prefixes are ALWAYS refused. -/
+theorem xmr_addr_decode_mainnet_only (pfx rawLen : Nat) (chk pts : Bool)
+    (hbad : chk = false ∨ pts = false ∨ (rawLen ≠ 69 ∧ rawLen ≠ 77) ∨
+            pfx = 0x35 ∨ pfx = 0x3f ∨ pfx = 0x36 ∨ pfx = 0x18 ∨ pfx = 0x24 ∨ pfx = 0x19) :
+    xmrAddrDecodeKind pfx rawLen chk pts = none := by
+  unfold xmrAddrDecodeKind
+  rcases hbad with hc | hp | ⟨h69, h77⟩ | h1 | h2 | h3 | h4 | h5 | h6
+  · simp [hc]
+  · simp [hp]
+  · cases chk <;> cases pts <;> simp [beq_false_of_ne h69, beq_false_of_ne h77]
+  · subst h1; cases chk <;> cases pts <;> simp
+  · subst h2; cases chk <;> cases pts <;> simp
+  · subst h3; cases chk <;> cases pts <;> simp
+  · subst h4; cases chk <;> cases pts <;> simp
+  · subst h5; cases chk <;> cases pts <;> simp
+  · subst h6; cases chk <;> cases pts <;> simp
+
+/-- Monero block-Base58 encoded character length for a 0..8 byte block (`BLOCK_CHARS`). -/
+def xmrBlockChars : Nat -> Nat
+  | 0 => 0 | 1 => 2 | 2 => 3 | 3 => 5 | 4 => 6 | 5 => 7 | 6 => 9 | 7 => 10 | _ => 11
+
+def xmrBase58EncodedLen (rawBytes : Nat) : Nat :=
+  (rawBytes / 8) * 11 + xmrBlockChars (rawBytes % 8)
+
+/-- Theorem 16.4 (Monero Block-Base58 Capacity & Exact Address Lengths):
+    1. Every block size `b ∈ 1..8` satisfies `58 ^ BLOCK_CHARS[b] > 2 ^ (8 * b)`, so
+       `xmr_base58_encode` can NEVER overflow its fixed per-block character width.
+    2. Primary/subaddress raw payload (69 bytes) encodes to exactly 95 chars (`XMR_ADDRESS_LEN`).
+    3. Integrated address raw payload (77 bytes) encodes to exactly 106 chars (< `intent_field_t.value[112]`). -/
+theorem xmr_base58_capacity_and_lengths :
+    (58 ^ xmrBlockChars 1 > 2 ^ 8) ∧
+    (58 ^ xmrBlockChars 2 > 2 ^ 16) ∧
+    (58 ^ xmrBlockChars 3 > 2 ^ 24) ∧
+    (58 ^ xmrBlockChars 4 > 2 ^ 32) ∧
+    (58 ^ xmrBlockChars 5 > 2 ^ 40) ∧
+    (58 ^ xmrBlockChars 6 > 2 ^ 48) ∧
+    (58 ^ xmrBlockChars 7 > 2 ^ 56) ∧
+    (58 ^ xmrBlockChars 8 > 2 ^ 64) ∧
+    xmrBase58EncodedLen 69 = 95 ∧
+    xmrBase58EncodedLen 77 = 106 ∧
+    xmrBase58EncodedLen 77 < 112 := by
+  decide
+
+/-- Exact model of `monero_tx.c` + `feeguard.c` (`FEE_XMR`) RingCT Mainnet spend acceptance:
+    enforces header magic, HF v12+ `nOut ∈ 2..16`, `nIn ∈ 1..16`, `changes ≤ 1`,
+    `shown ∈ 1..5`, integrated-address single-recipient rule, wallet2 lookahead
+    (`changeMajor < 50 ∧ changeMinor < 200`), coinbase flag boolean, 16-member ring,
+    strictly increasing offsets, strictly descending key images, verified input ownership &
+    commitments, exact balance conservation `sumOut + fee = sumIn`, and `FEE_XMR` guard
+    (`warn = 0.001`, `danger = 0.01`, `refuse = 0.1 XMR`). -/
+def xmrTxMainAccept
+    (magicOk : Bool) (nOut nIn changes shown integrated changeMajor changeMinor : Nat)
+    (coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing : Bool)
+    (sumIn sumOut sent fee : Nat) : Option Risk :=
+  let badStruct :=
+    !magicOk ||
+    (nOut < 2) || (nOut > 16) ||
+    (nIn < 1) || (nIn > 16) ||
+    (changes > 1) ||
+    (shown < 1) || (shown > 5) ||
+    ((integrated > 0) && (shown != 1)) ||
+    (changeMajor >= 50) || (changeMinor >= 200) ||
+    !coinbaseOk || !ringOk || !offsetsStrict ||
+    !inputsVerified || !kiDescending || !noTrailing ||
+    (sumOut + fee != sumIn)
+  if badStruct then
+    none
+  else
+    let lim : FeeLimits := { warn := 1000000000, danger := 10000000000, refuse := 100000000000 }
+    feeGuard .none fee sent lim
+
+/-- Theorem 16.5 (Monero Spend Refuses Structural, Lookahead, Conservation, or >0.1 XMR Fee Violations):
+    Any violation of magic, HF v12+ output count, wallet2 change lookahead, ring/KI/ownership
+    verification, value conservation `sumOut + fee = sumIn`, or `fee > 0.1 XMR` ALWAYS fails closed. -/
+theorem xmr_tx_refuses_invalid_or_over_cap
+    (magicOk : Bool) (nOut nIn changes shown integrated changeMajor changeMinor : Nat)
+    (coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing : Bool)
+    (sumIn sumOut sent fee : Nat)
+    (hbad : magicOk = false ∨ nOut < 2 ∨ nOut > 16 ∨ nIn < 1 ∨ nIn > 16 ∨
+            changes > 1 ∨ shown < 1 ∨ shown > 5 ∨ (integrated > 0 ∧ shown ≠ 1) ∨
+            changeMajor ≥ 50 ∨ changeMinor ≥ 200 ∨ coinbaseOk = false ∨ ringOk = false ∨
+            offsetsStrict = false ∨ inputsVerified = false ∨ kiDescending = false ∨
+            noTrailing = false ∨ sumOut + fee ≠ sumIn ∨ fee > 100000000000) :
+    xmrTxMainAccept magicOk nOut nIn changes shown integrated changeMajor changeMinor
+      coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing
+      sumIn sumOut sent fee = none := by
+  unfold xmrTxMainAccept
+  rcases hbad with h | h | h | h | h | h | h | h | ⟨hi, hs⟩ | h | h | h | h | h | h | h | h | h | hf
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [hi, hs]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · simp [h]
+  · dsimp only
+    split
+    · rfl
+    · simp [feeGuard, hf]
+
+/-- Theorem 16.6 (Monero High or Proportional Fee Forces `Risk.danger`):
+    Any accepted Monero transfer with `fee > 0.01 XMR` or `sent > 0 ∧ fee > sent`
+    MUST carry `Risk.danger` (red warning screen + 3 s hold). -/
+theorem xmr_tx_high_or_proportional_fee_forces_danger
+    (magicOk : Bool) (nOut nIn changes shown integrated changeMajor changeMinor : Nat)
+    (coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing : Bool)
+    (sumIn sumOut sent fee : Nat) (r : Risk)
+    (hacc : xmrTxMainAccept magicOk nOut nIn changes shown integrated changeMajor changeMinor
+      coinbaseOk ringOk offsetsStrict inputsVerified kiDescending noTrailing
+      sumIn sumOut sent fee = some r)
+    (hhigh : fee > 10000000000 ∨ (sent > 0 ∧ fee > sent)) :
+    r = .danger := by
+  unfold xmrTxMainAccept at hacc
+  dsimp only at hacc
+  split at hacc
+  · contradiction
+  · rcases hhigh with hd | hp
+    · unfold feeGuard at hacc
+      split at hacc
+      · contradiction
+      · simp [hd, maxRisk, riskRank] at hacc
+        exact hacc.symm
+    · exact (feeguard_monotonic_and_proportional_danger _ _ _ _ _ hacc).2 hp
+
 end Ironbond
