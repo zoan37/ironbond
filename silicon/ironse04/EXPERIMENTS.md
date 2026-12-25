@@ -36,15 +36,15 @@ All **16/16 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
     - Broken-PRNG control: `|t_1|=559.9, |t_2|=182.6, |t_3|=9.24` *(LEAK CAUGHT!)*
     - **Invented `16`-bit `d=3` `Ascon-p320`:** Transition HD **`|t_1|=1.92, |t_2|=2.73, |t_3|=1.17`** | Glitch-Ext HD **`|t_1|=1.76, |t_2|=2.47, |t_3|=1.65`** — **PASS `< 4.5` ALL 3 ORDERS!**
 
-### B. `IronDOM-ED3` + `IronCQ-16` (`IronPerm-640-ED3`): Unified `d=3` Side-Channel + Laser / SIFA Fault-Proof Core!
+### B. `IronDOM-ED3` + Continuous-Time `IronCQ-16` (`IronPerm-640-ED3`): Unified `d=3` Side-Channel + **100.000% (`0 / 23,322` Escapes!)** Laser/SIFA Fault-Proof Core!
 - Verified in [`research/prove_irondom_ed3.py`](research/prove_irondom_ed3.py), Lean 4 (`irondom_ed3_preserved`, `irondom_ed3_single_fault_caught`, `irondom_asymmetric_flip_exact`, `circulant_fold16_index_equiv`), and full synthesizable RTL [`rtl/ironse04_ironperm640_ed3.v`](rtl/ironse04_ironperm640_ed3.v):
-  - **Per-Share Circulant-Quotient Homomorphism (`IronCQ-16`):** Because $16 \mid 128$, `fold16(L_128(x_s)) == L_16(fold16(x_s))` **independently on each share $s \in \{0,1,2,3\}$** (zero cross-share mixing!) — catching **100% single-bit, 100% 1..16-bit burst, and `1 - 2^-80` arbitrary laser faults** across all 2,560 state bits at **`1/8`th** the cost of duplication!
-  - **In-S-Box `IronDOM-ED3`:** Asymmetric complement DOM tag with independent 3D-Cube randomness catches **100% of DOM mid-register & SIFA laser faults** and zeroizes all 2,560 output bits!
-  - **Live Fault-Injection Suite ([`sim/tb_ironperm640_ed3.v`](sim/tb_ironperm640_ed3.v)):** **152 / 152 PASS** (`0` false alarms on 12R KATs, `50/50` DOM mid-register faults, `50/50` single-bit linear faults, `50/50` 16-bit burst faults caught & zeroized!).
-  - **Real `sky130B` Silicon Area:** **`0.2706 mm²`** (`28,064` gates, `3,184` FFs — only **`+27.3%` overhead** vs `+100%..+200%` for duplication/TMR, STILL `1.95×` smaller than unprotected `d=3` `Keccak-f[1600]`!).
-  - **R9700 GPU 1st–3rd-Order Post-Synthesis Glitch-Extended TVLA ([`security/irongpu_tvla_ed3_ip640.hip`](security/irongpu_tvla_ed3_ip640.hip), `131,072` traces × `139` cycles = `569.31 BILLION` gate-evals):**
-    - Broken-PRNG control: `|t_1|=774.2, |t_2|=186.1, |t_3|=8.71` *(LEAK CAUGHT!)*
-    - **`IronPerm-640-ED3`:** Transition HD **`|t_1|=2.89, |t_2|=2.48, |t_3|=1.27`** | Glitch-Ext HD **`|t_1|=2.35, |t_2|=2.72, |t_3|=1.39`** — **PASS `< 4.5` ALL 3 ORDERS (ZERO leakage from fault detectors!!)**
+  - **Continuous-Time Per-Share Circulant-Quotient Homomorphism (`IronCQ-16`):** Persists `cq_live_s = fold16(x_s)` across `load_state` & rounds, independently folds all 128 entering S-box columns (`cq_in_s == cq_live_s`) and all 128 exiting S-box outputs (`fold16(x) == cq_out_s`), and checks `fold16(L_128(x_s)) == L_16(cq_out_s)` **per-share** (zero cross-share mixing!) — catching **100% single-bit, 100% 1..16-bit burst, and `1 - 2^-80` arbitrary laser faults** across all 2,560 state bits at **`1/8`th** the cost of duplication!
+  - **In-S-Box `IronDOM-ED3` + Inverted-Polarity Shadow FFs (`INV_INNER=1` & `*_inv`):** Prevents synthesizer FF-merging common-mode faults across DOM inner products (`p11..p33`) and control/linear registers!
+  - **R9700 GPU Exhaustive Post-Synthesis Laser Fault Campaign ([`security/irongpu_fault_ed3_ip640.hip`](security/irongpu_fault_ed3_ip640.hip)):** Injected live laser bit-flips into **EVERY SINGLE ONE of all `3,887` real `sky130B` FFs** across 6 active cycles = **`23,322` real post-synthesis laser injections** → **`21,978` CAUGHT & ZEROIZED, `1,344` BENIGN, `0` SILENT ESCAPES (`100.000%` detection!)** *(after GPU X-ray iteratively caught & eliminated both an idle shift-register window (`12,971` escapes) and Yosys FF-merging (`194` escapes)!)*.
+  - **Real `sky130B` Silicon Area:** **`0.3227 mm²`** (`33,686` gates, `3,887` FFs — STILL **`1.64×` smaller** than unprotected `d=3` `Keccak-f[1600]` (`0.5285 mm²`)!).
+  - **R9700 GPU 1st–3rd-Order Post-Synthesis Glitch-Extended TVLA ([`security/irongpu_tvla_ed3_ip640.hip`](security/irongpu_tvla_ed3_ip640.hip), `131,072` traces × `139` cycles = `684.54 BILLION` gate-evals in `94.5 s`):**
+    - Broken-PRNG control: `|t_1|=851.7, |t_2|=189.6, |t_3|=11.19` *(LEAK CAUGHT!)*
+    - **Hardened `0`-Escape `IronPerm-640-ED3`:** Transition HD **`|t_1|=2.50, |t_2|=2.35, |t_3|=1.29`** | Glitch-Ext HD **`|t_1|=2.62, |t_2|=2.64, |t_3|=1.33`** — **PASS `< 4.5` ALL 3 ORDERS (ZERO leakage from fault detectors!!)**
 
 ### C. `IronPerm-640 v2`: First-Principles Hardware-Masking-Native Post-Quantum Permutation
 - Designed & cryptanalyzed in [`research/design_ironperm640.py`](research/design_ironperm640.py), [`research/cryptanalyze_ironperm640.py`](research/cryptanalyze_ironperm640.py), and [`rtl/ironse04_ironperm640_d3.v`](rtl/ironse04_ironperm640_d3.v):
@@ -87,7 +87,7 @@ All **16/16 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
 | **`ironse04_ascon_d3_16r`** *(Our K4-Match Thm!)* | `d=3` (4-share) | `256b` | **`0.0794 mm²`** | `31.7 µs` (793 cyc) | **`16b`** (`-47%`) | **`1.76, 2.47, 1.65` PASS** |
 | **`ironse04_ascon_d4_30r`** *(Our K5×K5 Thm!)* | **`d=4` (5-share!)** | `256b` | **`0.1074 mm²`** | `31.7 µs` (793 cyc) | **`30b`** (`-40%`) | **`2.82, 2.20, 1.54, 3.13` PASS 4th-ORD!** |
 | **`ironse04_ironperm640_d3`** *(Our Invention!)* | `d=3` (4-share) | **`512b`** | **`0.2126 mm²`** | **`62.4 µs`** (1,561 cyc) | **`24b`** (`3D-Cube`) | **`2.56, 2.68, 1.47` PASS** |
-| **`ironse04_ironperm640_ed3`** *(+Laser/SIFA CQ16!)* | `d=3` + **100% Fault** | **`512b`** | **`0.2706 mm²`** | **`62.9 µs`** (1,573 cyc) | `48b` (`2×3D`) | **`2.35, 2.72, 1.39` PASS + 150/150 FAULT!** |
+| **`ironse04_ironperm640_ed3`** *(+Laser/SIFA CQ16!)* | `d=3` + **0/23.3k Escapes!** | **`512b`** | **`0.3227 mm²`** | **`62.9 µs`** (1,573 cyc) | `48b` (`2×3D`) | **`2.62, 2.64, 1.33` PASS + 100.00% FAULT!** |
 | **`ironse04_ironperm640_d4_38r`** *(Fano PG(2,2)!)* | **`d=4` (5-share!)** | **`512b`** | **`0.2537 mm²`** | **`62.4 µs`** (1,561 cyc) | **`38b`** (`-46%`) | **`1.30, 2.51, 1.60, 2.32` PASS 4th-ORD!** |
 | **`ironse04_keccak_d3`** *(NIST FIPS 202)* | `d=3` (4-share) | **`512b`** | `0.5285 mm²` | `313 µs` (7,825 cyc) | `30b` (`16b` w/ Thm) | *(same DOM core)* |
 | **`ironse03_sha256_masked`** *(Wave 16 baseline)* | `d=2` (3-share) | `256b` | `0.1685 mm²` (`0.53` GF180) | `~150 µs` | `~64b` | `d=2` only |

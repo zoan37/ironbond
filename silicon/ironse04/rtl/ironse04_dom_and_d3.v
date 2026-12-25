@@ -28,7 +28,8 @@
 `timescale 1ns / 1ps
 
 module ironse04_dom_and_d3 #(
-    parameter integer W = 1
+    parameter integer W = 1,
+    parameter integer INV_INNER = 0  // Set 1 on IronDOM-ED3 tag instances to prevent synth FF merging!
 ) (
     input  wire           clk,
     input  wire           rst_n,
@@ -45,6 +46,8 @@ module ironse04_dom_and_d3 #(
     wire [W-1:0] r13 = rnd[4*W +: W];
     wire [W-1:0] r23 = rnd[5*W +: W];
 
+    localparam [W-1:0] IMASK = INV_INNER ? {W{1'b1}} : {W{1'b0}};
+
     // Stage 1: 4 inner-domain + 12 blinded cross-domain registers (glitch barrier!)
     (* keep = "true" *) reg [W-1:0] p00_q, p11_q, p22_q, p33_q;
     (* keep = "true" *) reg [W-1:0] q01_q, q10_q, q02_q, q20_q, q03_q, q30_q;
@@ -52,15 +55,15 @@ module ironse04_dom_and_d3 #(
 
     always @(posedge clk) begin
         if (!rst_n) begin
-            p00_q <= {W{1'b0}}; p11_q <= {W{1'b0}}; p22_q <= {W{1'b0}}; p33_q <= {W{1'b0}};
+            p00_q <= IMASK; p11_q <= IMASK; p22_q <= IMASK; p33_q <= IMASK;
             q01_q <= {W{1'b0}}; q10_q <= {W{1'b0}}; q02_q <= {W{1'b0}}; q20_q <= {W{1'b0}};
             q03_q <= {W{1'b0}}; q30_q <= {W{1'b0}}; q12_q <= {W{1'b0}}; q21_q <= {W{1'b0}};
             q13_q <= {W{1'b0}}; q31_q <= {W{1'b0}}; q23_q <= {W{1'b0}}; q32_q <= {W{1'b0}};
         end else if (en) begin
-            p00_q <= a0 & b0;
-            p11_q <= a1 & b1;
-            p22_q <= a2 & b2;
-            p33_q <= a3 & b3;
+            p00_q <= (a0 & b0) ^ IMASK;
+            p11_q <= (a1 & b1) ^ IMASK;
+            p22_q <= (a2 & b2) ^ IMASK;
+            p33_q <= (a3 & b3) ^ IMASK;
 
             q01_q <= (a0 & b1) ^ r01;
             q10_q <= (a1 & b0) ^ r01;
@@ -83,8 +86,8 @@ module ironse04_dom_and_d3 #(
     end
 
     // Stage 2: Domain-isolated compression (each c_i touches ONLY domain i registers!)
-    assign c0 = p00_q ^ q01_q ^ q02_q ^ q03_q;
-    assign c1 = p11_q ^ q10_q ^ q12_q ^ q13_q;
-    assign c2 = p22_q ^ q20_q ^ q21_q ^ q23_q;
-    assign c3 = p33_q ^ q30_q ^ q31_q ^ q32_q;
+    assign c0 = (p00_q ^ IMASK) ^ q01_q ^ q02_q ^ q03_q;
+    assign c1 = (p11_q ^ IMASK) ^ q10_q ^ q12_q ^ q13_q;
+    assign c2 = (p22_q ^ IMASK) ^ q20_q ^ q21_q ^ q23_q;
+    assign c3 = (p33_q ^ IMASK) ^ q30_q ^ q31_q ^ q32_q;
 endmodule
