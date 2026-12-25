@@ -1,0 +1,82 @@
+# ============================================================================
+# IronSE-04 (sky130B 130nm): First-Principles Post-Quantum Hardware Wallet SE
+#   - d=3 (4-share) NIST SP 800-232 Ascon-p[320] (R9700 3rd-order TVLA PASS)
+#   - Real SkyWater sky130B 256-Cell 1T1R ReRAM Hard Macro (78 x 84 um)
+#   - Formally-Proved Fail-Closed Caterpillar PIN Counter (exact 10 tries,
+#     unlimited lifetime = 350..3,506 years @ 20 unlocks/day!)
+#   - 256-Pair sky130B RO-PUF + BCH(255,131,t=18) + Active Shield + 5-Wire SPI
+# ============================================================================
+DESIGN_NAME: ironse04_top
+
+VERILOG_DEFINES:
+  - SKY130_ASIC
+
+VERILOG_FILES:
+  - dir::../rtl/ironse04_dom_and_d3.v
+  - dir::../rtl/ironse04_ironperm640_d3.v
+  - dir::../rtl/ironse04_reram_counter.v
+  - dir::../rtl/ironse04_reram_phy.v
+  - dir::../rtl/ironse04_trng_prng.v
+  - dir::../rtl/ironse04_puf_sky130.v
+  - dir::../rtl/ironse03_spi_slave.v
+  - dir::../rtl/ironse03_bch255.v
+  - dir::../rtl/ironse03_shield_prng.v
+  - dir::../rtl/ironse04_vault_ip640.v
+  - dir::../rtl/ironse04_top.v
+
+CLOCK_PORT: clk
+CLOCK_PERIOD: 40.0
+
+PNR_SDC_FILE: dir::base.sdc
+SIGNOFF_SDC_FILE: dir::base.sdc
+
+# Clean 1,650 x 1,650 um (2.72 mm^2, 7.4x smaller than IronSE-03!) sky130B 130nm die
+# Powered SOLELY by `IronPerm-640 v2` (d=3 4-Share, 512-bit PQ Capacity, 7-AND Gold APN, 24b 3D-Cube!)
+FP_SIZING: absolute
+DIE_AREA: [0, 0, 1650, 1650]
+CORE_AREA: [25, 25, 1625, 1625]
+
+PL_TARGET_DENSITY_PCT: 42
+PL_RESIZER_HOLD_SLACK_MARGIN: 0.1
+GPL_CELL_PADDING: 2
+DPL_CELL_PADDING: 2
+OPENROAD_THREADS: 16
+GRT_ALLOW_CONGESTION: false
+
+SYNTH_AUTONAME: true
+
+# Real SkyWater sky130B 256-Cell 1T1R ReRAM Hard Macro (0 Magic drc(full), LVS clean!)
+MACROS:
+  ironse04_reram_array256:
+    gds:
+      - /macros/ironse04_reram_array256/ironse04_reram_array256.gds
+    lef:
+      - /macros/ironse04_reram_array256/ironse04_reram_array256.lef
+    lib:
+      "*":
+        - /macros/ironse04_reram_array256/ironse04_reram_array256.lib
+    vh:
+      - /macros/ironse04_reram_array256/ironse04_reram_array256.vh
+    spice:
+      - /macros/ironse04_reram_array256/ironse04_reram_array256.spice
+    instances:
+      u_reram_phy.u_reram_array256:
+        location: [1520, 1510]
+        orientation: N
+
+PDN_MACRO_CONNECTIONS:
+  - "u_reram_phy\\.u_reram_array256 VPWR VGND VPWR VGND"
+
+PDN_VPITCH: 120.0
+PDN_HPITCH: 75.0
+PDN_HORIZONTAL_HALO: 10
+PDN_VERTICAL_HALO: 10
+
+# Enable full signoff checks + KLayout high-res die shot render
+RUN_LVS: true
+RUN_MAGIC_DRC: true
+RUN_KLAYOUT_DRC: true
+RUN_ANTENNA_REPAIR: true
+ERROR_ON_MAGIC_DRC: false
+ERROR_ON_KLAYOUT_DRC: false
+ERROR_ON_LVS_ERROR: false

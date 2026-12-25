@@ -1,0 +1,16 @@
+[tasks]
+prove
+
+[options]
+prove: mode prove
+
+[engines]
+prove: abc pdr
+
+[script]
+read -formal ironse04_reram_counter.v ironse04_reram_formal.v
+prep -top ironse04_reram_formal
+
+[files]
+../rtl/ironse04_reram_counter.v
+ironse04_reram_formal.v
