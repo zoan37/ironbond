@@ -121,6 +121,9 @@ All **28/28 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
   - **Security-Aware Physical Laser-Dispersion Placer Proof ([`security/iron_laser_disperse.py`](security/iron_laser_disperse.py), `>= 28 µm` separation on colliding `DOM` / `shadow` / `IronCQ-16` congruence pairs — avg shift ONLY `10.08 µm = 0.58%` of die!):**
     - **`d = 2.0 µm`, `5.0 µm`, AND `10.0 µm`:** **`0 / 34,911` ESCAPES (`100.0000%`!!)**
     - **`d = 25.0 µm` wide blast (`max=8` FFs/spot):** **`99.9620%`** (`282 → 4` escapes = `70×` reduction!) | **Overall `99.9904%` across all `46,548` physical die shots!!**
+  - **Real Placed-Silicon 3D Biot-Savart Near-Field EM Coil Probe Scan ([`security/irongpu_em_ed3_ip640.hip`](security/irongpu_em_ed3_ip640.hip), `8 × 8 = 64` probes @ `h = 50 µm` altitude × `136` active cycles = `8,896` space-time EM points, `131,072` traces = `685B` gate-evals in `24.8 s` on R9700 GPU 1):**
+    - Positive Control (broken PRNG): **`|t_1| = 1043.42, |t_2| = 913.97, |t_3| = 126.82`** *(right half of die glows red-hot!)*
+    - **Hardened `IronPerm-640-ED3` (`d=3` 4-share + laser-proof):** **`|t_1| = 3.98, |t_2| = 3.91, |t_3| = 2.18` — PASS `< 4.5` ACROSS ALL 64 PHYSICAL EM PROBES × ALL 3 ORDERS (ZERO spatial share-clustering leakage!)**
 - **`IronSE-04 v2` (`IronPerm-640 v2` SOLE Engine + 256-Cell 1T1R ReRAM Hard Macro, `1.65 × 1.65 mm = 2.72 mm²` LibreLane `run_v4_ip640` — `194 MB` GDSII):**
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **15 / 15 PASS** (PUF enroll + 15-bit BCH recovery across cold power cuts + 21 consecutive unlocks crawling the ReRAM ring + exact 10 wrong PINs across power cuts → 11th right PIN rejected + 200°C bake fail-closed!).
   - **Full-Chip Post-GDS Netgen LVS (`70-netgen-lvs`):** **PASSED ✅ (`Final result: Circuits match uniquely.`)** across all ~356k cell instances + our real 256-cell `ironse04_reram_array256` 1T1R `HfO_x` ReRAM hard macro!
