@@ -95,6 +95,9 @@ All **28/28 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
   - **R9700 GPU 1st–4th-Order Post-Synthesis Glitch-Extended TVLA ([`security/irongpu_tvla_ed4_ip640.hip`](security/irongpu_tvla_ed4_ip640.hip), `131,072` traces × `139` cycles = **`827.25 BILLION` gate-evals** in `143.6 s`):**
     - Broken-PRNG control: `|t_1|=655.4, |t_2|=182.0, |t_3|=8.17, |t_4|=81.91` *(LEAK CAUGHT!)*
     - **FINAL BOSS `IronPerm-640-ED4`:** Transition HD **`|t_1|=2.31, |t_2|=3.48, |t_3|=1.30, |t_4|=2.57`** | Glitch-Ext HD **`|t_1|=2.42, |t_2|=3.23, |t_3|=1.39, |t_4|=2.28`** — **PASS `< 4.5` ALL 4 ORDERS + `0` LASER ESCAPES!!**
+  - **R9700 GPU 1st–4th-Order CPA Key-Recovery Attack ([`security/irongpu_cpa_ed4_ip640.hip`](security/irongpu_cpa_ed4_ip640.hip), `65,536` real `sky130B` traces × `256` key hypotheses across 8 columns = 40 secret key bits):**
+    - Unmasked control: **7 / 8 secret keys stolen (`avg rank = 1.4 / 32`, `|r| = 0.1387` = `35.5σ`!)**
+    - **FINAL BOSS `IronPerm-640-ED4`:** **ZERO key recovery across ALL 4 CPA orders** (`avg rank = 14.6, 15.6, 18.6, 13.9 / 32` — pure random guessing; `max|r_true| = 0.0083..0.0123 < max|r_wrong|` at EVERY order!)
 
 ---
 
