@@ -25,7 +25,7 @@
 
 ## 2. First-Principles Mathematical Inventions (Lean 4 Kernel-Proved, Zero `sorry`!)
 
-All **12/12 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, zero Mathlib, zero `sorry`)** in [`research/lean/IronMaskingTheorems.lean`](research/lean/IronMaskingTheorems.lean):
+All **14/14 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, zero Mathlib, zero `sorry`)** in [`research/lean/IronMaskingTheorems.lean`](research/lean/IronMaskingTheorems.lean) — including universal 4-share `d=3` (`16,384` states) and 5-share `d=4` (`1,048,576` states) DOM-Indep algebraic correctness, the general $d$-dimensional hypercube theorem for ALL $d \ge 1$, the `16b` $K_4$-matching schedule, the `30b` $K_5 \times K_5$ 1-factorization schedule, and the **`38b` Fano Plane $\text{PG}(2,2)$ `STS(7) × K_5` schedule**!
 
 ### A. Rainbow-Triangle-Free $K_4$-Matching & $d$-Dimensional Hypercube Theorem
 - **Discovery ([`research/discover_chi5_d3_min_rand.py`](research/discover_chi5_d3_min_rand.py)):**
@@ -46,34 +46,45 @@ All **12/12 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
   - **S-Box:** 5-bit **Gold APN / Almost-Bent** $S(x) = x^3 \oplus \text{0x15} \in \mathbb{F}_{2^5}$ — **Lean-4-proved `DU = 2` (`4×` stronger than Keccak/Ascon!)**, **Welch-bound optimal `LAT = 4`**, **`AlgDeg = 2` (`AND-depth = 1`)**, **factored down to ONLY `7` depth-1 `AND` gates** (`goldAPN_7and_exact`)!
   - **Randomness:** Uses our **3D-Cube Theorem (`24` random bits/cycle)** — **20% LESS randomness** than standard `Keccak`/`Ascon` (`30b`)!
   - **Cryptanalysis Results:**
-    - **Bitwuzla SMT Proof** over all $2^{640} - 1$ states: `w_tot <= 5` is **`unsat`** → **proved `≥ 6` active Gold APN S-boxes = `≥ 24` diff bits every 2 rounds** (`3×` Keccak's 2-round bound!).
+    - **Bitwuzla SMT Differential Trail Proof** over all $2^{640} - 1$ states: `w_diff_2r <= 6` is **`unsat`** (`43.1 s`), `w_diff_2r <= 7` is `sat` (`2.2 s`) → **PROVED EXACT MINIMUM = `7` active Gold APN S-boxes = `≥ 28` diff bits every 2 rounds** (`p <= 2^-28`, **`3.5×` Keccak's `2^-8` 2-round bound**; **`p <= 2^-168`** across 12 rounds from 2-round bounds alone!).
+    - **Bitwuzla SMT Linear Trail Proof ([`research/prove_linear_smt_ip640.py`](research/prove_linear_smt_ip640.py))** over all $2^{640} - 1$ masks (exact $L^T = \rho^T \circ \theta^T \circ \sigma^T$, verified `1,000/1,000` dot-product checks): **`w_lin_2r <= 8` is `unsat`** (`34.3 s`) → **PROVED `≥ 9` active Gold Almost-Bent S-boxes = `≥ 36` bits of squared-correlation weight (`c^2 <= 2^-36`) every 2 rounds** (**`4.5×` Keccak's `2^-8` 2-round linear bound**; **`c^2 <= 2^-216`** across 12 rounds from 2-round bounds alone!!).
     - **R9700 GPU `604 MILLION`-Pair Differential & SAC Attack ([`research/irongpu_cryptanalyze_ip640.hip`](research/irongpu_cryptanalyze_ip640.hip)):** `100.7M` pairs/round at up to **`7.84 Billion pairs/sec`** → by **Round 3** (out of 12 = `4×` safety margin!), **`HD = 320.0014`** (`sd = 12.65`, exact theoretical `12.649`), `max|bias| = 1.08e-4` (`Z = 2.18 < 4.5`) — **INDISTINGUISHABLE FROM A RANDOM ORACLE!**
+    - **R9700 GPU `6.5 BILLION`-Eval Torture Cryptanalysis Suite ([`research/irongpu_torture_ip640.hip`](research/irongpu_torture_ip640.hip)):** (1) 2nd-order differential quartet (`100.7M`/rnd), (2) 64-mask linear cryptanalysis (`503.3M`/rnd), (3) Bitwuzla Rho-cancellation 2-column differential (`201.3M`/rnd) — **ALL THREE PASS AS RANDOM ORACLE ALREADY AT ROUNDS 2–6 (`Z <= 3.49 < 4.5`)!**
     - **Higher-Order Cube / Algebraic Degree:** Proved **exact maximal algebraic degree `2, 4, 8, 16`** across rounds 1–4!
   - **R9700 GPU 1st-, 2nd-, AND 3rd-Order Post-Synthesis Glitch-Extended TVLA** on real `sky130_fd_sc_hd` mapped `ironse04_ironperm640_d3` (`21,563` gates, `2,711` FFs, **`131,072` traces × `138` cycles = `439.07 BILLION` gate-evals** in `65.0 s`):
     - Broken-PRNG control: `|t_1|=523.7, |t_2|=183.5, |t_3|=9.67` *(LEAK CAUGHT!)*
     - **`IronPerm-640 v2` (`d=3`, 7-AND APN + 24b 3D-Cube):** Transition HD **`|t_1|=2.71, |t_2|=2.64, |t_3|=1.62`** | Glitch-Ext HD **`|t_1|=2.56, |t_2|=2.68, |t_3|=1.47`** — **PASS `< 4.5` ALL 3 ORDERS!**
 
-### D. 4th-Order (`d=4`, 5-Share!) Glitch-Extended Masking + `K_5 × K_5` 1-Factorization Theorem!
-- Implemented in [`rtl/ironse04_dom_and_d4.v`](rtl/ironse04_dom_and_d4.v), [`rtl/ironse04_ascon_d4_30r.v`](rtl/ironse04_ascon_d4_30r.v), and proved in [`research/prove_dom_d4_4sni.py`](research/prove_dom_d4_4sni.py):
-  - **Single `d=4` DOM AND:** **EXACT 4-SNI** — **`0 / 27,405`** leaks across all $\binom{30}{4}$ glitch-extended 4-probe tuples!
-  - **`K_5 × K_5` 1-Factorization Theorem:** Slashes 5-share `d=4` $\chi_5$ randomness by **`40%` (`50 → 30` bits/cycle — `d=4` security at `d=3`'s randomness budget!)**, verified **`0 / 242,650`** 4-probe leaks!
-  - **Real `sky130B` Silicon Area:** **`0.1074 mm²`** (`10,545` gates, `1,768` FFs — STILL **`1.6×` smaller** than IronSE-03's `d=2` SHA-256 on `sky130B` while jumping **TWO full masking orders higher!**).
-  - **R9700 GPU 1st-, 2nd-, 3rd-, AND *4TH-ORDER* Post-Synthesis Glitch-Extended TVLA (`131,072` traces = `119.43B` gate-evals in `15.1 s`):**
-    - Broken-PRNG control: `|t_1|=623.8, |t_2|=182.2, |t_3|=7.53, |t_4|=82.20` *(LEAK CAUGHT!)*
-    - **5-Share `d=4` `Ascon-p320` (`K_5 × K_5` 30b):** Transition HD **`|t_1|=1.89, |t_2|=2.29, |t_3|=1.82, |t_4|=2.18`** | Glitch-Ext HD **`|t_1|=2.35, |t_2|=1.94, |t_3|=1.96, |t_4|=2.13`** — **PASS `< 4.5` ALL 4 ORDERS!!**
+### D. 4th-Order (`d=4`, 5-Share!) Glitch-Extended Masking: `K_5 × K_5` (`30b`) & Fano Plane `PG(2,2) × K_5` (`38b`)!
+- **5-Share `d=4` `Ascon-p[320]` ([`rtl/ironse04_dom_and_d4.v`](rtl/ironse04_dom_and_d4.v), [`rtl/ironse04_ascon_d4_30r.v`](rtl/ironse04_ascon_d4_30r.v), [`research/prove_dom_d4_4sni.py`](research/prove_dom_d4_4sni.py)):**
+  - **Single `d=4` DOM AND:** **EXACT 4-SNI** — **`0 / 27,405`** leaks across all $\binom{30}{4}$ glitch-extended 4-probe tuples; Lean-4-proved universal correctness across all **`2^20 = 1,048,576`** states (`dom_d4_exact`)!
+  - **`K_5 × K_5` 1-Factorization Theorem (`k5xk5_30bit_d4_matching_valid`):** Slashes 5-share `d=4` $\chi_5$ randomness by **`40%` (`50 → 30` bits/cycle — `d=4` security at `d=3`'s randomness budget!)**, verified **`0 / 242,650`** 4-probe leaks!
+  - **Real `sky130B` Silicon Area:** **`0.1074 mm²`** (`10,545` gates, `1,768` FFs — STILL **`1.6×` smaller** than IronSE-03's `d=2` SHA-256 while jumping **TWO full masking orders higher!**).
+  - **R9700 GPU True 5-Share 1st–4th-Order Post-Synthesis Glitch-Extended TVLA ([`security/irongpu_tvla_d4_ascon.hip`](security/irongpu_tvla_d4_ascon.hip), `119.43B` gate-evals):**
+    - Broken-PRNG control: `|t_1|=623.8, |t_2|=182.8, |t_3|=9.98, |t_4|=82.20` *(LEAK CAUGHT!)*
+    - **5-Share `d=4` `Ascon-p320` (`K_5 × K_5` 30b):** Transition HD **`|t_1|=3.10, |t_2|=2.05, |t_3|=1.55, |t_4|=2.62`** | Glitch-Ext HD **`|t_1|=2.82, |t_2|=2.20, |t_3|=1.54, |t_4|=3.13`** — **PASS `< 4.5` ALL 4 ORDERS!!**
+- **5-Share `d=4` `IronPerm-640 v2` — CROWN JEWEL ([`rtl/ironse04_ironperm640_d4_38r.v`](rtl/ironse04_ironperm640_d4_38r.v), [`sim/tb_ironperm640_d4.v`](sim/tb_ironperm640_d4.v)):**
+  - **Fano Plane $\text{PG}(2,2)$ `STS(7) × K_5` Theorem (`fano_k5_38bit_d4_matching_valid` in Lean 4):** Packs all $\binom{7}{2} = 21$ gate pairs of our 7-AND Gold APN/AB S-box into 5 edge-disjoint Fano-line partitions of $K_7$ — slashing 5-share `d=4` randomness by **`45.7%` (`70 → 38` bits/cycle)**!
+  - **12-Round Golden KATs:** **2/2 PASS** (`1,561` cycles, all 5 shares active, bit-exact match!).
+  - **Real `sky130B` Silicon Area:** **`0.2537 mm²`** (`24,734` gates, `3,419` FFs — STILL **`2.04×` SMALLER THAN 4-SHARE `d=3` `Keccak-f[1600]` (`0.5285 mm²`) AT A FULL HIGHER MASKING ORDER (`d=4`)!!**).
+  - **R9700 GPU True 5-Share 1st–4th-Order Post-Synthesis Glitch-Extended TVLA ([`security/irongpu_tvla_d4_ip640.hip`](security/irongpu_tvla_d4_ip640.hip), `131,072` traces × `138` cycles = **`509.23 BILLION` gate-evals** in `92.8 s`):**
+    - Broken-PRNG control: `|t_1|=613.4, |t_2|=182.6, |t_3|=7.21, |t_4|=81.69` *(LEAK CAUGHT!)*
+    - **5-Share `d=4` `IronPerm-640 v2` (`Fano 38b`):** Transition HD **`|t_1|=1.38, |t_2|=2.67, |t_3|=1.57, |t_4|=2.69`** | Glitch-Ext HD **`|t_1|=1.30, |t_2|=2.51, |t_3|=1.60, |t_4|=2.32`** — **PASS `< 4.5` ALL 4 ORDERS!!**
 
 ---
 
 ## 3. Head-to-Head `sky130B` 130 nm Silicon Synthesis & Full-Chip P&R Signoff
 
-| Hardware Module | Masking | PQ Capacity | `sky130B` Area | Latency @ 25 MHz | Rand/cyc | R9700 `d=3` TVLA (`|t_1|,|t_2|,|t_3|`) |
+| Hardware Module | Masking | PQ Capacity | `sky130B` Area | Latency @ 25 MHz | Rand/cyc | R9700 Post-Synth TVLA (`|t_1..t_d|`) |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **`ironse04_ascon_d3`** *(NIST SP 800-232)* | `d=3` (4-share) | `256b` | **`0.0797 mm²`** | `31.7 µs` (793 cyc) | `30b` | **`1.83, 2.56, 1.47` PASS** |
 | **`ironse04_ascon_d3_16r`** *(Our K4-Match Thm!)* | `d=3` (4-share) | `256b` | **`0.0794 mm²`** | `31.7 µs` (793 cyc) | **`16b`** (`-47%`) | **`1.76, 2.47, 1.65` PASS** |
+| **`ironse04_ascon_d4_30r`** *(Our K5×K5 Thm!)* | **`d=4` (5-share!)** | `256b` | **`0.1074 mm²`** | `31.7 µs` (793 cyc) | **`30b`** (`-40%`) | **`2.82, 2.20, 1.54, 3.13` PASS 4th-ORD!** |
 | **`ironse04_ironperm640_d3`** *(Our Invention!)* | `d=3` (4-share) | **`512b`** | **`0.2126 mm²`** | **`62.4 µs`** (1,561 cyc) | **`24b`** (`3D-Cube`) | **`2.56, 2.68, 1.47` PASS** |
+| **`ironse04_ironperm640_d4_38r`** *(Fano PG(2,2)!)* | **`d=4` (5-share!)** | **`512b`** | **`0.2537 mm²`** | **`62.4 µs`** (1,561 cyc) | **`38b`** (`-46%`) | **`1.30, 2.51, 1.60, 2.32` PASS 4th-ORD!** |
 | **`ironse04_keccak_d3`** *(NIST FIPS 202)* | `d=3` (4-share) | **`512b`** | `0.5285 mm²` | `313 µs` (7,825 cyc) | `30b` (`16b` w/ Thm) | *(same DOM core)* |
 | **`ironse03_sha256_masked`** *(Wave 16 baseline)* | `d=2` (3-share) | `256b` | `0.1685 mm²` (`0.53` GF180) | `~150 µs` | `~64b` | `d=2` only |
-| **`ironse04_reram_array256`** *(256-cell 1T1R)* | Dual-rail + `PDR` | Exact 10 tries, `350–3,506 yrs` | **`0.0069 mm²`** (`78×88 µm`) | `< 1 ms` | `0` | LVS clean, 3/3 PVT `284–311×` |
+| **`ironse04_reram_array256`** *(256-cell 1T1R)* | Dual-rail + `PDR` | Exact 10 tries, `350–3,506 yrs` | **`0.0069 mm²`** (`78×88 µm`) | `< 1 ms` | `0` | 0 Magic DRC, LVS clean, 3/3 PVT `284–311×` |
 
 ### Full-Chip `IronSE-04` (`ironse04_top`, `sky130B` 130 nm):
 - **`IronSE-04 v2` (`IronPerm-640 v2` SOLE Engine, [`rtl/ironse04_vault_ip640.v`](rtl/ironse04_vault_ip640.v) + [`rtl/ironse04_top.v`](rtl/ironse04_top.v)):** **15 / 15 Full-Chip E2E PASS** ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)) — PUF enroll + 15-bit BCH recovery across cold power cuts + 21 consecutive unlocks crawling the ReRAM ring + exact 10 wrong PINs across power cuts → 11th right PIN rejected + 200°C bake fail-closed! Full `1.65 × 1.65 mm` (`2.72 mm²`) `sky130B` LibreLane `run_v4_ip640` with `0`-DRC `ironse04_reram_array256` macro launched!

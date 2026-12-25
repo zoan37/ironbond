@@ -210,16 +210,17 @@ __global__ void tvla_sim_kernel(
     }
 
     // Fresh 4-share Boolean masking of input state (s0^s1^s2^s3 = plain)
-    uint64_t in_s1[320], in_s2[320], in_s3[320], in_s0[320];
+    uint64_t in_s1[320], in_s2[320], in_s3[320], in_s4[320], in_s0[320];
     for (int i = 0; i < 320; i++) {
         if (broken_prng) {
-            in_s1[i] = 0ULL; in_s2[i] = 0ULL; in_s3[i] = 0ULL;
+            in_s1[i] = 0ULL; in_s2[i] = 0ULL; in_s3[i] = 0ULL; in_s4[i] = 0ULL;
             in_s0[i] = plain_bits[i];
         } else {
             in_s1[i] = splitmix64(rng);
             in_s2[i] = splitmix64(rng);
             in_s3[i] = splitmix64(rng);
-            in_s0[i] = plain_bits[i] ^ in_s1[i] ^ in_s2[i] ^ in_s3[i];
+            in_s4[i] = splitmix64(rng);
+            in_s0[i] = plain_bits[i] ^ in_s1[i] ^ in_s2[i] ^ in_s3[i] ^ in_s4[i];
         }
     }
 
@@ -261,6 +262,7 @@ __global__ void tvla_sim_kernel(
                 cur[pi_nets[357 + i]] = in_s1[i];
                 cur[pi_nets[677 + i]] = in_s2[i];
                 cur[pi_nets[997 + i]] = in_s3[i];
+                cur[pi_nets[1317 + i]] = in_s4[i];
             }
         }
 

@@ -312,9 +312,102 @@ def checkK5D4Schedule30 : Bool :=
 
 theorem k5xk5_30bit_d4_matching_valid : checkK5D4Schedule30 = true := by decide
 
--- Theorem 12: Exact 5-Share (d=4) DOM-Indep Correctness on any 5 Boolean inputs (randomness cancels pairwise!)
+-- Theorem 12: Exact 5-Share (d=4) DOM-Indep Universal Correctness across ALL 2^20 = 1,048,576 states!
 def xor5 (s0 s1 s2 s3 s4 : Bool) : Bool := xor (xor4 s0 s1 s2 s3) s4
 
 theorem xor5_bit_assoc (a b c d e : Bool) : xor5 a b c d e = xor (xor (xor (xor a b) c) d) e := rfl
+
+def domD4 (a0 a1 a2 a3 a4 b0 b1 b2 b3 b4 r01 r02 r03 r04 r12 r13 r14 r23 r24 r34 : Bool) :
+    Bool × Bool × Bool × Bool × Bool :=
+  let q0 := xor (xor (xor (xor (a0 && b0) (xor (a0 && b1) r01)) (xor (a0 && b2) r02)) (xor (a0 && b3) r03)) (xor (a0 && b4) r04)
+  let q1 := xor (xor (xor (xor (a1 && b1) (xor (a1 && b0) r01)) (xor (a1 && b2) r12)) (xor (a1 && b3) r13)) (xor (a1 && b4) r14)
+  let q2 := xor (xor (xor (xor (a2 && b2) (xor (a2 && b0) r02)) (xor (a2 && b1) r12)) (xor (a2 && b3) r23)) (xor (a2 && b4) r24)
+  let q3 := xor (xor (xor (xor (a3 && b3) (xor (a3 && b0) r03)) (xor (a3 && b1) r13)) (xor (a3 && b2) r23)) (xor (a3 && b4) r34)
+  let q4 := xor (xor (xor (xor (a4 && b4) (xor (a4 && b0) r04)) (xor (a4 && b1) r14)) (xor (a4 && b2) r24)) (xor (a4 && b3) r34)
+  (q0, q1, q2, q3, q4)
+
+theorem dom_d4_r_cancel (d0 d1 d2 d3 d4
+    c01 c02 c03 c04 c10 c12 c13 c14 c20 c21 c23 c24 c30 c31 c32 c34 c40 c41 c42 c43
+    r01 r02 r03 r04 r12 r13 r14 r23 r24 r34 : Bool) :
+    xor5 (xor (xor (xor (xor d0 (xor c01 r01)) (xor c02 r02)) (xor c03 r03)) (xor c04 r04))
+         (xor (xor (xor (xor d1 (xor c10 r01)) (xor c12 r12)) (xor c13 r13)) (xor c14 r14))
+         (xor (xor (xor (xor d2 (xor c20 r02)) (xor c21 r12)) (xor c23 r23)) (xor c24 r24))
+         (xor (xor (xor (xor d3 (xor c30 r03)) (xor c31 r13)) (xor c32 r23)) (xor c34 r34))
+         (xor (xor (xor (xor d4 (xor c40 r04)) (xor c41 r14)) (xor c42 r24)) (xor c43 r34)) =
+    xor5 (xor (xor (xor (xor d0 c01) c02) c03) c04)
+         (xor (xor (xor (xor d1 c10) c12) c13) c14)
+         (xor (xor (xor (xor d2 c20) c21) c23) c24)
+         (xor (xor (xor (xor d3 c30) c31) c32) c34)
+         (xor (xor (xor (xor d4 c40) c41) c42) c43) := by
+  have p1 : ∀ a b c d e r : Bool, xor (xor (xor (xor a (xor b r)) c) d) e = xor (xor (xor (xor (xor a b) c) d) e) r := by decide
+  have p2 : ∀ a b c d r : Bool, xor (xor (xor a (xor b r)) c) d = xor (xor (xor (xor a b) c) d) r := by decide
+  have p3 : ∀ a b c r : Bool, xor (xor a (xor b r)) c = xor (xor (xor a b) c) r := by decide
+  have p4 : ∀ a b r : Bool, xor a (xor b r) = xor (xor a b) r := by decide
+  have e01 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 (xor v0 r) (xor v1 r) v2 v3 v4 = xor5 v0 v1 v2 v3 v4 := by decide
+  have e02 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 (xor v0 r) v1 (xor v2 r) v3 v4 = xor5 v0 v1 v2 v3 v4 := by decide
+  have e03 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 (xor v0 r) v1 v2 (xor v3 r) v4 = xor5 v0 v1 v2 v3 v4 := by decide
+  have e04 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 (xor v0 r) v1 v2 v3 (xor v4 r) = xor5 v0 v1 v2 v3 v4 := by decide
+  have e12 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 v0 (xor v1 r) (xor v2 r) v3 v4 = xor5 v0 v1 v2 v3 v4 := by decide
+  have e13 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 v0 (xor v1 r) v2 (xor v3 r) v4 = xor5 v0 v1 v2 v3 v4 := by decide
+  have e14 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 v0 (xor v1 r) v2 v3 (xor v4 r) = xor5 v0 v1 v2 v3 v4 := by decide
+  have e23 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 v0 v1 (xor v2 r) (xor v3 r) v4 = xor5 v0 v1 v2 v3 v4 := by decide
+  have e24 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 v0 v1 (xor v2 r) v3 (xor v4 r) = xor5 v0 v1 v2 v3 v4 := by decide
+  have e34 : ∀ (v0 v1 v2 v3 v4 r : Bool), xor5 v0 v1 v2 (xor v3 r) (xor v4 r) = xor5 v0 v1 v2 v3 v4 := by decide
+  rw [p1 d0 c01 _ _ _ r01, p1 d1 c10 _ _ _ r01, e01]
+  rw [p2 (xor d0 c01) c02 _ _ r02, p1 d2 c20 _ _ _ r02, e02]
+  rw [p3 (xor (xor d0 c01) c02) c03 _ r03, p1 d3 c30 _ _ _ r03, e03]
+  rw [p4 (xor (xor (xor d0 c01) c02) c03) c04 r04, p1 d4 c40 _ _ _ r04, e04]
+  rw [p2 (xor d1 c10) c12 _ _ r12, p2 (xor d2 c20) c21 _ _ r12, e12]
+  rw [p3 (xor (xor d1 c10) c12) c13 _ r13, p2 (xor d3 c30) c31 _ _ r13, e13]
+  rw [p4 (xor (xor (xor d1 c10) c12) c13) c14 r14, p2 (xor d4 c40) c41 _ _ r14, e14]
+  rw [p3 (xor (xor d2 c20) c21) c23 _ r23, p3 (xor (xor d3 c30) c31) c32 _ r23, e23]
+  rw [p4 (xor (xor (xor d2 c20) c21) c23) c24 r24, p3 (xor (xor d4 c40) c41) c42 _ r24, e24]
+  rw [p4 (xor (xor (xor d3 c30) c31) c32) c34 r34, p4 (xor (xor (xor d4 c40) c41) c42) c43 r34, e34]
+
+theorem dom_d4_exact (a0 a1 a2 a3 a4 b0 b1 b2 b3 b4 r01 r02 r03 r04 r12 r13 r14 r23 r24 r34 : Bool) :
+    let (q0, q1, q2, q3, q4) := domD4 a0 a1 a2 a3 a4 b0 b1 b2 b3 b4 r01 r02 r03 r04 r12 r13 r14 r23 r24 r34
+    xor5 q0 q1 q2 q3 q4 = (xor5 a0 a1 a2 a3 a4 && xor5 b0 b1 b2 b3 b4) := by
+  simp only [domD4]
+  rw [dom_d4_r_cancel]
+  cases a0 <;> cases a1 <;> cases a2 <;> cases a3 <;> cases a4 <;>
+  cases b0 <;> cases b1 <;> cases b2 <;> cases b3 <;> cases b4 <;> rfl
+
+-- ============================================================================
+-- Part 6: Fano Plane PG(2,2) STS(7) x K5 Matching Theorem for d=4 IronPerm-640!
+-- ============================================================================
+-- Exact 38-bit schedule (70 -> 38b = -45.7%!) for 7 Gold APN DOM-d4 AND gates!
+-- Matches `rtl/ironse04_ironperm640_d4_38r.v` bit-for-bit!
+--   M0={6,7}: {{0,1,3}, {5,6}, {2}, {4}}  -> r[0..7]
+--   M1={1,9}: {{1,2,4}, {0,6}, {3}, {5}}  -> r[8..15]
+--   M2={5,3}: {{2,3,5}, {1,6}, {0}, {4}}  -> r[16..23]
+--   M3={8,0}: {{3,4,6}, {1,5}, {0,2}}     -> r[24..29]
+--   M4={2,4}: {{4,5,0}, {2,6}, {1}, {3}}  -> r[30..37]
+def fanoD4Mask38 (g p : Nat) : Nat :=
+  match p with
+  | 6 => if g == 0 || g == 1 || g == 3 then 0  else if g == 5 || g == 6 then 1  else if g == 2 then 2  else 3
+  | 7 => if g == 0 || g == 1 || g == 3 then 4  else if g == 5 || g == 6 then 5  else if g == 2 then 6  else 7
+  | 1 => if g == 1 || g == 2 || g == 4 then 8  else if g == 0 || g == 6 then 9  else if g == 3 then 10 else 11
+  | 9 => if g == 1 || g == 2 || g == 4 then 12 else if g == 0 || g == 6 then 13 else if g == 3 then 14 else 15
+  | 5 => if g == 2 || g == 3 || g == 5 then 16 else if g == 1 || g == 6 then 17 else if g == 0 then 18 else 19
+  | 3 => if g == 2 || g == 3 || g == 5 then 20 else if g == 1 || g == 6 then 21 else if g == 0 then 22 else 23
+  | 8 => if g == 3 || g == 4 || g == 6 then 24 else if g == 1 || g == 5 then 25 else 26
+  | 0 => if g == 3 || g == 4 || g == 6 then 27 else if g == 1 || g == 5 then 28 else 29
+  | 2 => if g == 4 || g == 5 || g == 0 then 30 else if g == 2 || g == 6 then 31 else if g == 1 then 32 else 33
+  | 4 => if g == 4 || g == 5 || g == 0 then 34 else if g == 2 || g == 6 then 35 else if g == 1 then 36 else 37
+  | _ => 99
+
+-- Theorem 13: Same-Pair Symmetry Law + Exact K5 Matching-Disjoint Law for ALL C(7,2)=21 gate pairs
+-- in our 5-share d=4 IronPerm-640 Gold APN S-box using ONLY 38 random bits!
+def checkFanoD4Schedule38 : Bool :=
+  let samePair := (List.range 7).all fun g1 => (List.range 10).all fun p1 =>
+    (List.range 7).all fun g2 => (List.range 10).all fun p2 =>
+      (fanoD4Mask38 g1 p1 != fanoD4Mask38 g2 p2) || (p1 == p2)
+  let matchDisj := (List.range 7).all fun g1 => (List.range 7).all fun g2 =>
+    (g1 == g2) || ((List.range 10).all fun p1 => (List.range 10).all fun p2 =>
+      (fanoD4Mask38 g1 p1 != fanoD4Mask38 g2 p1) || (fanoD4Mask38 g1 p2 != fanoD4Mask38 g2 p2) ||
+      (k5PairMatching p1 == k5PairMatching p2))
+  samePair && matchDisj
+
+theorem fano_k5_38bit_d4_matching_valid : checkFanoD4Schedule38 = true := by decide
 
 end IronSE04
