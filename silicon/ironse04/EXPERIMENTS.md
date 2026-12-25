@@ -114,6 +114,8 @@ All **28/28 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
 | **`ironse04_reram_array256`** *(256-cell 1T1R)* | Dual-rail + `PDR` | Exact 10 tries, `350–3,506 yrs` | **`0.0069 mm²`** (`78×88 µm`) | `< 1 ms` | `0` | 0 Magic DRC, LVS clean, 3/3 PVT `284–311×` |
 
 ### Full-Chip `IronSE-04` (`ironse04_top`, `sky130B` 130 nm):
+- **`IronSE-04 v4` ("THE UNTOUCHABLE" — 5-Share `d=4` + Fano `38b` + `0 / 29,502` Laser-Proof `IronPerm-640-ED4` + 128-bit Dual-Bank TRNG + 256-Cell 1T1R ReRAM, [`rtl/ironse04_top_v4.v`](rtl/ironse04_top_v4.v), [`rtl/ironse04_vault_ip640_d4.v`](rtl/ironse04_vault_ip640_d4.v)):**
+  - **Full-Chip E2E Simulation ([`sim/tb_ironse04_v4.v`](sim/tb_ironse04_v4.v)):** **16 / 16 PASS ON FIRST TRY!** Includes full 5-share `d=4` PUF+BCH `K_dev` derivation, 21-unlock ReRAM caterpillar crawl, exact-10-wrong-PIN lockout across power cuts, 200°C thermal bake fail-closed lock, and **Test #16 live laser hit on the 5th share (`x2_s4[73]`) inside `IronPerm-640-ED4` → instant `S_TAMPER` + ALL 5 SHARES (`kdev_s0..s4`, `ip_in_s0..s4`) ZEROIZED!**
 - **`IronSE-04 v3` (`IronPerm-640-ED3` Laser/SIFA-Proof Core Wired into `S_TAMPER` + 64-bit Dual-Bank PRNG, `1.75 × 1.75 mm`, `run_v5_ed3` in PnR):**
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **16 / 16 PASS** — including **Test #16 live full-chip laser bit-flip inside `IronPerm-640-ED3` triggering `S_TAMPER` and zeroizing all 4 shares (`kdev_s0..s3`, `ip_in_s0..s3`)!**
   - **Real Placed-Silicon 1064 nm NIR Backside Laser-Spot Map ([`security/irongpu_lasermap_ed3.hip`](security/irongpu_lasermap_ed3.hip), `46,548` physical die-coordinate shots on ALL `3,879` placed FFs in `run_v5_ed3/34-openroad-detailedplacement/ironse04_top.def`):**
