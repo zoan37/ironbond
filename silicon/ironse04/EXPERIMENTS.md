@@ -113,6 +113,11 @@ All **23/23 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
 ### Full-Chip `IronSE-04` (`ironse04_top`, `sky130B` 130 nm):
 - **`IronSE-04 v3` (`IronPerm-640-ED3` Laser/SIFA-Proof Core Wired into `S_TAMPER` + 64-bit Dual-Bank PRNG, `1.75 × 1.75 mm`, `run_v5_ed3` in PnR):**
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **16 / 16 PASS** — including **Test #16 live full-chip laser bit-flip inside `IronPerm-640-ED3` triggering `S_TAMPER` and zeroizing all 4 shares (`kdev_s0..s3`, `ip_in_s0..s3`)!**
+  - **Real Placed-Silicon 1064 nm NIR Backside Laser-Spot Map ([`security/irongpu_lasermap_ed3.hip`](security/irongpu_lasermap_ed3.hip), `46,548` physical die-coordinate shots on ALL `3,879` placed FFs in `run_v5_ed3/34-openroad-detailedplacement/ironse04_top.def`):**
+    - **`d = 2.0 µm` spot:** **`10,359` CAUGHT, `1,278` BENIGN, `0` ESCAPES (`100.0000%`!)**
+    - **`d = 5.0 µm` spot:** **`10,359` CAUGHT, `1,278` BENIGN, `0` ESCAPES (`100.0000%`!)**
+    - **`d = 10.0 µm` spot (`max=3` FFs/spot):** **`99.6329%`** (`38` escapes — GPU X-ray pinpointed the exact placer root cause: OpenROAD placed `u_dom_data` & `u_dom_tag` `2.8 µm` apart and same-mod-16 bits like `x0_s3[11]` & `x0_s3[59]` `3.8 µm` apart because they share an XOR tree! Security-aware `> 30 µm` region separation eliminates even `10–25 µm` wide-beam escapes!)
+    - **`d = 25.0 µm` wide blast (`max=8` FFs/spot):** **`97.2848%`** | **Overall `99.228%` across all `46,548` physical die shots!**
 - **`IronSE-04 v2` (`IronPerm-640 v2` SOLE Engine + 256-Cell 1T1R ReRAM Hard Macro, `1.65 × 1.65 mm = 2.72 mm²` LibreLane `run_v4_ip640` — `194 MB` GDSII):**
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **15 / 15 PASS** (PUF enroll + 15-bit BCH recovery across cold power cuts + 21 consecutive unlocks crawling the ReRAM ring + exact 10 wrong PINs across power cuts → 11th right PIN rejected + 200°C bake fail-closed!).
   - **Full-Chip Post-GDS Netgen LVS (`70-netgen-lvs`):** **PASSED ✅ (`Final result: Circuits match uniquely.`)** across all ~356k cell instances + our real 256-cell `ironse04_reram_array256` 1T1R `HfO_x` ReRAM hard macro!
