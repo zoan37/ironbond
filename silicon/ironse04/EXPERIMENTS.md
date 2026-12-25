@@ -17,6 +17,7 @@
     - Healthy `LRS (4.90 nm)`: `Strict = VDD, Loose = VDD`
     - Degraded / Baked `4.25 nm` filament: **`Strict = 0.00 V` (FAIL-CLOSED!) + `Loose = VDD` (ALARM!)**
     - Clean `HRS (3.30 nm)`: `Strict = 0.00 V, Loose = 0.00 V`
+  - **Complete Closed-Loop Mixed-Signal Periphery (`1.8V RTL → 5V Thick-Oxide Cross-Coupled HV Level Shifters → HV WL/BL/SL Drivers & Read Mux → Dynamical 1T1R HfOx ReRAM → Dual-Threshold Sense Amp → 1.8V Digital`, [`analog/verify_reram_full_periphery.py`](analog/verify_reram_full_periphery.py)):** **3/3 PVT corners PASS** in continuous `2,300 ns` `ngspice` transient (`SS_125C 1.62V`, `TT_25C 1.80V`, `FF_-40C 1.98V` — `HV_WL = 4.20 V`, `Init 0.00V → SET 4.90nm (VDD/VDD) → RESET 3.30nm (0.00V/0.00V)`!).
   - **R9700 GPU `1,000,000`-Chip (`1.024 BILLION` ReRAM Cells!) Stochastic Physics Monte Carlo ([`analog/irongpu_reram_mc.hip`](analog/irongpu_reram_mc.hip), `46.6 ms` total on GPU 1):**
     - Nominal PVT + 5-sigma jitter: **`99.9975%` Yield | `0 / 1,000,000` Breaches (`100.0000%` Fail-Closed!)**
     - 200°C Thermal Bake Attack / Extreme 2× HRS Tail Stress / Under-Voltage Brownout: **`0 / 3,000,000` Security Breaches (`0 / 984,000,000` false HRS cells! `100.0000%` Fail-Closed!)**
