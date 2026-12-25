@@ -538,4 +538,57 @@ theorem ironcq16_commutes_ip640_rots (x : BitVec 128) :
   unfold fold16 ror128 ror16
   bv_decide
 
+-- ============================================================================
+-- Part 9: Physical 2D Silicon Laser-Dispersion Geometry Theorems!
+-- ============================================================================
+-- Exact integer parallelogram / Cauchy-Schwarz identity:
+--   2*(a^2 + b^2) - (a - b)^2 = (a + b)^2 >= 0
+-- Used to prove without reals or Mathlib that any two flip-flops inside a
+-- circular laser spot of radius R (diameter D = 2*R) have squared distance <= 4*R^2.
+theorem int_sq_nonneg (z : Int) : 0 ≤ z * z := by
+  rcases Int.le_total 0 z with h | h
+  · exact Int.mul_nonneg h h
+  · have h' : 0 ≤ -z := by omega
+    have eq : z * z = (-z) * (-z) := by
+      rw [Int.neg_mul_neg]
+    rw [eq]
+    exact Int.mul_nonneg h' h'
+
+theorem sq_diff_le_two_sum_sq (a b : Int) :
+    (a - b) * (a - b) ≤ 2 * (a * a + b * b) := by
+  have hnn : 0 ≤ (a + b) * (a + b) := int_sq_nonneg (a + b)
+  have hid : 2 * (a * a + b * b) - (a - b) * (a - b) = (a + b) * (a + b) := by
+    simp only [Int.mul_add, Int.add_mul, Int.mul_sub, Int.sub_mul]
+    omega
+  omega
+
+-- Theorem 24: 2D Laser Charge-Cloud Diameter Bound!
+-- For ANY laser center (cx, cy) and ANY two placed flip-flops (x1, y1), (x2, y2)
+-- both struck by a circular beam of radius R, their squared Euclidean distance
+-- is at most (2*R)^2 = 4*R^2.
+theorem laser_circle_diameter_bound (cx cy x1 y1 x2 y2 R : Int)
+    (h1 : (x1 - cx) * (x1 - cx) + (y1 - cy) * (y1 - cy) ≤ R * R)
+    (h2 : (x2 - cx) * (x2 - cx) + (y2 - cy) * (y2 - cy) ≤ R * R) :
+    (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2) ≤ 4 * (R * R) := by
+  have hx := sq_diff_le_two_sum_sq (x1 - cx) (x2 - cx)
+  have hy := sq_diff_le_two_sum_sq (y1 - cy) (y2 - cy)
+  have hxeq : (x1 - cx) - (x2 - cx) = x1 - x2 := by omega
+  have hyeq : (y1 - cy) - (y2 - cy) = y1 - y2 := by omega
+  rw [hxeq] at hx
+  rw [hyeq] at hy
+  omega
+
+-- Theorem 25: Physical Laser-Dispersion Security Theorem!
+-- If our security-aware placer enforces squared separation `> 4 * R^2` (distance > D_beam)
+-- between any two mathematically colliding flip-flops (DOM data/tag, shadow pairs, or
+-- same-mod-16 IronCQ-16 parity buckets), then NO circular laser beam of radius R centered
+-- ANYWHERE in the infinite 2D die plane Z^2 can EVER strike both flip-flops simultaneously!
+theorem laser_dispersion_no_double_hit (cx cy x1 y1 x2 y2 R : Int)
+    (h_sep : 4 * (R * R) < (x1 - x2) * (x1 - x2) + (y1 - y2) * (y1 - y2)) :
+    ¬ ((x1 - cx) * (x1 - cx) + (y1 - cy) * (y1 - cy) ≤ R * R ∧
+       (x2 - cx) * (x2 - cx) + (y2 - cy) * (y2 - cy) ≤ R * R) := by
+  intro ⟨h1, h2⟩
+  have hle := laser_circle_diameter_bound cx cy x1 y1 x2 y2 R h1 h2
+  omega
+
 end IronSE04
