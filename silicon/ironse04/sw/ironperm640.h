@@ -149,6 +149,19 @@ static inline void ip640_store64_le(uint8_t *p, uint64_t v) {
     for (int i = 0; i < 8; i++) p[i] = (uint8_t)(v >> (8 * i));
 }
 
+/* Constant-time memory equality (returns 1 if equal, 0 otherwise) */
+static inline int ip640_ct_memeq(const uint8_t *a, const uint8_t *b, size_t len) {
+    uint8_t diff = 0;
+    for (size_t i = 0; i < len; i++) diff |= (uint8_t)(a[i] ^ b[i]);
+    return (int)((((uint32_t)diff) - 1u) >> 31);
+}
+
+/* Volatile stack zeroization (prevents dead-store elimination of secrets) */
+static inline void ip640_zeroize(void *ptr, size_t len) {
+    volatile uint8_t *p = (volatile uint8_t *)ptr;
+    while (len--) *p++ = 0;
+}
+
 /* IronHash-512 (256-bit PQ collision resistance, 512-bit preimage resistance, 128-bit rate) */
 static inline void ironhash512(uint8_t out[64], const uint8_t *msg, size_t len) {
     ip640_state_t st;
@@ -181,6 +194,269 @@ static inline void ironhash512(uint8_t out[64], const uint8_t *msg, size_t len) 
         ip640_store64_le(out + i * 16 + 8, st.x[0].hi);
         if (i < 3) ip640_permute(&st, 12);
     }
+    ip640_zeroize(&st, sizeof(st));
+}
+
+/* IronXOF-256: Arbitrary-length post-quantum extendable output function (512-bit capacity) */
+static inline void ironxof(uint8_t *out, size_t out_len, const uint8_t *msg, size_t len) {
+    ip640_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.x[4].hi = 0x49524F4E584F4632ULL; /* "IRONXOF2" */
+    st.x[4].lo = 0x35362D7632000002ULL;
+    ip640_permute(&st, 12);
+
+    while (len >= 16) {
+        st.x[0].lo ^= ip640_load64_le(msg);
+        st.x[0].hi ^= ip640_load64_le(msg + 8);
+        ip640_permute(&st, 12);
+        msg += 16;
+        len -= 16;
+    }
+    uint8_t pad[16];
+    memset(pad, 0, sizeof(pad));
+    if (len > 0) memcpy(pad, msg, len);
+    pad[len] = 0x80;
+    st.x[0].lo ^= ip640_load64_le(pad);
+    st.x[0].hi ^= ip640_load64_le(pad + 8);
+    st.x[4].lo ^= 1ULL;
+    ip640_permute(&st, 12);
+
+    while (out_len > 0) {
+        uint8_t blk[16];
+        ip640_store64_le(blk,     st.x[0].lo);
+        ip640_store64_le(blk + 8, st.x[0].hi);
+        size_t take = out_len < 16 ? out_len : 16;
+        memcpy(out, blk, take);
+        out += take;
+        out_len -= take;
+        if (out_len > 0) ip640_permute(&st, 12);
+    }
+    ip640_zeroize(&st, sizeof(st));
+}
+
+/* IronMAC-256: 256-bit Post-Quantum Keyed MAC / PRF (512-bit capacity, keyed init + finalize) */
+static inline void ironmac256(uint8_t tag[32], const uint8_t key[32],
+                              const uint8_t *msg, size_t len) {
+    ip640_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.x[4].hi = 0x49524F4E4D414332ULL; /* "IRONMAC2" */
+    st.x[4].lo = 0x35362D7632000003ULL;
+    /* Load 256-bit key into capacity lanes x[1], x[2] */
+    st.x[1].lo = ip640_load64_le(key);
+    st.x[1].hi = ip640_load64_le(key + 8);
+    st.x[2].lo = ip640_load64_le(key + 16);
+    st.x[2].hi = ip640_load64_le(key + 24);
+    ip640_permute(&st, 12);
+
+    while (len >= 16) {
+        st.x[0].lo ^= ip640_load64_le(msg);
+        st.x[0].hi ^= ip640_load64_le(msg + 8);
+        ip640_permute(&st, 12);
+        msg += 16;
+        len -= 16;
+    }
+    uint8_t pad[16];
+    memset(pad, 0, sizeof(pad));
+    if (len > 0) memcpy(pad, msg, len);
+    pad[len] = 0x80;
+    st.x[0].lo ^= ip640_load64_le(pad);
+    st.x[0].hi ^= ip640_load64_le(pad + 8);
+    /* Keyed finalization into capacity for full key-recovery & quantum resistance */
+    st.x[1].lo ^= ip640_load64_le(key);
+    st.x[1].hi ^= ip640_load64_le(key + 8);
+    st.x[2].lo ^= ip640_load64_le(key + 16);
+    st.x[2].hi ^= ip640_load64_le(key + 24);
+    st.x[4].lo ^= 2ULL;
+    ip640_permute(&st, 12);
+
+    ip640_store64_le(tag,      st.x[0].lo);
+    ip640_store64_le(tag + 8,  st.x[0].hi);
+    ip640_permute(&st, 12);
+    ip640_store64_le(tag + 16, st.x[0].lo);
+    ip640_store64_le(tag + 24, st.x[0].hi);
+    ip640_zeroize(&st, sizeof(st));
+}
+
+/* IronKDF: Domain-separated Post-Quantum KDF (ikm + salt + info -> arbitrary key material) */
+static inline void ironkdf(uint8_t *out, size_t out_len,
+                           const uint8_t *ikm, size_t ikm_len,
+                           const uint8_t *salt, size_t salt_len,
+                           const uint8_t *info, size_t info_len) {
+    ip640_state_t st;
+    memset(&st, 0, sizeof(st));
+    st.x[4].hi = 0x49524F4E4B444632ULL; /* "IRONKDF2" */
+    st.x[4].lo = 0x35362D7632000004ULL;
+    ip640_permute(&st, 12);
+
+    /* Absorb salt, domain-sep, ikm, domain-sep, info */
+    const uint8_t *parts[3] = { salt, ikm, info };
+    size_t         lens[3]  = { salt_len, ikm_len, info_len };
+    for (int p = 0; p < 3; p++) {
+        const uint8_t *ptr = parts[p];
+        size_t rem = lens[p];
+        while (rem >= 16) {
+            st.x[0].lo ^= ip640_load64_le(ptr);
+            st.x[0].hi ^= ip640_load64_le(ptr + 8);
+            ip640_permute(&st, 12);
+            ptr += 16; rem -= 16;
+        }
+        uint8_t pad[16];
+        memset(pad, 0, sizeof(pad));
+        if (rem > 0) memcpy(pad, ptr, rem);
+        pad[rem] = 0x80;
+        st.x[0].lo ^= ip640_load64_le(pad);
+        st.x[0].hi ^= ip640_load64_le(pad + 8);
+        st.x[4].lo ^= (1ULL << p);
+        ip640_permute(&st, 12);
+    }
+
+    while (out_len > 0) {
+        uint8_t blk[16];
+        ip640_store64_le(blk,     st.x[0].lo);
+        ip640_store64_le(blk + 8, st.x[0].hi);
+        size_t take = out_len < 16 ? out_len : 16;
+        memcpy(out, blk, take);
+        out += take; out_len -= take;
+        if (out_len > 0) ip640_permute(&st, 12);
+    }
+    ip640_zeroize(&st, sizeof(st));
+}
+
+/* ============================================================================
+ * IronAEAD-256: Post-Quantum Sponge Authenticated Encryption (MonkeyDuplex)
+ *   - 256-bit Key, 128-bit Nonce, 256-bit Authentication Tag, 512-bit Capacity!
+ *   - Keyed Initialization + Keyed Finalization (full multi-user & PQ security)
+ *   - Constant-Time Tag Verification + Fail-Closed Plaintext Zeroization!
+ * ============================================================================ */
+static inline void ironaead256_init(ip640_state_t *st, const uint8_t key[32],
+                                    const uint8_t nonce[16],
+                                    const uint8_t *ad, size_t ad_len) {
+    memset(st, 0, sizeof(*st));
+    st->x[4].hi = 0x49524F4E41454144ULL; /* "IRONAEAD" */
+    st->x[4].lo = 0x3235362D76320005ULL;
+    /* Load 256-bit key into x[1], x[2] and 128-bit nonce into x[3] */
+    st->x[1].lo = ip640_load64_le(key);
+    st->x[1].hi = ip640_load64_le(key + 8);
+    st->x[2].lo = ip640_load64_le(key + 16);
+    st->x[2].hi = ip640_load64_le(key + 24);
+    st->x[3].lo = ip640_load64_le(nonce);
+    st->x[3].hi = ip640_load64_le(nonce + 8);
+    ip640_permute(st, 12);
+    /* Post-init key XOR (Ascon-style: prevents state-inversion key recovery!) */
+    st->x[1].lo ^= ip640_load64_le(key);
+    st->x[1].hi ^= ip640_load64_le(key + 8);
+    st->x[2].lo ^= ip640_load64_le(key + 16);
+    st->x[2].hi ^= ip640_load64_le(key + 24);
+
+    /* Absorb Associated Data (if present) */
+    if (ad_len > 0) {
+        while (ad_len >= 16) {
+            st->x[0].lo ^= ip640_load64_le(ad);
+            st->x[0].hi ^= ip640_load64_le(ad + 8);
+            ip640_permute(st, 12);
+            ad += 16; ad_len -= 16;
+        }
+        uint8_t pad[16];
+        memset(pad, 0, sizeof(pad));
+        if (ad_len > 0) memcpy(pad, ad, ad_len);
+        pad[ad_len] = 0x80;
+        st->x[0].lo ^= ip640_load64_le(pad);
+        st->x[0].hi ^= ip640_load64_le(pad + 8);
+        ip640_permute(st, 12);
+    }
+    /* Mandatory AD-to-Plaintext domain separation */
+    st->x[4].lo ^= 1ULL;
+}
+
+static inline void ironaead256_finalize(ip640_state_t *st, const uint8_t key[32], uint8_t tag[32]) {
+    st->x[1].lo ^= ip640_load64_le(key);
+    st->x[1].hi ^= ip640_load64_le(key + 8);
+    st->x[2].lo ^= ip640_load64_le(key + 16);
+    st->x[2].hi ^= ip640_load64_le(key + 24);
+    st->x[4].lo ^= 2ULL;
+    ip640_permute(st, 12);
+    /* Tag = Squeezed rate XOR key (protects tag even under state compromise!) */
+    ip640_store64_le(tag,      st->x[0].lo ^ ip640_load64_le(key));
+    ip640_store64_le(tag + 8,  st->x[0].hi ^ ip640_load64_le(key + 8));
+    ip640_permute(st, 12);
+    ip640_store64_le(tag + 16, st->x[0].lo ^ ip640_load64_le(key + 16));
+    ip640_store64_le(tag + 24, st->x[0].hi ^ ip640_load64_le(key + 24));
+}
+
+static inline void ironaead256_encrypt(uint8_t *ct, uint8_t tag[32],
+                                       const uint8_t *pt, size_t pt_len,
+                                       const uint8_t *ad, size_t ad_len,
+                                       const uint8_t nonce[16], const uint8_t key[32]) {
+    ip640_state_t st;
+    ironaead256_init(&st, key, nonce, ad, ad_len);
+
+    while (pt_len >= 16) {
+        st.x[0].lo ^= ip640_load64_le(pt);
+        st.x[0].hi ^= ip640_load64_le(pt + 8);
+        ip640_store64_le(ct,     st.x[0].lo);
+        ip640_store64_le(ct + 8, st.x[0].hi);
+        ip640_permute(&st, 12);
+        pt += 16; ct += 16; pt_len -= 16;
+    }
+    uint8_t blk[16];
+    ip640_store64_le(blk,     st.x[0].lo);
+    ip640_store64_le(blk + 8, st.x[0].hi);
+    for (size_t i = 0; i < pt_len; i++) {
+        blk[i] ^= pt[i];
+        ct[i] = blk[i];
+    }
+    blk[pt_len] ^= 0x80;
+    st.x[0].lo = ip640_load64_le(blk);
+    st.x[0].hi = ip640_load64_le(blk + 8);
+
+    ironaead256_finalize(&st, key, tag);
+    ip640_zeroize(&st, sizeof(st));
+    ip640_zeroize(blk, sizeof(blk));
+}
+
+/* Returns 0 on AUTHENTICATED SUCCESS, -1 on TAMPER (and zeroizes `pt` fail-closed!) */
+static inline int ironaead256_decrypt(uint8_t *pt,
+                                      const uint8_t *ct, size_t ct_len,
+                                      const uint8_t tag[32],
+                                      const uint8_t *ad, size_t ad_len,
+                                      const uint8_t nonce[16], const uint8_t key[32]) {
+    ip640_state_t st;
+    ironaead256_init(&st, key, nonce, ad, ad_len);
+    uint8_t *pt_orig = pt;
+    size_t   orig_len = ct_len;
+
+    while (ct_len >= 16) {
+        uint64_t c0 = ip640_load64_le(ct);
+        uint64_t c1 = ip640_load64_le(ct + 8);
+        ip640_store64_le(pt,     st.x[0].lo ^ c0);
+        ip640_store64_le(pt + 8, st.x[0].hi ^ c1);
+        st.x[0].lo = c0;
+        st.x[0].hi = c1;
+        ip640_permute(&st, 12);
+        ct += 16; pt += 16; ct_len -= 16;
+    }
+    uint8_t blk[16];
+    ip640_store64_le(blk,     st.x[0].lo);
+    ip640_store64_le(blk + 8, st.x[0].hi);
+    for (size_t i = 0; i < ct_len; i++) {
+        pt[i] = blk[i] ^ ct[i];
+        blk[i] = ct[i];
+    }
+    blk[ct_len] ^= 0x80;
+    st.x[0].lo = ip640_load64_le(blk);
+    st.x[0].hi = ip640_load64_le(blk + 8);
+
+    uint8_t exp_tag[32];
+    ironaead256_finalize(&st, key, exp_tag);
+    int ok = ip640_ct_memeq(tag, exp_tag, 32);
+    ip640_zeroize(&st, sizeof(st));
+    ip640_zeroize(blk, sizeof(blk));
+    ip640_zeroize(exp_tag, sizeof(exp_tag));
+    if (!ok) {
+        ip640_zeroize(pt_orig, orig_len); /* FAIL-CLOSED: never leak unauthenticated plaintext! */
+        return -1;
+    }
+    return 0;
 }
 
 #endif /* IRONPERM640_H */

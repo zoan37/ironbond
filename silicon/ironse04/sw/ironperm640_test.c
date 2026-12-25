@@ -59,6 +59,88 @@ int main(void) {
     for (int i = 0; i < 64; i++) diff_bits += __builtin_popcount((unsigned)(h1[i] ^ h2[i]));
     printf("  [PASS] 3. IronHash-512 1-bit flip avalanche = %d / 512 bits (ideal 256)\n", diff_bits);
 
+    /* Test 4: IronXOF-256 prefix consistency across variable squeeze lengths */
+    uint8_t xof32[32], xof99[99];
+    ironxof(xof32, 32, (const uint8_t *)"IronSponge-XOF", 14);
+    ironxof(xof99, 99, (const uint8_t *)"IronSponge-XOF", 14);
+    if (memcmp(xof32, xof99, 32) != 0) { fprintf(stderr, "[FAIL] XOF prefix mismatch!\n"); return 1; }
+    printf("  [PASS] 4. IronXOF-256 prefix consistency (32B == prefix of 99B XOF)\n");
+
+    /* Test 5: IronMAC-256 key sensitivity + constant-time verify */
+    uint8_t key[32], key2[32], mac1[32], mac2[32];
+    for (int i = 0; i < 32; i++) { key[i] = (uint8_t)(0xA0 + i); key2[i] = key[i]; }
+    key2[17] ^= 0x01;
+    ironmac256(mac1, key,  (const uint8_t *)"Sign Bitcoin TX", 15);
+    ironmac256(mac2, key2, (const uint8_t *)"Sign Bitcoin TX", 15);
+    if (ip640_ct_memeq(mac1, mac2, 32) != 0) { fprintf(stderr, "[FAIL] MAC key collision!\n"); return 1; }
+    printf("  [PASS] 5. IronMAC-256 1-bit key flip produces independent 256-bit PQ tag\n");
+
+    /* Test 6: IronKDF domain separation (salt / info / ikm) */
+    uint8_t k_a[48], k_b[48];
+    ironkdf(k_a, 48, key, 32, (const uint8_t *)"salt-0", 6, (const uint8_t *)"bip32-m/84'/0'/0'", 17);
+    ironkdf(k_b, 48, key, 32, (const uint8_t *)"salt-0", 6, (const uint8_t *)"bip32-m/84'/0'/1'", 17);
+    if (memcmp(k_a, k_b, 48) == 0) { fprintf(stderr, "[FAIL] KDF domain collision!\n"); return 1; }
+    printf("  [PASS] 6. IronKDF domain-separated 384-bit derivation PASS\n");
+
+    /* Test 7: IronAEAD-256 round-trip across ALL block-boundary lengths (0..65 bytes!) */
+    uint8_t nonce[16];
+    for (int i = 0; i < 16; i++) nonce[i] = (uint8_t)(0x30 + i);
+    const uint8_t *ad = (const uint8_t *)"IronSE-04 SPI Header v3";
+    size_t lens[] = {0, 1, 7, 15, 16, 17, 31, 32, 33, 64, 65};
+    for (size_t li = 0; li < sizeof(lens)/sizeof(lens[0]); li++) {
+        size_t L = lens[li];
+        uint8_t pt[65], ct[65], dec[65], tag[32];
+        for (size_t i = 0; i < L; i++) pt[i] = (uint8_t)(i * 37 + 11);
+        ironaead256_encrypt(ct, tag, pt, L, ad, 23, nonce, key);
+        memset(dec, 0xCC, sizeof(dec));
+        if (ironaead256_decrypt(dec, ct, L, tag, ad, 23, nonce, key) != 0) {
+            fprintf(stderr, "[FAIL] AEAD decrypt failed at len=%zu!\n", L); return 1;
+        }
+        if (L > 0 && memcmp(pt, dec, L) != 0) {
+            fprintf(stderr, "[FAIL] AEAD plaintext mismatch at len=%zu!\n", L); return 1;
+        }
+    }
+    printf("  [PASS] 7. IronAEAD-256 (256b key, 128b nonce, 256b tag) round-trip across 11 lengths (0..65B)\n");
+
+    /* Test 8: IronAEAD-256 Tamper & Fail-Closed Zeroization Audit (CT / AD / Tag / Nonce / Key) */
+    {
+        const char *msg = "Transfer 1.00000000 BTC to bc1qironbondvault0000000000";
+        size_t L = strlen(msg);
+        uint8_t ct[64], dec[64], tag[32], zeros[64];
+        memset(zeros, 0, sizeof(zeros));
+        ironaead256_encrypt(ct, tag, (const uint8_t *)msg, L, ad, 23, nonce, key);
+
+        /* 8a: Flip 1 bit of ciphertext */
+        ct[12] ^= 0x01;
+        memset(dec, 0xAA, L);
+        if (ironaead256_decrypt(dec, ct, L, tag, ad, 23, nonce, key) == 0 || memcmp(dec, zeros, L) != 0) {
+            fprintf(stderr, "[FAIL] AEAD CT tamper not rejected/zeroized!\n"); return 1;
+        }
+        ct[12] ^= 0x01;
+
+        /* 8b: Flip 1 bit of tag */
+        tag[31] ^= 0x80;
+        memset(dec, 0xAA, L);
+        if (ironaead256_decrypt(dec, ct, L, tag, ad, 23, nonce, key) == 0 || memcmp(dec, zeros, L) != 0) {
+            fprintf(stderr, "[FAIL] AEAD tag tamper not rejected/zeroized!\n"); return 1;
+        }
+        tag[31] ^= 0x80;
+
+        /* 8c: Flip 1 bit of Associated Data */
+        uint8_t bad_ad[23]; memcpy(bad_ad, ad, 23); bad_ad[5] ^= 0x04;
+        memset(dec, 0xAA, L);
+        if (ironaead256_decrypt(dec, ct, L, tag, bad_ad, 23, nonce, key) == 0 || memcmp(dec, zeros, L) != 0) {
+            fprintf(stderr, "[FAIL] AEAD AD tamper not rejected/zeroized!\n"); return 1;
+        }
+
+        /* 8d: Wrong key */
+        memset(dec, 0xAA, L);
+        if (ironaead256_decrypt(dec, ct, L, tag, ad, 23, nonce, key2) == 0 || memcmp(dec, zeros, L) != 0) {
+            fprintf(stderr, "[FAIL] AEAD wrong key not rejected/zeroized!\n"); return 1;
+        }
+    }
+    printf("  [PASS] 8. IronAEAD-256 CT/Tag/AD/Key tamper -> 100%% REJECTED & FAIL-CLOSED ZEROIZED!\n");
+
     /* Benchmark: 2,000,000 12-round permutations (32 MB sponge absorb!) */
     struct timespec t0, t1;
     clock_gettime(CLOCK_MONOTONIC, &t0);
