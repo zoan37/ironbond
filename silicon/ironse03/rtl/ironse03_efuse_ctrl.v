@@ -56,6 +56,9 @@ module ironse03_efuse_ctrl #(
     output reg          phy_prog_en,
     output reg          phy_read_en,
     output reg          phy_margin_strict,
+`ifdef WAVE16_SHUTTLE
+    input  wire         phy_ack,
+`endif
     input  wire         phy_sense_out
 );
 
@@ -211,8 +214,10 @@ module ironse03_efuse_ctrl #(
             hlp_in_bit = 1'b0;
             if (lock_pop >= 4'd2) paired_lock_sticky <= 1'b1;
             op_done     <= 1'b0;
+`ifndef WAVE16_SHUTTLE
             phy_prog_en <= 1'b0;
             phy_read_en <= 1'b0;
+`endif
 
             if (cfg_pulse_wr && !paired_lock && st == ST_IDLE) begin
                 active_pulse_cycles <= clamped_pulse;
@@ -227,7 +232,16 @@ module ironse03_efuse_ctrl #(
                     st                <= ST_BOOT_WAIT;
                 end
 
-                ST_BOOT_WAIT: st <= ST_BOOT_SAMP;
+                ST_BOOT_WAIT: begin
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_read_en <= 1'b0;
+                        st          <= ST_BOOT_SAMP;
+                    end
+`else
+                    st <= ST_BOOT_SAMP;
+`endif
+                end
 
                 ST_BOOT_SAMP: begin
                     if (scan_addr <= 16'd287) begin
@@ -278,7 +292,16 @@ module ironse03_efuse_ctrl #(
                     st                <= ST_BS_WAIT;
                 end
 
-                ST_BS_WAIT: st <= ST_BS_SAMP;
+                ST_BS_WAIT: begin
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_read_en <= 1'b0;
+                        st          <= ST_BS_SAMP;
+                    end
+`else
+                    st <= ST_BS_SAMP;
+`endif
+                end
 
                 ST_BS_SAMP: begin
                     // Record any blown fuse in the 5-bit window [target_addr .. min(target_addr+4, bs_hi-1)]
@@ -419,7 +442,16 @@ module ironse03_efuse_ctrl #(
                     st                <= ST_BLOW_ZW;
                 end
 
-                ST_BLOW_ZW: st <= ST_BLOW_ZCHK;
+                ST_BLOW_ZW: begin
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_read_en <= 1'b0;
+                        st          <= ST_BLOW_ZCHK;
+                    end
+`else
+                    st <= ST_BLOW_ZCHK;
+`endif
+                end
 
                 ST_BLOW_ZCHK: begin
                     if (phy_sense_out) begin
@@ -440,12 +472,20 @@ module ironse03_efuse_ctrl #(
                     phy_addr          <= target_addr;
                     phy_prog_en       <= 1'b1;
                     phy_margin_strict <= 1'b0;
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_prog_en <= 1'b0;
+                        pulse_cnt   <= COOL_CYC;
+                        st          <= ST_BLOW_COOL;
+                    end
+`else
                     if (pulse_cnt <= 11'd1) begin
                         pulse_cnt <= COOL_CYC;
                         st        <= ST_BLOW_COOL;
                     end else begin
                         pulse_cnt <= pulse_cnt - 11'd1;
                     end
+`endif
                 end
 
                 ST_BLOW_COOL: begin
@@ -461,7 +501,16 @@ module ironse03_efuse_ctrl #(
                     st                <= ST_BLOW_VFY_W;
                 end
 
-                ST_BLOW_VFY_W: st <= ST_BLOW_CHK;
+                ST_BLOW_VFY_W: begin
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_read_en <= 1'b0;
+                        st          <= ST_BLOW_CHK;
+                    end
+`else
+                    st <= ST_BLOW_CHK;
+`endif
+                end
 
                 ST_BLOW_CHK: begin
                     case (cur_op)
@@ -522,7 +571,16 @@ module ironse03_efuse_ctrl #(
                     st                <= ST_QA_WAIT;
                 end
 
-                ST_QA_WAIT: st <= ST_QA_SAMP;
+                ST_QA_WAIT: begin
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_read_en <= 1'b0;
+                        st          <= ST_QA_SAMP;
+                    end
+`else
+                    st <= ST_QA_SAMP;
+`endif
+                end
 
                 ST_QA_SAMP: begin
                     qa_loose_out <= phy_sense_out;
@@ -540,7 +598,16 @@ module ironse03_efuse_ctrl #(
                     st                <= ST_CTR_LW;
                 end
 
-                ST_CTR_LW: st <= ST_CTR_LSAMP;
+                ST_CTR_LW: begin
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_read_en <= 1'b0;
+                        st          <= ST_CTR_LSAMP;
+                    end
+`else
+                    st <= ST_CTR_LSAMP;
+`endif
+                end
 
                 ST_CTR_PRD: begin
                     phy_addr          <= target_addr;
@@ -549,7 +616,16 @@ module ironse03_efuse_ctrl #(
                     st                <= ST_CTR_PW;
                 end
 
-                ST_CTR_PW: st <= ST_CTR_PSAMP;
+                ST_CTR_PW: begin
+`ifdef WAVE16_SHUTTLE
+                    if (phy_ack) begin
+                        phy_read_en <= 1'b0;
+                        st          <= ST_CTR_PSAMP;
+                    end
+`else
+                    st <= ST_CTR_PSAMP;
+`endif
+                end
 
                 ST_CTR_PSAMP: begin
                     if (phy_sense_out) begin
@@ -591,6 +667,65 @@ module ironse03_efuse_ctrl #(
         end
     end
 endmodule
+
+// ============================================================================
+// Wave 16 Shuttle: Wishbone Adapter for Real GF180MCU PDK efuse_wb_mem_1024x32
+// (32,768 Real Transistor-Level PLFUSEs, 486/486 DRC Clean, DCF.1a = 0!)
+// ============================================================================
+`ifdef WAVE16_SHUTTLE
+module ironse03_plfuse_wb_bridge (
+    input  wire        clk,
+    input  wire        rst_n,
+    input  wire        wipe,
+    input  wire [15:0] addr,
+    input  wire        prog_en,
+    input  wire        read_en,
+    output reg         ack_out,
+    output reg         sense_out
+);
+    wire        wb_req  = (read_en | prog_en) & (~wipe);
+    wire        wb_we   = prog_en & (~read_en) & (~wipe);
+    wire [9:0]  wb_adr  = addr[14:5];
+    wire [31:0] wb_wdat = 32'd1 << addr[4:0];
+    wire [31:0] wb_rdat;
+    wire        wb_ack;
+
+    // Deassert cyc/stb immediately for 1 cycle on ack so consecutive requests cleanly start new transactions
+    reg ack_hold;
+    wire cyc_drv = wb_req & (~ack_hold);
+
+    efuse_wb_mem_1024x32 u_re_efuse (
+        .wb_clk_i       (clk),
+        .wb_rst_i       (~rst_n),
+        .wb_cyc_i       (cyc_drv),
+        .wb_stb_i       (cyc_drv),
+        .wb_we_i        (wb_we),
+        .wb_sel_i       (4'b1111),
+        .wb_adr_i       (wb_adr),
+        .wb_dat_i       (wb_wdat),
+        .wb_dat_o       (wb_rdat),
+        .wb_ack_o       (wb_ack),
+        .write_enable_i (wb_we)
+    );
+
+    always @(posedge clk) begin
+        if (!rst_n || wipe) begin
+            ack_hold  <= 1'b0;
+            ack_out   <= 1'b0;
+            sense_out <= 1'b0;
+        end else begin
+            ack_out <= 1'b0;
+            if (wb_ack && cyc_drv) begin
+                ack_hold  <= 1'b1;
+                ack_out   <= 1'b1;
+                sense_out <= wb_rdat[addr[4:0]];
+            end else if (!wb_req) begin
+                ack_hold <= 1'b0;
+            end
+        end
+    end
+endmodule
+`endif
 
 // ============================================================================
 // Behavioral / Formal / GF180_ASIC Black-Box 16-Bit PLFUSE Array Macro

@@ -1,0 +1,92 @@
+* NGSPICE file created from ironse03_nir_photodiode_array.ext - technology: gf180mcuD
+
+.subckt diode_nd2ps_06v0_3VMBR5 a_n1552_n1552# a_n1400_n1400#
+D0 a_n1552_n1552# a_n1400_n1400# diode_nd2ps_06v0 pj=56u area=0.196n
+.ends
+
+.subckt ironse03_pd_pullup_cell VDD VBIAS_PD PD_NODE
+X0 PD_NODE VBIAS_PD VDD VDD pfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=4u
+.ends
+
+.subckt ironse03_sense_cmp_cell VSS VDD OUT_B IN_N IN_P VBIAS
+X0 VSS VBIAS a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.76p ps=8.88u w=4u l=1u
+X1 OUT_B a_108_140# VDD VDD pfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X2 a_336_140# IN_N a_108_140# VSS nfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+X3 OUT_B IN_P a_336_140# VSS nfet_06v0 ad=1.76p pd=8.88u as=1.04p ps=4.52u w=4u l=0.7u
+X4 VDD a_108_140# a_108_140# VDD pfet_06v0 ad=1.04p pd=4.52u as=1.76p ps=8.88u w=4u l=0.7u
+.ends
+
+.subckt ironse03_nir_pd_front_macro ALARM_B VBIAS PD_NODE VREF_LASER VDD VBIAS_PD
++ VSS
+Xu_pr VDD VBIAS_PD PD_NODE ironse03_pd_pullup_cell
+Xu_cmp VSS VDD ALARM_B PD_NODE VREF_LASER VBIAS ironse03_sense_cmp_cell
+.ends
+
+.subckt nfet_06v0_WU5GAE G D a_n302_n324# S
+X0 S G D a_n302_n324# nfet_06v0 ad=0.44p pd=2.88u as=0.44p ps=2.88u w=1u l=0.7u
+.ends
+
+.subckt pfet_06v0_VKDVNT G D w_n334_n456# S
+X0 S G D w_n334_n456# pfet_06v0 ad=0.88p pd=4.88u as=0.88p ps=4.88u w=2u l=0.7u
+.ends
+
+.subckt ironse03_nir_inv_cell VSS VDD Y A
+Xmn A VSS VSS Y nfet_06v0_WU5GAE
+Xmp A VDD VDD Y pfet_06v0_VKDVNT
+.ends
+
+.subckt pfet_06v0_J8PY5Q G D w_n464_n336# S
+X0 S G D w_n464_n336# pfet_06v0 ad=0.352p pd=2.48u as=0.352p ps=2.48u w=0.8u l=2u
+.ends
+
+.subckt pfet_06v0_8XTU2R G D w_n364_n356# S
+X0 S G D w_n364_n356# pfet_06v0 ad=0.44p pd=2.88u as=0.44p ps=2.88u w=1u l=1u
+.ends
+
+.subckt nfet_06v0_TJ6S2N G a_n532_n284# D S
+X0 S G D a_n532_n284# nfet_06v0 ad=0.264p pd=2.08u as=0.264p ps=2.08u w=0.6u l=3u
+.ends
+
+.subckt ironse03_nir_bias_cell VSS VDD VREF VBIAS
+Xmpmid VSS VREF VDD VBIAS pfet_06v0_J8PY5Q
+Xmptop VREF VDD VDD VREF pfet_06v0_8XTU2R
+Xmnbot VBIAS VSS VSS VBIAS nfet_06v0_TJ6S2N
+.ends
+
+.subckt ironse03_nir_photodiode_array VSS VDD pd_alarm_out[0] pd_alarm_out[1] pd_alarm_out[2]
++ pd_alarm_out[3] pd_alarm_out[4] pd_alarm_out[5] pd_alarm_out[6] pd_alarm_out[7]
+Xu_pd_0 VSS u_front_0/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_pd_1 VSS u_front_1/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_front_0 u_inv_0/A u_bias/VBIAS u_front_0/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_pd_2 VSS u_front_2/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_front_1 u_inv_1/A u_bias/VBIAS u_front_1/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_pd_3 VSS u_front_3/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_front_3 u_inv_3/A u_bias/VBIAS u_front_3/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_front_2 u_inv_2/A u_bias/VBIAS u_front_2/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_inv_0 VSS VDD pd_alarm_out[0] u_inv_0/A ironse03_nir_inv_cell
+Xu_pd_4 VSS u_front_4/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_front_4 u_inv_4/A u_bias/VBIAS u_front_4/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_inv_1 VSS VDD pd_alarm_out[1] u_inv_1/A ironse03_nir_inv_cell
+Xu_pd_5 VSS u_front_5/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_front_5 u_inv_5/A u_bias/VBIAS u_front_5/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_inv_2 VSS VDD pd_alarm_out[2] u_inv_2/A ironse03_nir_inv_cell
+Xu_pd_6 VSS u_front_6/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_front_6 u_inv_6/A u_bias/VBIAS u_front_6/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_inv_3 VSS VDD pd_alarm_out[3] u_inv_3/A ironse03_nir_inv_cell
+Xu_pd_7 VSS u_front_7/PD_NODE diode_nd2ps_06v0_3VMBR5
+Xu_front_7 u_inv_7/A u_bias/VBIAS u_front_7/PD_NODE u_bias/VREF VDD u_bias/VREF VSS
++ ironse03_nir_pd_front_macro
+Xu_inv_5 VSS VDD pd_alarm_out[5] u_inv_5/A ironse03_nir_inv_cell
+Xu_inv_4 VSS VDD pd_alarm_out[4] u_inv_4/A ironse03_nir_inv_cell
+Xu_inv_6 VSS VDD pd_alarm_out[6] u_inv_6/A ironse03_nir_inv_cell
+Xu_inv_7 VSS VDD pd_alarm_out[7] u_inv_7/A ironse03_nir_inv_cell
+Xu_bias VSS VDD u_bias/VREF u_bias/VBIAS ironse03_nir_bias_cell
+.ends
+

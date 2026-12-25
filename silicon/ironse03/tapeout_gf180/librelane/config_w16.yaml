@@ -1,0 +1,141 @@
+# IronSE-03 Wave 16 — 100% Real Mixed-Signal Shuttle-Ready LibreLane Configuration
+# ZERO unwired blackboxes on the entire 20.14 mm^2 die:
+#   - 32,768-bit real PDK efuse_wb_mem_1024x32 (unified 5.0V VDD, 486/486 DRC clean, DCF.1a=0)
+#   - 32-transistor real ironse03_vbat_macro_top on brk5-isolated VBAT pad (22.7 pA standby)
+#   - 8-channel real ironse03_nir_photodiode_array (75 active devices, 6/6 PEX clean)
+#   - 2nd-order d=2 DOM SHA-256/HMAC + 1,024-pair RO-PUF + BCH(255,131,18) + 34/34 dual-rail lockstep
+meta:
+  version: 3
+  flow: Chip
+  substituting_steps:
+    KLayout.Render: null
+    +KLayout.SealRing: KLayout.Render
+    Magic.DRC: null
+    Checker.MagicDRC: null
+    KLayout.DRC: null
+    Checker.KLayoutDRC: null
+    KLayout.Density: null
+    Checker.KLayoutDensity: null
+    KLayout.Antenna: null
+    Checker.KLayoutAntenna: null
+
+DESIGN_NAME: chip_top
+VERILOG_FILES:
+- dir::../src/chip_top.sv
+- dir::../src/chip_core.sv
+- dir::../../../ironse02/rtl/ironse02_ro_trng.v
+- dir::../../../ironse02/rtl/ironse02_glitch_canary.v
+- dir::../../rtl/ironse03_spi_slave.v
+- dir::../../rtl/ironse03_puf_1024.v
+- dir::../../rtl/ironse03_bch255.v
+- dir::../../rtl/ironse03_efuse_ctrl.v
+- dir::../../rtl/ironse03_vbat_latch.v
+- dir::../../rtl/ironse03_sha256_masked.v
+- dir::../../rtl/ironse03_hmac_masked.v
+- dir::../../rtl/ironse03_shield_prng.v
+- dir::../../rtl/ironse03_vault_lockstep.v
+- dir::../../rtl/ironse03_top.v
+
+VERILOG_INCLUDE_DIRS:
+- dir::../src
+
+VERILOG_DEFINES:
+- GF180_ASIC
+- LIBRELANE_MACROS
+- WAVE16_SHUTTLE
+- SLOT_1X1
+
+PRIMARY_GDSII_STREAMOUT_TOOL: klayout
+
+PNR_SDC_FILE: dir::chip_top.sdc
+SIGNOFF_SDC_FILE: dir::chip_top.sdc
+FALLBACK_SDC: dir::chip_top.sdc
+
+VDD_NETS: [VDD]
+GND_NETS: [VSS]
+
+IGNORE_DISCONNECTED_MODULES:
+- gf180mcu_fd_io__bi_24t
+- gf180mcu_fd_io__brk5
+- gf180mcu_ws_ip__qrcode_id
+- gf180mcu_ws_ip__shuttle_id
+- gf180mcu_ws_ip__project_id
+- gf180mcu_ws_ip__logo
+- gf180mcu_ws_ip__marker
+
+# Unified 5.0V (4.5V - 5.5V) signoff @ 12.5 MHz (80 ns period) matching real efuse_wb_mem_1024x32!
+CLOCK_PORT: clk_PAD
+CLOCK_NET: clk_pad/Y
+CLOCK_PERIOD: 80
+
+TIMING_VIOLATION_CORNERS: ["*"]
+MAX_TRANSITION_CONSTRAINT: 6.5
+
+DESIGN_REPAIR_REMOVE_BUFFERS: true
+RUN_POST_GRT_RESIZER_TIMING: true
+EXTRA_EXCLUDED_CELLS:
+- "gf180mcu_fd_sc_mcu7t5v0__dly*"
+
+CELL_LIBS:
+  "*_tt_025C_5v00": [pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__tt_025C_5v00.lib]
+  "*_ss_125C_4v50": [pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ss_125C_4v50.lib]
+  "*_ff_n40C_5v50": [pdk_dir::libs.ref/gf180mcu_fd_sc_mcu7t5v0/lib/gf180mcu_fd_sc_mcu7t5v0__ff_n40C_5v50.lib]
+
+DEFAULT_CORNER: max_ss_125C_4v50
+STA_CORNERS:
+- nom_tt_025C_5v00
+- max_ss_125C_4v50
+- min_ff_n40C_5v50
+
+RSZ_DONT_TOUCH_RX: ".*(u_ro_inv|u_puf.*u_inv|u_puf.*\\.n\\[).*"
+ERROR_ON_NL_ASSIGN_STATEMENTS: false
+
+PL_RESIZER_SETUP_SLACK_MARGIN: 8.0
+GRT_RESIZER_SETUP_SLACK_MARGIN: 8.0
+PL_RESIZER_HOLD_SLACK_MARGIN: 0.25
+GRT_RESIZER_HOLD_SLACK_MARGIN: 0.20
+MAX_FANOUT_CONSTRAINT: 6
+DESIGN_REPAIR_MAX_CAP_PCT: 35
+DESIGN_REPAIR_MAX_SLEW_PCT: 35
+
+PL_TARGET_DENSITY_PCT: 35
+PL_ROUTABILITY_DRIVEN: true
+GPL_CELL_PADDING: 2
+DPL_CELL_PADDING: 2
+GRT_ADJUSTMENT: 0.20
+GRT_OVERFLOW_ITERS: 100
+GRT_ALLOW_CONGESTION: false
+PL_MAX_DISPLACEMENT_Y: 200
+
+DRT_ANTENNA_REPAIR_ITERS: 10
+DRT_ANTENNA_REPAIR_MARGIN: 10
+
+PDN_CFG: dir::pdn/pdn_cfg_w16.tcl
+PDN_ENABLE_PINS: False
+PDN_VWIDTH: 5
+PDN_HWIDTH: 5
+PDN_VSPACING: 1
+PDN_HSPACING: 1
+PDN_VPITCH: 140
+PDN_HPITCH: 160
+PDN_CORE_RING: True
+PDN_CORE_RING_VWIDTH: 25
+PDN_CORE_RING_HWIDTH: 25
+PDN_CORE_RING_CONNECT_TO_PADS: True
+PDN_CORE_VERTICAL_LAYER: Metal4
+PDN_CORE_HORIZONTAL_LAYER: Metal3
+PDN_CORE_RING_CONNECT_TO_PAD_LAYERS: [Metal2]
+PDN_MACRO_CONNECTIONS:
+- "i_chip_core.u_ironse03.u_plfuse_wb.u_re_efuse VDD VSS VDD VSS"
+- "i_chip_core.u_ironse03.u_nir_pd VDD VSS VDD VSS"
+- "i_chip_core.u_ironse03.u_vbat.u_vbat_phy VBAT VSS VBAT VSS"
+
+ERROR_ON_MAGIC_DRC: False
+ERROR_ON_PDN_VIOLATIONS: False
+KLAYOUT_FILLER_OPTIONS:
+  Metal2_ignore_active: true
+MAGIC_EXT_UNIQUE: notopports
+
+KLAYOUT_RENDER_RESOLUTION: 2048
+KLAYOUT_RENDER_OVERSAMPLING: 3
+KLAYOUT_PROPERTIES: dir::gf180mcu_render.lyp

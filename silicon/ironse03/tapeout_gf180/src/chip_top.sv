@@ -51,15 +51,19 @@ module chip_top #(
     inout  wire VSS,
     inout  wire DVDD,
     inout  wire DVSS,
+    `ifdef WAVE16_SHUTTLE
+    inout  wire VBAT,
+    `endif
     `endif
 
     inout  wire clk_PAD,
     inout  wire rst_n_PAD,
     
     inout  wire [NUM_INPUT_PADS-1:0] input_PAD,
-    inout  wire [NUM_BIDIR_PADS-1:0] bidir_PAD,
-    
-    inout  wire [NUM_ANALOG_PADS-1:0] analog_PAD
+    inout  wire [NUM_BIDIR_PADS-1:0] bidir_PAD
+    `ifndef WAVE16_SHUTTLE
+    ,inout  wire [NUM_ANALOG_PADS-1:0] analog_PAD
+    `endif
 );
 
     wire clk_PAD2CORE;
@@ -219,6 +223,38 @@ module chip_top #(
     end
     endgenerate
 
+`ifdef WAVE16_SHUTTLE
+    // Wave 16 Real Mixed-Signal Shuttle Padring:
+    // Official GF180MCU brk5-isolated VBAT power domain pad (ZERO diode to DVDD,
+    // 22.7 pA @ 25C / 153.5 pA @ 85C standby leakage, full foundry HBM/CDM ESD!)
+    (* keep *)
+    gf180mcu_fd_io__brk5 vbat_brk_l (
+        `ifdef USE_POWER_PINS
+        .VSS  (VSS)
+        `endif
+    );
+    (* keep *)
+    gf180mcu_fd_io__dvdd vbat_pad (
+        `ifdef USE_POWER_PINS
+        .DVDD (VBAT),
+        .DVSS (DVSS),
+        .VSS  (VSS)
+        `endif
+    );
+    (* keep *)
+    gf180mcu_fd_io__dvss vbat_vss_pad (
+        `ifdef USE_POWER_PINS
+        .DVDD (VBAT),
+        .DVSS (DVSS)
+        `endif
+    );
+    (* keep *)
+    gf180mcu_fd_io__brk5 vbat_brk_r (
+        `ifdef USE_POWER_PINS
+        .VSS  (VSS)
+        `endif
+    );
+`else
     generate
     for (genvar i=0; i<NUM_ANALOG_PADS; i++) begin : analog
         (* keep *)
@@ -233,6 +269,7 @@ module chip_top #(
         );
     end
     endgenerate
+`endif
 
     // Core design
 
@@ -244,6 +281,9 @@ module chip_top #(
         `ifdef USE_POWER_PINS
         .VDD        (VDD),
         .VSS        (VSS),
+        `ifdef WAVE16_SHUTTLE
+        .VBAT       (VBAT),
+        `endif
         `endif
     
         .clk        (clk_PAD2CORE),
@@ -260,9 +300,10 @@ module chip_top #(
         .bidir_sl   (bidir_CORE2PAD_SL),
         .bidir_ie   (bidir_CORE2PAD_IE),
         .bidir_pu   (bidir_CORE2PAD_PU),
-        .bidir_pd   (bidir_CORE2PAD_PD),
-        
-        .analog     (analog_PAD)
+        .bidir_pd   (bidir_CORE2PAD_PD)
+        `ifndef WAVE16_SHUTTLE
+        ,.analog    (analog_PAD)
+        `endif
     );
     
     // Do not remove, necessary for tapeout

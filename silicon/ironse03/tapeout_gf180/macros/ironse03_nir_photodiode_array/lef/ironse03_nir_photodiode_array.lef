@@ -6,30 +6,14 @@ MACRO ironse03_nir_photodiode_array
   CLASS BLOCK ;
   FOREIGN ironse03_nir_photodiode_array 0.000 0.000 ;
   ORIGIN 0.000 0.000 ;
-  SIZE 160.000 BY 160.000 ;
+  SIZE 240.000 BY 80.000 ;
   SYMMETRY X Y R90 ;
-  PIN clk
-    DIRECTION INPUT ;
-    USE SIGNAL ;
-    PORT
-      LAYER Metal2 ;
-        RECT 11.200 0.000 11.760 1.120 ;
-    END
-  END clk
-  PIN rst_n
-    DIRECTION INPUT ;
-    USE SIGNAL ;
-    PORT
-      LAYER Metal2 ;
-        RECT 14.000 0.000 14.560 1.120 ;
-    END
-  END rst_n
   PIN pd_alarm_out[0]
     DIRECTION OUTPUT ;
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 16.800 0.000 17.360 1.120 ;
+        RECT 42.000 0.000 42.560 1.120 ;
     END
   END pd_alarm_out[0]
   PIN pd_alarm_out[1]
@@ -37,7 +21,7 @@ MACRO ironse03_nir_photodiode_array
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 19.600 0.000 20.160 1.120 ;
+        RECT 68.320 0.000 68.880 1.120 ;
     END
   END pd_alarm_out[1]
   PIN pd_alarm_out[2]
@@ -45,7 +29,7 @@ MACRO ironse03_nir_photodiode_array
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 22.400 0.000 22.960 1.120 ;
+        RECT 94.080 0.000 94.640 1.120 ;
     END
   END pd_alarm_out[2]
   PIN pd_alarm_out[3]
@@ -53,7 +37,7 @@ MACRO ironse03_nir_photodiode_array
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 25.200 0.000 25.760 1.120 ;
+        RECT 120.400 0.000 120.960 1.120 ;
     END
   END pd_alarm_out[3]
   PIN pd_alarm_out[4]
@@ -61,7 +45,7 @@ MACRO ironse03_nir_photodiode_array
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 28.000 0.000 28.560 1.120 ;
+        RECT 146.160 0.000 146.720 1.120 ;
     END
   END pd_alarm_out[4]
   PIN pd_alarm_out[5]
@@ -69,7 +53,7 @@ MACRO ironse03_nir_photodiode_array
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 30.800 0.000 31.360 1.120 ;
+        RECT 171.920 0.000 172.480 1.120 ;
     END
   END pd_alarm_out[5]
   PIN pd_alarm_out[6]
@@ -77,7 +61,7 @@ MACRO ironse03_nir_photodiode_array
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 33.600 0.000 34.160 1.120 ;
+        RECT 198.240 0.000 198.800 1.120 ;
     END
   END pd_alarm_out[6]
   PIN pd_alarm_out[7]
@@ -85,7 +69,7 @@ MACRO ironse03_nir_photodiode_array
     USE SIGNAL ;
     PORT
       LAYER Metal2 ;
-        RECT 36.400 0.000 36.960 1.120 ;
+        RECT 224.000 0.000 224.560 1.120 ;
     END
   END pd_alarm_out[7]
   PIN VDD
@@ -94,7 +78,7 @@ MACRO ironse03_nir_photodiode_array
     SHAPE ABUTMENT ;
     PORT
       LAYER Metal3 ;
-        RECT 2.000 22.000 158.000 26.000 ;
+        RECT 2.000 73.000 238.000 77.000 ;
     END
   END VDD
   PIN VSS
@@ -103,18 +87,16 @@ MACRO ironse03_nir_photodiode_array
     SHAPE ABUTMENT ;
     PORT
       LAYER Metal3 ;
-        RECT 2.000 134.000 158.000 138.000 ;
+        RECT 2.000 3.000 238.000 7.000 ;
     END
   END VSS
   OBS
       LAYER Metal1 ;
-        RECT 1.000 1.000 159.000 159.000 ;
+        RECT 1.000 1.000 239.000 79.000 ;
       LAYER Metal2 ;
-        RECT 1.000 2.000 159.000 159.000 ;
+        RECT 1.000 2.000 239.000 79.000 ;
       LAYER Metal3 ;
-        RECT 1.000 2.000 159.000 20.000 ;
-        RECT 1.000 28.000 159.000 132.000 ;
-        RECT 1.000 140.000 159.000 158.000 ;
+        RECT 1.000 9.000 239.000 71.000 ;
   END
 END ironse03_nir_photodiode_array
 END LIBRARY

@@ -42,6 +42,9 @@ module chip_core #(
 `ifdef USE_POWER_PINS
     inout  wire VDD,
     inout  wire VSS,
+`ifdef WAVE16_SHUTTLE
+    inout  wire VBAT,
+`endif
 `endif
     input  wire clk,
     input  wire rst_n,
@@ -57,9 +60,10 @@ module chip_core #(
     output wire [NUM_BIDIR_PADS-1:0]  bidir_sl,
     output wire [NUM_BIDIR_PADS-1:0]  bidir_ie,
     output wire [NUM_BIDIR_PADS-1:0]  bidir_pu,
-    output wire [NUM_BIDIR_PADS-1:0]  bidir_pd,
-
-    inout  wire [NUM_ANALOG_PADS-1:0] analog
+    output wire [NUM_BIDIR_PADS-1:0]  bidir_pd
+`ifndef WAVE16_SHUTTLE
+    ,inout  wire [NUM_ANALOG_PADS-1:0] analog
+`endif
 );
     // 2-FF Async-Assert, Sync-Deassert Reset Synchronizer (VDD POR)
     (* keep = "true" *) reg [1:0] rst_sync;

@@ -1,0 +1,184 @@
+library (ironse03_vbat_macro_top_lib) {
+  delay_model : table_lookup;
+  time_unit : "1ns";
+  voltage_unit : "1V";
+  current_unit : "1mA";
+  pulling_resistance_unit : "1kohm";
+  capacitive_load_unit (1, pf);
+  nom_process : 1.0;
+  nom_temperature : 25.0;
+  nom_voltage : 3.30;
+  input_threshold_pct_fall : 50.0;
+  input_threshold_pct_rise : 50.0;
+  output_threshold_pct_fall : 50.0;
+  output_threshold_pct_rise : 50.0;
+  slew_lower_threshold_pct_fall : 20.0;
+  slew_lower_threshold_pct_rise : 20.0;
+  slew_upper_threshold_pct_fall : 80.0;
+  slew_upper_threshold_pct_rise : 80.0;
+  default_max_transition : 6.0;
+  bus_naming_style : "%s[%d]";
+  voltage_map (VBAT, 3.30);
+  voltage_map (VSS, 0.0);
+  lu_table_template (del_1x1) {
+    variable_1 : input_net_transition;
+    variable_2 : total_output_net_capacitance;
+    index_1 ("0.1, 2.0");
+    index_2 ("0.01, 0.2");
+  }
+  cell (ironse03_vbat_macro_top) {
+    dont_touch : true;
+    dont_use : true;
+    pg_pin (VBAT) { pg_type : primary_power; voltage_name : VBAT; }
+    pg_pin (VSS) { pg_type : primary_ground; voltage_name : VSS; }
+    pin (CLR_POR_S) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (SET_CLEAN_M) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (QS_POR) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (QM_CLEAN) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (QBM_CLEAN) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (QBS_POR) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (VDD_OK) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (SET_DIRTY_M) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (SET_POR_S) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (SET_CLEAN_S) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (CLR_POR_M) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (QS_CLEAN) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (QM_POR) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (QBM_POR) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (QBS_CLEAN) {
+      direction : output;
+      max_capacitance : 0.5;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+      timing () {
+        related_pin : "CLR_POR_S";
+        timing_sense : non_unate;
+        cell_rise (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        cell_fall (del_1x1) { values ("6.00, 7.00", "6.40, 7.40"); }
+        rise_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+        fall_transition (del_1x1) { values ("0.4, 1.0", "0.5, 1.1"); }
+      }
+    }
+    pin (SET_POR_M) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+    pin (SET_DIRTY_S) {
+      direction : input;
+      capacitance : 0.02;
+      related_power_pin : VBAT; related_ground_pin : VSS;
+    }
+  }
+}

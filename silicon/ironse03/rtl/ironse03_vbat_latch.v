@@ -43,6 +43,94 @@ module ironse03_vbat_latch (
     localparam [1:0] POR_COLD = 2'b10;
     localparam [1:0] POR_WARM = 2'b01;
 
+`ifdef WAVE16_SHUTTLE
+    // Wave 16 Real Mixed-Signal Silicon: Instantiate LVS/DRC/PEX-verified 32T
+    // fail-closed POR-skewed + VDD_OK-isolated ironse03_vbat_macro_top on its
+    // own brk5-isolated VBAT supercap power domain!
+    wire qm_clean, qbm_clean, qs_clean, qbs_clean;
+    wire qm_por,   qbm_por,   qs_por,   qbs_por;
+
+    reg set_clean_m_q, set_dirty_m_q, set_clean_s_q, set_dirty_s_q;
+    reg clr_por_m_q,   set_por_m_q,   clr_por_s_q,   set_por_s_q;
+
+    // Physical polarity verified in ngspice Zero-.ic PEX:
+    //   Cold POR / DIRTY: QM_CLEAN=1, QBM_CLEAN=0 -> clean_dr = {QBM, QM} = 2'b01 (ST_DIRTY)
+    //   CLEAN:            QM_CLEAN=0, QBM_CLEAN=1 -> clean_dr = {QBM, QM} = 2'b10 (ST_CLEAN)
+    //   Cold POR:         QM_POR=1,   QBM_POR=0   -> por_dr   = {QM, QBM} = 2'b10 (POR_COLD)
+    //   WARM:             QM_POR=0,   QBM_POR=1   -> por_dr   = {QM, QBM} = 2'b01 (POR_WARM)
+    wire [1:0] clean_dr_m = {qbm_clean, qm_clean};
+    wire [1:0] clean_dr_s = {qbs_clean, qs_clean};
+    wire [1:0] por_dr_m   = {qm_por,    qbm_por};
+    wire [1:0] por_dr_s   = {qs_por,    qbs_por};
+
+    (* keep = "true", dont_touch = "true" *) ironse03_vbat_macro_top u_vbat_phy (
+        .VDD_OK      (vdd_rst_n),
+        .QM_CLEAN    (qm_clean),
+        .QBM_CLEAN   (qbm_clean),
+        .SET_CLEAN_M (set_clean_m_q),
+        .SET_DIRTY_M (set_dirty_m_q),
+        .QS_CLEAN    (qs_clean),
+        .QBS_CLEAN   (qbs_clean),
+        .SET_CLEAN_S (set_clean_s_q),
+        .SET_DIRTY_S (set_dirty_s_q),
+        .QM_POR      (qm_por),
+        .QBM_POR     (qbm_por),
+        .CLR_POR_M   (clr_por_m_q),
+        .SET_POR_M   (set_por_m_q),
+        .QS_POR      (qs_por),
+        .QBS_POR     (qbs_por),
+        .CLR_POR_S   (clr_por_s_q),
+        .SET_POR_S   (set_por_s_q)
+    );
+
+    (* keep = "true", dont_touch = "true" *) wire dirty_m_raw = (clean_dr_m != ST_CLEAN);
+    (* keep = "true", dont_touch = "true" *) wire dirty_s_raw = (clean_dr_s == ST_CLEAN);
+    (* keep = "true", dont_touch = "true" *) wire por_m_raw   = (por_dr_m   != POR_WARM);
+    (* keep = "true", dont_touch = "true" *) wire por_s_raw   = (por_dr_s   == POR_WARM);
+
+    assign vbat_dirty_m = dirty_m_raw;
+    assign vbat_dirty_s = dirty_s_raw;
+    assign vbat_por_m   = por_m_raw;
+    assign vbat_por_s   = por_s_raw;
+
+    wire cw_invalid_m = (clean_dr_m == 2'b00) || (clean_dr_m == 2'b11) || (por_dr_m == 2'b00) || (por_dr_m == 2'b11);
+    wire cw_invalid_s = (clean_dr_s == 2'b00) || (clean_dr_s == 2'b11) || (por_dr_s == 2'b00) || (por_dr_s == 2'b11);
+    wire rail_diff    = (clean_dr_m != clean_dr_s) || (por_dr_m != por_dr_s);
+    assign vbat_fault = cw_invalid_m | cw_invalid_s | rail_diff;
+
+    wire dirty_ok     = set_dirty_m & (~set_dirty_s);
+    wire clean_ok     = clean_req_m & (~clean_req_s);
+    wire strobe_fault = (set_dirty_m == set_dirty_s) || (clean_req_m == clean_req_s);
+
+    always @(posedge clk or negedge vdd_rst_n) begin
+        if (!vdd_rst_n) begin
+            set_clean_m_q <= 1'b0; set_dirty_m_q <= 1'b0;
+            set_clean_s_q <= 1'b0; set_dirty_s_q <= 1'b0;
+            clr_por_m_q   <= 1'b0; set_por_m_q   <= 1'b0;
+            clr_por_s_q   <= 1'b0; set_por_s_q   <= 1'b0;
+        end else begin
+            set_clean_m_q <= 1'b0; set_dirty_m_q <= 1'b0;
+            set_clean_s_q <= 1'b0; set_dirty_s_q <= 1'b0;
+            clr_por_m_q   <= 1'b0; set_por_m_q   <= 1'b0;
+            clr_por_s_q   <= 1'b0; set_por_s_q   <= 1'b0;
+            if (!vbat_rst_n) begin
+                set_dirty_m_q <= 1'b1; set_dirty_s_q <= 1'b1;
+                set_por_m_q   <= 1'b1; set_por_s_q   <= 1'b1;
+            end else if (force_dirty || strobe_fault || vbat_fault) begin
+                set_dirty_m_q <= 1'b1; set_dirty_s_q <= 1'b1;
+                if (cw_invalid_m || cw_invalid_s) begin
+                    set_por_m_q <= 1'b1; set_por_s_q <= 1'b1;
+                end
+            end else if (clean_ok && !dirty_ok) begin
+                set_clean_m_q <= 1'b1; set_clean_s_q <= 1'b1;
+                clr_por_m_q   <= 1'b1; clr_por_s_q   <= 1'b1;
+            end else if (dirty_ok && !clean_ok) begin
+                set_dirty_m_q <= 1'b1; set_dirty_s_q <= 1'b1;
+                clr_por_m_q   <= 1'b1; clr_por_s_q   <= 1'b1;
+            end
+        end
+    end
+`else
     (* keep = "true", dont_touch = "true" *) reg [1:0] clean_dr_m, clean_dr_s;
     (* keep = "true", dont_touch = "true" *) reg [1:0] por_dr_m,   por_dr_s;
 
@@ -86,4 +174,5 @@ module ironse03_vbat_latch (
             end
         end
     end
+`endif
 endmodule

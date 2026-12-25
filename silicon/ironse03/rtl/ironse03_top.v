@@ -103,6 +103,11 @@ module ironse03_top #(
     );
 
     wire [7:0] nir_pd_alarm;
+`ifdef WAVE16_SHUTTLE
+    ironse03_nir_photodiode_array u_nir_pd (
+        .pd_alarm_out (nir_pd_alarm)
+    );
+`else
     ironse03_nir_photodiode_array u_nir_pd (
         .clk          (clk),
         .rst_n        (rst_n),
@@ -111,6 +116,7 @@ module ironse03_top #(
 `endif
         .pd_alarm_out (nir_pd_alarm)
     );
+`endif
 
     wire [255:0] ef_helper_hash;
     wire shield_alarm;
@@ -175,6 +181,9 @@ module ironse03_top #(
     wire [15:0]  ef_fuse_F, ef_fuses_remaining;
     wire [15:0]  phy_addr;
     wire         phy_prog_en, phy_read_en, phy_margin_strict, phy_sense_out;
+`ifdef WAVE16_SHUTTLE
+    wire         phy_ack;
+`endif
 
     ironse03_efuse_ctrl #(.FUSE_BITS(FUSE_BITS)) u_efuse_ctrl (
         .clk                 (clk),
@@ -185,8 +194,13 @@ module ironse03_top #(
         .op_start            (ef_op_start),
         .op_code             (ef_op_code),
         .qa_bit_idx          (ef_qa_bit_idx),
+`ifdef WAVE16_SHUTTLE
+        .req_mode_eeprom     (1'b0),
+        .req_mode_antifuse   (1'b0),
+`else
         .req_mode_eeprom     (ef_req_mode_eeprom),
         .req_mode_antifuse   (ef_req_mode_antifuse),
+`endif
         .helper_hash_in      (ef_helper_hash_in),
         .boot_ready          (ef_boot_ready),
         .op_busy             (ef_op_busy),
@@ -206,9 +220,24 @@ module ironse03_top #(
         .phy_prog_en         (phy_prog_en),
         .phy_read_en         (phy_read_en),
         .phy_margin_strict   (phy_margin_strict),
+`ifdef WAVE16_SHUTTLE
+        .phy_ack             (phy_ack),
+`endif
         .phy_sense_out       (phy_sense_out)
     );
 
+`ifdef WAVE16_SHUTTLE
+    ironse03_plfuse_wb_bridge u_plfuse_wb (
+        .clk       (clk),
+        .rst_n     (rst_n),
+        .wipe      (tamper_alarm),
+        .addr      (phy_addr),
+        .prog_en   (phy_prog_en),
+        .read_en   (phy_read_en),
+        .ack_out   (phy_ack),
+        .sense_out (phy_sense_out)
+    );
+`else
     ironse03_plfuse_macro #(.FUSE_BITS(FUSE_BITS)) u_plfuse_phy (
         .clk           (clk),
         .addr          (phy_addr),
@@ -222,6 +251,7 @@ module ironse03_top #(
 `endif
         .sense_out     (phy_sense_out)
     );
+`endif
 
     wire vbat_dirty_req_m, vbat_dirty_req_s, vbat_clean_req_m, vbat_clean_req_s, vbat_force_dirty;
     wire vbat_dirty_m, vbat_dirty_s, vbat_por_m, vbat_por_s, vbat_fault;
@@ -245,6 +275,33 @@ module ironse03_top #(
     wire [19:0] ee_cfg_pulse_cycles;
     wire [1:0]  ee_op_code;
     wire [3:0]  ee_tries_avail;
+`ifdef WAVE16_SHUTTLE
+    // Wave 16 Flagship Mode-00 Shuttle Die: ZERO unwired EEPROM/Antifuse blackbox shells!
+    assign ee_op_busy     = 1'b0;
+    assign ee_op_done     = 1'b0;
+    assign ee_op_ok       = 1'b0;
+    assign ee_op_err      = 1'b0;
+    assign ee_tries_avail = 4'd0;
+    assign ee_test_sense  = 1'b0;
+
+    wire        af_cfg_pulse_wr, af_op_start;
+    wire [10:0] af_cfg_pulse_cycles;
+    wire [1:0]  af_op_code;
+    wire [4:0]  af_qa_bit_idx;
+    wire        af_boot_ready      = 1'b1;
+    wire        af_op_busy         = 1'b0;
+    wire        af_op_done         = 1'b0;
+    wire        af_op_ok           = 1'b0;
+    wire        af_op_err          = 1'b0;
+    wire        af_qa_loose        = 1'b0;
+    wire        af_qa_strict       = 1'b0;
+    wire [15:0] af_fuse_F          = 16'd0;
+    wire [15:0] af_fuses_remaining = 16'd0;
+    wire _unused_w16_ok = &{1'b0, ee_cfg_pulse_wr, ee_op_start, ee_cfg_pulse_cycles, ee_op_code,
+                            ee_test_en, ee_test_addr, af_cfg_pulse_wr, af_op_start,
+                            af_cfg_pulse_cycles, af_op_code, af_qa_bit_idx,
+                            ef_req_mode_eeprom, ef_req_mode_antifuse};
+`else
     ironse03_eeprom_tile64 u_eeprom_corner (
         .clk              (clk),
         .rst_n            (rst_n),
@@ -322,6 +379,7 @@ module ironse03_top #(
 `endif
         .sense_out      (af_phy_sense_out)
     );
+`endif
 
     wire         v_cmd_valid, v_cmd_ready;
     wire [7:0]   v_cmd_code;

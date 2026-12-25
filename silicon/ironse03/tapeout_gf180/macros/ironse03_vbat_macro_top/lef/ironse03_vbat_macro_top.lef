@@ -1,0 +1,178 @@
+VERSION 5.7 ;
+  NOWIREEXTENSIONATPIN ON ;
+  DIVIDERCHAR "/" ;
+  BUSBITCHARS "[]" ;
+MACRO ironse03_vbat_macro_top
+  CLASS BLOCK ;
+  FOREIGN ironse03_vbat_macro_top 0.000 0.000 ;
+  ORIGIN 0.000 0.000 ;
+  SIZE 100.000 BY 60.000 ;
+  SYMMETRY X Y R90 ;
+  PIN CLR_POR_S
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 10.640 0.000 11.200 1.120 ;
+    END
+  END CLR_POR_S
+  PIN SET_CLEAN_M
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 13.440 0.000 14.000 1.120 ;
+    END
+  END SET_CLEAN_M
+  PIN QS_POR
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 17.920 0.000 18.480 1.120 ;
+    END
+  END QS_POR
+  PIN QM_CLEAN
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 20.160 0.000 20.720 1.120 ;
+    END
+  END QM_CLEAN
+  PIN QBM_CLEAN
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 26.320 0.000 26.880 1.120 ;
+    END
+  END QBM_CLEAN
+  PIN QBS_POR
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 28.000 0.000 28.560 1.120 ;
+    END
+  END QBS_POR
+  PIN VDD_OK
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 29.680 0.000 30.240 1.120 ;
+    END
+  END VDD_OK
+  PIN SET_DIRTY_M
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 31.360 0.000 31.920 1.120 ;
+    END
+  END SET_DIRTY_M
+  PIN SET_POR_S
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 34.160 0.000 34.720 1.120 ;
+    END
+  END SET_POR_S
+  PIN SET_CLEAN_S
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 55.440 0.000 56.000 1.120 ;
+    END
+  END SET_CLEAN_S
+  PIN CLR_POR_M
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 58.240 0.000 58.800 1.120 ;
+    END
+  END CLR_POR_M
+  PIN QS_CLEAN
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 62.720 0.000 63.280 1.120 ;
+    END
+  END QS_CLEAN
+  PIN QM_POR
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 64.960 0.000 65.520 1.120 ;
+    END
+  END QM_POR
+  PIN QBM_POR
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 71.120 0.000 71.680 1.120 ;
+    END
+  END QBM_POR
+  PIN QBS_CLEAN
+    DIRECTION OUTPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 72.800 0.000 73.360 1.120 ;
+    END
+  END QBS_CLEAN
+  PIN SET_POR_M
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 76.160 0.000 76.720 1.120 ;
+    END
+  END SET_POR_M
+  PIN SET_DIRTY_S
+    DIRECTION INPUT ;
+    USE SIGNAL ;
+    PORT
+      LAYER Metal2 ;
+        RECT 78.400 0.000 78.960 1.120 ;
+    END
+  END SET_DIRTY_S
+  PIN VBAT
+    DIRECTION INOUT ;
+    USE POWER ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal4 ;
+        RECT 2.000 53.000 98.000 57.000 ;
+    END
+  END VBAT
+  PIN VSS
+    DIRECTION INOUT ;
+    USE GROUND ;
+    SHAPE ABUTMENT ;
+    PORT
+      LAYER Metal3 ;
+        RECT 2.000 3.000 98.000 7.000 ;
+    END
+  END VSS
+  OBS
+      LAYER Metal1 ;
+        RECT 1.000 1.000 99.000 59.000 ;
+      LAYER Metal2 ;
+        RECT 1.000 2.000 99.000 59.000 ;
+      LAYER Metal3 ;
+        RECT 1.000 8.500 99.000 59.000 ;
+      LAYER Metal4 ;
+        RECT 1.000 8.500 99.000 51.500 ;
+      LAYER Metal5 ;
+        RECT 4.000 42.000 56.000 47.000 ;
+  END
+END ironse03_vbat_macro_top
+END LIBRARY
