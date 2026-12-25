@@ -14,7 +14,8 @@ module ironse04_trng_prng (
     input  wire        clk,
     input  wire        rst_n,
     input  wire        wipe,
-    output wire [31:0] rand_o
+    output wire [31:0] rand_o,
+    output wire [31:0] rand_tag_o
 );
 
     wire [7:0] ro_raw;
@@ -58,8 +59,10 @@ module ironse04_trng_prng (
         end
     end
 
-    // 128-bit 4-lane xorshift/Galois whitener -> 32 fresh bits EVERY cycle
+    // 256-bit dual-bank xorshift/Galois whitener -> 64 fresh independent bits EVERY cycle
+    // Bank A (`rand_o`) feeds data DOM; Bank B (`rand_tag_o`) feeds IronDOM-ED3 tag + alpha_key!
     reg [31:0] s0, s1, s2, s3;
+    reg [31:0] t_s0, t_s1, t_s2, t_s3;
 
     wire [31:0] t0 = s0 ^ {s0[20:0], 11'd0};
     wire [31:0] n0 = s1;
@@ -68,21 +71,37 @@ module ironse04_trng_prng (
     wire [31:0] n3 = (s3 ^ {19'd0, s3[31:19]}) ^ (t0 ^ {8'd0, t0[31:8]}) ^
                      {ro_s2, ro_s2 ^ 8'h5A, ~ro_s2, ro_s2 ^ 8'hA5};
 
+    wire [31:0] tt0 = t_s0 ^ {t_s0[18:0], 13'd0};
+    wire [31:0] tn0 = t_s1;
+    wire [31:0] tn1 = t_s2;
+    wire [31:0] tn2 = t_s3;
+    wire [31:0] tn3 = (t_s3 ^ {17'd0, t_s3[31:17]}) ^ (tt0 ^ {5'd0, tt0[31:5]}) ^
+                      {~ro_s2, ro_s2 ^ 8'hC3, ro_s2 ^ 8'h3C, ro_s2};
+
     always @(posedge clk) begin
         if (!rst_n || wipe) begin
             s0 <= 32'h6C8E_9CF5 ^ {24'd0, ro_s2};
             s1 <= 32'hB529_7A4D;
             s2 <= 32'h1B56_C4E9;
             s3 <= 32'h9E37_79B9;
+            t_s0 <= 32'hD1B5_4A32 ^ {ro_s2, 24'd0};
+            t_s1 <= 32'h7F4A_7C15;
+            t_s2 <= 32'h517C_C1B7;
+            t_s3 <= 32'h3C6E_F372;
         end else begin
             s0 <= (n0 == 32'd0) ? 32'h6C8E_9CF5 : n0;
             s1 <= (n1 == 32'd0) ? 32'hB529_7A4D : n1;
             s2 <= (n2 == 32'd0) ? 32'h1B56_C4E9 : n2;
             s3 <= (n3 == 32'd0) ? 32'h9E37_79B9 : n3;
+            t_s0 <= (tn0 == 32'd0) ? 32'hD1B5_4A32 : tn0;
+            t_s1 <= (tn1 == 32'd0) ? 32'h7F4A_7C15 : tn1;
+            t_s2 <= (tn2 == 32'd0) ? 32'h517C_C1B7 : tn2;
+            t_s3 <= (tn3 == 32'd0) ? 32'h3C6E_F372 : tn3;
         end
     end
 
-    // Cross-lane nonlinear mixing for 32 uncorrelated mask bits per cycle
-    assign rand_o = s0 ^ {s1[15:0], s1[31:16]} ^ {s2[7:0], s2[31:8]} ^ s3;
+    // Cross-lane mixing for 64 uncorrelated mask bits per cycle
+    assign rand_o     = s0   ^ {s1[15:0], s1[31:16]}     ^ {s2[7:0], s2[31:8]}     ^ s3;
+    assign rand_tag_o = t_s0 ^ {t_s1[11:0], t_s1[31:12]} ^ {t_s2[19:0], t_s2[31:20]} ^ t_s3;
 
 endmodule

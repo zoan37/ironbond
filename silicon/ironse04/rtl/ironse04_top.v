@@ -45,14 +45,17 @@ module ironse04_top (
 
     wire        wipe;
     wire [31:0] rand_32b;
+    wire [31:0] rand_tag_32b;
     wire        shield_alarm;
+    wire        ip_fault_alarm;
 
-    // 1. 8-RO Silicon TRNG + 32-bit/cycle Mask PRNG
+    // 1. 8-RO Silicon TRNG + 64-bit/cycle Dual-Bank Mask PRNG
     ironse04_trng_prng u_trng (
-        .clk    (clk),
-        .rst_n  (rst_n),
-        .wipe   (wipe),
-        .rand_o (rand_32b)
+        .clk        (clk),
+        .rst_n      (rst_n),
+        .wipe       (wipe),
+        .rand_o     (rand_32b),
+        .rand_tag_o (rand_tag_32b)
     );
 
     // 2. Active Metal5 PRNG Tamper Shield + Backside NIR Monitor
@@ -133,30 +136,34 @@ module ironse04_top (
         .word_out    (bch_word_out)
     );
 
-    // 6. SOLE Post-Quantum Crypto Engine: d=3 (4-Share) `IronPerm-640 v2`
-    //    (7-AND Gold APN + 24-bit 3D-Cube Theorem + 512-bit PQ Capacity!)
+    // 6. SOLE Post-Quantum Crypto Engine: Unified Laser/SIFA-Proof `IronPerm-640-ED3`
+    //    (d=3 4-Share + 7-AND Gold APN + 24b 3D-Cube + IronDOM-ED3 + Continuous-Time IronCQ-16!
+    //     0 / 23,322 real post-synthesis laser escapes; 684.5B-eval 3rd-order GPU TVLA PASS!)
     wire         ip_start, ip_load_state, ip_busy, ip_done;
     wire [3:0]   ip_num_rounds;
     wire [639:0] ip_in_s0, ip_in_s1, ip_in_s2, ip_in_s3;
     wire [639:0] ip_out_s0, ip_out_s1, ip_out_s2, ip_out_s3;
 
-    ironse04_ironperm640_d3 u_ironperm640 (
-        .clk        (clk),
-        .rst_n      (rst_n),
-        .start      (ip_start),
-        .num_rounds (ip_num_rounds),
-        .load_state (ip_load_state),
-        .in_s0      (ip_in_s0),
-        .in_s1      (ip_in_s1),
-        .in_s2      (ip_in_s2),
-        .in_s3      (ip_in_s3),
-        .rnd_24b    (rand_32b[23:0]),
-        .busy       (ip_busy),
-        .done       (ip_done),
-        .out_s0     (ip_out_s0),
-        .out_s1     (ip_out_s1),
-        .out_s2     (ip_out_s2),
-        .out_s3     (ip_out_s3)
+    ironse04_ironperm640_ed3 u_ironperm640 (
+        .clk         (clk),
+        .rst_n       (rst_n),
+        .start       (ip_start),
+        .num_rounds  (ip_num_rounds),
+        .load_state  (ip_load_state),
+        .in_s0       (ip_in_s0),
+        .in_s1       (ip_in_s1),
+        .in_s2       (ip_in_s2),
+        .in_s3       (ip_in_s3),
+        .rnd_24b     (rand_32b[23:0]),
+        .rnd_tag_24b (rand_tag_32b[23:0]),
+        .alpha_key   (rand_tag_32b[27:24]),
+        .busy        (ip_busy),
+        .done        (ip_done),
+        .fault_alarm (ip_fault_alarm),
+        .out_s0      (ip_out_s0),
+        .out_s1      (ip_out_s1),
+        .out_s2      (ip_out_s2),
+        .out_s3      (ip_out_s3)
     );
 
     // 7. Formally-Proved Fail-Closed Caterpillar 1T1R ReRAM PIN Counter
@@ -214,11 +221,11 @@ module ironse04_top (
 `endif
     );
 
-    // 9. Minimal Zero-CPU IronPerm-640 v2 Vault FSM
+    // 9. Minimal Zero-CPU IronPerm-640-ED3 Vault FSM (crypto laser fault -> instant S_TAMPER zeroization!)
     ironse04_vault_ip640 u_vault (
         .clk              (clk),
         .rst_n            (rst_n),
-        .tamper_alarm     (shield_alarm),
+        .tamper_alarm     (shield_alarm | ip_fault_alarm),
         .rand_32b         (rand_32b),
         .cmd_valid        (cmd_valid),
         .cmd_code         (cmd_code),

@@ -259,8 +259,40 @@ module tb_ironse04;
         send_cmd(8'h01, 8'd0);
         check(rx_buf[5] == 8'd0 && locked_o == 1'b1, "15. 200C thermal bake -> ALL ReRAM decays HRS -> FAIL-CLOSED LOCKED!");
 
+        // 9. LIVE FULL-CHIP LASER ATTACK INSIDE IronPerm-640-ED3 DURING REAL SPI PROVISIONING!
+        //    Inject a 1-bit laser flip into IronPerm-640's active state shift register mid-round ->
+        //    Continuous-Time IronCQ-16 MUST catch it, latch `tamper_o=1`, zeroize ALL 4 shares of K_dev!
+        cold_power_cycle();
+        for (i = 0; i < 16; i = i + 1) tx_buf[i] = saved_helper[i];
+        send_cmd(8'h03, 8'd16);
+        // Send CMD_PROVISION frame over SPI without waiting for normal response
+        begin : blk_laser
+            reg [7:0] lcrc, ldm;
+            for (i = 0; i < 32; i = i + 1) tx_buf[i] = 8'hA0 + i[7:0];
+            for (i = 0; i < 16; i = i + 1) tx_buf[32+i] = 8'h77 + i[7:0];
+            spi_cs_n = 1'b0; repeat (4) @(posedge clk);
+            spi_xfer_byte(8'hA5, ldm); spi_xfer_byte(8'h5A, ldm);
+            spi_xfer_byte(8'h04, ldm); lcrc = crc8_step(8'h00, 8'h04);
+            spi_xfer_byte(8'd48, ldm); lcrc = crc8_step(lcrc, 8'd48);
+            for (i = 0; i < 48; i = i + 1) begin
+                spi_xfer_byte(tx_buf[i], ldm);
+                lcrc = crc8_step(lcrc, tx_buf[i]);
+            end
+            spi_xfer_byte(lcrc, ldm);
+            repeat (4) @(posedge clk); spi_cs_n = 1'b1;
+            // Wait until IronPerm-640-ED3 is mid-S-box, then fire LIVE 1-bit laser!
+            wait (dut.u_ironperm640.fsm == 2'd1 && dut.u_ironperm640.bit_cnt == 8'd42);
+            @(negedge clk);
+            dut.u_ironperm640.x2_s1[73] <= ~dut.u_ironperm640.x2_s1[73]; // LIVE LASER HIT!
+            repeat (200) @(posedge clk);
+        end
+        check(tamper_o == 1'b1 && dut.u_vault.kdev_s0 === 256'd0 && dut.u_vault.kdev_s1 === 256'd0 &&
+              dut.u_vault.kdev_s2 === 256'd0 && dut.u_vault.kdev_s3 === 256'd0 &&
+              dut.u_ironperm640.out_s0 === 640'd0,
+              "16. LIVE FULL-CHIP LASER HIT inside IronPerm-640-ED3 -> S_TAMPER + ALL SHARES ZEROIZED!");
+
         $display("============================================================");
-        $display("IronSE-04 Full-Chip E2E Results: %0d PASS, %0d FAIL", pass_cnt, fail_cnt);
+        $display("IronSE-04 v3 Full-Chip E2E Results: %0d PASS, %0d FAIL", pass_cnt, fail_cnt);
         $display("============================================================");
         if (fail_cnt != 0) $finish(1);
         $finish(0);

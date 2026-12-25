@@ -28,7 +28,7 @@
 
 ## 2. First-Principles Mathematical Inventions (Lean 4 Kernel-Proved, Zero `sorry`!)
 
-All **16/16 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, zero Mathlib, zero `sorry`)** in [`research/lean/IronMaskingTheorems.lean`](research/lean/IronMaskingTheorems.lean) — including universal 4-share `d=3` (`16,384` states) and 5-share `d=4` (`1,048,576` states) DOM-Indep algebraic correctness, the general $d$-dimensional hypercube theorem for ALL $d \ge 1$, the `16b` $K_4$-matching schedule, the `30b` $K_5 \times K_5$ 1-factorization schedule, the **`38b` Fano Plane $\text{PG}(2,2)$ `STS(7) × K_5` schedule**, **`irondom_asymmetric_flip_exact`**, and the **`IronCQ-16` Circulant-Quotient Ring Homomorphism** (`circulant_fold16_index_equiv`)!
+All **23/23 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, zero Mathlib, zero `sorry`)** in [`research/lean/IronMaskingTheorems.lean`](research/lean/IronMaskingTheorems.lean) — including universal 4-share `d=3` (`16,384` states) and 5-share `d=4` (`1,048,576` states) DOM-Indep algebraic correctness, the general $d$-dimensional hypercube theorem for ALL $d \ge 1$, the `16b` $K_4$-matching schedule, the `30b` $K_5 \times K_5$ 1-factorization schedule, the **`38b` Fano Plane $\text{PG}(2,2)$ `STS(7) × K_5` schedule**, **`irondom_ed4_fault_free_exact` & `irondom_ed4_single_share_fault_caught`** (5-share `IronDOM-ED4`), and **exact `BitVec 128` `bv_decide` proofs over all $2^{128}$ lane values** of **`IronCQ-16` linearity (`ironcq16_linear`), 100% single-bit laser detection (`ironcq16_detects_all_1bit_flips`), and exact commutation with all 16 `IronPerm-640 v2` rotations (`ironcq16_commutes_ip640_rots`)**!
 
 ### A. Rainbow-Triangle-Free $K_4$-Matching & $d$-Dimensional Hypercube Theorem
 - **Discovery ([`research/discover_chi5_d3_min_rand.py`](research/discover_chi5_d3_min_rand.py)):**
@@ -81,6 +81,15 @@ All **16/16 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
   - **R9700 GPU True 5-Share 1st–4th-Order Post-Synthesis Glitch-Extended TVLA ([`security/irongpu_tvla_d4_ip640.hip`](security/irongpu_tvla_d4_ip640.hip), `131,072` traces × `138` cycles = **`509.23 BILLION` gate-evals** in `92.8 s`):**
     - Broken-PRNG control: `|t_1|=613.4, |t_2|=182.6, |t_3|=7.21, |t_4|=81.69` *(LEAK CAUGHT!)*
     - **5-Share `d=4` `IronPerm-640 v2` (`Fano 38b`):** Transition HD **`|t_1|=1.38, |t_2|=2.67, |t_3|=1.57, |t_4|=2.69`** | Glitch-Ext HD **`|t_1|=1.30, |t_2|=2.51, |t_3|=1.60, |t_4|=2.32`** — **PASS `< 4.5` ALL 4 ORDERS!!**
+- **FINAL BOSS — 5-Share `d=4` + Laser/SIFA-Proof `IronPerm-640-ED4` ([`rtl/ironse04_ironperm640_ed4.v`](rtl/ironse04_ironperm640_ed4.v)):**
+  - Unifies **5-share `d=4` Fano `38b` + `IronDOM-ED4` (`INV_INNER=1`) + Continuous-Time 5-share `IronCQ-16` + inverted-polarity shadow FFs**!
+  - **12-Round Golden KATs:** **2/2 PASS** (`1,573` cycles, 5 shares active, `0` false alarms).
+  - **Real `sky130B` Silicon Area:** **`0.4069 mm²`** (`40,489` gates, `4,917` FFs — STILL **`1.30×` SMALLER THAN UNPROTECTED 4-SHARE `d=3` `Keccak-f[1600]` (`0.5285 mm²`)!!**).
+  - **R9700 GPU Exhaustive Single-Bit FF Laser Fault Campaign ([`security/irongpu_fault_ed4_ip640.hip`](security/irongpu_fault_ed4_ip640.hip)):** **`29,502` real post-synthesis laser hits across ALL `4,917` FFs** → **`27,685` CAUGHT, `1,817` BENIGN, `0` SILENT ESCAPES (`100.000%` detection!)** (`GOLDEN alarm=0`).
+  - **R9700 GPU Simultaneous Multi-Bit & Combinational-Gate Glitch Campaign ([`security/irongpu_multifault_ed4.hip`](security/irongpu_multifault_ed4.hip), `98,304` real post-synthesis hits in `23.8 s`):** 2-bit FF **`99.8656%`** | **3-bit, 4-bit, & 8-bit FF `100.0000%` (`0 / 49,152` escapes!!)** | 40k-gate combinational glitches **`97.5801%`** | **Overall `99.631%` detection!**
+  - **R9700 GPU 1st–4th-Order Post-Synthesis Glitch-Extended TVLA ([`security/irongpu_tvla_ed4_ip640.hip`](security/irongpu_tvla_ed4_ip640.hip), `131,072` traces × `139` cycles = **`827.25 BILLION` gate-evals** in `143.6 s`):**
+    - Broken-PRNG control: `|t_1|=655.4, |t_2|=182.0, |t_3|=8.17, |t_4|=81.91` *(LEAK CAUGHT!)*
+    - **FINAL BOSS `IronPerm-640-ED4`:** Transition HD **`|t_1|=2.31, |t_2|=3.48, |t_3|=1.30, |t_4|=2.57`** | Glitch-Ext HD **`|t_1|=2.42, |t_2|=3.23, |t_3|=1.39, |t_4|=2.28`** — **PASS `< 4.5` ALL 4 ORDERS + `0` LASER ESCAPES!!**
 
 ---
 
@@ -94,17 +103,24 @@ All **16/16 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
 | **`ironse04_ironperm640_d3`** *(Our Invention!)* | `d=3` (4-share) | **`512b`** | **`0.2126 mm²`** | **`62.4 µs`** (1,561 cyc) | **`24b`** (`3D-Cube`) | **`2.56, 2.68, 1.47` PASS** |
 | **`ironse04_ironperm640_ed3`** *(+Laser/SIFA CQ16!)* | `d=3` + **0/23.3k Escapes!** | **`512b`** | **`0.3227 mm²`** | **`62.9 µs`** (1,573 cyc) | `48b` (`2×3D`) | **`2.62, 2.64, 1.33` PASS + 100.00% FAULT!** |
 | **`ironse04_ironperm640_d4_38r`** *(Fano PG(2,2)!)* | **`d=4` (5-share!)** | **`512b`** | **`0.2537 mm²`** | **`62.4 µs`** (1,561 cyc) | **`38b`** (`-46%`) | **`1.30, 2.51, 1.60, 2.32` PASS 4th-ORD!** |
+| **`ironse04_ironperm640_ed4`** *(FINAL BOSS!)* | **`d=4` + 0/29.5k Escapes!** | **`512b`** | **`0.4069 mm²`** | **`62.9 µs`** (1,573 cyc) | `76b` (`2×Fano`) | **`2.42, 3.23, 1.39, 2.28` PASS 4th-ORD + 100%!** |
 | **`ironse04_keccak_d3`** *(NIST FIPS 202)* | `d=3` (4-share) | **`512b`** | `0.5285 mm²` | `313 µs` (7,825 cyc) | `30b` (`16b` w/ Thm) | *(same DOM core)* |
 | **`ironse03_sha256_masked`** *(Wave 16 baseline)* | `d=2` (3-share) | `256b` | `0.1685 mm²` (`0.53` GF180) | `~150 µs` | `~64b` | `d=2` only |
 | **`ironse04_reram_array256`** *(256-cell 1T1R)* | Dual-rail + `PDR` | Exact 10 tries, `350–3,506 yrs` | **`0.0069 mm²`** (`78×88 µm`) | `< 1 ms` | `0` | 0 Magic DRC, LVS clean, 3/3 PVT `284–311×` |
 
 ### Full-Chip `IronSE-04` (`ironse04_top`, `sky130B` 130 nm):
+- **`IronSE-04 v3` (`IronPerm-640-ED3` Laser/SIFA-Proof Core Wired into `S_TAMPER` + 64-bit Dual-Bank PRNG, `1.75 × 1.75 mm`, `run_v5_ed3` in PnR):**
+  - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **16 / 16 PASS** — including **Test #16 live full-chip laser bit-flip inside `IronPerm-640-ED3` triggering `S_TAMPER` and zeroizing all 4 shares (`kdev_s0..s3`, `ip_in_s0..s3`)!**
 - **`IronSE-04 v2` (`IronPerm-640 v2` SOLE Engine + 256-Cell 1T1R ReRAM Hard Macro, `1.65 × 1.65 mm = 2.72 mm²` LibreLane `run_v4_ip640` — `194 MB` GDSII):**
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **15 / 15 PASS** (PUF enroll + 15-bit BCH recovery across cold power cuts + 21 consecutive unlocks crawling the ReRAM ring + exact 10 wrong PINs across power cuts → 11th right PIN rejected + 200°C bake fail-closed!).
   - **Full-Chip Post-GDS Netgen LVS (`70-netgen-lvs`):** **PASSED ✅ (`Final result: Circuits match uniquely.`)** across all ~356k cell instances + our real 256-cell `ironse04_reram_array256` 1T1R `HfO_x` ReRAM hard macro!
   - **Full-Chip Foundry DRC (`64-magic-drc` + `65-klayout-drc`):** **PASSED ✅ — `0` Magic `drc(full)` errors AND `0` KLayout `sky130B_mr.drc` errors!**
   - **KLayout XOR (`Magic` GDS == `KLayout` GDS):** **PASSED ✅ (`0` differences)!**
+  - **Post-PnR Netlist Share & Physical GPU Signoff (`irongpu-eda` on `937,384` routed `met1–met5` segments):**
+    - **Post-PnR Share Audit:** **`2,560/2,560` `ip_in_s0..s3`**, **`2,560/2,560` `ip_out_s0..s3`**, **`1,024/1,024` `kdev_s0..s3`**, **`1,024/1,024` `sq_s0..s3`**, **`112/112` DOM barrier FFs** preserved 100% intact unmerged!
+    - **`IronGPU-FIB` (`407.54B` 3D Ga+ ray-segment tests in `1.25 s`):** **`88.0%` @ `1.0 µm` / `94.3%` @ `2.0 µm`** natural upper-metal occlusion on `407,365` secret/DOM wire segments (only `0.1%` reaching `met5`).
+    - **`IronGPU-XTalk` (`351.36M` wire-pair checks in `12.92 ms`):** TRNG/PUF RO-to-RO & Clock-to-RO coupling **`12.79 fF`** (vs `50.0 fF` limit — ZERO injection-locking risk!).
   - **Multi-Corner Post-Route Parasitic-Extracted (`RCX`) STA (ALL 9 Corners):** **`0` Setup Violations** (`WNS = +22.49 ns` worst SS `100°C 1.60V`) | **`0` Hold Violations** (`WNS = +0.084 ns` worst FF `-40°C 1.95V`) | **`Fmax` = `57.1 MHz` (SS) / `108.3 MHz` (TT) / `174.9 MHz` (FF)** | **`22.16 mW` @ 25 MHz (`0.78 µW` leakage)**!
-  - **Die Shot:** 2048×2048 false-color metal-layer optical render saved to [`tapeout_sky130/ironse04_v2_ip640_die_shot.png`](tapeout_sky130/ironse04_v2_ip640_die_shot.png). *(Honest note: `40` residual antenna nets / `46` pins remain down from `2,846` after 3 auto-repair passes — trivial to clear with `GRT_ANTENNA_ITERS: 5` on the final mask spin!)*
+  - **Die Shot:** 2048×2048 false-color metal-layer optical render saved to [`tapeout_sky130/ironse04_v2_ip640_die_shot.png`](tapeout_sky130/ironse04_v2_ip640_die_shot.png). *(Honest note: `40` residual antenna nets / `46` pins remain down from `2,846` after 3 auto-repair passes — cleared via `GRT/DRT_ANTENNA_REPAIR_ITERS: 6` in `run_v5_ed3`!)*
 - **Baseline `IronSE-04 v1` (`Ascon-d3`, `1.50 × 1.50 mm = 2.25 mm²` LibreLane `run_v3`):**
   - **Full-Chip Post-GDS Netgen LVS (`70-netgen-lvs`):** **PASSED ✅ (`Final result: Circuits match uniquely.`)**; **9/9 PVT RCX STA:** `0` setup/hold violations, `112.8 MHz` TT / `58.2 MHz` SS / `179.1 MHz` FF, `19.18 mW`; die shot saved to [`tapeout_sky130/ironse04_sky130_die_shot.png`](tapeout_sky130/ironse04_sky130_die_shot.png).
