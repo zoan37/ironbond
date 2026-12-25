@@ -30,16 +30,16 @@ CLOCK_PERIOD: 40.0
 PNR_SDC_FILE: dir::base.sdc
 SIGNOFF_SDC_FILE: dir::base.sdc
 
-# Clean 1,750 x 1,750 um (3.06 mm^2, 6.5x smaller than IronSE-03!) sky130B 130nm die
+# Clean 2,050 x 2,050 um (4.20 mm^2, 2.4x smaller than IronSE-03!) sky130B 130nm die
 # IronSE-04 v3: Powered SOLELY by `IronPerm-640-ED3` (d=3 4-Share + 0/23,322 Laser-Proof IronDOM-ED3 + IronCQ-16!)
 FP_SIZING: absolute
-DIE_AREA: [0, 0, 1750, 1750]
-CORE_AREA: [25, 25, 1725, 1725]
+DIE_AREA: [0, 0, 2050, 2050]
+CORE_AREA: [25, 25, 2025, 2025]
 
-PL_TARGET_DENSITY_PCT: 42
+PL_TARGET_DENSITY_PCT: 35
 PL_RESIZER_HOLD_SLACK_MARGIN: 0.1
-GPL_CELL_PADDING: 2
-DPL_CELL_PADDING: 2
+GPL_CELL_PADDING: 3
+DPL_CELL_PADDING: 3
 OPENROAD_THREADS: 16
 GRT_ALLOW_CONGESTION: false
 GRT_ANTENNA_REPAIR_ITERS: 6
@@ -64,14 +64,14 @@ MACROS:
       - /macros/ironse04_reram_array256/ironse04_reram_array256.spice
     instances:
       u_reram_phy.u_reram_array256:
-        location: [1620, 1610]
+        location: [1920, 1910]
         orientation: N
 
 PDN_MACRO_CONNECTIONS:
   - "u_reram_phy\\.u_reram_array256 VPWR VGND VPWR VGND"
 
-PDN_VPITCH: 120.0
-PDN_HPITCH: 75.0
+PDN_VPITCH: 160.0
+PDN_HPITCH: 100.0
 PDN_HORIZONTAL_HALO: 10
 PDN_VERTICAL_HALO: 10
 
