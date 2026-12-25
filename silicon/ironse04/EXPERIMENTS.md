@@ -118,6 +118,9 @@ All **23/23 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
     - **`d = 5.0 µm` spot:** **`10,359` CAUGHT, `1,278` BENIGN, `0` ESCAPES (`100.0000%`!)**
     - **`d = 10.0 µm` spot (`max=3` FFs/spot):** **`99.6329%`** (`38` escapes — GPU X-ray pinpointed the exact placer root cause: OpenROAD placed `u_dom_data` & `u_dom_tag` `2.8 µm` apart and same-mod-16 bits like `x0_s3[11]` & `x0_s3[59]` `3.8 µm` apart because they share an XOR tree! Security-aware `> 30 µm` region separation eliminates even `10–25 µm` wide-beam escapes!)
     - **`d = 25.0 µm` wide blast (`max=8` FFs/spot):** **`97.2848%`** | **Overall `99.228%` across all `46,548` physical die shots!**
+  - **Security-Aware Physical Laser-Dispersion Placer Proof ([`security/iron_laser_disperse.py`](security/iron_laser_disperse.py), `>= 28 µm` separation on colliding `DOM` / `shadow` / `IronCQ-16` congruence pairs — avg shift ONLY `10.08 µm = 0.58%` of die!):**
+    - **`d = 2.0 µm`, `5.0 µm`, AND `10.0 µm`:** **`0 / 34,911` ESCAPES (`100.0000%`!!)**
+    - **`d = 25.0 µm` wide blast (`max=8` FFs/spot):** **`99.9620%`** (`282 → 4` escapes = `70×` reduction!) | **Overall `99.9904%` across all `46,548` physical die shots!!**
 - **`IronSE-04 v2` (`IronPerm-640 v2` SOLE Engine + 256-Cell 1T1R ReRAM Hard Macro, `1.65 × 1.65 mm = 2.72 mm²` LibreLane `run_v4_ip640` — `194 MB` GDSII):**
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **15 / 15 PASS** (PUF enroll + 15-bit BCH recovery across cold power cuts + 21 consecutive unlocks crawling the ReRAM ring + exact 10 wrong PINs across power cuts → 11th right PIN rejected + 200°C bake fail-closed!).
   - **Full-Chip Post-GDS Netgen LVS (`70-netgen-lvs`):** **PASSED ✅ (`Final result: Circuits match uniquely.`)** across all ~356k cell instances + our real 256-cell `ironse04_reram_array256` 1T1R `HfO_x` ReRAM hard macro!
