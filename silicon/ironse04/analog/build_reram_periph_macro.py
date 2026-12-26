@@ -313,7 +313,25 @@ def main():
         ty = net_to_y[net]
         tcl.append(f"box {x_lo:.3f}um {ty-0.16:.3f}um {x_hi:.3f}um {ty+0.16:.3f}um; paint m2")
         if net in EXT_PORTS:
-            tcl.append(f"box 0.000um {ty-0.16:.3f}um 1.500um {ty+0.16:.3f}um; label {net} center m2; port make")
+            if net == "vdd":
+                # Expose clean 2.0um vertical met4 PDN strap (x=2..4 um) so Caravel met5 PDN connects cleanly!
+                # met3 pad 0.56x0.56 = 0.314 um^2 > 0.240 um^2 (met3.6 min area!)
+                tcl.append(f"box 2.000um 4.000um 4.000um {H_UM-4.0:.3f}um; paint m4")
+                tcl.append(f"box 2.780um {ty-0.22:.3f}um 3.220um {ty+0.22:.3f}um; paint m2")
+                tcl.append(f"box 2.720um {ty-0.28:.3f}um 3.280um {ty+0.28:.3f}um; paint m3; paint m4")
+                tcl.append(f"box 2.900um {ty-0.10:.3f}um 3.100um {ty+0.10:.3f}um; paint via2; paint via3")
+                tcl.append(f"box 2.000um 4.000um 4.000um {H_UM-4.0:.3f}um; label vdd center m4; port make; port use power; port class inout")
+            elif net == "gnd":
+                # Expose clean 2.0um vertical met4 PDN strap (x=5.2..7.2 um, 1.2um gap from vdd!)
+                tcl.append(f"box 5.200um 4.000um 7.200um {H_UM-4.0:.3f}um; paint m4")
+                tcl.append(f"box 5.980um {ty-0.22:.3f}um 6.420um {ty+0.22:.3f}um; paint m2")
+                tcl.append(f"box 5.920um {ty-0.28:.3f}um 6.480um {ty+0.28:.3f}um; paint m3; paint m4")
+                tcl.append(f"box 6.100um {ty-0.10:.3f}um 6.300um {ty+0.10:.3f}um; paint via2; paint via3")
+                tcl.append(f"box 5.200um 4.000um 7.200um {H_UM-4.0:.3f}um; label gnd center m4; port make; port use ground; port class inout")
+            else:
+                pcls = "input" if net in ("en_rd", "en_set", "en_rst") else ("output" if net in ("dout_s", "dout_l") else "inout")
+                puse = "signal" if net in ("en_rd", "en_set", "en_rst", "dout_s", "dout_l") else "analog"
+                tcl.append(f"box 0.000um {ty-0.16:.3f}um 1.500um {ty+0.16:.3f}um; label {net} center m2; port make; port use {puse}; port class {pcls}")
 
     # 3. Paint via1s, met2 stubs, via2s, and vertical met3 drops
     for cx, cy, _, is_b in v1_list:

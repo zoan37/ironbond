@@ -1,0 +1,32 @@
+# ============================================================================
+# Hardening config for `ironse04_caravel_bridge` (tiny ~100-gate Caravel glue)
+# ============================================================================
+DESIGN_NAME: ironse04_caravel_bridge
+
+VERILOG_FILES:
+  - dir::ironse04_caravel_bridge.v
+
+CLOCK_PORT: wb_clk_i
+CLOCK_PERIOD: 40.0
+PNR_SDC_FILE: dir::bridge.sdc
+SIGNOFF_SDC_FILE: dir::bridge.sdc
+
+VDD_NETS:
+  - vccd1
+GND_NETS:
+  - vssd1
+
+FP_SIZING: absolute
+DIE_AREA: [0, 0, 450, 120]
+CORE_AREA: [10, 10, 440, 110]
+
+PL_TARGET_DENSITY_PCT: 40
+PL_RESIZER_HOLD_SLACK_MARGIN: 0.6
+GRT_RESIZER_HOLD_SLACK_MARGIN: 0.6
+DIODE_ON_PORTS: in
+MAX_TRANSITION_CONSTRAINT: 1.0
+OPENROAD_THREADS: 8
+
+RUN_LVS: true
+RUN_MAGIC_DRC: true
+RUN_KLAYOUT_DRC: true

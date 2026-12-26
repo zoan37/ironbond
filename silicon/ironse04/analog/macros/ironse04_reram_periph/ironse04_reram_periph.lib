@@ -1,0 +1,46 @@
+library (ironse04_reram_periph_lib) {
+  delay_model : table_lookup;
+  time_unit : "1ns";
+  voltage_unit : "1V";
+  current_unit : "1mA";
+  capacitive_load_unit (1, pf);
+  pulling_resistance_unit : "1kohm";
+  nom_process : 1.0;
+  nom_voltage : 1.8;
+  nom_temperature : 25.0;
+  operating_conditions (typical) { process : 1.0; voltage : 1.8; temperature : 25.0; }
+  default_operating_conditions : typical;
+  slew_lower_threshold_pct_rise : 20; slew_upper_threshold_pct_rise : 80;
+  slew_lower_threshold_pct_fall : 20; slew_upper_threshold_pct_fall : 80;
+  input_threshold_pct_rise : 50; input_threshold_pct_fall : 50;
+  output_threshold_pct_rise : 50; output_threshold_pct_fall : 50;
+  cell (ironse04_reram_periph) {
+    area : 119654.40;
+    dont_touch : true;
+    dont_use : true;
+    pg_pin (vdd) { pg_type : primary_power; voltage_name : vdd; }
+    pg_pin (gnd) { pg_type : primary_ground; voltage_name : gnd; }
+    pin (en_rd)  { direction : input; capacitance : 0.05; }
+    pin (en_set) { direction : input; capacitance : 0.05; }
+    pin (en_rst) { direction : input; capacitance : 0.05; }
+    pin (dout_s) {
+      direction : output; max_capacitance : 0.5;
+      timing () { related_pin : "en_rd"; timing_sense : non_unate; cell_rise (scalar) { values ("5.0"); } cell_fall (scalar) { values ("5.0"); } rise_transition (scalar) { values ("0.3"); } fall_transition (scalar) { values ("0.3"); } }
+    }
+    pin (dout_l) {
+      direction : output; max_capacitance : 0.5;
+      timing () { related_pin : "en_rd"; timing_sense : non_unate; cell_rise (scalar) { values ("5.0"); } cell_fall (scalar) { values ("5.0"); } rise_transition (scalar) { values ("0.3"); } fall_transition (scalar) { values ("0.3"); } }
+    }
+    pin (vpp)     { direction : inout; capacitance : 0.5; }
+    pin (vset)    { direction : inout; capacitance : 0.5; }
+    pin (vrst)    { direction : inout; capacitance : 0.5; }
+    pin (vwl_set) { direction : inout; capacitance : 0.5; }
+    pin (g_cl)    { direction : inout; capacitance : 0.2; }
+    pin (wl)      { direction : inout; capacitance : 0.2; }
+    pin (bl)      { direction : inout; capacitance : 0.2; }
+    pin (sl)      { direction : inout; capacitance : 0.2; }
+    pin (bl_sa)   { direction : inout; capacitance : 0.1; }
+    pin (ns_cmp)  { direction : inout; capacitance : 0.1; }
+    pin (nl_cmp)  { direction : inout; capacitance : 0.1; }
+  }
+}
