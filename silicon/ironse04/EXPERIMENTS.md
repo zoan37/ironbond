@@ -217,3 +217,34 @@ All **28/28 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
   - **Die Shot:** 2048×2048 false-color metal-layer optical render saved to [`tapeout_sky130/ironse04_v2_ip640_die_shot.png`](tapeout_sky130/ironse04_v2_ip640_die_shot.png). *(Honest note: `40` residual antenna nets / `46` pins remain down from `2,846` after 3 auto-repair passes — cleared via `GRT/DRT_ANTENNA_REPAIR_ITERS: 6` in `run_v5_ed3`!)*
 - **Baseline `IronSE-04 v1` (`Ascon-d3`, `1.50 × 1.50 mm = 2.25 mm²` LibreLane `run_v3`):**
   - **Full-Chip Post-GDS Netgen LVS (`70-netgen-lvs`):** **PASSED ✅ (`Final result: Circuits match uniquely.`)**; **9/9 PVT RCX STA:** `0` setup/hold violations, `112.8 MHz` TT / `58.2 MHz` SS / `179.1 MHz` FF, `19.18 mW`; die shot saved to [`tapeout_sky130/ironse04_sky130_die_shot.png`](tapeout_sky130/ironse04_sky130_die_shot.png).
+
+---
+
+## 4. `IronSign-256`: First-Principles Hardware-Native Post-Quantum Digital Signature
+
+**Why reinvent PQ signatures from scratch for hardware wallets?**
+Standard lattice signatures (`ML-DSA-65` / Dilithium, `3,309 B` sig, `1,952 B` PK) require large NTT multipliers, Gaussian/rejection samplers, and expensive Arithmetic-to-Boolean (`A2B/B2A`) masking gadgets that blow up `sky130B` silicon area and leak side channels at `d=3..4`. Standard stateless hash signatures (`SLH-DSA-256s` / SPHINCS+) need **`29,792 B`** signatures! Hardware wallets *already have* a tamper-proof non-volatile monotonic counter (`sky130B` 1T1R ReRAM) AND a `d=4` 5-share laser-proof permutation (`IronPerm-640-ED4`).
+
+### Three First-Principles Insights
+1. **`640 = 256 + 256 + 128` Single-Permutation Tweakable Hash:** `IronPerm-640`'s exact 640-bit state fits a `256b` node/input + `256b` public seed/sibling + `128b` domain/address tweak into **ONE single 12-round Davies-Meyer feed-forward permutation** (`(P(A||B||t) ^ (A||B||t))[0..255]`) — zero sponge absorption overhead!
+2. **Checksum-Free Constant-Sum `IronOTS` (`w=256, L=34, S=4335`):** Instead of appending WOTS+ checksum chains (which add bytes and variable runtime), the signer grinds a 32-bit public counter `ctr` (`E[ctr] = 1,084.9` public hashes) until the 34 base-256 message digits satisfy $\sum_{i=0}^{33} d_i = 4335$ (exact midpoint `34×255/2`). Because constant-sum vectors form a **strict antichain** (no distinct vector dominates another coordinate-wise!), **ZERO checksum chains are needed**, AND every signature executes **EXACTLY `4,335` chain permutations** (100% timing-invariant!).
+3. **Write-Before-Sign 1T1R ReRAM + Zero New Silicon Area:** Burning the monotonic leaf index in `IronSE-04 v4`'s `HfO_x` 1T1R ReRAM *before* calling `sk_seed` prevents OTS leaf reuse even under adversarial power-loss glitches — and runs **100% natively on our already-taped-out `0.407 mm²` `IronPerm-640-ED4` (`d=4` 5-share + `0/29,502` laser-proof!) silicon with `0.0000 mm²` extra crypto area!**
+
+### Exact Verified Pareto Frontier ([`research/design_ironsign256.py`](research/design_ironsign256.py), Exact Big-Int DP)
+| Scheme | Security / Assumptions | Public Key | Signature Size | Sig Capacity | `IronSE-04 v4` Sign (`d=4` Masked @ 25 / 63.8 MHz) | Extra Crypto Silicon |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: |
+| **`IronSign-256-Compact`** *(w=256, L=34, S=4335, H=16)* | **`261.917b` exact entropy (`>130.9b` PQ)** · Hash + ReRAM | **`64 B`** (`30.5×` < ML-DSA!) | **`1,640 B`** (`2.02×` < ML-DSA, **`18.2×` < SLH-DSA!**) | `65,536` sigs (`18 yrs` @ 10/day) | **`274.9 ms`** / **`107.7 ms`** *(exact const-time!)* | **`0.000 mm²`** |
+| **`IronSign-256-Fast`** *(w=64, L=45, S=1417, H=16)* | **`261.716b` exact entropy (`>130.9b` PQ)** · Hash + ReRAM | **`64 B`** | **`1,992 B`** (`1.66×` < ML-DSA) | `65,536` sigs | **`92.0 ms`** / **`36.0 ms`** | **`0.000 mm²`** |
+| **`IronSign-256-Million`** *(2-lvl H=10+10)* | **`261.917b` exact entropy (`>130.9b` PQ)** · Hash + ReRAM | **`64 B`** | **`2,856 B`** (`< ML-DSA-65`!) | **`1,048,576` sigs** | `274.9 ms` / `107.7 ms` | **`0.000 mm²`** |
+| `ML-DSA-65` *(NIST FIPS 204)* | Module-LWE / SIS Lattice (NIST L3) | `1,952 B` | `3,309 B` | Unlimited (stateless) | Needs NTT + A2B/B2A masking | Huge (`~1+ mm²` @ `d=4`) |
+| `SLH-DSA-256s` *(NIST FIPS 205)* | Hash-only (NIST L5) | `64 B` | `29,792 B` | Unlimited (stateless) | `~10+ s` masked | `0` (with SHA-256/SHAKE) |
+| `XMSS-SHA2_16_256` *(RFC 8391)* | Hash + Stateful (`w=16`, 67 chains) | `64 B` | `2,692 B` | `65,536` sigs | Needs SHA-256 core | Separate SHA-256 core |
+
+### Formal Proof, Constant-Time C99 SDK, and AMD R9700 GPU Verification
+- **Lean 4 Kernel Proof ([`research/lean/IronSignTheorems.lean`](research/lean/IronSignTheorems.lean), Lean 4.20 `rc = 0`, `0 sorry`):** Machine-checked all **4 / 4** foundational theorems: `ironots_antichain_no_domination` (zero checksum chains required), `ironots_constant_verify_work` (`4,335` constant-time perms), `ironots_chain_roundtrip`, and `reram_write_before_sign_no_reuse` (brownout-safe strict monotonic index).
+- **Constant-Time C99 Reference & Negative-Control Suite ([`sw/ironsign256.h`](sw/ironsign256.h), [`sw/ironsign256_test.c`](sw/ironsign256_test.c), `gcc -O3 -Wall -Wextra -Werror`):** **`10 / 10 PASSED`** — **`0.90 ms`** avg Sign (incl. grind), **`0.81 ms`** avg Verify, rejecting 1-bit message/chain/auth-path/salt/ctr/leaf-index/PK tampers, ReRAM brownout fail-closed, and key exhaustion fail-closed!
+- **AMD Radeon AI PRO R9700 (`gfx1201`) Full-Tree Keygen & Batch Verify Engine ([`sw/irongpu_ironsign256.hip`](sw/irongpu_ironsign256.hip)):**
+  - **CPU vs GPU Parity (`H=6`, 64 leaves):** **EXACT BIT-FOR-BIT MERKLE ROOT MATCH!**
+  - **Full `H=16` Keygen (`65,536` leaves = `572,850,175` `IronPerm-640` permutations!):** **`201.66 ms` (`0.202 s`!!)** → **`2.85 BILLION perms/sec`**!
+  - **GPU Batch Verification (`16,384` signatures):** **`24.33 ms` → `673,370 signatures/sec`** (`16,383 / 16,383` valid + tampered negative control **CAUGHT!**).
+- *(Honest engineering caveats: (1) `IronSign-256` achieves its `18.2×` size win over `SLH-DSA-256s` by relying on hardware-enforced monotonic ReRAM state — single-device wallets must never clone state across two devices; (2) it inherits `IronPerm-640 v2`'s caveat of being a brand-new permutation needing public third-party cryptanalytic scrutiny before protecting real funds.)*
