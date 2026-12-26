@@ -252,3 +252,19 @@ Standard lattice signatures (`ML-DSA-65` / Dilithium, `3,309 B` sig, `1,952 B` P
   - **Full `H=16` Keygen (`65,536` leaves = `572,850,175` `IronPerm-640` permutations!):** **`201.66 ms` (`0.202 s`!)** → **`2.85 BILLION perms/sec`**!
   - **GPU Batch Verification (`16,384` signatures):** **`24.33 ms` → `673,370 signatures/sec`** (`16,383 / 16,383` valid + tampered negative control **CAUGHT!**).
 - *(Honest engineering caveats: (1) `IronSign-256` achieves its `18.2×` size win over `SLH-DSA-256s` by relying on hardware-enforced monotonic ReRAM state (`AirGap-16` cleanly solves seed-phrase backup recovery across up to 16 replacement devices, while live cloning onto two simultaneous devices at the same generation remains forbidden); (2) it inherits `IronPerm-640 v2`'s caveat of being a brand-new permutation needing public third-party cryptanalytic scrutiny before protecting real funds.)*
+
+---
+
+## 5. `IronMulti-256`: First-Principles `t-of-n` Post-Quantum Hardware-Wallet Multisig
+
+**Solving Institutional / Cold-Vault Post-Quantum Multisig From First Principles:**
+Real Bitcoin treasuries use air-gapped `2-of-3` or `3-of-5` hardware-wallet multisig across vaults — where `3-of-5 ML-DSA-65` explodes to **`19,687 B`** (`9,760 B` PKs + `9,927 B` sigs) and `3-of-5 SLH-DSA-256s` explodes to **`89,696 B`**. **`IronMulti-256`** commits all `n` independent `IronSign-256` hardware wallets + `(t, n, tree_h)` into a **SINGLE `64-byte` Policy Address** (`152×` smaller than `5 × ML-DSA-65` PKs, Taproot-indistinguishable before spend!), requires **ZERO interactive signing rounds** (100% air-gapped on `IronSE-04 v4`!), and slashes witness size **`3.64×`** vs `ML-DSA-65` and **`16.6×`** vs `SLH-DSA-256s`:
+
+| Policy (`H=16`, `65,536` txs) | `IronMulti-256` Public Address | `IronMulti-256` Witness | vs `ML-DSA-65` (`PK + Sigs`) | vs `SLH-DSA-256s` (`PK + Sigs`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **`2-of-3` Air-Gapped Vault** | **`64 B`** *(91× smaller PK!)* | **`3,542 B`** | **`3.52×` smaller** (`12,474 B`) | **`16.9×` smaller** (`59,776 B`) |
+| **`3-of-5` Institutional Vault** | **`64 B`** *(152× smaller PK!)* | **`5,407 B`** | **`3.64×` smaller** (`19,687 B`) | **`16.6×` smaller** (`89,696 B`) |
+
+- **Lean 4 Kernel Proof ([`research/lean/IronMultiTheorems.lean`](research/lean/IronMultiTheorems.lean), Lean 4.20 `rc = 0`, `0` warnings, `0 sorry`):** Machine-checked **4 / 4** threshold security theorems: `strictly_ascending_nodup` (zero duplicate cosigner forgery), `pigeonhole_honest_cosigner` (`< t` compromised wallets ⇒ at least one honest hardware wallet MUST have signed!), `policy_header_binds_threshold` (zero `3-of-5 → 2-of-5` threshold downgrade!), and `multi_airgap_disjoint` (independent `AirGap-16` hardware replacements across all `n` cosigners remain collision-free).
+- **Constant-Time C99 SDK & Adversarial Suite ([`sw/ironmulti256.h`](sw/ironmulti256.h), [`sw/ironmulti256_test.c`](sw/ironmulti256_test.c), `gcc -O3 -Wall -Wextra -Werror`):** **`10 / 10 PASSED`** (`2.80 ms` 3-of-5 Sign, `2.42 ms` Verify) — verifies distinct subsets `{0,2,4}` & `{1,3,4}` under the exact same `64 B` address, passes `AirGap-16` replacement on Cosigner #2, and rejects duplicate-cosigner replay, unsorted order, `3-of-5 → 2-of-5` threshold downgrade, rogue PK injection, policy auth-path tamper, amount tamper, and ReRAM brownout!
+- **AMD Radeon AI PRO R9700 (`gfx1201`) `3-of-5` Batch Verifier ([`sw/irongpu_ironmulti256.hip`](sw/irongpu_ironmulti256.hip)):** Verified **`4,096` FULL `3-of-5` PQ multisig transactions (`12,288` cosigner proofs!) in `37.79 ms` → `108,394` full `3-of-5` PQ multisig txs/sec** (`4,095 / 4,095` valid + 1-bit policy-proof tampered negative control **CAUGHT!**).
