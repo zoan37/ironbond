@@ -44,14 +44,14 @@ module ironse04_vault_ip640_d4 (
     input  wire [254:0] bch_word_out,
 
     // SOLE Engine: 5-Share (d=4!) Laser-Proof `IronPerm-640-ED4` (640-bit state!)
-    output reg          ip_start,
+    output wire         ip_start,
     output wire [3:0]   ip_num_rounds,
-    output reg          ip_load_state,
-    output reg  [639:0] ip_in_s0,
-    output reg  [639:0] ip_in_s1,
-    output reg  [639:0] ip_in_s2,
-    output reg  [639:0] ip_in_s3,
-    output reg  [639:0] ip_in_s4,
+    output wire         ip_load_state,
+    output wire [639:0] ip_in_s0,
+    output wire [639:0] ip_in_s1,
+    output wire [639:0] ip_in_s2,
+    output wire [639:0] ip_in_s3,
+    output wire [639:0] ip_in_s4,
     input  wire         ip_busy,
     input  wire         ip_done,
     input  wire [639:0] ip_out_s0,
@@ -186,6 +186,31 @@ module ironse04_vault_ip640_d4 (
     wire         eq_neg_n = ~((diff_neg == 256'd0) & prov_ready_q & kdev_ready_q & !tamper_latched_q);
 
     wire [127:0] fresh_m4 = {rand_32b, rand_32b^32'h9E37_79B9, rand_32b^32'h517C_C1B7, rand_32b^32'h3C6E_F372};
+    wire [127:0] m4_abs_w = {rand_32b, m4_q[127:32]};
+
+    // Zero-duplication combinational 5-share sponge loader (eliminates 3,200 redundant FFs & ~20k gates!)
+    wire sp_init_fire   = (st == S_SP_INIT)   && (mask_cyc == 2'd3) && !any_tamper;
+    wire sp_absorb_fire = (st == S_SP_ABSORB) && (mask_cyc == 2'd3) && !any_tamper;
+    wire sp_sq_fire     = (st == S_SP_PERM)   && ip_done && (blk_idx + 3'd1 >= total_abs_blks) && !any_tamper;
+    wire sp_zero        = (st == S_TAMPER) || any_tamper;
+
+    assign ip_load_state = sp_init_fire | sp_absorb_fire;
+    assign ip_start      = sp_absorb_fire | sp_sq_fire;
+    assign ip_in_s0 = sp_zero ? 640'd0 : ((st == S_SP_INIT)
+        ? {5{m1_q ^ m2_q ^ m3_q ^ fresh_m4}}
+        : {ip_out_s0[639:128], ip_out_s0[127:0] ^ (cur_is_kdev ? cur_k0 : (cur_pub_blk ^ m1_q ^ m2_q ^ m3_q ^ m4_abs_w))});
+    assign ip_in_s1 = sp_zero ? 640'd0 : ((st == S_SP_INIT)
+        ? {5{m1_q}}
+        : {ip_out_s1[639:128], ip_out_s1[127:0] ^ (cur_is_kdev ? cur_k1 : m1_q)});
+    assign ip_in_s2 = sp_zero ? 640'd0 : ((st == S_SP_INIT)
+        ? {5{m2_q}}
+        : {ip_out_s2[639:128], ip_out_s2[127:0] ^ (cur_is_kdev ? cur_k2 : m2_q)});
+    assign ip_in_s3 = sp_zero ? 640'd0 : ((st == S_SP_INIT)
+        ? {5{m3_q}}
+        : {ip_out_s3[639:128], ip_out_s3[127:0] ^ (cur_is_kdev ? cur_k3 : m3_q)});
+    assign ip_in_s4 = sp_zero ? 640'd0 : ((st == S_SP_INIT)
+        ? {5{fresh_m4}}
+        : {ip_out_s4[639:128], ip_out_s4[127:0] ^ (cur_is_kdev ? cur_k4 : m4_abs_w)});
 
     always @(posedge clk) begin
         if (!rst_n) begin
@@ -198,20 +223,16 @@ module ironse04_vault_ip640_d4 (
             blk_idx <= 0; mask_cyc <= 0; m1_q <= 0; m2_q <= 0; m3_q <= 0; m4_q <= 0;
             resp_valid <= 0; resp_status <= 0; resp_len <= 0; resp_data <= 0;
             puf_start <= 0; bch_start <= 0; bch_mode_decode <= 0;
-            ip_start <= 0; ip_load_state <= 0;
-            ip_in_s0 <= 0; ip_in_s1 <= 0; ip_in_s2 <= 0; ip_in_s3 <= 0; ip_in_s4 <= 0;
             rr_cmd_provision <= 0; rr_cmd_spend <= 0; rr_cmd_replenish <= 0;
             rr_pin_ok_m <= 0; rr_pin_ok_s_n <= 1;
         end else begin
             resp_valid <= 0; puf_start <= 0; bch_start <= 0;
-            ip_start <= 0; ip_load_state <= 0;
             rr_cmd_provision <= 0; rr_cmd_spend <= 0; rr_cmd_replenish <= 0;
 
             if (any_tamper && st != S_TAMPER) begin
                 tamper_latched_q <= 1; kdev_ready_q <= 0; prov_ready_q <= 0;
                 kdev_s0 <= 0; kdev_s1 <= 0; kdev_s2 <= 0; kdev_s3 <= 0; kdev_s4 <= 0;
                 sq_s0 <= 0; sq_s1 <= 0; sq_s2 <= 0; sq_s3 <= 0; sq_s4 <= 0;
-                ip_in_s0 <= 0; ip_in_s1 <= 0; ip_in_s2 <= 0; ip_in_s3 <= 0; ip_in_s4 <= 0;
                 puf_word_q <= 0; pin_hash_q <= 0; pin_tag_q <= 0;
                 rr_pin_ok_m <= 0; rr_pin_ok_s_n <= 1;
                 st <= S_TAMPER;
@@ -320,14 +341,8 @@ module ironse04_vault_ip640_d4 (
                             m3_q <= {rand_32b, rand_32b^32'h1357_9BDF, rand_32b^32'h2468_ACE0, rand_32b^32'hF0E1_D2C3};
                             mask_cyc <= 2'd3;
                         end else begin
-                            ip_load_state <= 1;
-                            ip_in_s1 <= {5{m1_q}};
-                            ip_in_s2 <= {5{m2_q}};
-                            ip_in_s3 <= {5{m3_q}};
-                            ip_in_s4 <= {5{fresh_m4}};
-                            ip_in_s0 <= {5{m1_q ^ m2_q ^ m3_q ^ fresh_m4}};
-                            m4_q     <= fresh_m4;
-                            blk_idx  <= 0; mask_cyc <= 0; st <= S_SP_ABSORB;
+                            m4_q    <= fresh_m4;
+                            blk_idx <= 0; mask_cyc <= 0; st <= S_SP_ABSORB;
                         end
                     end
 
@@ -339,22 +354,8 @@ module ironse04_vault_ip640_d4 (
                         end else if (mask_cyc == 2'd2) begin
                             m3_q <= {rand_32b, m3_q[127:32]}; mask_cyc <= 2'd3;
                         end else begin
-                            ip_load_state <= 1;
-                            if (cur_is_kdev) begin
-                                ip_in_s0 <= {ip_out_s0[639:128], ip_out_s0[127:0] ^ cur_k0};
-                                ip_in_s1 <= {ip_out_s1[639:128], ip_out_s1[127:0] ^ cur_k1};
-                                ip_in_s2 <= {ip_out_s2[639:128], ip_out_s2[127:0] ^ cur_k2};
-                                ip_in_s3 <= {ip_out_s3[639:128], ip_out_s3[127:0] ^ cur_k3};
-                                ip_in_s4 <= {ip_out_s4[639:128], ip_out_s4[127:0] ^ cur_k4};
-                            end else begin
-                                ip_in_s0 <= {ip_out_s0[639:128], ip_out_s0[127:0] ^ cur_pub_blk ^ m1_q ^ m2_q ^ m3_q ^ {rand_32b, m4_q[127:32]}};
-                                ip_in_s1 <= {ip_out_s1[639:128], ip_out_s1[127:0] ^ m1_q};
-                                ip_in_s2 <= {ip_out_s2[639:128], ip_out_s2[127:0] ^ m2_q};
-                                ip_in_s3 <= {ip_out_s3[639:128], ip_out_s3[127:0] ^ m3_q};
-                                ip_in_s4 <= {ip_out_s4[639:128], ip_out_s4[127:0] ^ {rand_32b, m4_q[127:32]}};
-                            end
-                            m4_q <= {rand_32b, m4_q[127:32]}; mask_cyc <= 0;
-                            ip_start <= 1; st <= S_SP_PERM;
+                            m4_q <= m4_abs_w; mask_cyc <= 0;
+                            st   <= S_SP_PERM;
                         end
                     end
 
@@ -368,7 +369,7 @@ module ironse04_vault_ip640_d4 (
                                 sq_s2[255:128] <= ip_out_s2[127:0];
                                 sq_s3[255:128] <= ip_out_s3[127:0];
                                 sq_s4[255:128] <= ip_out_s4[127:0];
-                                ip_start <= 1; st <= S_SP_SQUEEZE;
+                                st <= S_SP_SQUEEZE;
                             end
                         end
                     end
