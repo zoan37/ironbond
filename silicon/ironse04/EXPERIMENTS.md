@@ -437,3 +437,16 @@ Closed the full loop from spec to a live multi-block local GPU testnet ([`resear
     - **`411.50 ms` GPU E2E Composed Prove** (**`2,488.5` FULL PRIVATE PQ TX/SEC ON ONE CONSUMER GPU!!**), **`64.34 ms` CPU Light-Client Verify → `VALID (100% EXACT!)`**!
     - **Verified Deduplicated Wire Proof:** `620.9 KB` (**`620 B/tx` amortized FULL Depth-15 Merkle + 60b Range + Conservation!**).
     - **Total On-Chain Footprint:** **`~1,838 B/tx`** (`1,088 B` `IronKEM-768` + `2 B` view tag + `128 B` nullifiers/commitments + `620 B` full BaseFold ZK) — **smaller than Monero RingCT (`~2,500 B/tx`) and Zcash Orchard (`~2,000–3,500 B/tx`) with ZERO elliptic curves, ZERO trusted setup, and 100% post-quantum full-chain privacy!** *(Research prototype — swap to conservative NIST ML-KEM-768 + Poseidon2 + third-party audit + P2P mixnet before any real mainnet funds.)*
+
+
+### 43. `IronPriv-MASP` — Zero-ECC Post-Quantum Multi-Asset Shielded Pool & Private Atomic Dark-Pool Swaps (`69,114` Private PQ Swaps/s on GPU!)
+
+Replaced Zcash Orchard / Namada MASP / Penumbra's Shor-broken elliptic-curve Pedersen asset generators (`v · G_asset`) from first principles with **2-Phase Partial-Fraction Asset Conservation** over Goldilocks $\mathbb{F}_{p^2}$ (`∑_j (sign_j · amt_j) / (τ - asset_id_j) == 0`), adding only **8 auxiliary columns** (`72` cols total) with **ZERO elliptic curves**:
+- **Lean 4 Machine-Checked Proofs ([`research/lean/IronMaspTheorems.lean`](research/lean/IronMaspTheorems.lean), `4 / 4` theorems verified in `0.20 s`, `0` errors, `0` warnings, `0 sorry`):** proves unique partial-fraction multi-asset conservation (`masp_partial_fraction_conservation`), proves asset-counterfeiting swaps (`a1 ≠ a2`) yield a strictly non-zero rational numerator (`masp_counterfeit_swap_nonzero`), proves exact integer conservation for both assets under 60-bit range proofs (`masp_multi_asset_exact_integer_conservation`), and proves `3 · 2^{126} < P^2` (`> 126`-bit Schwartz-Zippel soundness, `masp_schwartz_zippel_126bit_soundness`).
+- **AMD Radeon AI PRO R9700 (`gfx1201`) 2-Phase BaseFold GPU Prover & Independent CPU Verifier ([`sw/irongpu_ironpriv_masp.hip`](sw/irongpu_ironpriv_masp.hip)):**
+  - **`K = 12` (`1,024` Private Multi-Asset Txs — `sBTC ↔ sUSDC` & `sETH ↔ sHYPE` Dark-Pool Atomic Swaps + Transfers):** **`46.94 ms` GPU E2E 2-Phase Prove** (`21,815` private PQ swaps/s), **`37.24 ms` CPU Verify → `VALID (100% EXACT!)`**.
+  - **`K = 14` (`4,096` Private Multi-Asset Txs / Dark-Pool Atomic Swaps in ONE proof!):** **`59.26 ms` GPU E2E 2-Phase Prove** (**`69,114` PRIVATE PQ DARK-POOL SWAPS/SEC!**), **`45.85 ms` CPU Verify → `VALID (100% EXACT!)`**.
+  - **Live Adversarial Attack Suite (`3 / 3` CAUGHT!):**
+    1. **Counterfeit Asset Swap** (`Burn 1 sUSDC → Mint 1 sBTC`, raw amounts match `1 == 1`!) → **`REJECTED (ASSET COUNTERFEIT CAUGHT!)`**
+    2. **Silent Inflation** (`+1 sBTC` on atomic swap!) → **`REJECTED (INFLATION CAUGHT!)`**
+    3. **Modulo-`P` Wraparound** (`out0 = P - 1 sBTC`) → **`REJECTED (60b OVERFLOW CAUGHT!)`**

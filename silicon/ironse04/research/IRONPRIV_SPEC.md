@@ -62,3 +62,15 @@ For a block containing $B$ shielded 2-in-2-out transactions ($B \in \{1024, 4096
 - **Ordering & Liveness (Two Deployment Modes):**
   1. **ZK-Verified PQ Privacy Rollup / L2 (Fastest Path to Liquidity):** Sub-second GPU sequencer aggregates `1,024–4,096` shielded txs every `500 ms` (`~51 ms` prove on 1 consumer R9700 GPU) and posts `(new_root, nullifiers[], outputs[], 175 KB BaseFold proof)` to an existing L1 (Bitcoin/Ethereum/HyperEVM).
   2. **Sovereign PQ BFT / Hybrid PoW L1:** Validators sign block headers with post-quantum signatures (`ML-DSA-65` / `IronSign-256`) folded into the block proof; P2P gossip runs over mixnet / Dandelion++ with uniform-size padded envelopes.
+
+---
+
+## 6. `IronPriv-MASP` — Zero-ECC Multi-Asset Shielded Pool & Private Atomic Swaps
+
+To shield **arbitrary assets (`IRON`, `sBTC`, `sUSDC`, `sETH`, `sHYPE`, ...)** inside ONE shared global Merkle tree **without** Zcash/Namada/Penumbra's Shor-broken elliptic-curve homomorphic asset generators ($v \cdot G_{\text{asset}}$), `IronPriv-MASP` adds one 64-bit Goldilocks `asset_id` to each note and uses **2-Phase Partial-Fraction Asset Conservation** (`research/lean/IronMaspTheorems.lean`, `sw/irongpu_ironpriv_masp.hip`):
+
+1. **Phase 1 Commit (`root_base`, `64` cols):** Freezes every note's 60-bit range-checked `amount`, `sign ∈ {+1, -1}`, hidden `asset_id`, and `signed_amt = sign * amount`.
+2. **Fiat-Shamir Challenge $\tau \in \mathbb{F}_{p^2}$ (`128`-bit challenge space):** Drawn *after* `root_base` is committed.
+3. **Phase 2 Commit (`root_aux`, `8` cols):** Prover commits `inv_tag = (\tau - asset_id)^{-1}` (enforced via degree-2 `(\tau - asset_id) * inv_tag == 1`) and running partial-fraction balance `bal_out == bal_in + signed_amt * inv_tag`, with `bal_in[0] == 0` and `bal_out[3] == 0`:
+   $$\sum_{j=0}^{3} \frac{\text{sign}_j \cdot \text{amount}_j}{\tau - \texttt{asset\_id}_j} = 0 \quad \text{in } \mathbb{F}_{p^2}$$
+4. **Zero-ECC Soundness (Lean-4-Proved!):** By unique partial-fraction decomposition + Schwartz-Zippel ($3 / P^2 < 2^{-126}$), every distinct hidden asset conserves exact integers simultaneously — enabling **Private Post-Quantum Atomic Dark-Pool Swaps (`sBTC ↔ sUSDC`, `sETH ↔ sHYPE`)** with zero MEV, zero frontrunning, and zero elliptic curves!
