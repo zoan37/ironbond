@@ -120,7 +120,21 @@ All **28/28 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
 ### Full-Chip `IronSE-04` (`ironse04_top`, `sky130B` 130 nm):
 - **`IronSE-04 v4` ("THE UNTOUCHABLE" — 5-Share `d=4` + Fano `38b` + `0 / 29,502` Laser-Proof `IronPerm-640-ED4` + 128-bit Dual-Bank TRNG + 256-Cell 1T1R ReRAM, [`rtl/ironse04_top_v4.v`](rtl/ironse04_top_v4.v), [`rtl/ironse04_vault_ip640_d4.v`](rtl/ironse04_vault_ip640_d4.v)):**
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04_v4.v`](sim/tb_ironse04_v4.v)):** **16 / 16 PASS ON FIRST TRY!** Includes full 5-share `d=4` PUF+BCH `K_dev` derivation, 21-unlock ReRAM caterpillar crawl, exact-10-wrong-PIN lockout across power cuts, 200°C thermal bake fail-closed lock, and **Test #16 live laser hit on the 5th share (`x2_s4[73]`) inside `IronPerm-640-ED4` → instant `S_TAMPER` + ALL 5 SHARES (`kdev_s0..s4`, `ip_in_s0..s4`) ZEROIZED!**
-- **`IronSE-04 v3` (`IronPerm-640-ED3` Laser/SIFA-Proof Core Wired into `S_TAMPER` + 64-bit Dual-Bank PRNG, `1.75 × 1.75 mm`, `run_v5_ed3` in PnR):**
+- **`IronSE-04 v3` (`IronPerm-640-ED3` Laser/SIFA-Proof 4-Share Core Wired into `S_TAMPER` + 64-bit Dual-Bank PRNG + 256-Cell 1T1R ReRAM, `2.05 × 2.05 mm = 4.20 mm²`, LibreLane `run_v6_ed3` — `259 MB` GDSII, `525,775` Instances, 100% CLEAN TAPEOUT ✅):**
+  - **Full-Chip Official Foundry Signoff (`run_v6_ed3`, LibreLane `sky130B`, `13.61 m` routed WL, `176,566` stdcells + `ironse04_reram_array256` macro):**
+    - **Detailed Route DRC (`route__drc_errors`):** **`0`** | **KLayout XOR (`Magic` GDS == `KLayout` GDS):** **`0` differences**!
+    - **Official Magic `drc(full)` (`64-magic-drc`):** **`0` errors** (`~23 min` CPU) | **Official KLayout `sky130B_mr.drc` (`65-klayout-drc`):** **`0` errors** (`~21 min` CPU)!
+    - **Official Netgen LVS (`70-netgen-lvs`):** **PASSED ✅ (`0` errors, `0` device diffs, `0` net diffs, `0` property fails, `0` unmatched devices/nets!)**
+    - **9-Corner Post-PnR RCX STA (`55-openroad-stapostpnr`):** **`0` Setup Violations** (`+29.79 ns` TT `25°C 1.80V` → **`98.0 MHz`**, `+21.05 ns` worst SS `100°C 1.60V` → **`52.8 MHz`**!) | **`0` Hold Violations** (`+0.083 ns` worst FF `-40°C 1.95V`) | **Worst IR Drop:** **`2.24 mV`** (`0.12%` of `1.80V`)!
+    - **Antenna Repair (6 iterations):** Eliminated **`99.88%`** (`4,293` nets / `7,741` pins → `7` nets / `9` pins).
+  - **Full-Chip Native R9700 GPU Signoff (`irongpu-eda` `475f515` — `39.16 s` cold E2E on `259 MB` GDSII!):**
+    - **`IronGPU-GDSAudit` (`--pdk sky130B`):** **`PASS` in `4.06 ms` GPU** (`0` zero-area / `0` 5 nm off-grid / `0` acute / `0` bad vias / `0` RDL).
+    - **`IronGPU-DRCEngine` (`sky130B_full.deck`):** **`PASS` — `67 / 67` rules, `0` violations in `6.31 s` GPU (`~418×` faster than 44 min Magic+KLayout CPU DRC, exact `0`-to-`0` parity!)**
+    - **`IronGPU-LVS` (`110,445` active cells, `109,548` nets, `355,324` pin edges):** **`2.286 ms` GPU → `0` device / `0` net diffs → `EXACT BIJECTION VERIFIED (100% PROVED GRAPH ISOMORPHISM)`!**
+    - **`IronGPU-FIB` (`--pdk sky130B`):** **`704.49 BILLION` 3D ray-cone tests in `965.05 ms` GPU** (`88.8%` @ `1 µm` / **`95.7%` @ `2 µm`** upper-metal occlusion!).
+    - **`IronGPU-Place --laser-disperse 28.0`:** **`277.88 ms` GPU** on all `156,187` `run_v6_ed3` cells (`97,611` nets, `0.24%` overflow, `14.53 m` HPWL) → **`66,413 / 66,413` laser-sensitive FF pairs `min = 29.0 µm`** (`avg 550.0 µm`)!
+    - **Post-PnR Share Preservation:** `2,560/2,560` `ip_in_s0..s3`, `1,024/1,024` `kdev_s0..s3`, `1,024/1,024` `sq_s0..s3`, `u_dom_data`, `u_dom_tag`, `IronCQ-16`, and `ironse04_reram_array256` 100% intact!
+    - **4K `3×3` SSAA GPU Optical Die Shot (`1.08 s` GPU, zero KLayout/Python):** [`tapeout_sky130/ironse04_v3_ed3_die_shot.jpg`](tapeout_sky130/ironse04_v3_ed3_die_shot.jpg).
   - **Full-Chip E2E Simulation ([`sim/tb_ironse04.v`](sim/tb_ironse04.v)):** **16 / 16 PASS** — including **Test #16 live full-chip laser bit-flip inside `IronPerm-640-ED3` triggering `S_TAMPER` and zeroizing all 4 shares (`kdev_s0..s3`, `ip_in_s0..s3`)!**
   - **Real Placed-Silicon 1064 nm NIR Backside Laser-Spot Map ([`security/irongpu_lasermap_ed3.hip`](security/irongpu_lasermap_ed3.hip), `46,548` physical die-coordinate shots on ALL `3,879` placed FFs in `run_v5_ed3/34-openroad-detailedplacement/ironse04_top.def`):**
     - **`d = 2.0 µm` spot:** **`10,359` CAUGHT, `1,278` BENIGN, `0` ESCAPES (`100.0000%`!)**
