@@ -37,22 +37,29 @@ static inline void ica2_st64(uint8_t *p, uint64_t v) {
 }
 
 static inline void ica2_permute_bs12(ica2_sponge_t *s) {
-    for (unsigned rnd = 0; rnd < 12u; rnd++) {
-        /* Inject cell-unique round constants into bitplanes */
-        uint64_t rlo[5] = {0}, rhi[5] = {0};
-        for (unsigned r = 0; r < 8u; r++) {
-            for (unsigned c = 0; c < 16u; c++) {
-                uint8_t rc = ica2_cell_rc(rnd, r, c);
-                unsigned idx = r * 16u + c;
-                for (unsigned b = 0; b < 5u; b++) {
-                    if ((rc >> b) & 1u) {
-                        if (idx < 64u) rlo[b] |= (1ULL << idx);
-                        else           rhi[b] |= (1ULL << (idx - 64u));
+    static uint64_t rc_lo[12][5], rc_hi[12][5];
+    static int rc_init = 0;
+    if (!rc_init) {
+        memset(rc_lo, 0, sizeof(rc_lo));
+        memset(rc_hi, 0, sizeof(rc_hi));
+        for (unsigned rnd = 0; rnd < 12u; rnd++) {
+            for (unsigned r = 0; r < 8u; r++) {
+                for (unsigned c = 0; c < 16u; c++) {
+                    uint8_t rc = ica2_cell_rc(rnd, r, c);
+                    unsigned idx = r * 16u + c;
+                    for (unsigned b = 0; b < 5u; b++) {
+                        if ((rc >> b) & 1u) {
+                            if (idx < 64u) rc_lo[rnd][b] |= (1ULL << idx);
+                            else           rc_hi[rnd][b] |= (1ULL << (idx - 64u));
+                        }
                     }
                 }
             }
         }
-        for (int b = 0; b < 5; b++) { s->lo[b] ^= rlo[b]; s->hi[b] ^= rhi[b]; }
+        rc_init = 1;
+    }
+    for (unsigned rnd = 0; rnd < 12u; rnd++) {
+        for (int b = 0; b < 5; b++) { s->lo[b] ^= rc_lo[rnd][b]; s->hi[b] ^= rc_hi[rnd][b]; }
 
         /* 7-AND Gold APN S-box across all 128 cells in parallel */
         for (int half = 0; half < 2; half++) {
