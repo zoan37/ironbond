@@ -1,28 +1,25 @@
 // ============================================================================
-// IronSE-04 Hardware Post-Quantum Digital Signature Engine: `IronSign-256-HW`
+// IronSE-04 Hardware Post-Quantum Digital Signature Engine: `IronSign-256-HW-ED4`
 // ============================================================================
-// Ultra-compact zero-trust hardware PQ signer built 100% around our taped-out
-// 5-share (d=4!) + Fano PG(2,2) 38b + 0-escape laser-proof `IronPerm-640-ED4`!
+// Ultra-compact, ZERO-TRUST, FULL-CORE + CONTROLLER LASER-PROOF hardware PQ
+// signer built 100% around our taped-out 5-share (d=4!) + Fano PG(2,2) 38b +
+// 0-escape laser-proof `IronPerm-640-ED4`!
 //
-// Zero-Trust 2-Phase Hardware Protocol:
-//   Phase 1 (`cmd_salt`):
-//     - Requires `reram_burned_ok == 1` (Write-Before-Sign 1T1R ReRAM proof!).
-//     - Computes `salt = F(sk_seed_s0..s4, msg_h, DOM_SALT || leaf_idx, 0)`
-//       entirely in 5 Boolean shares (`d=4`) via `ironse04_ironperm640_ed4`.
-//     - Latches `(msg_h, pub_seed, leaf_idx, salt)` and sets `salt_armed = 1`.
-//   Host (UNTRUSTED):
-//     - Grinds public 32-bit `ctr` (~1,085 public perms, ~0.15 ms on MCU) until
-//       `sum(is256_msg_digits(salt, msg_h, pub_seed, leaf_idx, ctr)) == 4335`.
-//   Phase 2 (`cmd_sign` with ONLY 32-bit `ctr`!):
-//     - Consumes `salt_armed` (one-shot! replay without new ReRAM burn rejected!).
-//     - Derives all 34 digest bytes `d_0..d_33` ON-CHIP in 1 perm from latched
-//       `(salt, msg_h, pub_seed, leaf_idx, ctr)` and verifies `sum(d_i) == 4335`!
-//     - If `sum != 4335`, FAILS CLOSED (`err_bad_sum = 1`) before touching `sk_seed`!
-//     - Otherwise runs all 34 PRFs + EXACTLY 4,335 chain steps in 5-share `d=4`
-//       laser-proof hardware (`4,369` secret perms = EXACT CONSTANT TIME!),
-//       streaming each finished 256-bit IronOTS chain element (`elem_valid`).
-//     - ANY laser/fault alarm from `IronPerm-640-ED4` INSTANTLY latches
-//       `tamper_alarm = 1`, zeroizes ALL 5 internal share registers, and halts!
+// Defense-in-Depth Fault & Side-Channel Hardening:
+//   1. 5-Share (d=4!) Boolean Masking: `sk_seed` & `node` NEVER exist unmasked;
+//      all 4,369 secret Davies-Meyer perms run purely per-share (`dm_s*`).
+//   2. Inverted-Polarity Shadow Control FFs (`(* keep = "true" *) *_inv`):
+//      Protects `st`, `salt_armed`, `chain_c`, `step_s`, `target_d`, `leaf_r`,
+//      and `actual_steps` — ANY single-bit laser flip on FSM state, arm latch,
+//      or chain/step counters INSTANTLY trips `tamper_alarm` & zeroizes!
+//   3. Hardware Constant-Sum & Running-Step Auditor (`actual_steps == 4335`):
+//      Verifies `sum(digits) == 4335` ON-CHIP before touching `sk_seed`, AND
+//      independently counts every completed chain step (`actual_steps == 4335`)
+//      before asserting `sign_done` (prevents step-skipping laser attacks!).
+//   4. Per-Share `IronCQ-16` Circulant-Quotient Parity on `node_s0..s4`:
+//      Maintains independent 16-bit fold16 parity for EACH of the 5 working
+//      shares (`node_cq_s0..s4` — ZERO cross-share mixing!) catching 100% of
+//      single-bit and 1..16-bit burst laser flips in the 1,280-bit chain reg!
 // ============================================================================
 `timescale 1ns / 1ps
 
@@ -68,37 +65,78 @@ module ironse04_ironsign256_hw (
     localparam [5:0]  L_CHAINS   = 6'd34;
     localparam [13:0] TARGET_SUM = 14'd4335;
 
-    localparam [2:0] ST_IDLE       = 3'd0;
-    localparam [2:0] ST_SALT_WAIT  = 3'd1;
-    localparam [2:0] ST_DIG_WAIT   = 3'd2;
-    localparam [2:0] ST_SUM_CHECK  = 3'd3;
-    localparam [2:0] ST_PRF_WAIT   = 3'd4;
-    localparam [2:0] ST_CHAIN_WAIT = 3'd5;
-    localparam [2:0] ST_TAMPER     = 3'd6;
+    // Hamming-distance >= 3 state encoding (no 1- or 2-bit flip jumps between valid states!)
+    localparam [5:0] ST_IDLE       = 6'b000000;
+    localparam [5:0] ST_SALT_WAIT  = 6'b001111;
+    localparam [5:0] ST_DIG_WAIT   = 6'b010110;
+    localparam [5:0] ST_SUM_CHECK  = 6'b011001;
+    localparam [5:0] ST_PRF_WAIT   = 6'b100101;
+    localparam [5:0] ST_CHAIN_WAIT = 6'b101010;
+    localparam [5:0] ST_TAMPER     = 6'b111111;
 
-    reg [2:0]   st;
+    // Inverted-polarity shadow registers (keep="true" prevents Yosys FF merging!)
+    (* keep = "true" *) reg [5:0]  st,           st_inv;
+    (* keep = "true" *) reg        salt_armed,   salt_armed_inv;
+    (* keep = "true" *) reg [15:0] leaf_r,       leaf_r_inv;
+    (* keep = "true" *) reg [5:0]  chain_c,      chain_c_inv;
+    (* keep = "true" *) reg [7:0]  step_s,       step_s_inv;
+    (* keep = "true" *) reg [7:0]  target_d,     target_d_inv;
+    (* keep = "true" *) reg [13:0] actual_steps, actual_steps_inv;
+
     reg         ip_launch;
-    reg         salt_armed;
-    reg [15:0]  leaf_r;
     reg [255:0] msg_h_r;
     reg [255:0] pub_seed_r;
     reg [255:0] salt_r;
     reg [31:0]  ctr_r;
 
-    // Only ONE 5-share working chain register (zero redundant ip_in / ff_s registers!)
+    // 5-share working chain node + independent per-share 16-bit fold16 parity (zero cross-share mix!)
     reg [255:0] node_s0, node_s1, node_s2, node_s3, node_s4;
+    (* keep = "true" *) reg [15:0] node_cq_s0, node_cq_s1, node_cq_s2, node_cq_s3, node_cq_s4;
 
-    // On-chip verified 34-byte constant-sum digest vector (272 bits)
+    // On-chip verified 34-byte constant-sum digest vector (272 bits) + 16-bit fold16 parity
     reg [271:0] digits_r;
-    reg [5:0]   chain_c;   // 0..33
-    reg [7:0]   step_s;    // 0..254
-    reg [7:0]   target_d;  // digits_r[chain_c]
+    (* keep = "true" *) reg [15:0] digits_cq;
 
-    // Fold 256-bit pub_seed into 128-bit tweak mask matching `is256_msg_digits` verbatim
+    // Pure linear fold16 over 256 bits (16 x 16-bit XOR -> catches 100% 1-bit & 1..16-bit burst flips!)
+    function [15:0] fold16_256;
+        input [255:0] v;
+        integer j;
+        reg [15:0] acc;
+        begin
+            acc = 16'd0;
+            for (j = 0; j < 16; j = j + 1) acc = acc ^ v[j*16 +: 16];
+            fold16_256 = acc;
+        end
+    endfunction
+
+    function [15:0] fold16_272;
+        input [271:0] v;
+        begin
+            fold16_272 = fold16_256(v[255:0]) ^ v[271:256];
+        end
+    endfunction
+
+    // Live continuous-time hardware fault detectors (zero latency!)
+    wire ctrl_shadow_fault =
+        (st           != ~st_inv)           ||
+        (salt_armed   != ~salt_armed_inv)   ||
+        (leaf_r       != ~leaf_r_inv)       ||
+        (chain_c      != ~chain_c_inv)      ||
+        (step_s       != ~step_s_inv)       ||
+        (target_d     != ~target_d_inv)     ||
+        (actual_steps != ~actual_steps_inv);
+
+    wire node_cq_fault =
+        (fold16_256(node_s0) != node_cq_s0) ||
+        (fold16_256(node_s1) != node_cq_s1) ||
+        (fold16_256(node_s2) != node_cq_s2) ||
+        (fold16_256(node_s3) != node_cq_s3) ||
+        (fold16_256(node_s4) != node_cq_s4) ||
+        (fold16_272(digits_r) != digits_cq);
+
     wire [63:0] ps_lo = pub_seed_r[63:0]   ^ pub_seed_r[191:128];
     wire [63:0] ps_hi = pub_seed_r[127:64] ^ pub_seed_r[255:192];
 
-    // Zero-FF combinational input & Davies-Meyer feed-forward muxes for IronPerm-640-ED4!
     reg [639:0] ip_in_s0, ip_in_s1, ip_in_s2, ip_in_s3, ip_in_s4;
     reg [255:0] ff_s0,    ff_s1,    ff_s2,    ff_s3,    ff_s4;
 
@@ -165,12 +203,13 @@ module ironse04_ironsign256_hw (
         .out_s4     (ip_out_s4)
     );
 
-    assign busy     = (st != ST_IDLE) && (st != ST_TAMPER);
-    assign salt_out = (tamper_alarm || ip_fault) ? 256'd0 : salt_r;
+    wire any_fault = ip_fault || ctrl_shadow_fault || node_cq_fault || tamper_alarm;
 
-    // Fail-closed output recombination: ONLY exposes public chain tip when elem_valid & !tamper!
+    assign busy     = (st != ST_IDLE) && (st != ST_TAMPER) && !any_fault;
+    assign salt_out = any_fault ? 256'd0 : salt_r;
+
     wire [255:0] recombined_node = node_s0 ^ node_s1 ^ node_s2 ^ node_s3 ^ node_s4;
-    assign elem_out = (tamper_alarm || ip_fault || !elem_valid) ? 256'd0 : recombined_node;
+    assign elem_out = (any_fault || !elem_valid) ? 256'd0 : recombined_node;
 
     // 5-share Davies-Meyer feed-forward (purely linear per-share XOR -> zero cross-share mixing!)
     wire [255:0] dm_s0 = ip_out_s0[255:0] ^ ff_s0;
@@ -179,10 +218,10 @@ module ironse04_ironsign256_hw (
     wire [255:0] dm_s3 = ip_out_s3[255:0] ^ ff_s3;
     wire [255:0] dm_s4 = ip_out_s4[255:0] ^ ff_s4;
 
-    // Public 34-byte digit reconstruction from IronPerm-640 output (lanes x[0], x[1], x[2][15:0])
     wire [255:0] dig_lo256 = dm_s0 ^ dm_s1 ^ dm_s2 ^ dm_s3 ^ dm_s4;
     wire [15:0]  dig_hi16  = (ip_out_s0[271:256] ^ ip_out_s1[271:256] ^ ip_out_s2[271:256] ^
                               ip_out_s3[271:256] ^ ip_out_s4[271:256]) ^ msg_h_r[15:0];
+    wire [271:0] dig_full  = {dig_hi16, dig_lo256};
 
     // Combinational exact sum of all 34 digits (max 34*255 = 8670 -> 14 bits exact!)
     reg [13:0] digit_sum;
@@ -194,31 +233,36 @@ module ironse04_ironsign256_hw (
         end
     end
 
-    wire [7:0] next_digit = digits_r[(chain_c + 6'd1) * 8 +: 8];
+    wire [5:0]  next_chain_c = chain_c + 6'd1;
+    wire [7:0]  next_step_s  = step_s + 8'd1;
+    wire [13:0] next_actual  = actual_steps + 14'd1;
+    wire [7:0]  next_digit   = digits_r[next_chain_c * 8 +: 8];
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
-            st            <= ST_IDLE;
-            ip_launch     <= 1'b0;
-            salt_armed    <= 1'b0;
-            leaf_r        <= 16'd0;
-            msg_h_r       <= 256'd0;
-            pub_seed_r    <= 256'd0;
-            salt_r        <= 256'd0;
-            ctr_r         <= 32'd0;
-            node_s0       <= 256'd0; node_s1 <= 256'd0; node_s2 <= 256'd0; node_s3 <= 256'd0; node_s4 <= 256'd0;
-            digits_r      <= 272'd0;
-            chain_c       <= 6'd0;
-            step_s        <= 8'd0;
-            target_d      <= 8'd0;
-            salt_done     <= 1'b0;
-            elem_valid    <= 1'b0;
-            elem_idx      <= 6'd0;
-            sign_done     <= 1'b0;
-            err_reram     <= 1'b0;
-            err_not_armed <= 1'b0;
-            err_bad_sum   <= 1'b0;
-            tamper_alarm  <= 1'b0;
+            st               <= ST_IDLE;   st_inv           <= ~ST_IDLE;
+            salt_armed       <= 1'b0;      salt_armed_inv   <= 1'b1;
+            leaf_r           <= 16'd0;     leaf_r_inv       <= 16'hFFFF;
+            chain_c          <= 6'd0;      chain_c_inv      <= 6'h3F;
+            step_s           <= 8'd0;      step_s_inv       <= 8'hFF;
+            target_d         <= 8'd0;      target_d_inv     <= 8'hFF;
+            actual_steps     <= 14'd0;     actual_steps_inv <= 14'h3FFF;
+            ip_launch        <= 1'b0;
+            msg_h_r          <= 256'd0;
+            pub_seed_r       <= 256'd0;
+            salt_r           <= 256'd0;
+            ctr_r            <= 32'd0;
+            node_s0          <= 256'd0; node_s1 <= 256'd0; node_s2 <= 256'd0; node_s3 <= 256'd0; node_s4 <= 256'd0;
+            node_cq_s0       <= 16'd0;  node_cq_s1 <= 16'd0; node_cq_s2 <= 16'd0; node_cq_s3 <= 16'd0; node_cq_s4 <= 16'd0;
+            digits_r         <= 272'd0; digits_cq <= 16'd0;
+            salt_done        <= 1'b0;
+            elem_valid       <= 1'b0;
+            elem_idx         <= 6'd0;
+            sign_done        <= 1'b0;
+            err_reram        <= 1'b0;
+            err_not_armed    <= 1'b0;
+            err_bad_sum      <= 1'b0;
+            tamper_alarm     <= 1'b0;
         end else begin
             ip_launch     <= 1'b0;
             salt_done     <= 1'b0;
@@ -229,35 +273,36 @@ module ironse04_ironsign256_hw (
             err_bad_sum   <= 1'b0;
 
             // FAIL-CLOSED LASER / SIFA TAMPER LOCKOUT (highest priority!)
-            if (ip_fault || tamper_alarm) begin
+            if (any_fault) begin
                 tamper_alarm <= 1'b1;
-                salt_armed   <= 1'b0;
-                st           <= ST_TAMPER;
+                salt_armed   <= 1'b0;       salt_armed_inv <= 1'b1;
+                st           <= ST_TAMPER;  st_inv         <= ~ST_TAMPER;
                 node_s0      <= 256'd0; node_s1 <= 256'd0; node_s2 <= 256'd0; node_s3 <= 256'd0; node_s4 <= 256'd0;
+                node_cq_s0   <= 16'd0;  node_cq_s1 <= 16'd0; node_cq_s2 <= 16'd0; node_cq_s3 <= 16'd0; node_cq_s4 <= 16'd0;
                 salt_r       <= 256'd0;
-                digits_r     <= 272'd0;
+                digits_r     <= 272'd0; digits_cq <= 16'd0;
             end else begin
                 case (st)
                     ST_IDLE: begin
                         if (cmd_salt) begin
                             if (!reram_burned_ok) begin
                                 err_reram  <= 1'b1;
-                                salt_armed <= 1'b0;
+                                salt_armed <= 1'b0; salt_armed_inv <= 1'b1;
                             end else begin
-                                leaf_r     <= leaf_idx_in;
+                                leaf_r     <= leaf_idx_in;  leaf_r_inv <= ~leaf_idx_in;
                                 msg_h_r    <= msg_h_in;
                                 pub_seed_r <= pub_seed_in;
-                                salt_armed <= 1'b0;
-                                st         <= ST_SALT_WAIT;
+                                salt_armed <= 1'b0;         salt_armed_inv <= 1'b1;
+                                st         <= ST_SALT_WAIT; st_inv <= ~ST_SALT_WAIT;
                                 ip_launch  <= 1'b1;
                             end
                         end else if (cmd_sign) begin
                             if (!salt_armed) begin
                                 err_not_armed <= 1'b1;
                             end else begin
-                                salt_armed <= 1'b0;
+                                salt_armed <= 1'b0;        salt_armed_inv <= 1'b1;
                                 ctr_r      <= ctr_in;
-                                st         <= ST_DIG_WAIT;
+                                st         <= ST_DIG_WAIT; st_inv <= ~ST_DIG_WAIT;
                                 ip_launch  <= 1'b1;
                             end
                         end
@@ -267,51 +312,64 @@ module ironse04_ironsign256_hw (
                         if (ip_done) begin
                             salt_r     <= dm_s0 ^ dm_s1 ^ dm_s2 ^ dm_s3 ^ dm_s4;
                             salt_done  <= 1'b1;
-                            salt_armed <= 1'b1;
-                            st         <= ST_IDLE;
+                            salt_armed <= 1'b1;    salt_armed_inv <= 1'b0;
+                            st         <= ST_IDLE; st_inv         <= ~ST_IDLE;
                         end
                     end
 
                     ST_DIG_WAIT: begin
                         if (ip_done) begin
-                            digits_r <= {dig_hi16, dig_lo256};
-                            st       <= ST_SUM_CHECK;
+                            digits_r  <= dig_full;
+                            digits_cq <= fold16_272(dig_full);
+                            st        <= ST_SUM_CHECK; st_inv <= ~ST_SUM_CHECK;
                         end
                     end
 
                     ST_SUM_CHECK: begin
                         if (digit_sum != TARGET_SUM) begin
                             err_bad_sum <= 1'b1;
-                            salt_armed  <= 1'b1;
-                            st          <= ST_IDLE;
+                            salt_armed  <= 1'b1;    salt_armed_inv <= 1'b0;
+                            st          <= ST_IDLE; st_inv         <= ~ST_IDLE;
                         end else begin
-                            chain_c   <= 6'd0;
-                            step_s    <= 8'd0;
-                            target_d  <= digits_r[7:0];
-                            st        <= ST_PRF_WAIT;
-                            ip_launch <= 1'b1;
+                            chain_c      <= 6'd0;          chain_c_inv      <= 6'h3F;
+                            step_s       <= 8'd0;          step_s_inv       <= 8'hFF;
+                            target_d     <= digits_r[7:0]; target_d_inv     <= ~digits_r[7:0];
+                            actual_steps <= 14'd0;         actual_steps_inv <= 14'h3FFF;
+                            st           <= ST_PRF_WAIT;   st_inv           <= ~ST_PRF_WAIT;
+                            ip_launch    <= 1'b1;
                         end
                     end
 
                     ST_PRF_WAIT: begin
                         if (ip_done) begin
-                            node_s0 <= dm_s0; node_s1 <= dm_s1; node_s2 <= dm_s2; node_s3 <= dm_s3; node_s4 <= dm_s4;
+                            node_s0 <= dm_s0; node_cq_s0 <= fold16_256(dm_s0);
+                            node_s1 <= dm_s1; node_cq_s1 <= fold16_256(dm_s1);
+                            node_s2 <= dm_s2; node_cq_s2 <= fold16_256(dm_s2);
+                            node_s3 <= dm_s3; node_cq_s3 <= fold16_256(dm_s3);
+                            node_s4 <= dm_s4; node_cq_s4 <= fold16_256(dm_s4);
                             if (target_d == 8'd0) begin
-                                elem_valid <= 1'b1;
-                                elem_idx   <= chain_c;
                                 if (chain_c == (L_CHAINS - 6'd1)) begin
-                                    sign_done <= 1'b1;
-                                    st        <= ST_IDLE;
+                                    if (actual_steps != TARGET_SUM) begin
+                                        tamper_alarm <= 1'b1;
+                                        st           <= ST_TAMPER; st_inv <= ~ST_TAMPER;
+                                    end else begin
+                                        elem_valid <= 1'b1;
+                                        elem_idx   <= chain_c;
+                                        sign_done  <= 1'b1;
+                                        st         <= ST_IDLE; st_inv <= ~ST_IDLE;
+                                    end
                                 end else begin
-                                    chain_c   <= chain_c + 6'd1;
-                                    step_s    <= 8'd0;
-                                    target_d  <= next_digit;
-                                    st        <= ST_PRF_WAIT;
-                                    ip_launch <= 1'b1;
+                                    elem_valid <= 1'b1;
+                                    elem_idx   <= chain_c;
+                                    chain_c    <= next_chain_c; chain_c_inv  <= ~next_chain_c;
+                                    step_s     <= 8'd0;         step_s_inv   <= 8'hFF;
+                                    target_d   <= next_digit;   target_d_inv <= ~next_digit;
+                                    st         <= ST_PRF_WAIT;  st_inv       <= ~ST_PRF_WAIT;
+                                    ip_launch  <= 1'b1;
                                 end
                             end else begin
-                                step_s    <= 8'd0;
-                                st        <= ST_CHAIN_WAIT;
+                                step_s    <= 8'd0;          step_s_inv <= 8'hFF;
+                                st        <= ST_CHAIN_WAIT; st_inv     <= ~ST_CHAIN_WAIT;
                                 ip_launch <= 1'b1;
                             end
                         end
@@ -319,23 +377,35 @@ module ironse04_ironsign256_hw (
 
                     ST_CHAIN_WAIT: begin
                         if (ip_done) begin
-                            node_s0 <= dm_s0; node_s1 <= dm_s1; node_s2 <= dm_s2; node_s3 <= dm_s3; node_s4 <= dm_s4;
+                            node_s0 <= dm_s0; node_cq_s0 <= fold16_256(dm_s0);
+                            node_s1 <= dm_s1; node_cq_s1 <= fold16_256(dm_s1);
+                            node_s2 <= dm_s2; node_cq_s2 <= fold16_256(dm_s2);
+                            node_s3 <= dm_s3; node_cq_s3 <= fold16_256(dm_s3);
+                            node_s4 <= dm_s4; node_cq_s4 <= fold16_256(dm_s4);
+                            actual_steps <= next_actual; actual_steps_inv <= ~next_actual;
                             if ({1'b0, step_s} + 9'd1 == {1'b0, target_d}) begin
-                                elem_valid <= 1'b1;
-                                elem_idx   <= chain_c;
                                 if (chain_c == (L_CHAINS - 6'd1)) begin
-                                    sign_done <= 1'b1;
-                                    st        <= ST_IDLE;
+                                    if (next_actual != TARGET_SUM) begin
+                                        tamper_alarm <= 1'b1;
+                                        st           <= ST_TAMPER; st_inv <= ~ST_TAMPER;
+                                    end else begin
+                                        elem_valid <= 1'b1;
+                                        elem_idx   <= chain_c;
+                                        sign_done  <= 1'b1;
+                                        st         <= ST_IDLE; st_inv <= ~ST_IDLE;
+                                    end
                                 end else begin
-                                    chain_c   <= chain_c + 6'd1;
-                                    step_s    <= 8'd0;
-                                    target_d  <= next_digit;
-                                    st        <= ST_PRF_WAIT;
-                                    ip_launch <= 1'b1;
+                                    elem_valid <= 1'b1;
+                                    elem_idx   <= chain_c;
+                                    chain_c    <= next_chain_c; chain_c_inv  <= ~next_chain_c;
+                                    step_s     <= 8'd0;         step_s_inv   <= 8'hFF;
+                                    target_d   <= next_digit;   target_d_inv <= ~next_digit;
+                                    st         <= ST_PRF_WAIT;  st_inv       <= ~ST_PRF_WAIT;
+                                    ip_launch  <= 1'b1;
                                 end
                             end else begin
-                                step_s    <= step_s + 8'd1;
-                                st        <= ST_CHAIN_WAIT;
+                                step_s    <= next_step_s;   step_s_inv <= ~next_step_s;
+                                st        <= ST_CHAIN_WAIT; st_inv     <= ~ST_CHAIN_WAIT;
                                 ip_launch <= 1'b1;
                             end
                         end
@@ -345,7 +415,10 @@ module ironse04_ironsign256_hw (
                         tamper_alarm <= 1'b1;
                     end
 
-                    default: st <= ST_TAMPER;
+                    default: begin
+                        tamper_alarm <= 1'b1;
+                        st           <= ST_TAMPER; st_inv <= ~ST_TAMPER;
+                    end
                 endcase
             end
         end

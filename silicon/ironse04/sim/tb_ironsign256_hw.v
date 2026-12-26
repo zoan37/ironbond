@@ -272,10 +272,61 @@ module tb_ironsign256_hw;
             $display("[PASS] Test 6: LIVE LASER HIT on 5th share (`x2_s4[73]`) CAUGHT -> `tamper_alarm=1` & ALL 5 SHARES ZEROIZED!");
         end
 
+        // --------------------------------------------------------------------
+        // TEST 7: LIVE LASER ATTACK ON `salt_armed` (trying to force leaf reuse!)
+        // --------------------------------------------------------------------
+        rst_n = 0; repeat (4) @(posedge clk); rst_n = 1; repeat (3) @(posedge clk);
+        @(negedge clk);
+        force dut.salt_armed = 1'b1; // Glitch unarmed latch 0 -> 1!
+        @(posedge clk);
+        #1;
+        release dut.salt_armed;
+        repeat (3) @(posedge clk);
+        if (!tamper_alarm || dut.salt_armed !== 1'b0) begin
+            $display("[FAIL] Test 7: Laser glitch on salt_armed NOT caught! tamper=%0d", tamper_alarm);
+            errs = errs + 1;
+        end else begin
+            $display("[PASS] Test 7: LIVE LASER HIT on `salt_armed` (leaf-reuse attack!) CAUGHT -> `tamper_alarm=1`!");
+        end
+
+        // --------------------------------------------------------------------
+        // TEST 8: LIVE LASER ATTACK ON `node_s3[117]` (working 5-share chain reg!)
+        // --------------------------------------------------------------------
+        rst_n = 0; repeat (4) @(posedge clk); rst_n = 1; repeat (3) @(posedge clk);
+        @(negedge clk);
+        force dut.node_s3[117] = 1'b1; // Flip bit in share 3 of working chain register!
+        @(posedge clk);
+        #1;
+        release dut.node_s3[117];
+        repeat (3) @(posedge clk);
+        if (!tamper_alarm || dut.node_s3 !== 256'd0) begin
+            $display("[FAIL] Test 8: Laser glitch on node_s3[117] NOT caught! tamper=%0d", tamper_alarm);
+            errs = errs + 1;
+        end else begin
+            $display("[PASS] Test 8: LIVE LASER HIT on `node_s3[117]` (IronCQ-16 parity!) CAUGHT -> `tamper_alarm=1` & ZEROIZED!");
+        end
+
+        // --------------------------------------------------------------------
+        // TEST 9: LIVE LASER ATTACK ON `step_s[2]` (step-skipping attack!)
+        // --------------------------------------------------------------------
+        rst_n = 0; repeat (4) @(posedge clk); rst_n = 1; repeat (3) @(posedge clk);
+        @(negedge clk);
+        force dut.step_s[2] = 1'b1; // Glitch chain step counter to try skipping steps!
+        @(posedge clk);
+        #1;
+        release dut.step_s[2];
+        repeat (3) @(posedge clk);
+        if (!tamper_alarm) begin
+            $display("[FAIL] Test 9: Laser glitch on step_s[2] NOT caught! tamper=%0d", tamper_alarm);
+            errs = errs + 1;
+        end else begin
+            $display("[PASS] Test 9: LIVE LASER HIT on `step_s[2]` (step-skipping attack!) CAUGHT -> `tamper_alarm=1`!");
+        end
+
         if (errs == 0)
-            $display("=== IRONSIGN-256-HW VERILOG TB: 6 / 6 PASSED! ===");
+            $display("=== IRONSIGN-256-HW-ED4 VERILOG TB: 9 / 9 PASSED! ===");
         else
-            $display("=== IRONSIGN-256-HW VERILOG TB: %0d FAILED! ===", errs);
+            $display("=== IRONSIGN-256-HW-ED4 VERILOG TB: %0d FAILED! ===", errs);
         $finish;
     end
 endmodule
