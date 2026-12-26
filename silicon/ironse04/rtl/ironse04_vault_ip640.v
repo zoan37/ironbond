@@ -55,13 +55,13 @@ module ironse04_vault_ip640 (
     input  wire [254:0] bch_word_out,
 
     // SOLE Engine: d=3 4-Share `IronPerm-640 v2` (640-bit state = 512b cap + 128b rate!)
-    output reg          ip_start,
+    output wire         ip_start,
     output wire [3:0]   ip_num_rounds,
-    output reg          ip_load_state,
-    output reg  [639:0] ip_in_s0,
-    output reg  [639:0] ip_in_s1,
-    output reg  [639:0] ip_in_s2,
-    output reg  [639:0] ip_in_s3,
+    output wire         ip_load_state,
+    output wire [639:0] ip_in_s0,
+    output wire [639:0] ip_in_s1,
+    output wire [639:0] ip_in_s2,
+    output wire [639:0] ip_in_s3,
     input  wire         ip_busy,
     input  wire         ip_done,
     input  wire [639:0] ip_out_s0,
@@ -193,6 +193,28 @@ module ironse04_vault_ip640 (
         end
     end
 
+    // Zero-duplication combinational sponge loader (eliminates 2,560 redundant FFs & ~8,000 LUTs!)
+    wire         sp_init_fire   = (st == S_SP_INIT)   && (mask_cyc == 2'd2) && !any_tamper;
+    wire         sp_absorb_fire = (st == S_SP_ABSORB) && (mask_cyc == 2'd2) && !any_tamper;
+    wire         sp_sq_fire     = (st == S_SP_PERM)   && ip_done && (blk_idx + 3'd1 >= total_abs_blks) && !any_tamper;
+    wire [127:0] m3_init_w      = {rand_32b, rand_32b^32'h1357_9BDF, rand_32b^32'h2468_ACE0, rand_32b^32'hF0E1_D2C3};
+    wire [127:0] m3_abs_w       = {rand_32b, m3_q[127:32]};
+
+    assign ip_load_state = sp_init_fire | sp_absorb_fire;
+    assign ip_start      = sp_absorb_fire | sp_sq_fire;
+    assign ip_in_s0 = (st == S_SP_INIT)
+        ? {5{m1_q ^ m2_q ^ m3_init_w}}
+        : {ip_out_s0[639:128], ip_out_s0[127:0] ^ (cur_is_kdev ? cur_k0 : (cur_pub_blk ^ m1_q ^ m2_q ^ m3_abs_w))};
+    assign ip_in_s1 = (st == S_SP_INIT)
+        ? {5{m1_q}}
+        : {ip_out_s1[639:128], ip_out_s1[127:0] ^ (cur_is_kdev ? cur_k1 : m1_q)};
+    assign ip_in_s2 = (st == S_SP_INIT)
+        ? {5{m2_q}}
+        : {ip_out_s2[639:128], ip_out_s2[127:0] ^ (cur_is_kdev ? cur_k2 : m2_q)};
+    assign ip_in_s3 = (st == S_SP_INIT)
+        ? {5{m3_init_w}}
+        : {ip_out_s3[639:128], ip_out_s3[127:0] ^ (cur_is_kdev ? cur_k3 : m3_abs_w)};
+
     // Dual-rail constant-time PIN tag comparison
     wire [255:0] diff_pos = (sq_s0 ^ pin_tag_q) ^ sq_s1 ^ sq_s2 ^ sq_s3;
     wire [255:0] diff_neg = ~(sq_s0 ^ sq_s1 ^ sq_s2 ^ sq_s3) ^ (~pin_tag_q);
@@ -210,13 +232,10 @@ module ironse04_vault_ip640 (
             blk_idx <= 0; mask_cyc <= 0; m1_q <= 0; m2_q <= 0; m3_q <= 0;
             resp_valid <= 0; resp_status <= 0; resp_len <= 0; resp_data <= 0;
             puf_start <= 0; bch_start <= 0; bch_mode_decode <= 0;
-            ip_start <= 0; ip_load_state <= 0;
-            ip_in_s0 <= 0; ip_in_s1 <= 0; ip_in_s2 <= 0; ip_in_s3 <= 0;
             rr_cmd_provision <= 0; rr_cmd_spend <= 0; rr_cmd_replenish <= 0;
             rr_pin_ok_m <= 0; rr_pin_ok_s_n <= 1;
         end else begin
             resp_valid <= 0; puf_start <= 0; bch_start <= 0;
-            ip_start <= 0; ip_load_state <= 0;
             rr_cmd_provision <= 0; rr_cmd_spend <= 0; rr_cmd_replenish <= 0;
 
             if (any_tamper && st != S_TAMPER) begin
@@ -329,13 +348,8 @@ module ironse04_vault_ip640 (
                             m2_q <= {rand_32b, rand_32b^32'h5A5A_A5A5, rand_32b^32'hC3C3_3C3C, rand_32b^32'h9696_6969};
                             mask_cyc <= 2'd2;
                         end else begin
-                            ip_load_state <= 1;
-                            ip_in_s1 <= {5{m1_q}};
-                            ip_in_s2 <= {5{m2_q}};
-                            ip_in_s3 <= {5{{rand_32b, rand_32b^32'h1357_9BDF, rand_32b^32'h2468_ACE0, rand_32b^32'hF0E1_D2C3}}};
-                            ip_in_s0 <= {5{m1_q ^ m2_q ^ {rand_32b, rand_32b^32'h1357_9BDF, rand_32b^32'h2468_ACE0, rand_32b^32'hF0E1_D2C3}}};
-                            m3_q     <= {rand_32b, rand_32b^32'h1357_9BDF, rand_32b^32'h2468_ACE0, rand_32b^32'hF0E1_D2C3};
-                            blk_idx  <= 0; mask_cyc <= 0; st <= S_SP_ABSORB;
+                            m3_q    <= m3_init_w;
+                            blk_idx <= 0; mask_cyc <= 0; st <= S_SP_ABSORB;
                         end
                     end
 
@@ -346,20 +360,8 @@ module ironse04_vault_ip640 (
                         end else if (mask_cyc == 2'd1) begin
                             m2_q <= {rand_32b, m2_q[127:32]}; mask_cyc <= 2'd2;
                         end else begin
-                            ip_load_state <= 1;
-                            if (cur_is_kdev) begin
-                                ip_in_s0 <= {ip_out_s0[639:128], ip_out_s0[127:0] ^ cur_k0};
-                                ip_in_s1 <= {ip_out_s1[639:128], ip_out_s1[127:0] ^ cur_k1};
-                                ip_in_s2 <= {ip_out_s2[639:128], ip_out_s2[127:0] ^ cur_k2};
-                                ip_in_s3 <= {ip_out_s3[639:128], ip_out_s3[127:0] ^ cur_k3};
-                            end else begin
-                                ip_in_s0 <= {ip_out_s0[639:128], ip_out_s0[127:0] ^ cur_pub_blk ^ m1_q ^ m2_q ^ {rand_32b, m3_q[127:32]}};
-                                ip_in_s1 <= {ip_out_s1[639:128], ip_out_s1[127:0] ^ m1_q};
-                                ip_in_s2 <= {ip_out_s2[639:128], ip_out_s2[127:0] ^ m2_q};
-                                ip_in_s3 <= {ip_out_s3[639:128], ip_out_s3[127:0] ^ {rand_32b, m3_q[127:32]}};
-                            end
-                            m3_q <= {rand_32b, m3_q[127:32]}; mask_cyc <= 0;
-                            ip_start <= 1; st <= S_SP_PERM;
+                            m3_q <= m3_abs_w; mask_cyc <= 0;
+                            st   <= S_SP_PERM;
                         end
                     end
 
@@ -373,7 +375,7 @@ module ironse04_vault_ip640 (
                                 sq_s1[255:128] <= ip_out_s1[127:0];
                                 sq_s2[255:128] <= ip_out_s2[127:0];
                                 sq_s3[255:128] <= ip_out_s3[127:0];
-                                ip_start <= 1; st <= S_SP_SQUEEZE;
+                                st <= S_SP_SQUEEZE;
                             end
                         end
                     end

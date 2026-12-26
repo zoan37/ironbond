@@ -185,7 +185,7 @@ module ironse04_puf_256 (
 endmodule
 
 // ----------------------------------------------------------------------------
-// 3. Persistent 256-Cell HfOx ReRAM Array Emulation (Survives btn_s1 Reset!)
+// 3. Persistent 256-Cell HfOx ReRAM Array in Gowin BSRAM (Survives btn_s1!)
 // ----------------------------------------------------------------------------
 module ironse04_reram_phy (
     input  wire       clk,
@@ -199,32 +199,49 @@ module ironse04_reram_phy (
 );
     localparam [1:0] OP_NOP = 2'd0, OP_READ = 2'd1, OP_RESET = 2'd2, OP_SET = 2'd3;
 
-    // Non-volatile HfOx array: initialized to all-HRS (0) on bitstream load,
-    // intentionally NOT cleared by rst_n so power/button resets preserve exact PIN tries!
-    reg [255:0] nvm_lrs = 256'd0;
-    reg [7:0]   addr_q;
-    reg [1:0]   op_q;
-    reg         busy_q;
+    reg [1:0] op_q;
+    reg       busy_q;
+
+    wire start_op = rst_n && !busy_q && rr_req && !rr_ack && (rr_op != OP_NOP);
+    wire wr_en    = start_op && ((rr_op == OP_SET) || (rr_op == OP_RESET));
+    wire wr_val   = (rr_op == OP_SET);
+    wire [31:0] sp_do;
+
+    // Non-volatile HfOx emulation in native Gowin SP BSRAM (0-initialized on bitstream
+    // load; RESET tied to 0 so button/software resets preserve exact PIN try count!)
+    SP #(
+        .READ_MODE  (1'b0),
+        .WRITE_MODE (2'b00),
+        .BIT_WIDTH  (1),
+        .BLK_SEL    (3'b000),
+        .RESET_MODE ("SYNC")
+    ) u_bsram_reram (
+        .DO     (sp_do),
+        .DI     ({31'd0, wr_val}),
+        .BLKSEL (3'b000),
+        .AD     ({6'd0, rr_addr}),
+        .WRE    (wr_en),
+        .CLK    (clk),
+        .CE     (start_op),
+        .OCE    (1'b1),
+        .RESET  (1'b0)
+    );
 
     always @(posedge clk) begin
         if (!rst_n) begin
             rr_ack   <= 1'b0;
             rr_rdata <= 1'b0;
             busy_q   <= 1'b0;
-            addr_q   <= 8'd0;
             op_q     <= 2'd0;
         end else begin
             rr_ack <= 1'b0;
             if (!busy_q) begin
                 if (rr_req && !rr_ack && rr_op != OP_NOP) begin
                     busy_q <= 1'b1;
-                    addr_q <= rr_addr;
                     op_q   <= rr_op;
                 end
             end else begin
-                if (op_q == OP_SET)        nvm_lrs[addr_q] <= 1'b1;
-                else if (op_q == OP_RESET) nvm_lrs[addr_q] <= 1'b0;
-                rr_rdata <= (op_q == OP_SET) ? 1'b1 : (op_q == OP_RESET) ? 1'b0 : nvm_lrs[addr_q];
+                rr_rdata <= (op_q == OP_SET) ? 1'b1 : (op_q == OP_RESET) ? 1'b0 : sp_do[0];
                 rr_ack   <= 1'b1;
                 busy_q   <= 1'b0;
             end

@@ -56,13 +56,28 @@ module ironse04_ironperm640_d3 (
 
     assign busy = (fsm != ST_IDLE);
 
-    // 128-bit round constants (exact match to Python reference!)
+    // 128-bit round constants (exact match to Python reference; precomputed ROM saves 128b mult!)
     function [127:0] get_rc;
         input [3:0] r;
-        reg [127:0] mult;
         begin
-            mult = ({124'd0, r} + 128'd1) * 128'h517CC1B7_27220A95_C3C39696_87654321;
-            get_rc = 128'h9E3779B9_7F4A7C15_A5A5F0F0_12345678 ^ mult;
+            case (r)
+                4'd0 : get_rc = 128'hCF4BB80E586876806666666695511559;
+                4'd1 : get_rc = 128'h3CCEFAD7310E693E2222DDDD1CFED03A;
+                4'd2 : get_rc = 128'h6A413C9C0A2C63D4EEEF3333841B9F1B;
+                4'd3 : get_rc = 128'hDBC47F65E3C25642AAABAAAA0FA15AFC;
+                4'd4 : get_rc = 128'h0958B12ABCE048F977740000B6CE19DD;
+                4'd5 : get_rc = 128'h76DBF3F395864397333077773E6BC4BE;
+                4'd6 : get_rc = 128'hA45E35BB6EA4360DFFFCEEEDA1F0839F;
+                4'd7 : get_rc = 128'h15D17400465A28BBBBB94444291E4F70;
+                4'd8 : get_rc = 128'h4355B6C91F7823564445BBBAD0BB0A51;
+                4'd9 : get_rc = 128'hB0E8E89EF81E15CC000611115BC0C932;
+                4'd10: get_rc = 128'h1E6B2B67D13C087ACCC28887C36DB413;
+                4'd11: get_rc = 128'h4FEE6D2CAAD20310888EFFFE4A8B73F4;
+                4'd12: get_rc = 128'hBD62AFF583F0F58F554B5554F2103ED5;
+                4'd13: get_rc = 128'hEAE5E1BD5C96E8251117CCCB75BDFDB6;
+                4'd14: get_rc = 128'h5878200235B4E2D3DDD02221FCDAB897;
+                default: get_rc = 128'h89FB62CB0D6AD549999C999864606468;
+            endcase
         end
     endfunction
 
@@ -194,10 +209,37 @@ module ironse04_ironperm640_d3 (
         end
     endfunction
 
+`ifdef FPGA_LIGHT_D3
+    // Zero-precharged share-serial linear layer (7 cycles/round: s0 -> 0 -> s1 -> 0 -> s2 -> 0 -> s3)
+    // Eliminates 3x 640-bit combinational linear trees (~7,000 LUTs saved!) with zero cross-share transitions!
+    reg [2:0] diff_cyc;
+    wire [127:0] dl_x0 = (fsm != ST_DIFF || diff_cyc[0]) ? 128'd0 :
+                         (diff_cyc[2:1] == 2'd0) ? x0_s0 :
+                         (diff_cyc[2:1] == 2'd1) ? x0_s1 :
+                         (diff_cyc[2:1] == 2'd2) ? x0_s2 : x0_s3;
+    wire [127:0] dl_x1 = (fsm != ST_DIFF || diff_cyc[0]) ? 128'd0 :
+                         (diff_cyc[2:1] == 2'd0) ? x1_s0 :
+                         (diff_cyc[2:1] == 2'd1) ? x1_s1 :
+                         (diff_cyc[2:1] == 2'd2) ? x1_s2 : x1_s3;
+    wire [127:0] dl_x2 = (fsm != ST_DIFF || diff_cyc[0]) ? 128'd0 :
+                         (diff_cyc[2:1] == 2'd0) ? x2_s0 :
+                         (diff_cyc[2:1] == 2'd1) ? x2_s1 :
+                         (diff_cyc[2:1] == 2'd2) ? x2_s2 : x2_s3;
+    wire [127:0] dl_x3 = (fsm != ST_DIFF || diff_cyc[0]) ? 128'd0 :
+                         (diff_cyc[2:1] == 2'd0) ? x3_s0 :
+                         (diff_cyc[2:1] == 2'd1) ? x3_s1 :
+                         (diff_cyc[2:1] == 2'd2) ? x3_s2 : x3_s3;
+    wire [127:0] dl_x4 = (fsm != ST_DIFF || diff_cyc[0]) ? 128'd0 :
+                         (diff_cyc[2:1] == 2'd0) ? x4_s0 :
+                         (diff_cyc[2:1] == 2'd1) ? x4_s1 :
+                         (diff_cyc[2:1] == 2'd2) ? x4_s2 : x4_s3;
+    wire [639:0] diff_mux = linear_layer(dl_x0, dl_x1, dl_x2, dl_x3, dl_x4);
+`else
     wire [639:0] diff_s0 = linear_layer(x0_s0, x1_s0, x2_s0, x3_s0, x4_s0);
     wire [639:0] diff_s1 = linear_layer(x0_s1, x1_s1, x2_s1, x3_s1, x4_s1);
     wire [639:0] diff_s2 = linear_layer(x0_s2, x1_s2, x2_s2, x3_s2, x4_s2);
     wire [639:0] diff_s3 = linear_layer(x0_s3, x1_s3, x2_s3, x3_s3, x4_s3);
+`endif
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
@@ -206,6 +248,9 @@ module ironse04_ironperm640_d3 (
             rnd_idx   <= 4'd0;
             rnd_total <= 4'd12;
             bit_cnt   <= 8'd0;
+`ifdef FPGA_LIGHT_D3
+            diff_cyc  <= 3'd0;
+`endif
             d_s0 <= 5'd0; d_s1 <= 5'd0; d_s2 <= 5'd0; d_s3 <= 5'd0;
             x0_s0 <= 128'd0; x1_s0 <= 128'd0; x2_s0 <= 128'd0; x3_s0 <= 128'd0; x4_s0 <= 128'd0;
             x0_s1 <= 128'd0; x1_s1 <= 128'd0; x2_s1 <= 128'd0; x3_s1 <= 128'd0; x4_s1 <= 128'd0;
@@ -213,14 +258,14 @@ module ironse04_ironperm640_d3 (
             x0_s3 <= 128'd0; x1_s3 <= 128'd0; x2_s3 <= 128'd0; x3_s3 <= 128'd0; x4_s3 <= 128'd0;
         end else begin
             done <= 1'b0;
-            if (load_state) begin
-                {x4_s0, x3_s0, x2_s0, x1_s0, x0_s0} <= in_s0;
-                {x4_s1, x3_s1, x2_s1, x1_s1, x0_s1} <= in_s1;
-                {x4_s2, x3_s2, x2_s2, x1_s2, x0_s2} <= in_s2;
-                {x4_s3, x3_s3, x2_s3, x1_s3, x0_s3} <= in_s3;
-            end
             case (fsm)
                 ST_IDLE: begin
+                    if (load_state) begin
+                        {x4_s0, x3_s0, x2_s0, x1_s0, x0_s0} <= in_s0;
+                        {x4_s1, x3_s1, x2_s1, x1_s1, x0_s1} <= in_s1;
+                        {x4_s2, x3_s2, x2_s2, x1_s2, x0_s2} <= in_s2;
+                        {x4_s3, x3_s3, x2_s3, x1_s3, x0_s3} <= in_s3;
+                    end
                     if (start) begin
                         rnd_idx   <= 4'd0;
                         rnd_total <= (num_rounds == 4'd0) ? 4'd12 : num_rounds;
@@ -275,6 +320,27 @@ module ironse04_ironperm640_d3 (
                     end
                 end
                 ST_DIFF: begin
+`ifdef FPGA_LIGHT_D3
+                    case (diff_cyc)
+                        3'd0: {x4_s0, x3_s0, x2_s0, x1_s0, x0_s0} <= diff_mux;
+                        3'd2: {x4_s1, x3_s1, x2_s1, x1_s1, x0_s1} <= diff_mux;
+                        3'd4: {x4_s2, x3_s2, x2_s2, x1_s2, x0_s2} <= diff_mux;
+                        3'd6: {x4_s3, x3_s3, x2_s3, x1_s3, x0_s3} <= diff_mux;
+                        default: ;
+                    endcase
+                    if (diff_cyc == 3'd6) begin
+                        diff_cyc <= 3'd0;
+                        if (rnd_idx + 4'd1 == rnd_total) begin
+                            done <= 1'b1;
+                            fsm  <= ST_IDLE;
+                        end else begin
+                            rnd_idx <= rnd_idx + 4'd1;
+                            fsm     <= ST_SBOX;
+                        end
+                    end else begin
+                        diff_cyc <= diff_cyc + 3'd1;
+                    end
+`else
                     {x4_s0, x3_s0, x2_s0, x1_s0, x0_s0} <= diff_s0;
                     {x4_s1, x3_s1, x2_s1, x1_s1, x0_s1} <= diff_s1;
                     {x4_s2, x3_s2, x2_s2, x1_s2, x0_s2} <= diff_s2;
@@ -286,6 +352,7 @@ module ironse04_ironperm640_d3 (
                         rnd_idx <= rnd_idx + 4'd1;
                         fsm     <= ST_SBOX;
                     end
+`endif
                 end
                 default: fsm <= ST_IDLE;
             endcase
