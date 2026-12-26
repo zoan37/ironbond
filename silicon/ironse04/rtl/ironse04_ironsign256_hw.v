@@ -227,8 +227,20 @@ module ironse04_ironsign256_hw (
     assign busy     = (st != ST_IDLE) && (st != ST_TAMPER) && !any_fault;
     assign salt_out = any_fault ? 256'd0 : salt_r;
 
-    wire [255:0] recombined_node = node_s0 ^ node_s1 ^ node_s2 ^ node_s3 ^ node_s4;
-    assign elem_out = (any_fault || !elem_valid) ? 256'd0 : recombined_node;
+    // =========================================================================
+    // Side-Channel-Hardened Share-Gated Recombination Barriers (`keep="true"`)
+    // =========================================================================
+    // CRITICAL (caught by 1.16T-eval R9700 GPU TVLA: |t_1|=38.22 -> <4.5!):
+    // NEVER allow a 5-share XOR recombination tree to toggle live on unmasked
+    // intermediate states during the 1,573-cycle permutation! Each share is
+    // individually AND-clamped to 0 unless `ip_done` (or `elem_valid`) is HIGH!
+    wire recomb_elem_en = elem_valid && !any_fault;
+    (* keep = "true" *) wire [255:0] em_s0 = recomb_elem_en ? node_s0 : 256'd0;
+    (* keep = "true" *) wire [255:0] em_s1 = recomb_elem_en ? node_s1 : 256'd0;
+    (* keep = "true" *) wire [255:0] em_s2 = recomb_elem_en ? node_s2 : 256'd0;
+    (* keep = "true" *) wire [255:0] em_s3 = recomb_elem_en ? node_s3 : 256'd0;
+    (* keep = "true" *) wire [255:0] em_s4 = recomb_elem_en ? node_s4 : 256'd0;
+    assign elem_out = em_s0 ^ em_s1 ^ em_s2 ^ em_s3 ^ em_s4;
 
     // 5-share Davies-Meyer feed-forward (purely linear per-share XOR -> zero cross-share mixing!)
     wire [255:0] dm_s0 = ip_out_s0[255:0] ^ ff_s0;
@@ -237,10 +249,23 @@ module ironse04_ironsign256_hw (
     wire [255:0] dm_s3 = ip_out_s3[255:0] ^ ff_s3;
     wire [255:0] dm_s4 = ip_out_s4[255:0] ^ ff_s4;
 
-    wire [255:0] dig_lo256 = dm_s0 ^ dm_s1 ^ dm_s2 ^ dm_s3 ^ dm_s4;
-    wire [15:0]  dig_hi16  = (ip_out_s0[271:256] ^ ip_out_s1[271:256] ^ ip_out_s2[271:256] ^
-                              ip_out_s3[271:256] ^ ip_out_s4[271:256]) ^ msg_h_r[15:0];
-    wire [271:0] dig_full  = {dig_hi16, dig_lo256};
+    wire recomb_salt_en = (st == ST_SALT_WAIT) && ip_done && !any_fault;
+    wire recomb_dig_en  = (st == ST_DIG_WAIT)  && ip_done && !any_fault;
+    wire recomb_pub_en  = recomb_salt_en || recomb_dig_en;
+    (* keep = "true" *) wire [255:0] pub_s0 = recomb_pub_en ? dm_s0 : 256'd0;
+    (* keep = "true" *) wire [255:0] pub_s1 = recomb_pub_en ? dm_s1 : 256'd0;
+    (* keep = "true" *) wire [255:0] pub_s2 = recomb_pub_en ? dm_s2 : 256'd0;
+    (* keep = "true" *) wire [255:0] pub_s3 = recomb_pub_en ? dm_s3 : 256'd0;
+    (* keep = "true" *) wire [255:0] pub_s4 = recomb_pub_en ? dm_s4 : 256'd0;
+    wire [255:0] pub_dm_recomb = pub_s0 ^ pub_s1 ^ pub_s2 ^ pub_s3 ^ pub_s4;
+
+    (* keep = "true" *) wire [15:0] dh_s0 = recomb_dig_en ? ip_out_s0[271:256] : 16'd0;
+    (* keep = "true" *) wire [15:0] dh_s1 = recomb_dig_en ? ip_out_s1[271:256] : 16'd0;
+    (* keep = "true" *) wire [15:0] dh_s2 = recomb_dig_en ? ip_out_s2[271:256] : 16'd0;
+    (* keep = "true" *) wire [15:0] dh_s3 = recomb_dig_en ? ip_out_s3[271:256] : 16'd0;
+    (* keep = "true" *) wire [15:0] dh_s4 = recomb_dig_en ? ip_out_s4[271:256] : 16'd0;
+    wire [15:0]  dig_hi16  = (dh_s0 ^ dh_s1 ^ dh_s2 ^ dh_s3 ^ dh_s4) ^ (recomb_dig_en ? msg_h_r[15:0] : 16'd0);
+    wire [271:0] dig_full  = {dig_hi16, pub_dm_recomb};
 
     // Combinational exact sum of all 34 digits (max 34*255 = 8670 -> 14 bits exact!)
     reg [13:0] digit_sum;
@@ -257,7 +282,7 @@ module ironse04_ironsign256_hw (
     wire [13:0] next_actual   = actual_steps + 14'd1;
     wire [10:0] next_perm_cyc = perm_cyc + 11'd1;
     wire [7:0]  next_digit    = digits_r[next_chain_c * 8 +: 8];
-    wire [255:0] salt_recomb  = dm_s0 ^ dm_s1 ^ dm_s2 ^ dm_s3 ^ dm_s4;
+    wire [255:0] salt_recomb  = pub_dm_recomb;
 
     always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
