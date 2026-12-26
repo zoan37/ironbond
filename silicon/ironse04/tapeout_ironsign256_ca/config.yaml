@@ -1,0 +1,23 @@
+DESIGN_NAME: ironse05_ironsign256_ca_chip
+VERILOG_FILES:
+  - /work/rtl/ironse04_dom_and_d3.v
+  - /work/rtl/ironse04_trng_prng.v
+  - /work/rtl/ironse04_ironca640_v2_d3_ed.v
+  - /work/rtl/ironse05_ironsign256_ca.v
+  - /work/rtl/ironse05_ironsign256_ca_chip.v
+CLOCK_PORT: clk
+CLOCK_PERIOD: 25.0
+FP_SIZING: absolute
+DIE_AREA: [0, 0, 1550, 1550]
+PL_TARGET_DENSITY_PCT: 32
+GPL_CELL_PADDING: 2
+DPL_CELL_PADDING: 2
+PNR_SDC_FILE: /work/tapeout_ironsign256_ca/base.sdc
+SIGNOFF_SDC_FILE: /work/tapeout_ironsign256_ca/base.sdc
+GRT_ALLOW_CONGESTION: false
+GRT_ANTENNA_REPAIR_ITERS: 6
+DRT_ANTENNA_REPAIR_ITERS: 6
+RUN_MAGIC_DRC: true
+RUN_KLAYOUT_DRC: true
+RUN_KLAYOUT_XOR: true
+RUN_LVS: true
