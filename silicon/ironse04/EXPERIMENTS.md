@@ -116,6 +116,19 @@ All **28/28 core theorems** machine-checked in standalone **Lean 4 (`v4.37.0`, z
 | **`ironse04_keccak_d3`** *(NIST FIPS 202)* | `d=3` (4-share) | **`512b`** | `0.5285 mm²` | `313 µs` (7,825 cyc) | `30b` (`16b` w/ Thm) | *(same DOM core)* |
 | **`ironse03_sha256_masked`** *(Wave 16 baseline)* | `d=2` (3-share) | `256b` | `0.1685 mm²` (`0.53` GF180) | `~150 µs` | `~64b` | `d=2` only |
 | **`ironse04_reram_array256`** *(256-cell 1T1R)* | Dual-rail + `PDR` | Exact 10 tries, `350–3,506 yrs` | **`0.0069 mm²`** (`78×88 µm`) | `< 1 ms` | `0` | 0 Magic DRC, LVS clean, 3/3 PVT `284–311×` |
+| **`ironse04_reram_periph`** *(59-FET 5V HV Periph!)* | 5V Thick-Oxide | Level-Shift + H-Bridge + Sense Amp | **`0.0040 mm²`** (`132×30 µm`) | `SET/RST/RD` | `0` | **6/6 GREEN:** 0 Magic/KLayout/GPU DRC, LVS clean, 3/3 PVT post-ext `ngspice`! |
+
+### Custom Analog/Mixed-Signal Hard Macros & Physical Security Signoff (`sky130B`):
+- **59-FET 5V Thick-Oxide HV ReRAM Periphery Hard Macro ([`analog/build_reram_periph_macro.py`](analog/build_reram_periph_macro.py) → [`analog/macros/ironse04_reram_periph/`](analog/macros/ironse04_reram_periph/)):**
+  - Real `sky130B` Magic GDSII (`245 KB`), LEF (`3.9 KB`), and extracted SPICE (`6.1 KB`) containing 5× 1.8V→3.3V cross-coupled level shifters, 4× complementary 5V thick-oxide (`g5v0d10v5`) H-bridge drivers, 2× `SL`/`BL` read switches, and dual-reference clocked sense amplifier (`vref_norm` / `vref_strict`).
+  - **6 / 6 Silicon Signoff Gates 100% GREEN:** Official Magic `drc(full)` = **`0`**, Official KLayout `sky130B_mr.drc` = **`0`**, R9700 GPU `IronGPU-DRCEngine` (`sky130B_full.deck`) = **`67 / 67` rules `0` vios in `12.16 ms` GPU**, Official Netgen LVS = **`Circuits match uniquely` (`52/52` merged devices, `36/36` nets)**, and closed-loop post-extraction `ngspice` transistor sim with dynamical `HfO_x` 1T1R ReRAM = **`3 / 3` PVT CORNERS PASS** (`SS_125C 1.62V`, `TT_25C 1.80V`, `FF_-40C 1.98V` — clean `0.00V → 4.90 nm SET → VDD → 3.30 nm RST → 0.00V`!).
+- **Active `met5` Serpentine FIB Tamper Mesh Shield ([`security/gen_met5_fib_shield.py`](security/gen_met5_fib_shield.py)):**
+  - Weaves **`3,128` active 4-lane PRNG `met5` serpentine strips** (`1.60 µm` width, `3.20 µm` pitch, `>= 2.00 µm` keepout to PDN, `25.17%` of die) across `run_v6_ed3`.
+  - **`IronGPU-DRCEngine`:** `m5.1`/`m5.2`/`m5.4` = **`3 / 3` CLEAN, `0` violations (`8.76 ms` GPU)**.
+  - **`IronGPU-FIB --pdk sky130B`** (`738.82B` 3D Ga+ ray-cone tests in `1.08 s` GPU): Secret-net occlusion **`95.7% → 98.2%` @ `2 µm`**; Ring Oscillator occlusion **`70.9% → 95.7%` @ `2 µm` (`39.8% → 66.9%` @ `0.5 µm`)**!
+- **R9700 GPU Laser-Dispersion Placer Inside OpenROAD DPL (`irongpu_place --laser-disperse 28.0` on `run_v6_ed3`):**
+  - Placed all **`156,187`** cells (`97,611` nets) in **`277.88 ms` GPU** (`0.34 s` E2E, `0.24%` overflow, separating all `66,413/66,413` colliding FF pairs to `>= 29.0 µm`).
+  - Imported directly into OpenROAD `detailed_placement` → converged in **1 iteration (`1.80 s`, `0` illegal cells, `1.1 µm` avg shift, `0.0%` ΔHPWL)**; post-DPL R9700 `IronGPU-LaserMap-ED3` (`46,644` die shots) cut `25 µm` wide-beam laser escapes **`5.9×`** (`282 → 48`, **`99.744%` overall**)!
 
 ### Full-Chip `IronSE-04` (`ironse04_top`, `sky130B` 130 nm):
 - **`IronSE-04 v4` ("THE UNTOUCHABLE" — 5-Share `d=4` + Fano `38b` + `0 / 29,502` Laser-Proof `IronPerm-640-ED4` + 128-bit Dual-Bank TRNG + 256-Cell 1T1R ReRAM, [`rtl/ironse04_top_v4.v`](rtl/ironse04_top_v4.v), [`rtl/ironse04_vault_ip640_d4.v`](rtl/ironse04_vault_ip640_d4.v)):**

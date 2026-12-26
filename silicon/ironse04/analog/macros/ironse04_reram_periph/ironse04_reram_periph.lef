@@ -1,0 +1,173 @@
+VERSION 5.7 ;
+  NOWIREEXTENSIONATPIN ON ;
+  DIVIDERCHAR "/" ;
+  BUSBITCHARS "[]" ;
+MACRO ironse04_reram_periph
+  CLASS BLOCK ;
+  FOREIGN ironse04_reram_periph ;
+  ORIGIN 0.000 0.000 ;
+  SIZE 984.000 BY 121.600 ;
+  PIN bl
+    ANTENNADIFFAREA 13.920000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 27.840 384.965 28.160 ;
+    END
+  END bl
+  PIN bl_sa
+    ANTENNADIFFAREA 5.800000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 28.640 60.865 28.960 ;
+    END
+  END bl_sa
+  PIN dout_l
+    ANTENNADIFFAREA 0.870000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 29.440 136.690 29.760 ;
+    END
+  END dout_l
+  PIN dout_s
+    ANTENNADIFFAREA 0.870000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 30.240 96.690 30.560 ;
+    END
+  END dout_s
+  PIN en_rd
+    ANTENNAGATEAREA 4.450000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 31.040 10.040 31.360 ;
+    END
+  END en_rd
+  PIN en_rst
+    ANTENNAGATEAREA 4.450000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 31.840 42.040 32.160 ;
+    END
+  END en_rst
+  PIN en_set
+    ANTENNAGATEAREA 4.450000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 32.640 26.040 32.960 ;
+    END
+  END en_set
+  PIN g_cl
+    ANTENNAGATEAREA 2.000000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 33.440 58.215 33.760 ;
+    END
+  END g_cl
+  PIN gnd
+    ANTENNADIFFAREA 176.982391 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 34.240 11.340 34.560 ;
+    END
+  END gnd
+  PIN nl_cmp
+    ANTENNAGATEAREA 0.450000 ;
+    ANTENNADIFFAREA 1.160000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 47.840 113.115 48.160 ;
+    END
+  END nl_cmp
+  PIN ns_cmp
+    ANTENNAGATEAREA 0.450000 ;
+    ANTENNADIFFAREA 1.160000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 49.440 73.115 49.760 ;
+    END
+  END ns_cmp
+  PIN sl
+    ANTENNADIFFAREA 17.400000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 51.040 432.965 51.360 ;
+    END
+  END sl
+  PIN vdd
+    ANTENNADIFFAREA 27.073000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 51.840 19.340 52.160 ;
+    END
+  END vdd
+  PIN vpp
+    ANTENNADIFFAREA 117.739998 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 52.640 171.865 52.960 ;
+    END
+  END vpp
+  PIN vrst
+    ANTENNADIFFAREA 5.800000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 53.440 436.965 53.760 ;
+    END
+  END vrst
+  PIN vset
+    ANTENNADIFFAREA 6.960000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 54.240 348.965 54.560 ;
+    END
+  END vset
+  PIN vwl_set
+    ANTENNADIFFAREA 4.640000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 55.040 356.975 55.360 ;
+    END
+  END vwl_set
+  PIN wl
+    ANTENNADIFFAREA 10.440000 ;
+    PORT
+      LAYER met2 ;
+        RECT 0.000 55.840 344.965 56.160 ;
+    END
+  END wl
+  OBS
+      LAYER nwell ;
+        RECT 9.735 13.525 476.475 26.145 ;
+      LAYER li1 ;
+        RECT 9.915 13.915 476.235 25.755 ;
+      LAYER met1 ;
+        RECT 10.360 13.840 475.680 25.175 ;
+      LAYER met2 ;
+        RECT 345.245 55.640 477.295 56.200 ;
+        RECT 357.255 54.760 477.295 55.640 ;
+        RECT 349.245 54.040 477.295 54.760 ;
+        RECT 437.245 53.160 477.295 54.040 ;
+        RECT 172.145 52.360 477.295 53.160 ;
+        RECT 19.620 51.640 477.295 52.360 ;
+        RECT 433.245 50.760 477.295 51.640 ;
+        RECT 8.570 50.040 477.295 50.760 ;
+        RECT 73.395 49.160 477.295 50.040 ;
+        RECT 8.570 48.440 477.295 49.160 ;
+        RECT 113.395 47.560 477.295 48.440 ;
+        RECT 8.570 34.840 477.295 47.560 ;
+        RECT 11.620 34.040 477.295 34.840 ;
+        RECT 58.495 33.160 477.295 34.040 ;
+        RECT 26.320 32.440 477.295 33.160 ;
+        RECT 42.320 31.560 477.295 32.440 ;
+        RECT 10.320 30.840 477.295 31.560 ;
+        RECT 96.970 30.040 477.295 30.840 ;
+        RECT 136.970 29.160 477.295 30.040 ;
+        RECT 61.145 28.440 477.295 29.160 ;
+        RECT 385.245 27.560 477.295 28.440 ;
+        RECT 8.570 13.800 477.295 27.560 ;
+      LAYER met3 ;
+        RECT 8.590 13.800 477.275 56.200 ;
+  END
+END ironse04_reram_periph
+END LIBRARY
+
