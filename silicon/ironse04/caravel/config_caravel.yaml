@@ -63,7 +63,7 @@ MACROS:
       - /work/caravel/runs/run_bridge/final/spice/ironse04_caravel_bridge.spice
     instances:
       u_bridge:
-        location: [1242.0, 136.0]
+        location: [1196.0, 136.0]
         orientation: N
 
   ironse04_top:
