@@ -256,6 +256,7 @@ typedef struct {
     unsigned tree_h;
     uint32_t num_leaves;
     uint32_t nvm_idx;        /* Write-Before-Sign ReRAM monotonic leaf counter */
+    uint32_t nvm_end;        /* Exclusive end of active AirGap-16 generation subtree */
     uint8_t  sk_seed[32];
     uint8_t  pub_seed[32];
     uint8_t  root[32];
@@ -275,6 +276,7 @@ static inline void ironsign_keygen(
     ctx->tree_h = tree_h;
     ctx->num_leaves = n;
     ctx->nvm_idx = 0u;
+    ctx->nvm_end = n;
     memcpy(ctx->sk_seed, sk_seed, 32u);
     memcpy(ctx->pub_seed, pub_seed, 32u);
     ctx->nodes = nodes_buf;
@@ -302,9 +304,31 @@ static inline void ironsign_keygen(
 }
 
 /*
+ * AirGap-16 Zero-Collision Seed-Phrase Backup Recovery:
+ * Partitions the 2^H tree into `1 << gen_bits` disjoint recovery subtrees
+ * (e.g. gen_bits=4 on H=16 -> 16 hardware generations x 4,096 sigs each = 65,536).
+ * Restoring the 24-word seed on a replacement wallet with `gen + 1` guarantees
+ * ZERO leaf collision even 100% air-gapped with zero blockchain sync!
+ * Returns 0 on success, -1 if parameters invalid.
+ */
+static inline int ironsign_airgap_select(
+    ironsign_ctx_t *ctx,
+    unsigned gen_bits,
+    uint32_t gen_id
+) {
+    if (gen_bits > ctx->tree_h) return -1;
+    uint32_t num_gens = 1u << gen_bits;
+    if (gen_id >= num_gens) return -1;
+    uint32_t sub_size = ctx->num_leaves >> gen_bits;
+    ctx->nvm_idx = gen_id * sub_size;
+    ctx->nvm_end = (gen_id + 1u) * sub_size;
+    return 0;
+}
+
+/*
  * Sign message M using Write-Before-Sign monotonic counter `ctx->nvm_idx`.
  * Returns 0 on success (writes `ironsign_sig_bytes(ctx->tree_h)` bytes to `sig`),
- * or -1 if key exhausted or `reram_write_ok == 0` (fail-closed!).
+ * or -1 if key/generation exhausted or `reram_write_ok == 0` (fail-closed!).
  * Optional `out_grind_iters` returns exact grind count for benchmarking.
  */
 static inline int ironsign_sign(
@@ -315,7 +339,7 @@ static inline int ironsign_sign(
     int reram_write_ok,
     uint32_t *out_grind_iters
 ) {
-    if (ctx->nvm_idx >= ctx->num_leaves || !reram_write_ok) {
+    if (ctx->nvm_idx >= ctx->nvm_end || ctx->nvm_idx >= ctx->num_leaves || !reram_write_ok) {
         return -1; /* Fail-closed: exhausted OR ReRAM burn failed -> NEVER emit signature! */
     }
     /* Write-Before-Sign: advance monotonic ReRAM counter BEFORE computing/releasing signature! */

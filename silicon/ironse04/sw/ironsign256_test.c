@@ -152,6 +152,27 @@ int main(void) {
     printf("  [%s] Test 10: Wrong public key rejected\n", ok10 ? "PASS" : "FAIL");
     if (ok10) pass++;
 
+    /* Test 11: AirGap-16 zero-collision recovery generations under the EXACT SAME 64B PK! */
+    total++;
+    int ok11 = 1;
+    uint32_t seen_leaves[32] = {0};
+    for (uint32_t gen = 0; gen < 4u; gen++) {
+        /* 4 recovery generations x 8 leaves each = 32 leaves in H=5 tree */
+        if (ironsign_airgap_select(&ctx, 2u, gen) != 0) ok11 = 0;
+        for (uint32_t k = 0; k < 8u; k++) {
+            if (ironsign_sign(&ctx, sig, (const uint8_t *)last_msg, last_len, 1, NULL) != 0) ok11 = 0;
+            uint32_t lf = is256_load_le32(sig);
+            if (lf >= N_LEAVES || seen_leaves[lf]) ok11 = 0;
+            seen_leaves[lf] = 1u;
+            if (ironsign_verify(pk, sig, sig_sz, TREE_H, (const uint8_t *)last_msg, last_len) != 0) ok11 = 0;
+        }
+        /* 9th sign in same generation MUST fail closed before crossing into gen+1! */
+        if (ironsign_sign(&ctx, sig, (const uint8_t *)last_msg, last_len, 1, NULL) == 0) ok11 = 0;
+    }
+    printf("  [%s] Test 11: AirGap recovery generations (4x8 disjoint subtrees, same 64B PK, fail-closed boundary)\n",
+           ok11 ? "PASS" : "FAIL");
+    if (ok11) pass++;
+
     printf("============================================================================\n");
     printf("  IRONSIGN-256 C99 RESULT: %d / %d PASSED!\n", pass, total);
     printf("============================================================================\n");

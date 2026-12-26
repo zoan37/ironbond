@@ -197,4 +197,43 @@ theorem reram_write_before_sign_no_reuse (maxLeaves : Nat) (evs : List HwEvent) 
     cases hx
   exact (hwRun_preserves_inv _ evs h0).2
 
+-- =============================================================================
+-- 5. AirGap-16 Zero-Collision Seed-Phrase Backup Recovery (Disjoint Subtrees!)
+-- =============================================================================
+
+/-- Maps `(recovery_gen, local_idx)` into a global leaf index inside a `2^H` tree
+    using `gen_bits` generation bits and `sub_size = 2^(H - gen_bits)` leaves per
+    hardware replacement generation (e.g. 16 generations × 4,096 sigs = 65,536). -/
+def airgapLeafIdx (subSize gen localIdx : Nat) : Nat :=
+  gen * subSize + localIdx
+
+/-- Theorem 5a (AirGap-16 Zero-Collision Recovery):
+    Two replacement hardware wallets restored from the same 24-word seed phrase
+    with distinct recovery generations (`g1 ≠ g2`) NEVER collide on any one-time
+    leaf index, even 100% air-gapped with zero blockchain rescan! -/
+theorem airgap_gen_disjoint (subSize g1 g2 l1 l2 : Nat)
+    (hl1 : l1 < subSize) (hl2 : l2 < subSize) (hne : g1 ≠ g2) :
+    airgapLeafIdx subSize g1 l1 ≠ airgapLeafIdx subSize g2 l2 := by
+  unfold airgapLeafIdx
+  intro heq
+  have hlt_or_gt : g1 < g2 ∨ g2 < g1 := Nat.lt_or_gt_of_ne hne
+  rcases hlt_or_gt with hlt | hgt
+  · have h1 : (g1 + 1) * subSize ≤ g2 * subSize := Nat.mul_le_mul_right subSize hlt
+    rw [Nat.add_mul, Nat.one_mul] at h1
+    omega
+  · have h2 : (g2 + 1) * subSize ≤ g1 * subSize := Nat.mul_le_mul_right subSize hgt
+    rw [Nat.add_mul, Nat.one_mul] at h2
+    omega
+
+/-- Theorem 5b (AirGap-16 Exact Tree Bounds):
+    Every leaf `(gen, localIdx)` with `gen < numGens` and `localIdx < subSize`
+    fits strictly inside the single `64 B` Merkle tree of size `numGens * subSize`. -/
+theorem airgap_idx_in_bounds (numGens subSize gen localIdx : Nat)
+    (hg : gen < numGens) (hl : localIdx < subSize) :
+    airgapLeafIdx subSize gen localIdx < numGens * subSize := by
+  unfold airgapLeafIdx
+  have h1 : (gen + 1) * subSize ≤ numGens * subSize := Nat.mul_le_mul_right subSize hg
+  rw [Nat.add_mul, Nat.one_mul] at h1
+  omega
+
 end IronSign
