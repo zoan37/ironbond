@@ -450,3 +450,14 @@ Replaced Zcash Orchard / Namada MASP / Penumbra's Shor-broken elliptic-curve Ped
     1. **Counterfeit Asset Swap** (`Burn 1 sUSDC → Mint 1 sBTC`, raw amounts match `1 == 1`!) → **`REJECTED (ASSET COUNTERFEIT CAUGHT!)`**
     2. **Silent Inflation** (`+1 sBTC` on atomic swap!) → **`REJECTED (INFLATION CAUGHT!)`**
     3. **Modulo-`P` Wraparound** (`out0 = P - 1 sBTC`) → **`REJECTED (60b OVERFLOW CAUGHT!)`**
+
+
+### 44. `IronSE-05` Core (`IronCA-640-v2-D3-ED`) — Zero-Global-Wire, 2-Cycle Even/Odd Split, 4-Share 3-SNI + Exact Algebraic Column-Parity Homomorphism Laser-Proof Core!
+
+Upgraded our silicon secure element architecture from Gen-1 global-wire `IronPerm-640-ED4` (`0.407 mm²`, `4,537` FFs, 38b TRNG/cyc, heavy global routing congestion) to **Gen-2 `IronSE-05` (`IronCA-640-v2-D3-ED`)**:
+- **Algebraic Column-Parity Homomorphism Discovery & Lean 4 Machine-Checked Proofs ([`research/lean/IronSE05Theorems.lean`](research/lean/IronSE05Theorems.lean), `7` theorems in `0.48 s`, `0` errors, `0` warnings, `0 sorry`):**
+  - Proved via `bv_decide` over all `2^{20} = 1,048,576` `2×2` plaquettes (`h_mds_col_parity_homomorphism`) that under `H(1, 2, 16, 18)` over $\mathbb{F}_{2^5}$, **`m2` cancels identically** in the vertical column sum, making the 80-bit column-parity vector an **exact self-inverse algebraic homomorphism** (`P'[c] = P[c] ⊕ m16(P[c] ⊕ P[c ⊕ 1])`, `40` XORs per share!) of the entire 640-bit Double-Margolus diffusion layer (`col_parity_map_involutory`).
+  - Proved 100% single-cell/single-bit fault visibility (`single_bit_fault_always_changes_col_parity`) and verified all 5 states of the 6-bit FSM codebook `{000000, 000111, 011001, 101010, 111111}` have pairwise Hamming distance `≥ 3` (`hd3_fsm_all_pairs_distance_ge_3`).
+- **2-Cycle Even/Odd Split RTL ([`rtl/ironse04_ironca640_v2_d3_ed.v`](rtl/ironse04_ironca640_v2_d3_ed.v)):** Instantiates `even_mds_layer` **once per share** (time-shared Even → Odd across 2 cycles = `1,573` cycles total, `50%` fewer diffusion gates, `2×` shorter critical path, zero cross-share wire sharing) + dual-rail lockstep 7-AND `d=3` DOM S-box + independent per-share 80-bit column-parity homomorphism checkers + HD≥3 inverted-shadow FSM!
+- **Bit-Exact & 403-Attack Laser Fault Simulation ([`sim/tb_ironca640_v2_d3_ed.v`](sim/tb_ironca640_v2_d3_ed.v)):** **`3 / 3`** randomized 640-bit 4-share vectors **100% bit-exact** vs independent golden core (`0` false alarms), plus **`403 / 403` laser attacks CAUGHT & ZEROIZED (`0` SILENT ESCAPES!)**: FSM 1-bit flip, round-skip attack, S-box DOM-AND flip, and **`400 / 400`** random single-bit laser strikes across all `2,560` state flip-flops!
+- **Yosys `sky130B` Synthesis:** **`0.3526 mm²` (`352,557 µm²`, `3,175` FFs)** — **`30%` fewer FFs, `13.4%` smaller, `37%` less TRNG (`24b` vs `38b`), stronger differential bound (`32b/2R` vs `28b/2R`), and ZERO global wires** compared to Gen-1 `IronPerm-640-ED4`!
