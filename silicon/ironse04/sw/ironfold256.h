@@ -64,7 +64,16 @@ static inline uint64_t fp_neg(uint64_t a) {
 }
 
 static inline uint64_t fp_mul(uint64_t a, uint64_t b) {
-    return (uint64_t)(((unsigned __int128)a * (unsigned __int128)b) % IFOLD_P);
+    /* Exact division-free Goldilocks reduction: 2^64 ≡ 2^32 - 1, 2^96 ≡ -1 (mod P) */
+    unsigned __int128 prod = (unsigned __int128)a * (unsigned __int128)b;
+    uint64_t lo = (uint64_t)prod;
+    uint64_t hi = (uint64_t)(prod >> 64);
+    uint64_t hi_lo = hi & 0xFFFFFFFFULL;
+    uint64_t hi_hi = hi >> 32;
+    uint64_t t1 = (lo >= hi_hi) ? (lo - hi_hi) : (uint64_t)((unsigned __int128)lo + IFOLD_P - hi_hi);
+    if (t1 >= IFOLD_P) t1 -= IFOLD_P;
+    uint64_t t2 = (hi_lo << 32) - hi_lo;
+    return fp_add(t1, t2);
 }
 
 static inline uint64_t fp_pow(uint64_t base, uint64_t exp) {
