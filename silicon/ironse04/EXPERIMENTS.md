@@ -359,6 +359,12 @@ Replaced `IronCA-640 v1`'s 2-cell checkerboard Feistel shear with a **Double-Mar
   - **20-Dim Full-Plaquette Higher-Order Integral / Cube Attack (`2^20 = 1,048,576` evals, `3.5 ms`):** Randomizes immediately at **Round 6 (`309 / 640` non-zero bits; `2.0×` integral margin at 12 rounds!)**.
   - **`67.11M`-Pair Differential Bit-Bias Attack (`196.4 ms`):** Zero bias from Round 4 (`1.72 σ`) through Round 12 (`0.34 σ`).
   - **Invariant-Plaquette Subspace Test:** `32 / 32` (`100%`) distinct cell values emerge after Round 1 alone! *(Research prototype — requires third-party cryptanalysis before any production use.)*
+- **Official LibreLane 3.1 `sky130B` Full RTL-to-GDSII Tapeout ([`rtl/ironse04_ironca640_v2_chip.v`](rtl/ironse04_ironca640_v2_chip.v), [`tapeout_ironca640_v2/config.yaml`](tapeout_ironca640_v2/config.yaml), [`tapeout_ironca640_v2/metrics.json`](tapeout_ironca640_v2/metrics.json), [`tapeout_ironca640_v2/ironca640_v2_die_shot.jpg`](tapeout_ironca640_v2/ironca640_v2_die_shot.jpg)):** Completed in `17m 23s` (`RC=0`) on an **`820 × 820 µm` (`0.6724 mm²`)** die (`26,329` stdcells, `81,290` total instances, `28.28%` util, `1.630 m` routed wirelength, `149,856` vias, `74` bondable 32-bit MMIO pins):
+  - **Exact 3-Way DRC Parity:** **Magic DRC = `0`**, **KLayout DRC = `0`**, **IronGPU-EDA GPU DRC (`67/67` rules) = `0` (`416.18 ms`)**, **Magic vs KLayout XOR = `0`**!
+  - **Netgen LVS:** **`Final result: Circuits match uniquely.`** (`0` device diffs, `0` net diffs!)
+  - **9-Corner Post-PNR STA (`50 MHz` / `20.0 ns`):** **Setup WNS = `+7.410 ns`** (`0` violations → **`79.4 MHz` worst-case `ss_100C_1v60` Fmax**!), **Hold WNS = `+0.296 ns`** (`0` violations!).
+  - **Exact GPU↔OpenROAD 3D Antenna Parity:** OpenROAD `14` antenna pins == **IronGPU-EDA GPU 3D Antenna `14` violations (`12.74 ms`)**!
+  - **4K `3×3` SSAA GPU Optical Die Shot:** Rendered in `1.60 s` (`229.95 ms` GPU raster on R9700).
 
 
 ### 37. `IronFoldCA-1024` — ZK-Native Zero-Global-Wire Goldilocks $\mathbb{F}_p$ `4×4` Double-Margolus Cellular Automaton (`1,024`-Bit PQ Sponge!)

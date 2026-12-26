@@ -1,0 +1,18 @@
+DESIGN_NAME: ironse04_ironca640_v2_chip
+VERILOG_FILES:
+  - /work/rtl/ironse04_ironca640_v2.v
+  - /work/rtl/ironse04_ironca640_v2_chip.v
+CLOCK_PORT: clk
+CLOCK_PERIOD: 20.0
+FP_SIZING: absolute
+DIE_AREA: [0, 0, 820, 820]
+PL_TARGET_DENSITY_PCT: 35
+GPL_CELL_PADDING: 2
+DPL_CELL_PADDING: 2
+PNR_SDC_FILE: /work/tapeout_ironca640_v2/base.sdc
+SIGNOFF_SDC_FILE: /work/tapeout_ironca640_v2/base.sdc
+GRT_ALLOW_CONGESTION: false
+RUN_MAGIC_DRC: true
+RUN_KLAYOUT_DRC: true
+RUN_KLAYOUT_XOR: true
+RUN_LVS: true
