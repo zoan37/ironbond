@@ -46,7 +46,7 @@ def main():
     ap.add_argument("--run-dir", required=True, help="LibreLane run directory containing final/")
     ap.add_argument("--caravel-src", required=True, help="Directory with user_defines.v, user_project_wrapper*.v, etc.")
     ap.add_argument("--out-dir", required=True, help="Output caravel_user_project submission directory")
-    ap.add_argument("--variant", default="v3", choices=["v3", "v4"], help="v3 (d=3 ED3) or v4 (5-share d=4 ED4)")
+    ap.add_argument("--variant", default="se05", choices=["v3", "v4", "se05"], help="v3 (d=3 ED3), v4 (5-share d=4 ED4), or se05 (IronSE-05 Gen-2 Production)")
     args = ap.parse_args()
 
     final_dir = os.path.join(args.run_dir, "final")
@@ -97,9 +97,10 @@ def main():
         (os.path.join(final_dir, "sdc", "user_project_wrapper.sdc"), os.path.join(out, "sdc", "user_project_wrapper.sdc")),
         (metrics_path, os.path.join(out, "signoff", "metrics.json")),
         (os.path.join(args.caravel_src, "user_defines.v"), os.path.join(out, "verilog", "rtl", "user_defines.v")),
-        (os.path.join(args.caravel_src, "ironse04_caravel_bridge.v"), os.path.join(out, "verilog", "rtl", "ironse04_caravel_bridge.v")),
+        (os.path.join(args.caravel_src, "ironse05_caravel_bridge.v" if args.variant == "se05" else "ironse04_caravel_bridge.v"),
+         os.path.join(out, "verilog", "rtl", "ironse05_caravel_bridge.v" if args.variant == "se05" else "ironse04_caravel_bridge.v")),
     ]
-    wrapper_v = "user_project_wrapper_v4.v" if args.variant == "v4" else "user_project_wrapper.v"
+    wrapper_v = "user_project_wrapper_se05.v" if args.variant == "se05" else ("user_project_wrapper_v4.v" if args.variant == "v4" else "user_project_wrapper.v")
     file_map.append((
         os.path.join(args.caravel_src, wrapper_v),
         os.path.join(out, "verilog", "rtl", "user_project_wrapper.v"),
@@ -132,9 +133,12 @@ def main():
     raw_gds_mb = os.path.getsize(gds_src) / (1024 * 1024)
     gz_gds_mb = os.path.getsize(os.path.join(out, "gds", "user_project_wrapper.gds.gz")) / (1024 * 1024)
     desc = (
-        "IronSE-04 v4 ('THE UNTOUCHABLE'): 5-Share d=4 + Fano PG(2,2) 38b + 0/29,502 Laser-Proof IronPerm-640-ED4 + 256-Cell 1T1R ReRAM + 59-FET 5V HV ReRAM Periphery + Wishbone Bridge"
-        if args.variant == "v4" else
-        "IronSE-04 v3: 4-Share d=3 + 0/23,322 Laser-Proof IronPerm-640-ED3 + 256-Cell 1T1R ReRAM + 59-FET 5V HV ReRAM Periphery + Wishbone Bridge"
+        "IronSE-05 Production Full-Vault ('IS05'): Gen-2 Zero-Global-Wire 16R IronCA-640 v3 + IronDOM-CycleNull + 40-XOR Column-Parity + Hamming(7,4) HD>=3 Vault FSM + 240-Cell Caterpillar ReRAM + 16-Cell Monotonic Wipe-Epoch + 59-FET 5V HV Periphery + Wishbone Bridge"
+        if args.variant == "se05" else (
+            "IronSE-04 v4 ('THE UNTOUCHABLE'): 5-Share d=4 + Fano PG(2,2) 38b + 0/29,502 Laser-Proof IronPerm-640-ED4 + 256-Cell 1T1R ReRAM + 59-FET 5V HV ReRAM Periphery + Wishbone Bridge"
+            if args.variant == "v4" else
+            "IronSE-04 v3: 4-Share d=3 + 0/23,322 Laser-Proof IronPerm-640-ED3 + 256-Cell 1T1R ReRAM + 59-FET 5V HV ReRAM Periphery + Wishbone Bridge"
+        )
     )
     md = f"""# ChipFoundry Caravel `sky130B` Shuttle Submission Manifest
 
