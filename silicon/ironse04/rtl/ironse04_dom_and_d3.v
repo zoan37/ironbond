@@ -56,38 +56,39 @@ module ironse04_dom_and_d3 #(
     always @(posedge clk) begin
         if (!rst_n) begin
             p00_q <= IMASK; p11_q <= IMASK; p22_q <= IMASK; p33_q <= IMASK;
-            q01_q <= {W{1'b0}}; q10_q <= {W{1'b0}}; q02_q <= {W{1'b0}}; q20_q <= {W{1'b0}};
-            q03_q <= {W{1'b0}}; q30_q <= {W{1'b0}}; q12_q <= {W{1'b0}}; q21_q <= {W{1'b0}};
-            q13_q <= {W{1'b0}}; q31_q <= {W{1'b0}}; q23_q <= {W{1'b0}}; q32_q <= {W{1'b0}};
+            q01_q <= IMASK; q10_q <= IMASK; q02_q <= IMASK; q20_q <= IMASK;
+            q03_q <= IMASK; q30_q <= IMASK; q12_q <= IMASK; q21_q <= IMASK;
+            q13_q <= IMASK; q31_q <= IMASK; q23_q <= IMASK; q32_q <= IMASK;
         end else if (en) begin
             p00_q <= (a0 & b0) ^ IMASK;
             p11_q <= (a1 & b1) ^ IMASK;
             p22_q <= (a2 & b2) ^ IMASK;
             p33_q <= (a3 & b3) ^ IMASK;
 
-            q01_q <= (a0 & b1) ^ r01;
-            q10_q <= (a1 & b0) ^ r01;
+            q01_q <= (a0 & b1) ^ r01 ^ IMASK;
+            q10_q <= (a1 & b0) ^ r01 ^ IMASK;
 
-            q02_q <= (a0 & b2) ^ r02;
-            q20_q <= (a2 & b0) ^ r02;
+            q02_q <= (a0 & b2) ^ r02 ^ IMASK;
+            q20_q <= (a2 & b0) ^ r02 ^ IMASK;
 
-            q03_q <= (a0 & b3) ^ r03;
-            q30_q <= (a3 & b0) ^ r03;
+            q03_q <= (a0 & b3) ^ r03 ^ IMASK;
+            q30_q <= (a3 & b0) ^ r03 ^ IMASK;
 
-            q12_q <= (a1 & b2) ^ r12;
-            q21_q <= (a2 & b1) ^ r12;
+            q12_q <= (a1 & b2) ^ r12 ^ IMASK;
+            q21_q <= (a2 & b1) ^ r12 ^ IMASK;
 
-            q13_q <= (a1 & b3) ^ r13;
-            q31_q <= (a3 & b1) ^ r13;
+            q13_q <= (a1 & b3) ^ r13 ^ IMASK;
+            q31_q <= (a3 & b1) ^ r13 ^ IMASK;
 
-            q23_q <= (a2 & b3) ^ r23;
-            q32_q <= (a3 & b2) ^ r23;
+            q23_q <= (a2 & b3) ^ r23 ^ IMASK;
+            q32_q <= (a3 & b2) ^ r23 ^ IMASK;
         end
     end
 
-    // Stage 2: Domain-isolated compression (each c_i touches ONLY domain i registers!)
-    assign c0 = (p00_q ^ IMASK) ^ q01_q ^ q02_q ^ q03_q;
-    assign c1 = (p11_q ^ IMASK) ^ q10_q ^ q12_q ^ q13_q;
-    assign c2 = (p22_q ^ IMASK) ^ q20_q ^ q21_q ^ q23_q;
-    assign c3 = (p33_q ^ IMASK) ^ q30_q ^ q31_q ^ q32_q;
+    // Stage 2: Domain-isolated compression (4 IMASK flips cancel pairwise: 4*IMASK = 0!)
+    // Each c_i touches ONLY domain i registers!
+    assign c0 = p00_q ^ q01_q ^ q02_q ^ q03_q;
+    assign c1 = p11_q ^ q10_q ^ q12_q ^ q13_q;
+    assign c2 = p22_q ^ q20_q ^ q21_q ^ q23_q;
+    assign c3 = p33_q ^ q30_q ^ q31_q ^ q32_q;
 endmodule
