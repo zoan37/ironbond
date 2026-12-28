@@ -106,7 +106,7 @@ module ironse05_reram_counter #(
         end
     endfunction
 
-    always @(posedge clk) begin
+    always @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             fsm             <= ST_BOOT_SCAN;
             repl_verify_q   <= 1'b0;
@@ -181,7 +181,7 @@ module ironse05_reram_counter #(
                                 tries_avail  <= 4'd0;
                                 locked       <= 1'b1;
                                 tamper_fault <= 1'b1;
-                            end else if (boot_pin_cnt == 0 || (boot_ep_alive + {4'd0, rr_rdata}) == 5'd0) begin
+                            end else if (boot_pin_cnt == 0) begin
                                 tries_avail  <= 4'd0;
                                 locked       <= 1'b1;
                             end else begin
@@ -207,22 +207,21 @@ module ironse05_reram_counter #(
                     busy          <= 1'b0;
                     repl_verify_q <= 1'b0;
                     if (cmd_birth_init && factory_birth_en) begin
-                        // One-time factory birth: SET all epoch cells -> 1 (wipe_epoch=0)
+                        // One-time factory birth: RESET PIN ring [0..PIN_CELLS-1] -> 0, SET epoch [PIN_CELLS..N-1] -> 1!
                         busy            <= 1'b1;
                         locked          <= 1'b1;
                         nvm_err         <= 1'b0;
                         tamper_fault    <= 1'b0;
                         tries_avail     <= 4'd0;
                         check_in_flight <= 1'b0;
-                        scan_idx        <= PIN_CELLS[ADDR_W-1:0];
+                        scan_idx        <= {ADDR_W{1'b0}};
                         fsm             <= ST_BIRTH_SET;
                     end else if (cmd_provision) begin
                         nvm_err         <= 1'b0;
                         check_in_flight <= 1'b0;
                         if (wipe_epoch >= EPOCH_CELLS[4:0]) begin
-                            // All 16 factory-reset epochs permanently exhausted!
+                            // R2-M5 FIX: Reject epoch #17 cleanly WITHOUT locking existing usable epoch-16 vault!
                             nvm_err <= 1'b1;
-                            locked  <= 1'b1;
                         end else begin
                             // FIRST permanently burn (RESET 1->0) 1 alive epoch cell!
                             busy         <= 1'b1;
@@ -239,7 +238,7 @@ module ironse05_reram_counter #(
                         nvm_err         <= 1'b0;
                         check_in_flight <= 1'b0;
                         if (locked || tamper_fault || tries_avail == 4'd0 ||
-                            tries_avail > MAX_TRIES || wipe_epoch >= EPOCH_CELLS[4:0]) begin
+                            tries_avail > MAX_TRIES) begin
                             locked    <= 1'b1;
                             pin_grant <= 1'b0;
                         end else begin
@@ -255,7 +254,7 @@ module ironse05_reram_counter #(
                             locked          <= 1'b1;
                             check_in_flight <= 1'b0;
                         end else if (check_in_flight && !tamper_fault &&
-                                     tries_avail < MAX_TRIES && wipe_epoch < EPOCH_CELLS[4:0]) begin
+                                     tries_avail < MAX_TRIES && wipe_epoch <= EPOCH_CELLS[4:0]) begin
                             check_in_flight <= 1'b0;
                             busy            <= 1'b1;
                             scan_idx        <= head_ptr;
@@ -267,23 +266,32 @@ module ironse05_reram_counter #(
 
                 // -------------------------------------------------------------
                 // ONE-TIME FACTORY BIRTH (gated on physical `factory_birth_en`)
+                // R2-H7 FIX: Clear rr_req on abort AND clear PIN ring before epoch SET!
                 // -------------------------------------------------------------
                 ST_BIRTH_SET: begin
                     if (!factory_birth_en) begin
-                        nvm_err <= 1'b1; busy <= 1'b0; fsm <= ST_IDLE;
+                        rr_req <= 1'b0; nvm_err <= 1'b1; busy <= 1'b0; fsm <= ST_IDLE;
                     end else if (!rr_req) begin
-                        rr_addr <= scan_idx; rr_op <= OP_SET; rr_strict <= 1'b1; rr_req <= 1'b1;
+                        rr_addr   <= scan_idx;
+                        rr_op     <= (scan_idx < PIN_CELLS) ? OP_RESET : OP_SET;
+                        rr_strict <= (scan_idx < PIN_CELLS) ? 1'b0 : 1'b1;
+                        rr_req    <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0; fsm <= ST_BIRTH_VSET;
                     end
                 end
 
                 ST_BIRTH_VSET: begin
-                    if (!rr_req) begin
-                        rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b1; rr_req <= 1'b1;
+                    if (!factory_birth_en) begin
+                        rr_req <= 1'b0; nvm_err <= 1'b1; busy <= 1'b0; fsm <= ST_IDLE;
+                    end else if (!rr_req) begin
+                        rr_addr   <= scan_idx;
+                        rr_op     <= OP_READ;
+                        rr_strict <= (scan_idx < PIN_CELLS) ? 1'b0 : 1'b1;
+                        rr_req    <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0;
-                        if (rr_rdata != 1'b1) begin
+                        if (rr_rdata != ((scan_idx < PIN_CELLS) ? 1'b0 : 1'b1)) begin
                             nvm_err <= 1'b1; busy <= 1'b0; fsm <= ST_IDLE;
                         end else if (scan_idx == (N_CELLS - 1)) begin
                             wipe_epoch <= 5'd0;
@@ -340,7 +348,8 @@ module ironse05_reram_counter #(
 
                 ST_EP_VRST: begin
                     if (!rr_req) begin
-                        rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b1; rr_req <= 1'b1;
+                        // Verify RESET with loose threshold (< 0.8 uA deep HRS) so cell matches cold-boot scan!
+                        rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b0; rr_req <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0;
                         if (rr_rdata != 1'b0) begin
@@ -370,7 +379,8 @@ module ironse05_reram_counter #(
 
                 ST_PROV_VCLR: begin
                     if (!rr_req) begin
-                        rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b1; rr_req <= 1'b1;
+                        // Verify clear with loose threshold (< 0.8 uA deep HRS) so cell cannot resurrect on boot!
+                        rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b0; rr_req <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0;
                         if (rr_rdata != 1'b0) begin
@@ -405,6 +415,13 @@ module ironse05_reram_counter #(
                                 tries_avail <= MAX_TRIES[3:0];
                                 head_ptr    <= next_pin_idx(scan_idx);
                                 locked      <= 1'b0;
+                                busy        <= 1'b0;
+                                fsm         <= ST_IDLE;
+                            end else if (search_cnt == (PIN_CELLS - 1)) begin
+                                // H3 FIX: Strict 1-traversal bound even on partial-success worn array!
+                                tries_avail <= tries_avail + 4'd1;
+                                nvm_err     <= 1'b1;
+                                locked      <= 1'b1;
                                 busy        <= 1'b0;
                                 fsm         <= ST_IDLE;
                             end else begin
@@ -454,7 +471,8 @@ module ironse05_reram_counter #(
 
                 ST_SPEND_VRST: begin
                     if (!rr_req) begin
-                        rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b1; rr_req <= 1'b1;
+                        // Verify spend-RESET with loose threshold (< 0.8 uA deep HRS) so boot scan sees 0!
+                        rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b0; rr_req <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0;
                         if (rr_rdata != 1'b0) begin
@@ -508,6 +526,8 @@ module ironse05_reram_counter #(
                                 tries_avail <= tries_avail + 4'd1;
                                 if (tries_avail + 4'd1 >= MAX_TRIES) begin
                                     locked <= 1'b0; busy <= 1'b0; fsm <= ST_IDLE;
+                                end else if (search_cnt == (PIN_CELLS - 1)) begin
+                                    nvm_err <= 1'b1; busy <= 1'b0; fsm <= ST_IDLE;
                                 end else begin
                                     scan_idx   <= next_pin_idx(scan_idx);
                                     search_cnt <= search_cnt + {{(ADDR_W-1){1'b0}}, 1'b1};

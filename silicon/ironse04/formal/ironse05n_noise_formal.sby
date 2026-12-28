@@ -1,0 +1,13 @@
+[options]
+mode prove
+depth 6
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal ironse05n_vault_ca3.v
+prep -top ironse05n_vault_ca3
+
+[files]
+../rtl/ironse05n_vault_ca3.v

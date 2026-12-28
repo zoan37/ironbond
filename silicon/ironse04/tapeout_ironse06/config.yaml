@@ -1,0 +1,51 @@
+# ============================================================================
+# IronSE-06 Production Full-System WYSIWYS PQ Chip (`ironse06_chip_top` — sky130B)
+# ============================================================================
+DESIGN_NAME: ironse06_chip_top
+
+VERILOG_DEFINES:
+  - SKY130_ASIC
+
+VERILOG_FILES:
+  - dir::../rtl/ironse04_dom_and_d3.v
+  - dir::../rtl/ironse04_trng_prng.v
+  - dir::../rtl/ironse03_shield_prng.v
+  - dir::../rtl/ironse05_ca640_v3_d3_ed.v
+  - dir::../rtl/ironse06_clear_hud.v
+  - dir::../rtl/ironse06_ironsign256_ca3.v
+  - dir::../rtl/ironse06_top.v
+  - dir::../rtl/ironse06_chip_top.v
+
+CLOCK_PORT: clk
+CLOCK_PERIOD: 40.0
+
+PNR_SDC_FILE: dir::base.sdc
+SIGNOFF_SDC_FILE: dir::base.sdc
+
+FP_SIZING: absolute
+DIE_AREA: [0, 0, 1800, 1800]
+CORE_AREA: [25, 25, 1775, 1775]
+
+PL_TARGET_DENSITY_PCT: 25
+PL_ROUTABILITY_DRIVEN: true
+PL_RESIZER_HOLD_SLACK_MARGIN: 0.1
+GPL_CELL_PADDING: 3
+DPL_CELL_PADDING: 3
+OPENROAD_THREADS: 16
+GRT_ALLOW_CONGESTION: true
+GRT_ANTENNA_REPAIR_ITERS: 5
+DRT_ANTENNA_REPAIR_ITERS: 10
+DRT_ANTENNA_REPAIR_MARGIN: 20
+
+SYNTH_AUTONAME: true
+
+PDN_VPITCH: 160.0
+PDN_HPITCH: 100.0
+
+RUN_LVS: true
+RUN_MAGIC_DRC: true
+RUN_KLAYOUT_DRC: true
+RUN_ANTENNA_REPAIR: true
+ERROR_ON_MAGIC_DRC: true
+ERROR_ON_KLAYOUT_DRC: true
+ERROR_ON_LVS_ERROR: true

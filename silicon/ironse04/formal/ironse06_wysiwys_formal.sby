@@ -1,0 +1,14 @@
+[options]
+mode prove
+depth 4
+
+[engines]
+smtbmc z3
+
+[script]
+read -formal ironse06_clear_hud.v
+chparam -set BASE_HOLD_CYCLES 4 -set PIX_MAX_X 1 -set PIX_MAX_Y 1 ironse06_clear_hud
+prep -top ironse06_clear_hud
+
+[files]
+../rtl/ironse06_clear_hud.v

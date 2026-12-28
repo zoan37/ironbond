@@ -1,0 +1,35 @@
+# ============================================================================
+# Hardening config for `ironse05n_caravel_bridge` ("IS5N", ~100-gate Caravel glue)
+# ============================================================================
+DESIGN_NAME: ironse05n_caravel_bridge
+
+VERILOG_FILES:
+  - dir::ironse05n_caravel_bridge.v
+
+CLOCK_PORT: wb_clk_i
+CLOCK_PERIOD: 40.0
+PNR_SDC_FILE: dir::bridge.sdc
+SIGNOFF_SDC_FILE: dir::bridge.sdc
+
+VDD_NETS:
+  - vccd1
+GND_NETS:
+  - vssd1
+
+FP_SIZING: absolute
+DIE_AREA: [0, 0, 560, 180]
+CORE_AREA: [10, 10, 550, 170]
+
+PL_TARGET_DENSITY_PCT: 30
+PL_ROUTABILITY_DRIVEN: true
+GRT_ALLOW_CONGESTION: true
+PL_RESIZER_HOLD_SLACK_MARGIN: 0.6
+GRT_RESIZER_HOLD_SLACK_MARGIN: 0.6
+DIODE_ON_PORTS: in
+PDN_MULTILAYER: false
+MAX_TRANSITION_CONSTRAINT: 1.0
+OPENROAD_THREADS: 8
+
+RUN_LVS: true
+RUN_MAGIC_DRC: true
+RUN_KLAYOUT_DRC: true
