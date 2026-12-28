@@ -48,6 +48,12 @@ extern "C" {
 #define IRONSE05N_ST_ERR_BAD_CMD    0xE5u
 #define IRONSE05N_ST_ERR_BAD_MAC    0xE6u
 
+/* CWE-14-safe guaranteed zeroization (cannot be dead-store eliminated at -O2/-O3) */
+static inline void ironnoise_memzero(void *ptr, size_t len) {
+    volatile uint8_t *p = (volatile uint8_t *)ptr;
+    while (len--) *p++ = 0u;
+}
+
 static inline void in_absorb128_be(ironca640_v2_state_t *st, const uint8_t blk[16]) {
     /* Verilog big-endian wire mapping: bit k of V[127:0] = (blk[15 - (k>>3)] >> (k&7)) & 1 */
     for (unsigned r = 0; r < 8u; r++) {
@@ -60,14 +66,14 @@ static inline void in_absorb128_be(ironca640_v2_state_t *st, const uint8_t blk[1
     ironca640_v3_permute(st, 16u);
 }
 
+/* Branch-free constant-time 128-bit rate extraction */
 static inline void in_squeeze128_be(const ironca640_v2_state_t *st, uint8_t out[16]) {
     memset(out, 0, 16u);
     for (unsigned r = 0; r < 8u; r++) {
         for (unsigned c = 0; c < 16u; c++) {
             unsigned k = r * 16u + c;
-            if (st->cell[r][c] & 1u) {
-                out[15u - (k >> 3)] |= (uint8_t)(1u << (k & 7u));
-            }
+            uint8_t bit = (uint8_t)(st->cell[r][c] & 1u);
+            out[15u - (k >> 3)] |= (uint8_t)(bit << (k & 7u));
         }
     }
 }
@@ -125,8 +131,9 @@ static inline void ironnoise_encrypt_req(
     in_squeeze128_be(&st, mac);
     memcpy(out_payload + 40, mac, 16u);
 
-    memset(&st, 0, sizeof(st));
-    memset(ks_hi, 0, 16u); memset(ks_lo, 0, 16u);
+    ironnoise_memzero(&st, sizeof(st));
+    ironnoise_memzero(ks_hi, sizeof(ks_hi));
+    ironnoise_memzero(ks_lo, sizeof(ks_lo));
 }
 
 /* Constant-time verify & decrypt 49-byte SPI response {ct_secret(32B), mac_resp(16B), tries(1B)}.
@@ -163,10 +170,12 @@ static inline int ironnoise_decrypt_resp(
     uint8_t diff = 0u;
     for (int i = 0; i < 16; i++) diff |= (uint8_t)(mac_exp[i] ^ in_resp[32 + i]);
     if (diff != 0u) {
-        memset(out_secret, 0, 32u);
+        ironnoise_memzero(out_secret, 32u);
         if (out_tries) *out_tries = 0u;
-        memset(&st, 0, sizeof(st));
-        memset(ks_hi, 0, 16u); memset(ks_lo, 0, 16u);
+        ironnoise_memzero(&st, sizeof(st));
+        ironnoise_memzero(ks_hi, sizeof(ks_hi));
+        ironnoise_memzero(ks_lo, sizeof(ks_lo));
+        ironnoise_memzero(mac_exp, sizeof(mac_exp));
         return -1;
     }
 
@@ -174,8 +183,10 @@ static inline int ironnoise_decrypt_resp(
     for (int i = 0; i < 16; i++) out_secret[16 + i] = in_resp[16 + i] ^ ks_lo[i];
     if (out_tries) *out_tries = in_resp[48];
 
-    memset(&st, 0, sizeof(st));
-    memset(ks_hi, 0, 16u); memset(ks_lo, 0, 16u);
+    ironnoise_memzero(&st, sizeof(st));
+    ironnoise_memzero(ks_hi, sizeof(ks_hi));
+    ironnoise_memzero(ks_lo, sizeof(ks_lo));
+    ironnoise_memzero(mac_exp, sizeof(mac_exp));
     return 0;
 }
 
