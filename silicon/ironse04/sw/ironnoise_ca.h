@@ -151,6 +151,7 @@ static inline int ironnoise_decrypt_resp(
     in_build_iv_resp(iv, wipe_epoch);
     memset(meta, 0, 16u);
     memcpy(meta, r_host, 8u);
+    meta[14] = in_resp[48]; /* Bind tries_avail into response transcript & MAC */
     meta[15] = cmd_op;
 
     in_absorb128_be(&st, iv);

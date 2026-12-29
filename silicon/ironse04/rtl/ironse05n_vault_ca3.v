@@ -247,7 +247,7 @@ module ironse05n_vault_ca3 (
     //                   -> absorb ct_proof_hi (blk 6), ct_proof_lo (blk 7) -> mac_exp in rate_out!
     //   JOB_PROV/AUTH/SESS: blks 0..5 (IV^ep, K_dev_hi, K_dev_lo, proof_hi(4sh), proof_lo(4sh), vault_salt)
     //                   -> squeeze hi, lo
-    //   JOB_BUS_RESP: blks 0..4 (IV_BRSP^ep, K_pair_hi, K_pair_lo, R_chip, {R_host,cmd})
+    //   JOB_BUS_RESP: blks 0..4 (IV_BRSP^ep, K_pair_hi, K_pair_lo, R_chip, {R_host,48'd0,tries,cmd})
     //                   -> squeeze ks_resp_hi (at blk 4 done -> encrypts sq[255:128] into ct_buf[255:128]!)
     //                   -> start -> squeeze ks_resp_lo (at blk 5 done -> encrypts sq[127:0] into ct_buf[127:0]!)
     //                   -> absorb ct_sec_hi (blk 6), ct_sec_lo (blk 7) -> mac_resp in rate_out!
@@ -280,7 +280,9 @@ module ironse05n_vault_ca3 (
                     4'd1: begin cur_is_4sh = 1'b1; cur_s0 = kpair_s0[255:128]; cur_s1 = kpair_s1[255:128]; cur_s2 = kpair_s2[255:128]; cur_s3 = kpair_s3[255:128]; end
                     4'd2: begin cur_is_4sh = 1'b1; cur_s0 = kpair_s0[127:0];   cur_s1 = kpair_s1[127:0];   cur_s2 = kpair_s2[127:0];   cur_s3 = kpair_s3[127:0];   end
                     4'd3: cur_pub_blk = chal_q;
-                    4'd4: cur_pub_blk = {rhost_q, 56'd0, enc_cmd_q};
+                    4'd4: cur_pub_blk = (job_q == JOB_BUS_RESP)
+                                        ? {rhost_q, 48'd0, 4'd0, rr_tries_avail, enc_cmd_q}
+                                        : {rhost_q, 56'd0, enc_cmd_q};
                     4'd6: cur_pub_blk = ct_buf_q[255:128];
                     default: cur_pub_blk = ct_buf_q[127:0]; // blk 7
                 endcase
@@ -671,15 +673,22 @@ module ironse05n_vault_ca3 (
                                         resp_valid <= 1; resp_status <= ST_ERR_BAD_CMD; resp_len <= 0;
                                     end else begin
                                         tamper_latched_q <= 1;
+                                        wipe_q           <= 1;
                                         kdev_ready_q <= 0; kdev_ready_inv <= 1;
                                         pair_ready_q <= 0; pair_ready_inv <= 1;
                                         prov_ready_q <= 0; prov_ready_inv <= 1;
                                         chal_armed_m <= 0; chal_armed_s_n <= 1;
+                                        mac_ok_m <= 0;     mac_ok_s_n <= 1;
+                                        pin_verified_m <= 0; pin_verified_s_n <= 1;
+                                        reset_bound_q <= 0; reset_bound_inv <= 1;
+                                        reset_ok_m <= 0;   reset_ok_s_n <= 1;
                                         kdev_s0 <= 0; kdev_s1 <= 0; kdev_s2 <= 0; kdev_s3 <= 0;
                                         kpair_s0 <= 0; kpair_s1 <= 0; kpair_s2 <= 0; kpair_s3 <= 0;
                                         proof_s0 <= 0; proof_s1 <= 0; proof_s2 <= 0; proof_s3 <= 0;
                                         sq_s0 <= 0; sq_s1 <= 0; sq_s2 <= 0; sq_s3 <= 0;
+                                        puf_word_q <= 0; pin_tag_q <= 0; vault_salt_q <= 0; reset_tag_q <= 0;
                                         ct_buf_q <= 256'd0; mac_req_q <= 128'd0; chal_q <= 128'd0;
+                                        rr_pin_ok_m <= 0; rr_pin_ok_s_n <= 1;
                                         resp_valid <= 1; resp_status <= ST_OK; resp_len <= 0;
                                         st <= S_TAMPER; st_inv <= ~S_TAMPER;
                                     end
@@ -1012,9 +1021,10 @@ module ironse05n_vault_ca3 (
                 assert(!any_tamper);
             end
 
-            // P4: Single-use R_chip challenge is IMMEDIATELY disarmed when CMD_UNLOCK_ENC or CMD_PROVISION_ENC starts!
+            // P4: Single-use R_chip challenge is IMMEDIATELY disarmed when ANY of the 4 encrypted commands starts!
             if ($past(st) == S_IDLE && $past(cmd_valid) && !$past(any_tamper) &&
-                ($past(cmd_code) == CMD_UNLOCK_ENC || $past(cmd_code) == CMD_PROVISION_ENC)) begin
+                ($past(cmd_code) == CMD_UNLOCK_ENC || $past(cmd_code) == CMD_PROVISION_ENC ||
+                 $past(cmd_code) == CMD_SET_RESET_ENC || $past(cmd_code) == CMD_AUTH_RESET_ENC)) begin
                 assert(!chal_armed_m && chal_armed_s_n);
             end
 
@@ -1022,6 +1032,19 @@ module ironse05n_vault_ca3 (
             if ($past(st) == S_TAMPER) begin
                 assert(st == S_TAMPER);
                 assert(!ct_en && !pub_unmask_en && !cmp_en);
+            end
+
+            // P6: Valid CMD_ZEROIZE routes through registered system-wide wipe_o & enters S_TAMPER!
+            if ($past(st) == S_IDLE && $past(cmd_valid) && !$past(any_tamper) &&
+                $past(cmd_code) == CMD_ZEROIZE && $past(cmd_len) == 6'd0) begin
+                assert(wipe_o == 1'b1);
+                assert(st == S_TAMPER);
+                assert(kdev_s0 == 256'd0 && kpair_s0 == 256'd0 && proof_s0 == 256'd0 && sq_s0 == 256'd0);
+            end
+
+            // P7: JOB_BUS_RESP block 4 binds rr_tries_avail into cur_pub_blk[15:8] (authenticated inside mac_resp)!
+            if (job_q == JOB_BUS_RESP && blk_idx == 4'd4) begin
+                assert(cur_pub_blk[15:8] == {4'd0, rr_tries_avail});
             end
         end
     end

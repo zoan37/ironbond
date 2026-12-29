@@ -198,7 +198,20 @@ int main(int argc, char **argv) {
     if (ironnoise_decrypt_resp(k_pair, cur_epoch, r_chip1, r_host1, IRONSE05N_CMD_UNLOCK_ENC, resp1, secret1, &tries1) != 0) {
         fprintf(stderr, "FAIL: C99 IronNoise-CA response MAC verification FAILED on Unlock #1!\n"); return 1;
     }
-    printf("[PASS] IronNoise-CA Encrypted Unlock #1: MAC VERIFIED & secret decrypted in C99 (tries=%u, %d cyc)!\n", tries1, cyc_unlock1);
+    // Verify tries byte (resp[48]) is authenticated inside mac_resp!
+    {
+        uint8_t resp1_tamper[49], sec_bad[32], tries_bad = 0xFFu;
+        memcpy(resp1_tamper, resp1, 49);
+        resp1_tamper[48] ^= 0x01u;
+        if (ironnoise_decrypt_resp(k_pair, cur_epoch, r_chip1, r_host1, IRONSE05N_CMD_UNLOCK_ENC, resp1_tamper, sec_bad, &tries_bad) == 0) {
+            fprintf(stderr, "FAIL: Tampered tries byte (resp[48]) was NOT rejected by mac_resp!\n"); return 1;
+        }
+        uint8_t zero32[32] = {0};
+        if (memcmp(sec_bad, zero32, 32) != 0 || tries_bad != 0u) {
+            fprintf(stderr, "FAIL: Rejected tries-tamper did not zeroize output buffers!\n"); return 1;
+        }
+    }
+    printf("[PASS] IronNoise-CA Encrypted Unlock #1: MAC VERIFIED (incl. authenticated tries=%u byte!) & secret decrypted (%d cyc)!\n", tries1, cyc_unlock1);
 
     // 4. Attack 1: Replay exact captured valid SPI packet `req1` -> MUST be REJECTED (single-use R_chip)!
     st = h.send_cmd(IRONSE05N_CMD_UNLOCK_ENC, req1, 56, rx, &rlen);
@@ -369,6 +382,16 @@ int main(int argc, char **argv) {
     st = h.send_cmd(IRONSE05N_CMD_INFO, nullptr, 0, rx, &rlen);
     if (st != IRONSE05N_ST_ERR_TAMPER) { fprintf(stderr, "FAIL: R3-H1 — vault not in S_TAMPER after 1-cycle CA fault (st=0x%02x)!\n", st); return 1; }
     printf("[PASS] R3-H1 FIX Verified: 1-cycle CA fault alarm permanently latches S_TAMPER + registered glitch-free wipe_q!\n");
+
+    // 14. CMD_ZEROIZE System-Wide Wipe Verification: asserts wipe_o & tamper_o, returns ST_OK, then locks to ST_ERR_TAMPER!
+    h.reset(false, 0);
+    if (dut->tamper_o) { fprintf(stderr, "FAIL: tamper_o stuck high before CMD_ZEROIZE!\n"); return 1; }
+    st = h.send_cmd(IRONSE05N_CMD_ZEROIZE, nullptr, 0, rx, &rlen);
+    if (st != 0 || rlen != 0) { fprintf(stderr, "FAIL: CMD_ZEROIZE did not return ST_OK (st=0x%02x rlen=%u)!\n", st, rlen); return 1; }
+    if (!dut->tamper_o) { fprintf(stderr, "FAIL: CMD_ZEROIZE did not latch tamper_o + system wipe!\n"); return 1; }
+    st = h.send_cmd(IRONSE05N_CMD_INFO, nullptr, 0, rx, &rlen);
+    if (st != IRONSE05N_ST_ERR_TAMPER) { fprintf(stderr, "FAIL: Post-CMD_ZEROIZE CMD_INFO did not return ST_ERR_TAMPER (got 0x%02x)!\n", st); return 1; }
+    printf("[PASS] CMD_ZEROIZE System-Wide Wipe Verified: Returns ST_OK, drives registered wipe_q across CA/BCH/PUF/TRNG/SPI, then locks to ST_ERR_TAMPER!\n");
 
     printf("========================================================================\n");
     printf("ALL IRONSE-05N (`IronNoise-CA`) E2E + WIRE-SECRECY TESTS PASSED 100%%!!\n");

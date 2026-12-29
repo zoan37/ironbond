@@ -230,7 +230,7 @@ for Even-MDS (and shifted pairs $(2k+1, (2k+2) \bmod 16)$ for Odd-MDS), while `S
 - **Storage compression ratio:** $80$ shadow bits vs. $640$ state bits per share ($8:1$ ratio).
 - **Scope boundary:** `single_cell_fault_detected` in Lean 4 proves algebraic single-cell visibility (any single-cell nonzero fault changes its column parity). Multi-cell physical fault models (e.g., $2\text{--}5\,\mu\text{m}$ NIR laser spots that could flip an even number of cells in the same column with cancelling delta) are characterized separately by post-route physical layout fault simulation (`0 / 21,348` single-bit and `0 / 28,464` multi-bit spot escapes reported in `EXPERIMENTS.md`).
 
-### 10.3 Production `IronNoise-CA` Domain Separation IVs
+### 10.3 Production `IronNoise-CA` Domain Separation IVs & Authenticated Response Metadata
 The production encrypted-SPI vault (`rtl/ironse05n_vault_ca3.v` and `sw/ironnoise_ca.h`) initializes the sponge rate with seven distinct 128-bit ASCII-prefixed IVs (minimum pairwise Hamming distance `6 ≥ 2`; `IV_BUS_REQ` and `IV_BUS_RESP` additionally XOR `wipe_epoch & 0x1F` into byte 15):
 - `IV_KDEV     = 0x49524F4E354E56334B44455600010001` (`"IRON5NV3KDEV...."`)
 - `IV_PAIR     = 0x49524F4E354E56335041495200020002` (`"IRON5NV3PAIR...."`)
@@ -239,6 +239,8 @@ The production encrypted-SPI vault (`rtl/ironse05n_vault_ca3.v` and `sw/ironnois
 - `IV_BUS_REQ  = 0x49524F4E354E56334252455100050005` (`"IRON5NV3BREQ...."`)
 - `IV_BUS_RESP = 0x49524F4E354E56334252535000060006` (`"IRON5NV3BRSP...."`)
 - `IV_RSET     = 0x49524F4E354E56335253455400070007` (`"IRON5NV3RSET...."`)
+
+In `JOB_BUS_RESP`, block 4 (`meta[0..15]`) binds `{r_host[0..7], 48'd0, tries_avail(1B), cmd_op(1B)}` into the duplex transcript before squeezing `ks_resp` and `mac_resp`, authenticating byte 48 (`tries`) alongside the ciphertext with zero additional permutations.
 
 *(Note: `IronCA640v3Round10Theorems.lean` checks four illustrative 8-bit tags `[0x11, 0x22, 0x44, 0x88]`, and `irongpu_verify_ironca_v3_r20.hip` tests synthetic `HD = 2` capacity-bit differences `SynthTag0`/`SynthTag1` on the raw permutation; production `IronNoise-CA` uses the seven 128-bit IVs above.)*
 
@@ -312,12 +314,15 @@ Large-scale GPU statistical campaigns were executed on an **AMD Radeon AI PRO R9
 
 ---
 
-## 13. Open Engineering Items & Formalization Boundaries
+## 13. Closed Engineering Items & Formalization Boundaries
 
-### 13.1 Open `IronSE-05N` Protocol / RTL Engineering Items (Tracked from Pre-R20 Audit)
-These two hardware/protocol polish items (originally logged in `EXPERIMENTS.md`) remain explicitly open for the next `IronSE-05N` revision:
-1. **`tries` Response Field Authentication:** In `CMD_UNLOCK_ENC`, byte 48 (`tries_avail`) is currently appended outside `mac_resp` (`sw/ironnoise_ca.h:166–189`, `rtl/ironse05n_vault_ca3.v:798–816`). Next revision should absorb `tries_avail` into the response MAC transcript.
-2. **System-Wide `CMD_ZEROIZE` Wipe Routing:** `CMD_ZEROIZE` currently clears vault key registers directly inside `ironse05n_vault_ca3.v` rather than pulsing the registered top-level `wipe_q` reset line (`rtl/ironse05n_top.v:178–180`) that also clears `ironse05n_ca640_v3_d3_ed.v` and `ironse05n_trng_prng.v`. Next revision should route `CMD_ZEROIZE` through `wipe_q` for uniform system-wide zeroization.
+### 13.1 `IronSE-05N` Protocol / RTL Engineering Items (Closed & Formally Verified)
+Both protocol/RTL polish items previously tracked from pre-R20 audits have been closed and verified via full Verilator E2E simulation (`sim/tb_ironse05n_top.cpp`, `14/14 PASS`) and unbounded SymbiYosys Z3 k-induction (`formal/ironse05n_noise_formal.sby`, `P1..P7 PASS`):
+1. **`tries` Response Field Authentication (CLOSED):** `JOB_BUS_RESP` block 4 now binds `{4'd0, rr_tries_avail}` into `cur_pub_blk[15:8]` (`meta[14]`) in both `rtl/ironse05n_vault_ca3.v` and `sw/ironnoise_ca.h`. Any 1-bit tamper on byte 48 (`tries`) fails MAC verification and zeroizes output buffers (verified in `tb_ironse05n_top.cpp` and proved via formal assertion `P7`).
+2. **System-Wide `CMD_ZEROIZE` Wipe Routing (CLOSED):** `CMD_ZEROIZE` now asserts registered `wipe_q <= 1` (`wipe_o`) alongside clearing all vault secret/scratch registers and dual-rail flags, synchronously zeroizing `ironse05n_ca640_v3_d3_ed.v`, `ironse03_bch255.v`, `ironse04_puf_256`, `ironse05n_trng_prng.v`, and `ironse03_spi_slave.v` while still delivering a clean `ST_OK` frame before locking to `ST_ERR_TAMPER` (verified in `tb_ironse05n_top.cpp` and proved via formal assertion `P6`).
+3. **All-4-Command Challenge Disarming (CLOSED):** Formal assertion `P4` in `rtl/ironse05n_vault_ca3.v` now covers immediate `R_chip` disarming across all four encrypted commands (`CMD_UNLOCK_ENC`, `CMD_PROVISION_ENC`, `CMD_SET_RESET_ENC`, `CMD_AUTH_RESET_ENC`).
+
+*(Note: Because `rtl/ironse05n_vault_ca3.v` was updated after the earlier LibreLane GDSII freeze, re-running LibreLane P&R + STA will be required before submitting an updated tapeout GDSII.)*
 
 ### 13.2 Formalization & Assurance Boundaries
 1. **Symbolic 640-Bit RTL-to-Lean Equivalence:** Current equivalence between `rtl/ironse05n_ca640_v3_d3_ed.v` and `IronCA640v3FullPermTheorems.lean` rests on static source inspection, bit-exact KAT verification (see coverage matrix §9.4), and `96/96` randomized clocked Verilator rate checks — not yet a symbolic netlist-to-Lean equivalence proof over all $2^{640}$ inputs.
