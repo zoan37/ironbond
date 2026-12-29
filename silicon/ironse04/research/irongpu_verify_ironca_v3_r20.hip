@@ -19,6 +19,15 @@
 #include <cstdio>
 #include <cstdint>
 #include <cmath>
+#include <cstdlib>
+
+#define HIP_CHECK(call) do { \
+    hipError_t _e = (call); \
+    if (_e != hipSuccess) { \
+        fprintf(stderr, "HIP error %s at %s:%d: %s\n", #call, __FILE__, __LINE__, hipGetErrorString(_e)); \
+        exit(1); \
+    } \
+} while (0)
 
 __device__ __forceinline__ uint64_t splitmix64(uint64_t &x) {
     uint64_t z = (x += 0x9e3779b97f4a7c15ULL);
@@ -276,9 +285,9 @@ static void init_tables() {
                 }
             }
     uint8_t inv[32] = {22,15,6,18,30,21,27,17,31,25,5,13,9,20,23,8,14,7,29,11,1,0,10,24,28,19,3,16,12,2,26,4};
-    (void)hipMemcpyToSymbol(c_rc_lo, hlo, sizeof(hlo));
-    (void)hipMemcpyToSymbol(c_rc_hi, hhi, sizeof(hhi));
-    (void)hipMemcpyToSymbol(c_sbox_inv, inv, sizeof(inv));
+    HIP_CHECK(hipMemcpyToSymbol(c_rc_lo, hlo, sizeof(hlo)));
+    HIP_CHECK(hipMemcpyToSymbol(c_rc_hi, hhi, sizeof(hhi)));
+    HIP_CHECK(hipMemcpyToSymbol(c_sbox_inv, inv, sizeof(inv)));
 }
 
 int main() {
@@ -288,9 +297,9 @@ int main() {
     printf("========================================================================================\n");
 
     uint64_t *d_cnt = nullptr, *d_coll = nullptr;
-    (void)hipMalloc(&d_cnt, 32 * sizeof(uint64_t));
-    (void)hipMalloc(&d_coll, sizeof(uint64_t));
-    uint64_t h_cnt[32], h_coll = 0;
+    HIP_CHECK(hipMalloc(&d_cnt, 32 * sizeof(uint64_t)));
+    HIP_CHECK(hipMalloc(&d_coll, sizeof(uint64_t)));
+    uint64_t h_cnt[32] = {0}, h_coll = 0;
     const int blocks = 2048, threads = 256; // 524,288 independent threads
 
     // [1] 10.74B-Perm Backward Inverse (`P^-1`) DLCT (`2^30` pairs = 2.147B perms/R x 5!)
@@ -300,14 +309,15 @@ int main() {
         const double Np = (double)blocks * threads * ppt;
         const double sd = sqrt(Np * 0.25);
         for (int R : {3, 4, 5, 6, 16}) {
-            (void)hipMemset(d_cnt, 0, 32 * sizeof(uint64_t));
+            HIP_CHECK(hipMemset(d_cnt, 0, 32 * sizeof(uint64_t)));
             kernel_bwd_dlct<<<blocks, threads>>>(R, ppt, 0x20010001ULL ^ (R * 1039ULL), d_cnt);
-            (void)hipDeviceSynchronize();
-            (void)hipMemcpy(h_cnt, d_cnt, 32 * sizeof(uint64_t), hipMemcpyDeviceToHost);
+            HIP_CHECK(hipGetLastError());
+            HIP_CHECK(hipDeviceSynchronize());
+            HIP_CHECK(hipMemcpy(h_cnt, d_cnt, 32 * sizeof(uint64_t), hipMemcpyDeviceToHost));
             double mz = 0.0;
             for (int k = 0; k < 32; k++) mz = fmax(mz, fabs((double)h_cnt[k] - 0.5 * Np) / sd);
             printf("    R=%2d BWD | 2.147B inv-perms | max|Z|_bwd_dlct=%6.2f | %s\n",
-                   R, mz, (mz < 4.5) ? "RANDOM-ORACLE" : "DISTINGUISHED");
+                   R, mz, (mz < 4.5) ? "NO-DEVIATION" : "DISTINGUISHED");
         }
     }
 
@@ -318,14 +328,15 @@ int main() {
         const double Nc = (double)blocks * threads * cpt;
         const double sd = sqrt(Nc * 0.25);
         for (int R : {4, 5, 6, 16}) {
-            (void)hipMemset(d_cnt, 0, 32 * sizeof(uint64_t));
+            HIP_CHECK(hipMemset(d_cnt, 0, 32 * sizeof(uint64_t)));
             kernel_8th_order_hod<<<blocks, threads>>>(R, cpt, 0x20020001ULL ^ (R * 821ULL), d_cnt);
-            (void)hipDeviceSynchronize();
-            (void)hipMemcpy(h_cnt, d_cnt, 32 * sizeof(uint64_t), hipMemcpyDeviceToHost);
+            HIP_CHECK(hipGetLastError());
+            HIP_CHECK(hipDeviceSynchronize());
+            HIP_CHECK(hipMemcpy(h_cnt, d_cnt, 32 * sizeof(uint64_t), hipMemcpyDeviceToHost));
             double mz = 0.0;
             for (int k = 0; k < 32; k++) mz = fmax(mz, fabs((double)h_cnt[k] - 0.5 * Nc) / sd);
             printf("    R=%2d | 8.39M 8th-order cubes (2.147B perms) | max|Z|_hod8=%6.2f | %s\n",
-                   R, mz, (mz < 4.5) ? "RANDOM-ORACLE" : "DISTINGUISHED");
+                   R, mz, (mz < 4.5) ? "NO-DEVIATION" : "DISTINGUISHED");
         }
     }
 
@@ -335,23 +346,24 @@ int main() {
         const uint64_t ppt = 4096; // 2^31 pairs = 4.295B perms each!
         const double Np = (double)blocks * threads * ppt;
         const double sd = sqrt(Np * 0.25);
-        uint64_t diffs[2] = {3ULL << 62, 5ULL << 60}; // HD=2 IronNoise-CA domain tag pairs!
-        const char *lbls[2] = {"INIT vs TAG (HD=2)", "AD   vs PT  (HD=2)"};
+        uint64_t diffs[2] = {3ULL << 62, 5ULL << 60}; // Synthetic HD=2 top-capacity tag pairs
+        const char *lbls[2] = {"SynthTag0 (HD=2)", "SynthTag1 (HD=2)"};
         for (int t = 0; t < 2; t++) {
-            (void)hipMemset(d_cnt, 0, 32 * sizeof(uint64_t));
-            (void)hipMemset(d_coll, 0, sizeof(uint64_t));
+            HIP_CHECK(hipMemset(d_cnt, 0, 32 * sizeof(uint64_t)));
+            HIP_CHECK(hipMemset(d_coll, 0, sizeof(uint64_t)));
             kernel_tree_domain_sep<<<blocks, threads>>>(ppt, 0x20030001ULL ^ (t * 997ULL), diffs[t], d_cnt, d_coll);
-            (void)hipDeviceSynchronize();
-            (void)hipMemcpy(h_cnt, d_cnt, 32 * sizeof(uint64_t), hipMemcpyDeviceToHost);
-            (void)hipMemcpy(&h_coll, d_coll, sizeof(uint64_t), hipMemcpyDeviceToHost);
+            HIP_CHECK(hipGetLastError());
+            HIP_CHECK(hipDeviceSynchronize());
+            HIP_CHECK(hipMemcpy(h_cnt, d_cnt, 32 * sizeof(uint64_t), hipMemcpyDeviceToHost));
+            HIP_CHECK(hipMemcpy(&h_coll, d_coll, sizeof(uint64_t), hipMemcpyDeviceToHost));
             double mz = 0.0;
             for (int k = 0; k < 32; k++) mz = fmax(mz, fabs((double)h_cnt[k] - 0.5 * Np) / sd);
             printf("    R=16 | %s | 4.295B perms | coll=%llu | max|Z|=%5.2f | %s\n",
-                   lbls[t], (unsigned long long)h_coll, mz, (h_coll == 0 && mz < 4.5) ? "RANDOM-ORACLE" : "DISTINGUISHED");
+                   lbls[t], (unsigned long long)h_coll, mz, (h_coll == 0 && mz < 4.5) ? "NO-DEVIATION" : "DISTINGUISHED");
         }
     }
 
-    (void)hipFree(d_cnt); (void)hipFree(d_coll);
+    HIP_CHECK(hipFree(d_cnt)); HIP_CHECK(hipFree(d_coll));
     printf("\n[DONE] Round-20 27.92-BILLION-Perm ZERO-OVERLAP 300B GRAND FINALE complete (>306B Total)!\n");
     return 0;
 }

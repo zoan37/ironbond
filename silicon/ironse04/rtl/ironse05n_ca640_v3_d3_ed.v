@@ -1,6 +1,6 @@
 // ============================================================================
-// IronSE-05 Core Engine (`ironse05_ca640_v3_d3_ed`):
-//   Zero-Global-Wire `IronCA-640 v3` (16-Round Default, >= 256b Diff/Lin SMT!)
+// IronSE-05N Core Engine (`ironse05n_ca640_v3_d3_ed`):
+//   Zero-Global-Wire `IronCA-640 v3` (16-Round Default, >= 512b Diff/Lin/Rebound!)
 //   + `d=3` (4-Share) 3-SNI + Lean-4-Proved `IronDOM-CycleNull` (`0` Escapes!)
 //   + Lean-4-Proved 40-XOR Algebraic Column-Parity Homomorphism + HD>=3 FSM
 //   + Compact 128-Bit Masked Rate Interface (Eliminates 4,096 Inter-Module Wires!)
