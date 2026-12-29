@@ -166,8 +166,8 @@ module ironse05n_reram_phy (
                 PH_PULSE: begin
                     if (cyc_q == 5'd0) begin
                         // Capture synchronized dual-threshold fail-closed sense amp!
-                        //   strict (SET verify) -> dout_s_m2 (> 8 uA valid LRS)
-                        //   loose  (READ/RST v) -> dout_l_m2 (> 0.8 uA non-HRS / bake detect)
+                        //   strict (SET verify) -> dout_s_m2 (> 8.0 uA valid LRS)
+                        //   loose  (READ/RST v) -> dout_l_m2 (> 1.5 uA non-HRS / bake detect, matching 81-FET CMOS 8 uA / 1.5 uA mirror)
                         rr_rdata  <= (op_q == OP_READ) ? (strict_q ? dout_s_m2 : dout_l_m2) : 1'b0;
                         // Deassert HV op BEFORE releasing row/col address!
                         rr_en_rd  <= 1'b0;

@@ -348,7 +348,7 @@ module ironse05_reram_counter #(
 
                 ST_EP_VRST: begin
                     if (!rr_req) begin
-                        // Verify RESET with loose threshold (< 0.8 uA deep HRS) so cell matches cold-boot scan!
+                        // Verify RESET with loose threshold (< 1.5 uA deep HRS, matching 81-FET CMOS 8 uA / 1.5 uA mirror) so cell matches cold-boot scan!
                         rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b0; rr_req <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0;
@@ -379,7 +379,7 @@ module ironse05_reram_counter #(
 
                 ST_PROV_VCLR: begin
                     if (!rr_req) begin
-                        // Verify clear with loose threshold (< 0.8 uA deep HRS) so cell cannot resurrect on boot!
+                        // Verify clear with loose threshold (< 1.5 uA deep HRS, matching 81-FET CMOS 8 uA / 1.5 uA mirror) so cell cannot resurrect on boot!
                         rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b0; rr_req <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0;
@@ -471,7 +471,7 @@ module ironse05_reram_counter #(
 
                 ST_SPEND_VRST: begin
                     if (!rr_req) begin
-                        // Verify spend-RESET with loose threshold (< 0.8 uA deep HRS) so boot scan sees 0!
+                        // Verify spend-RESET with loose threshold (< 1.5 uA deep HRS, matching 81-FET CMOS 8 uA / 1.5 uA mirror) so boot scan sees 0!
                         rr_addr <= scan_idx; rr_op <= OP_READ; rr_strict <= 1'b0; rr_req <= 1'b1;
                     end else if (rr_ack) begin
                         rr_req <= 1'b0;

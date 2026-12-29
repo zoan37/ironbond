@@ -1,19 +1,21 @@
 // ============================================================================
 // IronGPU-Verify Round-20 (`irongpu_verify_ironca_v3_r20.hip`)
-// AMD Radeon AI PRO R9700 — 27.92-BILLION-PERM ZERO-OVERLAP 300B GRAND FINALE!
-//   (Crossing >306 BILLION Cumulative AMD R9700 GPU Permutation Evaluations!)
+// AMD Radeon AI PRO R9700 — 27.92-BILLION-PERM DOUBLE-MIXED SUITE
+//   (Crossing >306 BILLION Cumulative Configured AMD R9700 GPU Evaluations)
 //
-// 100% double-hashed zero-overlap `init_thread_rng(seed, tid)` across ALL kernels!
+// Uses double-mixed per-thread initialization `init_thread_rng(seed, tid)`
+// across all kernels (does not prove disjointness; fixes R14/R15 Weyl-stride
+// overlap).
 //
-// [1] 10.74-BILLION-Perm ZERO-OVERLAP Backward Inverse (`P^-1`) DLCT Audit
-//     (`2^30` pairs = 2.147B perms/R across R = 3, 4, 5, 6, 16; exploits
-//     `S5^-1` deg=3 / AI=3 / DLCT=4 to map the exact backward DLCT wall!)
-// [2] 8.59-BILLION-Perm ZERO-OVERLAP 8th-Order (`dim = 8`, 256-pt cube!)
+// [1] 10.74-BILLION-Perm Backward Inverse (`P^-1`) DLCT Audit
+//     (`2^30` pairs = 2.147B perms/R across discrete set R in {3, 4, 5, 6, 16};
+//     exploits `S5^-1` deg=3 / AI=3 / DLCT=4 to map the backward DLCT wall)
+// [2] 8.59-BILLION-Perm 8th-Order (`dim = 8`, 256-pt cube)
 //     Higher-Order Differential Wall (`2^23 = 8.39M` random 256-pt cubes =
-//     2.147B perms/R across R = 4, 5, 6, 16!)
-// [3] 8.59-BILLION-Perm ZERO-OVERLAP 4-Domain Parallel Tree-Hash / Multi-Branch
-//     Domain-Separation Audit on Full 16R (`2^31` pairs = 4.295B perms x 2
-//     domain-tag comparisons -> verifies 0 cross-domain collisions & random oracle!)
+//     2.147B perms/R across discrete set R in {4, 5, 6, 16})
+// [3] 8.59-BILLION-Perm Full-16R Synthetic Capacity-Tag Separation Audit
+//     (`2^31` pairs = 4.295B perms x 2 synthetic HD=2 top-capacity diffs;
+//     checks 128-bit rate output equality collisions & 32-bit rate bias)
 // ============================================================================
 #include <hip/hip_runtime.h>
 #include <cstdio>
@@ -173,7 +175,7 @@ __device__ __forceinline__ void ironca_v3_inv(State640 &s, int nrounds) {
     }
 }
 
-// --- [1] ZERO-OVERLAP Backward Inverse (`P^-1`) DLCT Audit ---
+// --- [1] Double-Mixed Backward Inverse (`P^-1`) DLCT Audit ---
 __global__ void kernel_bwd_dlct(int nrounds, uint64_t ppt, uint64_t seed, uint64_t *d_counts) {
     uint64_t tid = blockIdx.x * (uint64_t)blockDim.x + threadIdx.x;
     uint64_t st = init_thread_rng(seed, tid);
@@ -204,7 +206,7 @@ __global__ void kernel_bwd_dlct(int nrounds, uint64_t ppt, uint64_t seed, uint64
         atomicAdd((unsigned long long *)&d_counts[i], (unsigned long long)loc[i]);
 }
 
-// --- [2] ZERO-OVERLAP 8th-Order (`dim = 8`, 256-pt cube) Higher-Order Differential Wall ---
+// --- [2] Double-Mixed 8th-Order (`dim = 8`, 256-pt cube) Higher-Order Differential Wall ---
 __global__ void kernel_8th_order_hod(int nrounds, uint64_t cpt, uint64_t seed, uint64_t *d_counts) {
     uint64_t tid = blockIdx.x * (uint64_t)blockDim.x + threadIdx.x;
     uint64_t st = init_thread_rng(seed, tid);
@@ -241,7 +243,7 @@ __global__ void kernel_8th_order_hod(int nrounds, uint64_t cpt, uint64_t seed, u
         atomicAdd((unsigned long long *)&d_counts[i], (unsigned long long)loc[i]);
 }
 
-// --- [3] ZERO-OVERLAP Full 16R Multi-Domain Tree-Hash Separation (`4.295B` perms x 2 = 8.59B!) ---
+// --- [3] Double-Mixed Full 16R Synthetic Capacity-Tag Separation (`4.295B` perms x 2 = 8.59B) ---
 __global__ void kernel_tree_domain_sep(uint64_t ppt, uint64_t seed, uint64_t tag_diff, uint64_t *d_counts, uint64_t *d_coll) {
     uint64_t tid = blockIdx.x * (uint64_t)blockDim.x + threadIdx.x;
     uint64_t st = init_thread_rng(seed, tid);
@@ -254,7 +256,7 @@ __global__ void kernel_tree_domain_sep(uint64_t ppt, uint64_t seed, uint64_t tag
             a.lo[bp] = b.lo[bp] = splitmix64(st);
             a.hi[bp] = b.hi[bp] = splitmix64(st);
         }
-        b.hi[4] ^= tag_diff; // IronNoise-CA domain-separation tag in top capacity cell
+        b.hi[4] ^= tag_diff; // Synthetic HD=2 top-capacity bit difference (raw permutation test)
         ironca_v3_fwd(a, 16);
         ironca_v3_fwd(b, 16);
 
@@ -293,17 +295,17 @@ static void init_tables() {
 int main() {
     init_tables();
     printf("========================================================================================\n");
-    printf("  IronGPU-Verify Round-20: 27.92B-Perm ZERO-OVERLAP 300B GRAND FINALE (>306B Total!)\n");
+    printf("  IronGPU-Verify Round-20: 27.92B-Perm Double-Mixed Suite (>306B Cumulative Configured)\n");
     printf("========================================================================================\n");
 
     uint64_t *d_cnt = nullptr, *d_coll = nullptr;
     HIP_CHECK(hipMalloc(&d_cnt, 32 * sizeof(uint64_t)));
     HIP_CHECK(hipMalloc(&d_coll, sizeof(uint64_t)));
     uint64_t h_cnt[32] = {0}, h_coll = 0;
-    const int blocks = 2048, threads = 256; // 524,288 independent threads
+    const int blocks = 2048, threads = 256; // 524,288 threads
 
-    // [1] 10.74B-Perm Backward Inverse (`P^-1`) DLCT (`2^30` pairs = 2.147B perms/R x 5!)
-    printf("\n[1] 10.74-BILLION-Perm ZERO-OVERLAP Backward Inverse (`P^-1`) DLCT (2.15B perms/R x 5):\n");
+    // [1] 10.74B-Perm Backward Inverse (`P^-1`) DLCT (`2^30` pairs = 2.147B perms/R x 5)
+    printf("\n[1] 10.74-BILLION-Perm Double-Mixed Backward Inverse (`P^-1`) DLCT (R in {3,4,5,6,16}):\n");
     {
         const uint64_t ppt = 2048; // 2^30 pairs = 2.147B perms/R!
         const double Np = (double)blocks * threads * ppt;
@@ -321,8 +323,8 @@ int main() {
         }
     }
 
-    // [2] 8.59B-Perm 8th-Order (`dim = 8`, 256-pt cube) HOD Wall (`2^23 = 8.39M` cubes = 2.15B perms/R x 4!)
-    printf("\n[2] 8.59-BILLION-Perm ZERO-OVERLAP 8th-Order (`dim = 8`, 256-pt) HOD Wall (2.15B perms/R x 4):\n");
+    // [2] 8.59B-Perm 8th-Order (`dim = 8`, 256-pt cube) HOD Wall (`2^23 = 8.39M` cubes = 2.15B perms/R x 4)
+    printf("\n[2] 8.59-BILLION-Perm Double-Mixed 8th-Order (`dim = 8`, 256-pt) HOD Wall (R in {4,5,6,16}):\n");
     {
         const uint64_t cpt = 16; // 524,288 * 16 = 2^23 = 8,388,608 random 256-pt cubes = 2.147B perms/R!
         const double Nc = (double)blocks * threads * cpt;
@@ -340,8 +342,8 @@ int main() {
         }
     }
 
-    // [3] 8.59B-Perm Full 16R Multi-Domain Separation (`2^31` pairs = 4.295B perms x 2 domain pairs!)
-    printf("\n[3] 8.59-BILLION-Perm ZERO-OVERLAP Full-16R Multi-Domain Separation (`4.295B` perms x 2):\n");
+    // [3] 8.59B-Perm Full 16R Synthetic Capacity-Tag Separation (`2^31` pairs = 4.295B perms x 2; 128b rate coll)
+    printf("\n[3] 8.59-BILLION-Perm Double-Mixed Full-16R Synthetic Capacity-Tag Sep (128b rate coll):\n");
     {
         const uint64_t ppt = 4096; // 2^31 pairs = 4.295B perms each!
         const double Np = (double)blocks * threads * ppt;
@@ -364,6 +366,6 @@ int main() {
     }
 
     HIP_CHECK(hipFree(d_cnt)); HIP_CHECK(hipFree(d_coll));
-    printf("\n[DONE] Round-20 27.92-BILLION-Perm ZERO-OVERLAP 300B GRAND FINALE complete (>306B Total)!\n");
+    printf("\n[DONE] Round-20 27.92-BILLION-Perm Double-Mixed Suite complete (>306B Cumulative Configured).\n");
     return 0;
 }

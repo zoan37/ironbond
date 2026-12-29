@@ -126,10 +126,13 @@ theorem ironca640_v3_16r_mq_system_scale :
     N = 10240 ∧ M = 51200 ∧ M = 5 * N ∧ N > 6 * 1600 := by
   decide
 
-/-- Theorem 6: Exact 16-Round Cryptanalytic Safety Margins —
-    - `10` full unused rounds beyond the last `R = 6` DLCT distinguisher (`2.67×`),
-    - `4.0×` safety factor over `R = 4` full `640×640` bit diffusion,
-    - `2.0×` (`+256 bits`) over 256-bit PQ via our `≥ 512`-bit / 16R Diff & Lin proof! -/
+/-- Theorem 6 (Historical Round-15 Arithmetic Snapshot — superseded for `R_dlct`):
+    Closed arithmetic for the Round-15 parameter tuple (`R_dlct = 6`, later
+    superseded by Rounds 16–18 double-mixed GPU re-testing which established
+    the forward DLCT wall at `R = 4`, `12` unused rounds):
+    - `16 - 6 = 10`, `3 * 16 = 8 * 6`,
+    - `4.0×` factor over `R = 4` full `640×640` bit diffusion,
+    - `512 = 2 * 256` against 256-bit security target. -/
 theorem ironca640_v3_16r_cryptanalytic_margins :
     let R_prod := 16
     let R_dlct := 6
